@@ -233,7 +233,7 @@ recorded in the pull request that introduced the facade.
 
 The promises of section 5 and section 7, and the check that fails if one is weakened. The checks are
 the `Tests/Ved/*Check.lean` files named here (VED CI builds them); none is copied for the public
-import: `SparkleProof.*` adds no declaration and no command, so the old checks run on the same code.
+import: `SparkleProof.Single` adds no declaration; `SparkleProof.Core` adds only the extraction lemmas and does not copy or change the entry, the statement or the audit. So the old checks run on the same code.
 `SparkleProofFacadeCheck` shows that, and adds the two controls below.
 
 | Promise | Guarded by |

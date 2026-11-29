@@ -6,6 +6,7 @@
 #
 # URL     repository to require (https://... or file://... for a local commit)
 # SHA     full 40-hex commit; the fixture and the toolchain must come from this same commit
+#         (this checkout's HEAD must equal it)
 # WORKDIR must not exist or be empty, and must not be inside the checkout
 # LOGDIR  where build logs and timings.tsv go (default: WORKDIR/../proof-consumer-logs)
 # LAKE    environment: the lake command (default `lake`)
@@ -21,6 +22,9 @@ FIXTURE="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../Tests/Downstream/ProofConsum
 ROOT="$(cd "$FIXTURE/../../.." && pwd)"
 
 [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::SHA must be 40 hex digits: $SHA"; exit 1; }
+# The fixture, and the toolchain compared below, come from this checkout: it must be the commit SHA.
+CHECKOUT_HEAD=$(git -C "$ROOT" rev-parse HEAD 2>/dev/null) || { echo "::error::$ROOT is not a git checkout"; exit 1; }
+[ "$CHECKOUT_HEAD" = "$SHA" ] || { echo "::error::checkout HEAD $CHECKOUT_HEAD != $SHA (the fixture must come from the same commit)"; exit 1; }
 mkdir -p "$WORK" "$LOGDIR"
 WORK="$(cd "$WORK" && pwd)"; LOGDIR="$(cd "$LOGDIR" && pwd)"
 case "$WORK/" in "$ROOT"/*) echo "::error::WORKDIR is inside the checkout"; exit 1;; esac

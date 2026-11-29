@@ -1,7 +1,7 @@
 case_id	source	entry	expected_outcome	expected_theorem	expected_statement_regex	expected_message_regex	limits
 accept-delay8	docs/research/examples/Delay8.lean	#ved_u1 delay8	accepted	delay8.ved_u1	U1Stmt delay8\.ved_contract delay8\.ved_mod delay8$		timeout_s=900
 accept-sequential	docs/research/examples/tutorial/Ex2_Enable.lean	#ved_u1 counter8 (state fed back)	accepted	counter8.ved_u1	U1Stmt counter8\.ved_contract counter8\.ved_mod counter8$		timeout_s=900
-accept-public-lemmas	Tests/Ved/SparkleProofFacadeCheck.lean	#ved_u1 delay8; u1_output_at	accepted	delay8_ir	InputsOk delay8\.ved_contract delay8\.ved_mod ins		timeout_s=900
+accept-public-lemmas	Tests/Ved/SparkleProofFacadeCheck.lean	#ved_u1 delay8; u1_output_at	accepted	delay8_ir	^\(ins : Nat → String → Nat\) \(hok : InputsOk delay8\.ved_contract delay8\.ved_mod ins\) \(K t : Nat\) \(ht : t \+ 1 < K\) : ∃ envs, \(runModule \(declWidth delay8\.ved_mod\) delay8\.ved_mod\.body \(seedFwd delay8\.ved_mod K ins\) K \(st0 delay8\.ved_contract delay8\.ved_mod\) fun x x_1 => 0\) = some envs ∧ ∃ env, envs\[t \+ 1\]\? = some env ∧ env "out" = ins t "_gen_x"$		timeout_s=900
 refuse-pair8	Tests/ProofCorpus/Cases/RefusePair8.lean	#ved_u1 pair8	expected-refusal			^VED U1 REFUSED pair8 \[multi-output\]: 2 output projections in one `Signal`	timeout_s=900
 tamper-init	Tests/ProofCorpus/Cases/TamperInit.lean	checkU1 delay8 with delay8k module	expected-refusal			^VED U1 REFUSED delay8 \[proof\]: errors were logged while elaborating the proof	timeout_s=900
 tamper-axiom	Tests/ProofCorpus/Cases/TamperAxiom.lean	checkU1 delay8 with proof using an added axiom	expected-refusal			^VED U1 REFUSED delay8 \[audit\]: #ved_strict_audit: .* REJECTED: non-standard axioms \[ax_fake\]	timeout_s=900
