@@ -126,7 +126,9 @@ def main : IO Unit := do
     for (lat, hold, gaps) in [(1, true, #[0]), (3, false, #[2, 0, 5])] do
       let e := mkEDut h hold m lat
       let tag := s!"m={name}"
-      let (tr, starts, events) ← runEngine e rq gaps (spec lat)
+      let (er, dr) ← recordDrive (e)
+      let (tr, starts, events) ← runEngine er rq gaps (spec lat)
+      ok := (← driveCase "modInvHW" hold (← dr.get) tr starts) && ok
       let errs := doneErrors { spec lat with name := s!"modInvHW {tag}" } tr starts (rq.map (·.expect)) ++
         engineErrors s!"modInvHW {tag}" lat starts events ex tr.size
       IO.println s!"  · {tag} lat={lat} hold={hold}: {rq.size} requests, {tr.size} cycles, {events.size} multiplier ops"

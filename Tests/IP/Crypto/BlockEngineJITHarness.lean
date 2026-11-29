@@ -87,7 +87,8 @@ def runEngine (e : EDut) (reqs : Array Req) (gaps : Array Nat) (spec : Spec) :
     let mut seen := o.done
     let mut waited := 0
     while !seen && waited < spec.maxLat + 6 do
-      let o ← cyc fun _ => e.dut.set reqs[i]!.inputs false
+      -- busy cycles: operands held (hold = true) or garbage (hold = false), like `DoneHW.run`
+      let o ← cyc fun seed => if e.dut.hold then e.dut.set reqs[i]!.inputs false else e.dut.junk seed
       seen := o.done
       waited := waited + 1
     for _ in [0:gaps[i % gaps.size]!] do discard (cyc e.dut.junk)
@@ -121,6 +122,60 @@ def engineErrors (name : String) (lat : Nat) (starts : Array Nat) (events : Arra
   if used != events.size then
     errs := errs.push s!"{name}: {events.size - used} blkStart pulses outside any request"
   return errs
+
+/-! ## Input-drive record
+
+How the DUT inputs were driven in every cycle (the n-th entry = cycle n), recorded by wrapping the
+`Dut.set` / `Dut.junk` callbacks.  With `hold = false` the busy cycles must be garbage, otherwise
+"inputs are latched at start" is not tested. -/
+
+inductive Drive | start | hold | junk
+  deriving BEq, Inhabited
+
+def Drive.name : Drive → String
+  | .start => "start" | .hold => "held operands" | .junk => "garbage"
+
+/-- `e` with its drive callbacks logging into the returned ref. -/
+def recordDrive (e : EDut) : IO (EDut × IO.Ref (Array Drive)) := do
+  let r ← IO.mkRef (#[] : Array Drive)
+  let d := e.dut
+  let d' : Dut := { d with
+    set := fun inp lvl => do r.modify (·.push (if lvl then .start else .hold)); d.set inp lvl
+    junk := fun seed => do r.modify (·.push .junk); d.junk seed }
+  pure ({ e with dut := d' }, r)
+
+/-- Per request: cycle `start` is driven with `start`, every busy cycle after it (up to and including
+    the `done` cycle) is `held operands` (hold) or `garbage` (not hold); at least one busy cycle
+    exists overall (otherwise the check would be void). -/
+def driveErrors (hold : Bool) (log : Array Drive) (tr : Array Obs) (starts : Array Nat) : Array String := Id.run do
+  let want : Drive := if hold then .hold else .junk
+  let mut errs : Array String := #[]
+  let mut busy := 0
+  if log.size != tr.size then
+    errs := errs.push s!"drive log has {log.size} entries for {tr.size} cycles"
+  for i in [0:starts.size] do
+    let s := starts[i]!
+    if log[s]? != some .start then errs := errs.push s!"request {i}: cycle {s} not driven as start"
+    let d := ((List.range (tr.size - s)).find? fun k => tr[s + k]!.done).getD 0
+    for c in [s+1:s+d+1] do
+      busy := busy + 1
+      if log[c]? != some want then
+        errs := errs.push s!"request {i}: busy cycle +{c - s} driven as {(log[c]?.getD .junk).name}, expected {want.name}"
+  if busy == 0 then errs := errs.push "no busy cycle observed"
+  return errs
+
+/-- Drive record of a `runEngine` run through `recordDrive`: accepted for the DUT's own mode, and the
+    controls (one busy cycle driven in the other mode; the checker told the other mode) are rejected. -/
+def driveCase (tag : String) (hold : Bool) (log : Array Drive) (tr : Array Obs) (starts : Array Nat) : IO Bool := do
+  let good := (driveErrors hold log tr starts).isEmpty
+  let s0 := starts[0]!
+  let flipped := log.set! (s0 + 1) (if hold then .junk else .hold)
+  let rejTamper := !(driveErrors hold flipped tr starts).isEmpty
+  let rejMode := !(driveErrors (!hold) log tr starts).isEmpty
+  IO.println s!"  {if good then "✓" else "✗"} {tag} hold={hold}: busy cycles driven as {if hold then "held operands" else "garbage"}"
+  IO.println s!"  {if rejTamper then "✓" else "✗"} {tag} hold={hold} control: one busy cycle driven in the other mode is rejected"
+  IO.println s!"  {if rejMode then "✓" else "✗"} {tag} hold={hold} control: the other mode's expectation is rejected"
+  pure (good && rejTamper && rejMode)
 
 /-- Run, check `done` (value, once, latency, stable) with `doneErrors` and the engine traffic with
     `engineErrors`; prints a summary and returns success. -/

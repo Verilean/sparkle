@@ -201,7 +201,9 @@ def main : IO Unit := do
   let counts := ex.map (·.size)
   for (lat, hold, gaps) in [(1, true, #[0]), (3, false, #[2, 0, 5])] do
     let sp : Spec := { name := "ed25519 pointOpHW", minLat := 8 * (lat + 1) + 1, maxLat := 9 * (lat + 1) + 1 }
-    let (tr, starts, events) ← runEngine (poEDut hp hold lat) rq gaps sp
+    let (er, dr) ← recordDrive ((poEDut hp hold lat))
+    let (tr, starts, events) ← runEngine er rq gaps sp
+    ok := (← driveCase "pointOp" hold (← dr.get) tr starts) && ok
     let errs := engineErrors sp.name lat starts events ex tr.size ++ doneErrors sp tr starts (rq.map (·.expect)) ++
       exactErrors sp.name lat counts tr starts
     IO.println s!"  · pointOp lat={lat} hold={hold}: {rq.size} requests, {tr.size} cycles, {events.size} multiplies"
@@ -225,7 +227,9 @@ def main : IO Unit := do
   let scounts := sx.map (·.size)
   for (lat, hold, gaps) in [(1, true, #[0]), (3, false, #[3])] do
     let sp : Spec := { name := "ed25519 scalarMulHW", minLat := 256 * (lat + 1) + 1, maxLat := 512 * (lat + 1) + 1 }
-    let (tr, starts, events) ← runEngine (smEDut hs hold lat) sq gaps sp
+    let (er, dr) ← recordDrive ((smEDut hs hold lat))
+    let (tr, starts, events) ← runEngine er sq gaps sp
+    ok := (← driveCase "scalarMul" hold (← dr.get) tr starts) && ok
     let errs := engineErrors sp.name lat starts events sx tr.size ++ doneErrors sp tr starts (sq.map (·.expect)) ++
       exactErrors sp.name lat scounts tr starts
     let mut affErrs : Array String := #[]
