@@ -8,6 +8,23 @@
 A type-safe hardware description language that brings dependent types and
 theorem proving to hardware design.
 
+- **Circuit description.** You write a circuit as a Lean function over `Signal`s; it simulates cycle by
+  cycle and `#synthesizeVerilog` emits SystemVerilog.
+- **Source → IR proof.** For the circuit shapes the verified entry supports, `#ved_u1` returns the
+  synthesised IR module together with a kernel-checked theorem that the module computes what your
+  declaration computes (the supported shapes: [docs/VED.md](docs/VED.md)). Unsupported circuits are refused,
+  not guessed.
+- **Reuse of the proof.** The theorem is an ordinary Lean theorem about a fixed term. Another Lake project
+  can depend on Sparkle at a pinned version and use it in its own proofs.
+
+### Three ways in
+
+| I want to | Start here |
+|---|---|
+| **Try it** | [Quick Start](#quick-start) below (clone, `lake build`, a smoke test), or the [tutorial](docs/tutorial/README.md) |
+| **Depend on it from my project** | [docs/reference/How_To_Use.md](docs/reference/How_To_Use.md): version pin, toolchain, C compiler, a Lake project that produces and consumes a proof; then [PublicAPI.md](docs/reference/PublicAPI.md) for what you may rely on and [docs/VED.md](docs/VED.md) for what is supported |
+| **Extend / contribute** | [CONTRIBUTING.md](CONTRIBUTING.md): the entrance for a bug fix, a proof extension, downstream compatibility, docs, or a new IP, and the checks each needs |
+
 **Live docs & benchmarks:** the project publishes three hosted pages at
 [verilean.github.io/sparkle](https://verilean.github.io/sparkle/):
 
@@ -47,7 +64,8 @@ available from a native `lake exe` build.
 |---|---|
 | Try Sparkle for the first time | the [tutorial](docs/tutorial/README.md): [setup](docs/tutorial/md/Ch00_Setup.md), then chapters 1–5 |
 | Look up DSL syntax or a synthesis error | [SignalDSL_Syntax.md](docs/reference/SignalDSL_Syntax.md), [Troubleshooting_Synthesis.md](docs/reference/Troubleshooting_Synthesis.md) |
-| Get a machine-checked proof that a synthesised circuit matches its Lean source, where supported (VED) | tutorial [chapter 7c](docs/tutorial/md/Ch07c_VerifiedSynthesis.md), then [docs/VED.md](docs/VED.md), then the [research release](docs/research/README.md) |
+| Depend on Sparkle and use a generated proof from another project | [How_To_Use.md](docs/reference/How_To_Use.md), then [PublicAPI.md](docs/reference/PublicAPI.md) |
+| Get a machine-checked proof that a synthesised circuit matches its Lean source, where supported (VED) | tutorial [chapter 7c](docs/tutorial/md/Ch07c_VerifiedSynthesis.md), then [docs/VED.md](docs/VED.md) (current support) and [PublicAPI.md](docs/reference/PublicAPI.md) (what the theorem says). The [research pages](docs/research/README.md) are a snapshot of one revision, for readers who want the measurements and the reasoning |
 | Use an IP block | the [IP catalog](docs/ip-catalog/README.md) |
 | Check known problems | [KnownIssues.md](docs/known-issues/KnownIssues.md) |
 | Contribute or change CI | [CONTRIBUTING.md](CONTRIBUTING.md), [BuildAndCI.md](docs/research/BuildAndCI.md) |
@@ -67,7 +85,7 @@ development work records; you do not need to read it.
 See [docs/reference/Verification_Framework.md](docs/reference/Verification_Framework.md) for
 patterns and a worked Round-Robin Arbiter example (10 formal proofs).
 
-## Verified Synthesis: a Proof With Every Circuit (research release)
+## Verified Synthesis: a Proof for the Circuits It Supports
 
 `#synthesizeVerilog f` trusts the compiler. The verified entries (`#ved_u1`,
 `#ved_u1_deep`, `#ved_u1_packed`, `#ved_u2_hier`, `#ved_write_checked`)
@@ -77,7 +95,7 @@ no proof can be built, the entry refuses (`VED U1 REFUSED f [stage]`) and
 returns nothing.
 
 ```lean
-import Tools.VedU1Entry
+import SparkleProof.Single
 open Sparkle.Core.Domain Sparkle.Core.Signal
 
 def delay8 (x : Signal defaultDomain (BitVec 8)) : Signal defaultDomain (BitVec 8) :=
@@ -105,123 +123,80 @@ what it does not](docs/research/ReadingTheTheorem.md) reads it part by part.
   written from that checked module.
 - **What it does not cover:** the optimiser that runs afterwards, the printed
   SystemVerilog text, timing, or a chip. Refused circuits have no claim.
-- **How far it gets today:** it is partial. On a fixed set of 327 commands it
-  proves 243 (real IP 168 of 220, regression circuits 75 of 107), measured at
-  the release snapshot. Large arithmetic circuits (for example some
+- **How far it gets today:** it is partial; the current matrix of supported shapes is
+  [docs/VED.md](docs/VED.md). On a fixed set of 327 commands the research snapshot (a past
+  revision, named in the [research README](docs/research/README.md#snapshot-box)) measured
+  243 proved (real IP 168 of 220, regression circuits 75 of 107). Large arithmetic circuits (for example some
   elliptic-curve point operations), memories inside sub-modules and deeper
   hierarchies are still mostly refused. An unconditional compiler-correctness
   theorem for everything the compiler accepts is not finished
   ([why](docs/research/CompilerGeneralTheorem.md)).
-- **Try it:** `lake build Tools.VedU1Entry`, then
-  `lake env lean docs/research/examples/Delay8.lean`.
+- **Try it in this checkout:** `lake build SparkleProof.Single`, then
+  `lake env lean docs/research/examples/Delay8.lean`. **From your own project:**
+  [How_To_Use.md](docs/reference/How_To_Use.md) (the fixture it uses is run by CI).
 
-Read [docs/research/](docs/research/README.md) for the exact statement, results,
-the [proof-friendly circuits tutorial](docs/research/ProofFriendlyCircuits.md),
-open problems and how to contribute.
+What you may depend on: [PublicAPI.md](docs/reference/PublicAPI.md). The
+[research pages](docs/research/README.md) (exact statement, results, the
+[proof-friendly circuits tutorial](docs/research/ProofFriendlyCircuits.md), open problems) describe
+the snapshot revision named there; read them for the reasoning, not for the current support.
 
 ## IP Catalog
 
-Sparkle ships with production-grade IP cores — each with pure Lean specs,
-formal proofs, and synthesizable Signal DSL implementations.
+Sparkle ships IP cores written in the Signal DSL, most with a pure Lean spec and a simulation or
+co-simulation test against it. The evidence differs per IP, and it is of three different kinds:
+**properties of the pure spec** (Lean theorems about a model), **source→IR theorems** (only for
+circuits the verified entries accept; see [docs/VED.md](docs/VED.md)), and **JIT / co-simulation
+tests** (they compare with a reference on chosen inputs and are not proofs). The full list, with the
+evidence recorded per IP, is **[docs/ip-catalog/](docs/ip-catalog/README.md)**; this section keeps a
+few representative entries per family.
 
 ### Compute accelerators & CPUs
 
-| IP | Description | Proofs | Synth | Details |
-|----|-------------|:------:|:-----:|---------|
-| [**BitNet b1.58**](docs/ip-catalog/BitNet.md) | Formally verified LLM inference accelerator. Ternary weights, Q16.16 datapath, dual architecture (1-cycle vs 12-cycle). Standalone [FPGA fit + LTL investigation](docs/ip-catalog/BitNet_FPGA_Status.md) | 60+ theorems | Full | 202K / 99K cells |
-| [**YOLOv8n-WorldV2**](docs/ip-catalog/YOLOv8.md) | Open-vocabulary object detection. INT4/INT8 quantized, 15 modules, CLIP text embeddings | Golden validation | Full | Backbone + Neck + Head |
-| [**RV32IMA SoC**](docs/ip-catalog/RV32.md) | RISC-V CPU — boots Linux 6.6.0. 4-stage pipeline, Sv32 MMU, UART, CLINT. JIT at 14.2M cyc/s (1.63x Verilator). 102 formal proofs | 102 theorems | Full | 122 registers |
-| [**SV→Sparkle Transpiler**](docs/ip-catalog/RV32.md#sv-transpiler) | Parse Verilog → JIT simulation. LiteX SoC at 18.1M cyc/s (1.72x Verilator). Verified reverse synthesis (2.14x speedup, zero sorry). 8-core parallel 11.9x Verilator. Timer oracle 9,900x. `OracleReduction` type class, 44 tests | 20+ theorems | JIT | 44 tests |
+[BitNet b1.58](docs/ip-catalog/BitNet.md) (ternary-weight LLM inference accelerator, Lean proofs about its
+pure spec), [YOLOv8n-WorldV2](docs/ip-catalog/YOLOv8.md) (open-vocabulary detection, golden-value validation),
+[RV32IMA SoC](docs/ip-catalog/RV32.md) (boots Linux 6.6.0 on the JIT; Lean theorems about its model, co-sim tests),
+[SV→Sparkle transpiler](docs/ip-catalog/RV32.md#svsparkle-transpiler). All of them: [docs/ip-catalog](docs/ip-catalog/README.md#all-ips).
 
 ### [Networking stack](docs/ip-catalog/Networking.md) (new — PR #66)
 
-Full UART → SLIP → IPv4 → TCP → HTTP round-trip, live on Tang Nano 50K.
-`lake exe usb-webserver-jit-test` runs a GET request end-to-end in seconds.
-See [`docs/ip-catalog/Networking.md`](docs/ip-catalog/Networking.md) for
-the full layer-stack breakdown, bring-up notes, and sim entry points.
-
-| IP | Description | Proofs | Synth | Details |
-|----|-------------|:------:|:-----:|---------|
-| [**UART / SLIP**](IP/Net/UART.lean) | 8-N-1 UART RX/TX (configurable `bitDiv`) + RFC 1055 SLIP framer/deframer. Bring-up doc for Tang Nano 50K | — | Full | LUT 2% |
-| [**IPv4 / ARP / ICMP**](IP/Net/IPv4.lean) | RFC 791 IPv4 parser + emitter, ARP requester + responder, ICMP echo. Byte-exact against reference | 5+ theorems | Full | iverilog round-trip |
-| [**TCP**](IP/Net/TCP.lean) | Header + connection state machine + loopback. Includes retransmit / dup-ACK path | 3 theorems | Full | Cycle-accurate sim |
-| [**HTTP/1.0**](IP/Net/HTTP.lean) | Emitter + parser + iverilog loopback (`gotRequest` at cycle 48 in sim) | — | Full | GET/POST |
-| [**USB Web server**](IP/Net/UsbWebServer.lean) | End-to-end pipeline (UART→SLIP→IPv4→TCP→HTTP and back).  Emits `HTTP/1.0 200 OK\r\n\r\nHello, Sparkle!` on any `GET` | — | Full | Tang Nano 50K, LUT 2%, BRAM 0% |
-| [**memcached ASCII server**](IP/Net/MemcachedServer.lean) | Tier-1 (`get` / `set` / `add` / `delete`, key ≤ 8 B / value ≤ 16 B), BRAM-backed KV store + byte-stream FSM. Byte-exact against Lean reference oracle | 2 theorems | Full | LUT 1% / BRAM 25% / Fmax ≈ 57 MHz |
-| [**Ethernet framing**](IP/Net/Ethernet.lean) | MAC framer + RX / TX header extract + payload streaming.  DMAC / SMAC / EtherType recovery cycle-accurate | — | Full | iverilog round-trip |
-| [**CRC32**](IP/Net/CRC32.lean) | Bit-serial IEEE 802.3 CRC-32 engine.  Reference vs HW parity checked in `crc32-jit-test` | — | Full | 1 byte / cycle |
+UART → SLIP → IPv4 → TCP → HTTP round trip, on Tang Nano 50K; `lake exe usb-webserver-jit-test` runs a GET
+request end to end in seconds. Layer breakdown, bring-up notes and sim entry points:
+[`docs/ip-catalog/Networking.md`](docs/ip-catalog/Networking.md).
 
 ### Control & estimation (new — PR #109)
 
-| IP | Description | Proofs | Synth | Details |
-|----|-------------|:------:|:-----:|---------|
-| [**Control suite**](docs/ip-catalog/Control.md) | PID (anti-windup), LQR, IIR biquads at swept precisions, steady-state Kalman + H∞ (same RTL, different constants), time-varying Kalman with on-chip Riccati + width-generic Q divider | ℝ Lyapunov / ISS / dissipation certificates transported to fixed point (Mathlib sidecar `proofs/`, zero `sorry`) | Full (+ iverilog & JIT co-sim) | Tutorial [Ch 12](docs/tutorial/md/Ch12_ControlPrecision.md) |
-
-The stability story: design over ℝ, prove `V(x⁺) ≤ ρ·V(x)` with Mathlib,
-treat quantization as a bounded disturbance (ISS), and get an unbounded
-kernel-checked ultimate bound on the *integer* datapath — plus the
-counterexample (a naively quantized resonator whose emitted Verilog sustains
-a period-6 limit cycle).  Precision selection is a theorem
-(`Vbound f = c/4^f`; 13 fractional bits is exactly the threshold for the demo
-budget).  The ℝ⇒Float falsification front-end (`proofs/SparkleProofs/Retype/`, via
-[retype](https://github.com/Verilean/retype)) kills wrong certificate
-candidates in milliseconds before any `nlinarith` time is spent.
+PID, LQR, IIR biquads, Kalman/H∞ with Lean certificates over ℝ transported to the fixed-point datapath
+(Mathlib sidecar `proofs/`), iverilog and JIT co-sim. [Control suite](docs/ip-catalog/Control.md),
+tutorial [Ch 12](docs/tutorial/md/Ch12_ControlPrecision.md).
 
 ### Bus & interconnect
 
-| IP | Description | Proofs | Synth | Details |
-|----|-------------|:------:|:-----:|---------|
-| [**AXI4-Lite Bus**](docs/ip-catalog/RV32.md) | Verified AXI4-Lite slave/master. Protocol compliance (valid persistence, deadlock-free), synthesizable | 14 theorems | Full | 23 sim tests |
-| [**AXI4 Full**](IP/Bus/AXI4/) | Multi-beat burst read/write + interleaving | — | Full | tested against RV32 SoC |
-| [**PCIe TLP**](IP/Bus/PCIe.lean) | Header emit + parse (Memory Read/Write, config space) + HFT loopback structural check | — | Full | 12-byte TLP round-trip |
-| [**CAN / CAN-FD / CANopen / DroneCAN**](IP/Bus/CAN.lean) | Automotive bus stack (bit-stuffing, CRC, arbitration, error frames).  DroneCAN HW node included | — | Full | serial-bus / avionics-bus tests |
-| [**LIN / I²C / SPI**](IP/Bus/LIN.lean) | Master + slave HW for the common embedded serial protocols | — | Full | `serial-bus-test` |
-| [**SBUS / CRSF**](IP/Bus/SBUS.lean) | Radio-control receiver protocols (drone control links) | — | Full | drone bring-up |
-| [**MIL-STD-1553B**](IP/Bus/MIL1553.lean) | Avionics dual-redundant bus (Manchester encode/decode, RT/BC/BM) | — | Full | `avionics-bus-test` |
+AXI4-Lite / AXI4, PCIe TLP, CAN / CAN-FD, LIN / I²C / SPI, SBUS / CRSF, MIL-STD-1553B, each with a test
+executable; see [the list](docs/ip-catalog/README.md#all-ips) (e.g. [AXI4-Lite](docs/ip-catalog/RV32.md)).
 
 ### Crypto & wallets
 
-| IP | Description | Proofs | Synth | Details |
-|----|-------------|:------:|:-----:|---------|
-| [**AES / AES-GCM / GHASH**](IP/Crypto/Codec/AES.lean) | AES-128/192/256 + GCM AEAD + hardware GHASH.  Byte-exact against NIST test vectors | — | Full | `ghash-hw-test`, hardware GF(2¹²⁸) |
-| [**SHA-256 / SHA-512 / Keccak-256**](IP/Crypto/SHA256.lean) | Byte-exact hash primitives + HW pipeline (SHA-256) | — | Sim + HW SHA-256 | NIST vectors |
-| [**Ed25519 / X25519**](IP/Crypto/Proof/Ed25519Sign.lean) | Ed25519 sign/verify + X25519 scalar mult (RFC 7748). Field theorems | 5+ theorems | Sim + **HW signer** | RFC 8032 vectors |
-| [**P-256 / secp256k1 ECDSA**](IP/Crypto/Proof/P256ECDSA.lean) | NIST P-256 + secp256k1 ECDSA (Bitcoin/Ethereum curve) | — | Sim + **HW signer** | wycheproof |
-| [**HW signers (secp256k1 / BLS12-381 / Ed25519)**](IP/Crypto/Secp256k1ECDSAHW.lean) | Security-focused HW **signing** datapaths — key never leaves the chip.  Bit-serial field mul → projective/extended point-op → scalar-mul ladder → sign FSM; Fp381 Montgomery mul (blst `mul_mont_384` analogue).  Hash/nonce are host inputs | — | Full (sim + `#synthesizeVerilog`) | secp256k1 matches SEC1/RFC-6979 vector; BLS G2 sign; Ed25519 RFC 8032 |
-| [**ECDSA signing demo (Tang Nano 50K)**](docs/ip-catalog/EcdsaSignDemo.md) | Flashable top-level: send `d‖k‖z` (96 B) over UART, get `r‖s` (64 B) back.  Full closed-loop secp256k1 signer + UART.  ≈ 67 ms/sign @ 27 MHz | — | Full (`#synthesizeVerilog`) | Tang Nano 50K; dataflow matches SEC1/RFC-6979 |
-| [**Policy-enforcing signer (Tang Nano 50K)**](docs/ip-catalog/PolicySignDemo.md) | Security device: hashes the tx **on-chip** (Keccak-256 sponge), checks recipient/amount against an **on-chip policy** sliced from the same bytes, signs **only if policy passes** — else returns a reject byte.  Key never leaves the chip AND a compromised host can't sign attacker-chosen tx | — | Full (`#synthesizeVerilog` + iverilog) | Tang Nano 50K; dataflow matches Keccak-256 / SEC1 / policy |
-| [**RSA-PSS**](IP/Crypto/Codec/RSAPSS.lean) | RSA signature verify (PKCS #1 v2.2 PSS) | — | Sim | webPKI test set |
-| [**HKDF**](IP/Crypto/Codec/HKDF.lean) | RFC 5869 HKDF extract + expand (SHA-256 backend) | — | Sim | TLS 1.3 dep |
-| [**Ethereum wallet stack**](IP/Crypto/Codec/EthWallet.lean) | BIP-32 / BIP-39 seed + HD wallet, RLP encoder, EIP-1559 tx, ERC-20 ABI | — | Sim | Byte-exact vs reference clients |
+AES-GCM, SHA-2 / Keccak, Ed25519 / X25519, P-256 / secp256k1, hardware signers, an Ethereum wallet stack;
+byte-exact against NIST / RFC vectors in their tests. [The list](docs/ip-catalog/README.md#all-ips),
+[ECDSA signing demo](docs/ip-catalog/EcdsaSignDemo.md), [policy-enforcing signer](docs/ip-catalog/PolicySignDemo.md).
 
 ### Security (TLS 1.3)
 
-| IP | Description | Proofs | Synth | Details |
-|----|-------------|:------:|:-----:|---------|
-| [**TLS 1.3**](IP/TLS/Client.lean) | Full TLS 1.3 client + server (record layer, handshake, key schedule, X.509 verify).  AES-128-GCM + Ed25519 cipher suite | 3 theorems | Sim | Interop vs OpenSSL fixtures |
-| [**HTTPS demo**](IP/Net/HFTOverTLS.lean) | HFT-over-TLS transport (TCP + TLS + custom framing) | — | Sim | Loopback demo |
+TLS 1.3 client and server (simulation), interop against OpenSSL fixtures: [the list](docs/ip-catalog/README.md#all-ips).
 
 ### Zero-knowledge
 
-| IP | Description | Proofs | Synth | Details |
-|----|-------------|:------:|:-----:|---------|
-| [**Merkle tree / polynomial commitment**](IP/Crypto/Proof/Merkle.lean) | Merkle-tree opening + polynomial evaluation with 8 honest openings round-trip | — | Sim | `polynomial-test`, `merkle-test` |
-| [**Mini-STARK verifier**](IP/Crypto/Proof/MiniSTARK.lean) | STARK proof verify (Goldilocks field, FRI, low-degree extension) | — | Sim | 8-opening verifier |
-| [**Goldilocks field**](IP/Crypto/Proof/Goldilocks.lean) | p = 2⁶⁴ − 2³² + 1 field arithmetic | — | Sim | STARK dep |
+Merkle tree / polynomial commitment, a mini-STARK verifier, the Goldilocks field (simulation):
+[the list](docs/ip-catalog/README.md#all-ips).
 
 ### Video
 
-| IP | Description | Proofs | Synth | Details |
-|----|-------------|:------:|:-----:|---------|
-| [**H.264 Codec**](docs/ip-catalog/H264.md) | Baseline Profile encoder + decoder. Hardware MP4 muxer produces playable files. CAVLC now byte-exact vs Lean reference for all 4×4 blocks (fixed in PR #66) | 15+ theorems | Full | 709-byte MP4 output |
+[H.264 baseline encoder + decoder](docs/ip-catalog/H264.md) with a hardware MP4 muxer.
 
 ### Verified infrastructure
 
-| IP | Description | Proofs | Synth | Details |
-|----|-------------|:------:|:-----:|---------|
-| [**CDC Infrastructure**](docs/architecture/CDC.md) | Lock-free multi-clock simulation. SPSC queue (210M ops/sec), rollback, 8-core parallel runner (3.87x on 8 cores).  Since PR #66, dispatches through the JIT vtable — no more per-symbol dlsym (`Issue #70`) | 12 theorems | C | N-thread parallel |
-| [**Drone SoC (bring-up)**](docs/ip-catalog/Drone_SoC_Status.md) | Multi-IP drone/humanoid SoC status pages (DroneCAN + SBUS + CRSF wired to RV32) | | Status page | — |
-| [**Humanoid SoC (bring-up)**](docs/ip-catalog/Humanoid_SoC_Status.md) | Sensor / actuator bus fabric for humanoid platform | | Status page | — |
+[CDC infrastructure](docs/architecture/CDC.md) (lock-free multi-clock simulation, SPSC queue, parallel runner),
+and the [Drone](docs/ip-catalog/Drone_SoC_Status.md) / [Humanoid](docs/ip-catalog/Humanoid_SoC_Status.md) SoC status pages.
 
 ---
 
@@ -291,7 +266,7 @@ Debian 12+, Fedora 35+), macOS, or WSL2.  Older systems
 .../bin/cadical: /lib/x86_64-linux-gnu/libc.so.6: version `GLIBC_2.34' not found
 ```
 
-— `cadical` is the SAT solver bundled with the Lean 4.28
+— `cadical` is the SAT solver bundled with the Lean
 toolchain (used by `bv_decide` / `omega`), and it is linked
 against glibc 2.34.  This is a Lean-toolchain requirement, not a
 Sparkle one; upgrade the OS (or use the Docker path in the
@@ -508,7 +483,8 @@ co-simulation layer.
 ```
 sparkle/
 ├── Sparkle/      # Core library (Signal DSL, IR, Compiler, Backend, Verification)
-├── IP/           # Verified IP cores (BitNet, YOLOv8, RV32, Drone, Humanoid, Video, Bus)
+├── SparkleProof/ # Public proof facade (SparkleProof.Core / .Single)
+├── IP/           # IP cores (BitNet, YOLOv8, RV32, Drone, Humanoid, Video, Bus)
 ├── Examples/     # Runnable demos (Counter, Sparkle16 CPU, CDC, LoopSynthesis, …)
 ├── Tests/        # LSpec test suites for everything above
 ├── Tools/        # SVParser, verilog! / sim! macros, Signal DSL helpers
@@ -526,10 +502,13 @@ Sparkle is an educational project demonstrating functional hardware
 description, dependent types for hardware, theorem proving for
 verification, and compiler construction / metaprogramming.
 
+The entrances (bug fix, proof extension, downstream compatibility, docs, new IP) and the check each
+change needs are in [CONTRIBUTING.md](CONTRIBUTING.md).
+
 Contributions welcome — good first areas:
 
-- Verified standard IP (parameterised FIFO, N-way arbiter, TileLink / AXI4
-  interconnect) with formal proofs.
+- Standard IP (parameterised FIFO, N-way arbiter, TileLink / AXI4
+  interconnect) with a spec, a co-simulation test and, where you can, proofs.
 - FPGA tape-out flow examples.
 - Additional IR optimisation passes.
 - More tutorials and worked examples.

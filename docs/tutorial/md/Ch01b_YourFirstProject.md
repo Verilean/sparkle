@@ -6,8 +6,12 @@ repo.  When you start your own design, you'll want a stand-alone
 project that **imports Sparkle** as a Lake dependency.
 
 This chapter walks through that layout end-to-end.  The canonical
-reference is `docs/reference/How_To_Use.md`; this is the
-tutorial-friendly version.
+reference is [How_To_Use.md](../../reference/How_To_Use.md); this is the
+tutorial-friendly version.  **Which Sparkle version to pin, which Lean
+toolchain it needs, the C compiler requirement and the supported
+platforms are stated only there**; this chapter does not repeat them.
+`<PIN>` below is the pin from that page (`v0.2.1` once tagged, until
+then the candidate commit SHA).
 
 ## Project tree
 
@@ -16,7 +20,7 @@ A typical Sparkle project looks like:
 ```
 my-blinky/
 ├── lakefile.toml         ← Lake build manifest
-├── lean-toolchain        ← matches Sparkle's toolchain
+├── lean-toolchain        ← equal to Sparkle's at your pin
 ├── Main.lean             ← `def main` (executable entry point)
 ├── MyBlinky.lean         ← library root (re-exports submodules)
 └── MyBlinky/
@@ -30,11 +34,12 @@ others are nearly empty by convention.
 ## Step 1 — match Sparkle's `lean-toolchain`
 
 Sparkle is compiled with a specific Lean version.  Your project
-must use the same one or imports break.  Copy Sparkle's toolchain
-value into your project's `lean-toolchain`:
+must use the same one or imports break.  Copy the toolchain value
+of **the commit you pin** (not of `main`, which moves) into your
+project's `lean-toolchain`:
 
 ```bash
-curl -s https://raw.githubusercontent.com/Verilean/sparkle/main/lean-toolchain \
+curl -s https://raw.githubusercontent.com/Verilean/sparkle/<PIN>/lean-toolchain \
   > lean-toolchain
 ```
 
@@ -49,7 +54,7 @@ defaultTargets = ["MyBlinky"]
 [[require]]
 name = "sparkle"
 git = "https://github.com/Verilean/sparkle.git"
-rev = "main"   # for reproducibility, pin a commit sha
+rev = "<PIN>"   # the pin of How_To_Use.md; never a moving branch
 
 [[lean_lib]]
 name = "MyBlinky"
@@ -68,7 +73,7 @@ open Lake DSL
 package «my-blinky» where
 
 require sparkle from git
-  "https://github.com/Verilean/sparkle.git" @ "main"
+  "https://github.com/Verilean/sparkle.git" @ "<PIN>"
 
 @[default_target]
 lean_lib «MyBlinky» where
@@ -200,7 +205,7 @@ green either way.
 ```
 
 ```lean
-#bash "curl -s https://raw.githubusercontent.com/Verilean/sparkle/main/lean-toolchain"
+#bash "cat lean-toolchain"
 ```
 
 In a real project directory, the full Step 4 build cycle would
@@ -215,23 +220,28 @@ running.)
 
 ## Pinning Sparkle to a fixed commit
 
-Production projects pin Sparkle to a specific commit so the
-build is reproducible:
+Projects pin Sparkle to a specific commit or release tag so the
+build is reproducible; this is the `<PIN>` of the steps above (the
+full SHA, or `v0.2.1` once that tag exists):
 
 ```toml
 [[require]]
 name = "sparkle"
 git = "https://github.com/Verilean/sparkle.git"
-rev = "abc123def..."   # full sha, or a tag like v0.5.0
+rev = "<PIN>"
 ```
 
 `lake update` rewrites `lake-manifest.json` with the resolved
-commits — commit that file alongside your `lakefile.toml`.
+commits — commit that file alongside your `lakefile.toml`.  The
+first fetch uses `lake update`; to rebuild the same release later
+use `lake build` with the committed manifest (see
+[How_To_Use.md](../../reference/How_To_Use.md), Step 4).
 
 ## More
 
-- **Detailed reference**: `docs/reference/How_To_Use.md` covers
-  the full Lake API: multiple libraries, executable targets,
-  custom build steps, and how to add other dependencies.
+- **Canonical procedure**: [How_To_Use.md](../../reference/How_To_Use.md)
+  (version, toolchain, C compiler, first fetch vs. re-run) — it also
+  builds a project that *proves* a circuit with `#ved_u1` and uses
+  the theorem from another module.
 - **CI**: see `.github/workflows/build.yml` in Sparkle for a
   reusable Lake-based GitHub Actions workflow.
