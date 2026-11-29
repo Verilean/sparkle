@@ -70,6 +70,10 @@ the refusal (stage `proof`) after about 245 s and 15.8 GB peak memory for the fi
 did not re-run it for this page, so treat the figures as the harness's. The smallest case that
 **passes** and shows the technique is `Tests/Ved/U1WireShareCheck.lean` (CRC chains).
 
+*What the refusal looks like.* The message of the refused row (a `simp` that runs out of steps), the
+cost of one run, what is known and what is not, and a small circuit that shows a related limit in
+seconds: [CryptoNotProved.md](CryptoNotProved.md#2-point-operations-the-proof-script-runs-out-of-steps).
+
 *Minimal goal.* Accept the done-pulse output of the P-256 point-operation circuit (the smallest
 of its three rows) at the default budgets, with refusal controls.
 
