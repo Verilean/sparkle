@@ -223,6 +223,7 @@ success condition in [OpenProblems.md](OpenProblems.md).
 | Results by circuit family | [Coverage327.md](Coverage327.md) |
 | The general theorem: what was attempted, what is missing | [CompilerGeneralTheorem.md](CompilerGeneralTheorem.md) |
 | Open problems with how to reproduce them | [OpenProblems.md](OpenProblems.md) |
+| Refused crypto rows: message, cause, what is not known | [CryptoNotProved.md](CryptoNotProved.md) |
 | Other tools (Kami, SVEXL, SVL, RP-Rewriter) compared | [RelatedWork.md](RelatedWork.md) |
 | Install and build times, CI | [BuildAndCI.md](BuildAndCI.md) (clean-runner measurements and a CI split proposal) |
 | Full Lean statements, trust base, reproduction, evidence | [appendices A to D](appendix/A-Statements.md), [E](appendix/E-DevelopmentSnapshot.md) (development snapshot, not in the release), [F](appendix/F-AllCommandRows.md) (all 327 rows) |
