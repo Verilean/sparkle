@@ -195,13 +195,25 @@ def liveControls (d : Dut) (spec : Spec) (reqs : Array Req) : IO Bool := do
 
 /-! ## Start while busy -/
 
-/-- Request `a` is started at cycle 0, then a second `start` pulse carrying request
-    `b` arrives `off` cycles later, while the core is busy.  The convention checked
+/-- Verdict on a start-while-busy trace.  Request `a` was started at cycle 0 and a
+    second `start` pulse (request `b`) arrived at cycle `off`.  The convention checked
     (the one the earlier fixes adopted: a command in flight is not corrupted) is that
-    the second pulse is ignored: exactly one `done`, within [minLat, maxLat] of the
+    the second pulse is ignored: exactly one `done` run, within [minLat, maxLat] of the
     first start, with the outputs of `a`.  Returns (ignored, description of what was
-    observed: done cycles relative to the first start and whether the outputs equal
-    those of a / b). -/
+    observed: done cycles relative to the first start, "=a" / "=b" when the outputs at
+    that `done` equal the expectation of a / b). -/
+def busyVerdict (spec : Spec) (a b : Req) (off : Nat) (tr : Array Obs) : Bool × String :=
+  let n := tr.size
+  let dones := (List.range n).filter fun c => tr[c]!.done && (c == 0 || !tr[c-1]!.done)
+  let which := fun (c : Nat) =>
+    (if some tr[c]!.outs == a.expect then "=a" else "") ++ (if some tr[c]!.outs == b.expect then "=b" else "")
+  let desc := s!"second start at +{off}: done at {dones.map fun c => s!"+{c}{which c}"}"
+  let ignored := dones.length == 1 &&
+    dones.all (fun c => c ≥ spec.minLat && c ≤ spec.maxLat && some tr[c]!.outs == a.expect)
+  (ignored, desc)
+
+/-- Run request `a`, then a second start (request `b`) `off` cycles later while the core
+    is busy, and judge it with `busyVerdict`. -/
 def busyStart (d : Dut) (spec : Spec) (a b : Req) (off : Nat) : IO (Bool × String) := do
   JIT.reset d.handle
   let mut tr : Array Obs := #[]
@@ -224,12 +236,7 @@ def busyStart (d : Dut) (spec : Spec) (a b : Req) (off : Nat) : IO (Bool × Stri
       else if d.hold then step (d.set (if c < off then a.inputs else b.inputs) false)
       else step (d.junk seed)
     tr := tr.push o
-  let dones := (List.range n).filter fun c => tr[c]!.done && (c == 0 || !tr[c-1]!.done)
-  let which := fun (c : Nat) =>
-    (if some tr[c]!.outs == a.expect then "=a" else "") ++ (if some tr[c]!.outs == b.expect then "=b" else "")
-  let desc := s!"second start at +{off}: done at {dones.map fun c => s!"+{c}{which c}"}"
-  let ignored := dones.length == 1 && dones.all (fun c => c ≥ spec.minLat && c ≤ spec.maxLat && some tr[c]!.outs == a.expect)
-  pure (ignored, desc)
+  pure (busyVerdict spec a b off tr)
 
 /-- `busyStart` for several offsets; prints one line each, returns whether all ignored. -/
 def busyStartCase (d : Dut) (spec : Spec) (a b : Req) (offs : List Nat) : IO Bool := do
@@ -240,12 +247,27 @@ def busyStartCase (d : Dut) (spec : Spec) (a b : Req) (offs : List Nat) : IO Boo
     ok := ok && good
   pure ok
 
-/-- Control for the verdict: judged against the wrong reference (`b`'s outputs as
-    the expectation for `a`) the verdict must be "not ignored", even for a core that
-    does ignore the second start. -/
-def busyStartControl (d : Dut) (spec : Spec) (a b : Req) (off : Nat) : IO Bool := do
-  let (good, _) ← busyStart d spec { a with expect := b.expect } b off
-  check s!"{spec.name}: busy-start verdict against a wrong reference flagged" (!good)
+/-- Synthetic controls for `busyVerdict`: a core that ignores the second pulse is
+    accepted; a restart (done only for b), a double done, a missing done and a wrong
+    value are rejected. -/
+def busyVerdictControls (spec : Spec) : IO Bool := do
+  let a : Req := { inputs := #[1], expect := some #[10] }
+  let b : Req := { inputs := #[2], expect := some #[20] }
+  let lat := spec.minLat + 1
+  let n := spec.maxLat + 20
+  let mk := fun (ds : List (Nat × Nat)) => Id.run do
+    let mut tr : Array Obs := Array.replicate n { done := false, outs := #[0] }
+    for (c, v) in ds do tr := tr.set! c { done := true, outs := #[v] }
+    return tr
+  let off := 2
+  let v := fun ds => (busyVerdict spec a b off (mk ds)).1
+  let mut ok ← check "synthetic busy-start: ignored second pulse accepted" (v [(lat, 10)])
+  ok := (← check "synthetic busy-start: restart (done only for b) rejected" (!(v [(off + lat, 20)]))) && ok
+  ok := (← check "synthetic busy-start: done for a and b rejected" (!(v [(lat, 10), (off + lat, 20)]))) && ok
+  ok := (← check "synthetic busy-start: missing done rejected" (!(v []))) && ok
+  ok := (← check "synthetic busy-start: wrong value rejected" (!(v [(lat, 11)]))) && ok
+  ok := (← check "synthetic busy-start: done outside the window rejected" (!(v [(spec.maxLat + 5, 10)]))) && ok
+  pure ok
 
 /-! ## Helpers shared by the instances -/
 

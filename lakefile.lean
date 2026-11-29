@@ -2062,3 +2062,48 @@ lean_exe «goldilocks-hw-jit-test» where
 lean_exe «goldilocks-hw-busy-start-probe» where
   root := `Tests.Drivers.GoldilocksHWBusyStartProbeMain
   supportInterpreter := true
+
+-- Done-once-per-request JIT co-sim (generic DoneHWJITHarness): GmulHWJITTest.
+lean_exe «gmul-hw-jit-test» where
+  root := `Tests.Drivers.GmulJITTestMain
+  supportInterpreter := true
+
+-- Probe: start pulse while the core is busy (GmulHWJITTest).
+lean_exe «gmul-hw-busy-start-probe» where
+  root := `Tests.Drivers.GmulBusyStartProbeMain
+  supportInterpreter := true
+
+-- Done-once-per-request JIT co-sim (generic DoneHWJITHarness): SHA512BlockHWJITTest.
+lean_exe «sha512-block-hw-jit-test» where
+  root := `Tests.Drivers.SHA512BlockHWJITTestMain
+  supportInterpreter := true
+
+-- Probe: start pulse while the core is busy (SHA512BlockHWJITTest).
+lean_exe «sha512-block-hw-busy-start-probe» where
+  root := `Tests.Drivers.SHA512BlockHWBusyStartProbeMain
+  supportInterpreter := true
+
+-- Done-once-per-request JIT co-sim (generic DoneHWJITHarness): KeccakFHWJITTest.
+lean_exe «keccakf-hw-jit-test» where
+  root := `Tests.Drivers.KeccakFHWJITTestMain
+  supportInterpreter := true
+
+-- Probe: start pulse while the core is busy (KeccakFHWJITTest).
+lean_exe «keccakf-hw-busy-start-probe» where
+  root := `Tests.Drivers.KeccakFHWBusyStartProbeMain
+  supportInterpreter := true
+
+-- Closed-loop JIT co-sim of the `hmacSha512HW` controller (block engine modelled in the testbench).
+lean_exe «hmac-sha512-hw-jit-test» where
+  root := `Tests.Drivers.HMACSHA512HWJITTestMain
+  supportInterpreter := true
+
+-- Closed-loop JIT co-sim of `ckdPrivHW` (block engine modelled in the testbench).
+lean_exe «bip32-ckd-hw-jit-test» where
+  root := `Tests.Drivers.BIP32CKDHWJITTestMain
+  supportInterpreter := true
+
+-- Cycle-accurate JIT co-sim of `merkleRootHW` (SHA-256 combiner modelled in the testbench).
+lean_exe «merkle-hw-jit-test» where
+  root := `Tests.Drivers.MerkleHWJITTestMain
+  supportInterpreter := true

@@ -82,7 +82,7 @@ def main : IO Unit := do
     ok := (← runCase (mkDut h hold) spec reqs gaps) && ok
   IO.println "-- negative controls on the live design"
   ok := (← liveControls (mkDut h true) spec reqs) && ok
-  ok := (← busyStartControl (mkDut h true) spec (request 7 11) (request 5 13) 20) && ok
+  ok := (← busyVerdictControls spec) && ok
   JIT.destroy h
   if !ok then
     IO.println "\nFAIL"
