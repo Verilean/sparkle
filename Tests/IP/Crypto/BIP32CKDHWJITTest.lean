@@ -1,20 +1,4 @@
 /-
-  STATUS: NOT IN CI — this test FAILS because `ckdPrivHW` inherits the defect of `hmacSha512HW`
-  (see the STATUS of `HMACSHA512HWJITTest.lean`): the controller feeds the outer-block-1 chaining
-  value instead of the inner digest as the message of the 4th block, so I = HMAC-SHA-512 is wrong and
-  with it `childKey` and the child chain code.  Observed (8 requests per run, engine latencies 1, 3, 82): in every run the 4th `blkStart`
-  carries message words 0..7 that differ from the expected inner digest (printed for the
-  requests of each run).  The child key / chain code at `done` are also checked against the values
-  computed from `Bip39.hmacSha512`, but the output prints only the first 8 errors per run, and
-  with 8 requests these are all block 4 errors, so the `done` values' mismatch is not shown in
-  the output (the errors list holds it only if the check fails there; not observed here).  Cause,
-  inferred from the source (not proven by the tests): the inherited single p0..p7 register set
-  of `hmacSha512HW`.  The "diagnosis" section re-runs the same requests at the same latencies
-  against the model whose block 4 message words are the chaining value; all its checks pass
-  (the (kpar + IL) mod n post-processing and chain-code split for these vectors, the handshake,
-  the `blkStart` cycles and operands, `done` timing).  That is consistent with the inferred
-  cause on these vectors; it does not exclude other deviations on inputs not run.
-
   Closed-loop cycle-accurate JIT co-sim of `BIP32CKDHW.ckdPrivHW` (generic
   `DoneHWJITHarness` + `BlockEngineJITHarness`); the SHA-512 block engine is played by
   the testbench from the pure FIPS `compressBlock` (see `hmac-sha512-hw-jit-test`, which
@@ -25,7 +9,7 @@
   outputs childKey = 0..7, cc0..cc3 = 8..11, done = 12, blkStart = 13, bhIn0..7 = 14..21,
   bWin0..15 = 22..37.
 
-  Reference: `childKey = (kpar + IL) mod n`, `childChainCode = I[32:64]` with
+  Reference (checked against BIP-32 test vector 1, m -> m/0', which is also a request): `childKey = (kpar + IL) mod n`, `childChainCode = I[32:64]` with
   `I = Bip39.hmacSha512 chainCode msg` (the module's documented post-processing, as
   `Bip32.ckdPriv`).  Requests: parent keys 0, 1, n - 1 (forces the conditional
   subtract), n - IL (sum = n exactly: child 0, wraps), random below n, with hardened-style
@@ -105,25 +89,37 @@ def n : Nat := Sparkle.IP.Crypto.Secp256k1ECDSA.n
 
 /-- Request (parent key, chain code bytes, 37-byte message): inputs, expected
     (childKey, cc0..cc3) and the 4 engine blocks. -/
-def request (mutd : Bool) (kpar : Nat) (cc msg : Array UInt8) : Req × Array Block :=
-  let (r, blocks) := Sparkle.Tests.IP.Crypto.HMACSHA512HWJITTest.request mutd cc msg
+def request (kpar : Nat) (cc msg : Array UInt8) : Req × Array Block :=
+  let (r, blocks) := Sparkle.Tests.IP.Crypto.HMACSHA512HWJITTest.request cc msg
   let dig := r.expect.getD #[]
   let il := (dig.extract 0 4).foldl (fun a w => (a <<< 64) ||| w) 0
   ({ inputs := #[kpar] ++ r.inputs, expect := some (#[(kpar + il) % n] ++ dig.extract 4 8) }, blocks)
 
 /-- the IL word of a (cc, msg) pair, to craft kpar = n - IL -/
-def ilOf (mutd : Bool) (cc msg : Array UInt8) : Nat :=
-  let (r, _) := Sparkle.Tests.IP.Crypto.HMACSHA512HWJITTest.request mutd cc msg
+def ilOf (cc msg : Array UInt8) : Nat :=
+  let (r, _) := Sparkle.Tests.IP.Crypto.HMACSHA512HWJITTest.request cc msg
   ((r.expect.getD #[]).extract 0 4).foldl (fun a w => (a <<< 64) ||| w) 0
 
-def reqsOf (mutd : Bool) : Array (Req × Array Block) := Id.run do
+/-- big-endian bytes of a 256-bit number -/
+def be32 (v : Nat) : Array UInt8 := (List.range 32).toArray.map fun i => UInt8.ofNat ((v >>> ((31 - i) * 8)) % 256)
+
+/-- BIP-32 test vector 1, m -> m/0': parent key, chain code, message 0x00 ‖ key ‖ ser32(0x80000000);
+    published child key edb2e14f… and child chain code 47fdacbd…. -/
+def tv1Key : Nat := 0xe8f32e723decf4051aefac8e2c93c9c5b214313817cdb01a1494b917c8436b35
+def tv1Cc : Nat := 0x873dff81c02f525623fd1fe5167eac3a55a049de3d314bb42ee227ffed37d508
+def tv1ChildKey : Nat := 0xedb2e14f9ee77d26dd93b4ecede8d16ed408ce149b6cd80b0715a2d911a0afea
+def tv1ChildCc : Nat := 0x47fdacbd0f1097043b78c63c20c34ef4ed9a111d980047ad16282c7ae6236141
+def tv1Req : Req × Array Block :=
+  request tv1Key (be32 tv1Cc) (#[0] ++ be32 tv1Key ++ #[0x80, 0, 0, 0])
+
+def reqsOf : Array (Req × Array Block) := Id.run do
   let cc := (List.range 32).toArray.map fun i => UInt8.ofNat (i + 1)
   let msg := Sparkle.Tests.IP.Crypto.HMACSHA512HWJITTest.bip32Msg 5
-  let il := ilOf mutd cc msg
-  let mut rs := #[request mutd 0 cc msg, request mutd 1 cc msg, request mutd (n - 1) cc msg,
-    request mutd (n - il) cc msg,           -- kpar + IL = n exactly: child wraps to 0
-    request mutd (n - il - 1) cc msg,       -- kpar + IL = n - 1: no subtract
-    request mutd (n - 1) (Array.replicate 32 0xFF) (Array.replicate 37 0xFF)]
+  let il := ilOf cc msg
+  let mut rs := #[tv1Req, request 0 cc msg, request 1 cc msg, request (n - 1) cc msg,
+    request (n - il) cc msg,           -- kpar + IL = n exactly: child wraps to 0
+    request (n - il - 1) cc msg,       -- kpar + IL = n - 1: no subtract
+    request (n - 1) (Array.replicate 32 0xFF) (Array.replicate 37 0xFF)]
   let mut x := 1234567
   for _ in [0:3] do
     let mut c : Array UInt8 := #[]
@@ -135,7 +131,7 @@ def reqsOf (mutd : Bool) : Array (Req × Array Block) := Id.run do
       x := lcg x
       m := m.push (UInt8.ofNat ((x >>> 13) % 256))
     x := lcg x
-    rs := rs.push (request mutd (garbage x 9 256 % n) c m)
+    rs := rs.push (request (garbage x 9 256 % n) c m)
   return rs
 
 def main : IO Unit := do
@@ -144,30 +140,28 @@ def main : IO Unit := do
   let sim ← ckdTop.Sim.load
   let h := sim.handle
   let mut ok := true
-  let rq := (reqsOf false).map (·.1)
-  let ex := (reqsOf false).map (·.2)
-  IO.println "-- specification (BIP-32 CKDpriv): expected to fail, see STATUS"
+  let tvExpect : Array Nat := #[tv1ChildKey] ++ ((List.range 4).toArray.map fun i => (tv1ChildCc >>> ((3 - i) * 64)) % (2 ^ 64))
+  ok := (← check "reference: BIP-32 test vector 1 (m -> m/0') = published child key and chain code"
+    (tv1Req.1.expect == some tvExpect)) && ok
+  let rq := reqsOf.map (·.1)
+  let ex := reqsOf.map (·.2)
+  IO.println "-- specification (BIP-32 CKDpriv)"
   for (lat, gaps) in [(1, #[0]), (3, #[1, 4, 0, 7]), (82, #[2])] do
     ok := (← runCase (mkEDut h lat) (spec lat) rq ex gaps) && ok
-  IO.println "-- diagnosis: references from the model whose block 4 message words are the chaining value (expected to pass)"
-  let rqM := (reqsOf true).map (·.1)
-  let exM := (reqsOf true).map (·.2)
-  for (lat, gaps) in [(1, #[0]), (3, #[1, 4, 0, 7]), (82, #[2])] do
-    ok := (← runCase (mkEDut h lat) (spec lat) rqM exM gaps) && ok
-  IO.println "-- negative controls on the live design (diagnosis references)"
-  let (tr, starts, events) ← runEngine (mkEDut h 3) rqM #[2] (spec 3)
-  let rot := (List.range rqM.size).toArray.map fun i => rqM[(i + 1) % rqM.size]!.expect
+  IO.println "-- negative controls on the live design"
+  let (tr, starts, events) ← runEngine (mkEDut h 3) rq #[2] (spec 3)
+  let rot := (List.range rq.size).toArray.map fun i => rq[(i + 1) % rq.size]!.expect
   ok := (← check "unmodified run passes"
-    ((doneErrors (spec 3) tr starts (rqM.map (·.expect))).isEmpty &&
-     (engineErrors "x" 3 starts events exM tr.size).isEmpty)) && ok
+    ((doneErrors (spec 3) tr starts (rq.map (·.expect))).isEmpty &&
+     (engineErrors "x" 3 starts events ex tr.size).isEmpty)) && ok
   ok := (← check "outputs of other requests flagged" (!(doneErrors (spec 3) tr starts rot).isEmpty)) && ok
   -- a child key off by one (a missing / extra conditional subtract) is flagged
-  let off1 := rqM.map fun r => (r.expect.map fun e => #[(e[0]! + 1) % n] ++ e.extract 1 5)
+  let off1 := rq.map fun r => (r.expect.map fun e => #[(e[0]! + 1) % n] ++ e.extract 1 5)
   ok := (← check "child key off by one flagged" (!(doneErrors (spec 3) tr starts off1).isEmpty)) && ok
-  let exRot := (List.range exM.size).toArray.map fun i => exM[(i + 1) % exM.size]!
+  let exRot := (List.range ex.size).toArray.map fun i => ex[(i + 1) % ex.size]!
   ok := (← check "blocks of other requests flagged" (!(engineErrors "x" 3 starts events exRot tr.size).isEmpty)) && ok
   ok := (← check "latency window one cycle late flagged"
-    (!(doneErrors { spec 3 with minLat := 18, maxLat := 18 } tr starts (rqM.map (·.expect))).isEmpty)) && ok
+    (!(doneErrors { spec 3 with minLat := 18, maxLat := 18 } tr starts (rq.map (·.expect))).isEmpty)) && ok
   JIT.destroy h
   if !ok then
     IO.println "\nFAIL"

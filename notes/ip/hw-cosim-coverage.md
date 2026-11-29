@@ -206,7 +206,9 @@ operands outside the field/scalar domain, degenerate ladder operands (k = n-1), 
    model with σ1's second rotation = ROTR63 instead of ROTR61.  Inferred from the source: `rotr w14 c63 c1` in σ1, which is
    only used from round 16 and vanishes for an all-zero block.  Request 5 is the "abc" output fed as the state of an empty
    padded block, not a two-block message of a real 112-byte input.
-3. `hmacSha512HW` / `ckdPrivHW`.  Observed (`hmac-sha512-hw-jit-test` 7 requests, lat 1/2/5/82; `bip32-ckd-hw-jit-test` 8 requests,
+3. FIXED (`hmacSha512HW` latches the inner digest in q0..q7 at the phase-2 ack and uses it as the block-4 message):
+   after the fix, `hmac-sha512-hw-jit-test` and `bip32-ckd-hw-jit-test` (also checked against BIP-32 test vector 1)
+   pass on all their requests and are in CI (crypto-cosim).  Before the fix — Observed (`hmac-sha512-hw-jit-test` 7 requests, lat 1/2/5/82; `bip32-ckd-hw-jit-test` 8 requests,
    lat 1/3/82): the 4th block start carries message words 0..7 that differ from the expected inner digest in every run; the
    digest at `done` of request 0 differs (HMAC); the BIP-32 `done` values are not shown by the capped output.  Re-running the
    same requests against a model whose block 4 message is the chaining value: handshake, timing, operands, digest and the
