@@ -2093,3 +2093,10 @@ lean_exe «http-hw-jit-test» where
 lean_exe «http-request-parser-hw-jit-probe» where
   root := `Tests.Drivers.HttpRequestParserHWJITProbeMain
   supportInterpreter := true
+
+-- PROBE, NOT IN CI (expected rc=1 until fixed): parser counters wrap on trailing valid bytes
+-- (second `done` / echo reply) and builders accept a new start while a burst is in flight
+-- (burst cut, no `last`).
+lean_exe «net-hazards-hw-jit-probe» where
+  root := `Tests.Drivers.NetHazardsHWJITProbeMain
+  supportInterpreter := true
