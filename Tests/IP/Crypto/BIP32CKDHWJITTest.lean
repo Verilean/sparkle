@@ -4,8 +4,10 @@
   value instead of the inner digest as the message of the 4th block, so I = HMAC-SHA-512 is wrong and
   with it `childKey` and the child chain code.  Observed (8 requests per run, engine latencies 1, 3, 82): in every run the 4th `blkStart`
   carries message words 0..7 that differ from the expected inner digest (printed for the
-  requests of each run), and the child key / chain code at `done` differ from the values
-  computed from `Bip39.hmacSha512` (the output prints only the first 8 errors per run).  Cause,
+  requests of each run).  The child key / chain code at `done` are also checked against the values
+  computed from `Bip39.hmacSha512`, but the output prints only the first 8 errors per run, and
+  with 8 requests these are all block 4 errors, so the `done` values' mismatch is not shown in
+  the output (the errors list holds it only if the check fails there; not observed here).  Cause,
   inferred from the source (not proven by the tests): the inherited single p0..p7 register set
   of `hmacSha512HW`.  The "diagnosis" section re-runs the same requests at the same latencies
   against the model whose block 4 message words are the chaining value; all its checks pass

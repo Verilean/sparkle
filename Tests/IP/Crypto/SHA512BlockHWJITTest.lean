@@ -4,15 +4,21 @@
   `sig1w14`): σ1(x) = ROTR19 ⊕ ROTR61 ⊕ SHR6 is built as
   `rotr w14 c19 c45 ^ rotr w14 c63 c1 ^ shr w14 c6`, i.e. the second rotation is ROTR63
   (shift 63, complement 1) instead of ROTR61 (shift 61, complement 3) — the comment
-  above it says "61 → left-shift 3".  The schedule is only used from round 16 on and is
-  all-zero for an all-zero block, so the all-zero request is the one that matches; every
-  request with a nonzero block yields a wrong digest.  Inputs: hIn = SHA-512 IV, block =
-  padded "abc": expected 0xddaf35a193617aba… (FIPS 180-4), observed 0xac88ce737552f7cf…
-  at the `done` cycle (+82).  The "diagnosis" section re-runs the requests against a pure
-  model identical to `compressBlock` except σ1 uses ROTR63, and passes, so this is the
-  only deviation.  The previous test (`sha512-hw-test`) never ran the FSM (pure-data
-  cross-check only), hence it was invisible.  `hmacSha512HW` / `ckdPrivHW` compose this
-  block engine, so BIP-32 derivation is wrong in hardware as well.
+  above it says "61 → left-shift 3".  Inferred from the source (the tests do not prove it
+  for inputs not run): the schedule is only used from round 16 on and is all-zero for an
+  all-zero block, which would explain why the all-zero request is the one that matches.
+  Observed, per request (10 requests: 4 of them randomly seeded; three runs against the
+  reference with gap schedules [0], [1, 4, 0, 7], [30]; the output prints only the first 8
+  errors per run): request 2 (all-zero state and block) matched in every run; requests 0, 1,
+  3, 4, 5, 6, 7, 8 mismatched in every run (request 9 is cut by the 8-error cap, so its result is not shown in
+  the output).  E.g. state = SHA-512 IV, block = padded "abc": expected 0xddaf35a193617aba…
+  (FIPS 180-4), observed 0xac88ce737552f7cf… at the `done` cycle (+82).  The "diagnosis"
+  section re-runs the 10 requests once (gaps [3]) against a pure model identical to
+  `compressBlock` except σ1 uses ROTR63, and all of them match; that is consistent with the σ1 cause on these
+  requests and does not exclude other deviations on inputs not run.  The previous test
+  (`sha512-hw-test`) never ran the FSM (pure-data cross-check only), hence it did not see
+  it.  `hmacSha512HW` / `ckdPrivHW` compose this block engine, and their own tests (HMAC /
+  BIP-32 CKD) show a different mismatch on their vectors (see their headers).
 
   Done-once-per-request JIT co-sim of `SHA512BlockHW.sha512BlockHW` (generic harness
   `DoneHWJITHarness`).  Ports after `#sim`: inputs start = 0, hIn0..7 = 1..8,
@@ -20,8 +26,9 @@
   view is not read).
 
   Reference: `SHA512.compressBlock hIn block` (pure data).  Requests: the SHA-512
-  initial value with the padded blocks of "", "abc" and the 112-byte two-block
-  message (first and second block chained through the previous output), all-zero and
+  initial value with the padded blocks of "" and "abc", the output of the "abc" block
+  fed as the state of an empty padded block (request 5; not a two-block message of a real
+  112-byte input), all-zero and
   all-ones state/block, seeded random (state, block) pairs; back to back with three
   gap schedules (inputs held while busy for two, garbage for the third).  Checked per
   request: `done` exactly once in [1, 200], one fixed latency, digest words =
