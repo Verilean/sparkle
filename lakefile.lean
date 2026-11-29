@@ -2073,3 +2073,10 @@ lean_exe «ipv4-hw-jit-test» where
 lean_exe «ipv4-rx-headerok-hw-jit-probe» where
   root := `Tests.Drivers.Ipv4RxHeaderOkHWJITProbeMain
   supportInterpreter := true
+
+-- JIT co-sim of the TCP checksum / header byte mux / RX parser: checksum and every header
+-- byte vs the pure layout, one `done` per segment, every output of every cycle against a
+-- cycle model (directed + random).  (TCP.lean has no TX burst wrapper.)
+lean_exe «tcp-hw-jit-test» where
+  root := `Tests.Drivers.TcpHWJITTestMain
+  supportInterpreter := true
