@@ -278,11 +278,13 @@ def overflowMain : IO Unit := do
   let h := sim.handle
   let leaves := leavesN 16
   let (tr, pushes, reqs, _) ← run h 1 leaves 0
-  let errs := check1 "16 leaves" 1 (leaves.extract 0 15) tr (pushes.extract 0 15) (reqs.filter (·.1 ≤ pushes[15]!))
+  let errs := check1 "16 leaves" 1 (leaves.extract 0 15) (tr.extract 0 pushes[15]!) (pushes.extract 0 15) (reqs.filter (·.1 ≤ pushes[15]!))
+  let o := tr[tr.size - 1]!
+  for e in errs.toList.take 4 do IO.println s!"  ✗ {e}"
   IO.println s!"  {if errs.isEmpty then "✓" else "✗"} the first 15 leaves behave"
+  IO.println s!"  after the 16th push: occ {o.occ}, slot 3 (root of leaves 0..7) {if o.slots[3]! == digestToNat (commit ((List.range 8).toArray.map fun i => 100 + i)) then "still the 8-leaf root (stale)" else "other"}"
   let root := digestToNat (commit ((List.range 16).toArray.map fun i => 100 + i))
   let s := pushes[15]!
-  let o := tr[tr.size - 1]!
   let found := o.slots.any (· == root)
   IO.println s!"  final: ready {o.ready}, occ {o.occ}, slots hold the 16-leaf root: {found}"
   IO.println s!"  {if found then "✓" else "✗"} the 16-leaf root is observable after the 16th push (module doc: up to 16 leaves)"

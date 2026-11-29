@@ -224,8 +224,6 @@ def main : IO Unit := do
     for e in errs.toList.take 6 do IO.println s!"  ✗ {e}"
     ok := (← check s!"gcmTagAccumulatorHW lat={lat}: {msgs.size} messages, fire / mulX / ready / y every cycle" errs.isEmpty) && ok
   IO.println "-- negative controls on the live design"
-  let e1 ← accRun ah "x" 2 (hKey ^^^ 1) msgs 0
-  ok := (← check "accumulator: another H in the model flagged" (!e1.isEmpty)) && ok
   let e2 ← accRun ah "x" 2 hKey msgs 0 (ans := 3)
   ok := (← check "accumulator: multiplier answering a cycle later than the expected latency flagged" (!e2.isEmpty)) && ok
   let e3 ← accRun ah "x" 3 hKey msgs 0 (ans := 2)

@@ -26,7 +26,9 @@
   and random 37-byte messages.  Checked, per engine latency 1 / 3 / 82: `done` exactly
   once at start + 4 (lat + 1) + 1, child key and the 4 chain-code words = reference at
   `done` and stable until the next start, exactly the 4 expected engine blocks at the
-  expected cycles, nothing outside the requests.  NOT checked: parent keys >= n and
+  expected cycles, nothing outside the requests.  childKey is combinational in `kpar` (and the chain code / message feed the HMAC controller every
+  phase), so the inputs must be held until `done` and the outputs are only checked AT `done`, not as
+  stable afterwards.  NOT checked: parent keys >= n and
   I_L >= n (the module does not signal them; `ckdPriv` returns none).  Start while
   busy: not probed here: the wrapper adds no state, see `hmac-sha512-hw-busy-start-probe`.
 -/
@@ -91,7 +93,7 @@ def mkEDut (h : JITHandle) (lat : Nat) : EDut where
   lat := lat
 
 def spec (lat : Nat) : Spec :=
-  { name := "ckdPrivHW", minLat := 4 * (lat + 1) + 1, maxLat := 4 * (lat + 1) + 1, fixedLatency := true }
+  { name := "ckdPrivHW", minLat := 4 * (lat + 1) + 1, maxLat := 4 * (lat + 1) + 1, fixedLatency := true, stable := false }
 
 def n : Nat := Sparkle.IP.Crypto.Secp256k1ECDSA.n
 

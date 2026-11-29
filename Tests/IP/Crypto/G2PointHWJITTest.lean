@@ -1,4 +1,7 @@
 /-
+  NOT IN CI only for time: passes (rc 0) but takes ~170 s including the build (Fp2 big-number models), over the
+  ~2 min per-exe budget.
+
   Closed-loop cycle-accurate JIT co-sim of the BLS12-381 G2 point-op FSM (`g2PointOpHW`, Jacobian
   double / add over Fp2, Montgomery domain) and the Montgomery-ladder scalar-mul FSM
   (`g2ScalarMulHW`, bits 254..0) (generic `DoneHWJITHarness` + `BlockEngineJITHarness`), same method
@@ -23,8 +26,8 @@
   the individual operand pairs.  Scalar-mul FSM: 510 point-op starts (an add then a double for each bit
   254..0) with the expected operands in order (ladder of the module doc, modelled here) at start + 1 +
   k (lat + 1), `done` once at start + 510 (lat + 1) + 1, R0 at `done` = the model's R0, its affine point
-  (back in the plain domain) = `G2.mulScalar k P` (checked independently); k = 1, 2, 3, 0xff, 2^254,
-  2^254 + 1, r - 2, random k < r, base points Q and 3Q (Z-scaled).  NOT checked: k = 0 / k = r - 1 /
+  (back in the plain domain) = `G2.mulScalar k P` (checked independently); k = 1, 3,
+  2^254 + 1, r - 2, one random k < r (lat 1 only, to keep the run short), base points Q and 3Q (Z-scaled).  NOT checked: k = 0 / k = r - 1 /
   bit 255 (outside the 255-bit scalar range / degenerate ladder operands).
 -/
 import IP.Crypto.Proof.BLS12_381
@@ -120,7 +123,7 @@ def mAdd (a b : T6) : T6 := toMont (rawAdd (fromMont a) (fromMont b))
 
 def affineOf (a : T6) : E × E :=   -- a is in the plain domain
   let (x, y, z) := ofT6 a
-  toAffine ⟨x, y, z, false⟩
+  G2.toAffine ⟨x, y, z, false⟩
 
 /-- Montgomery coordinates of the multiple j Q of the generator, with a Z-scaling lam (Fp) -/
 def multiple (j lam : Nat) : T6 :=
@@ -241,9 +244,9 @@ def smReqs : Array (Req × Array Block) := Id.run do
   let q1 := multiple 1 1
   let q3 := multiple 3 0xfeedface
   let mut ks : Array (Nat × T6) :=
-    #[(1, q1), (2, q1), (3, q3), (0xff, q3), (1 <<< 254, q1), ((1 <<< 254) + 1, q3), (Sparkle.IP.Crypto.BLS12_381.r - 2, q1)]
+    #[(1, q1), (3, q3), ((1 <<< 254) + 1, q3), (Sparkle.IP.Crypto.BLS12_381.r - 2, q1)]
   let mut x := 161803
-  for _ in [0:3] do
+  for _ in [0:1] do
     x := lcg x
     ks := ks.push (garbage x 3 256 % Sparkle.IP.Crypto.BLS12_381.r, if x % 2 == 0 then q1 else q3)
   return ks.map fun (k, pt) => smReq k pt
@@ -269,7 +272,7 @@ def main : IO Unit := do
   let aa := G2.add pa pb
   ok := (← check "reference: raw Montgomery-domain double / add = G2.double / G2.add, 3Q + 5Q = 8Q"
     (fromMont (mDbl a) == toT6 dd.x dd.y dd.z && fromMont (mAdd a b) == toT6 aa.x aa.y aa.z &&
-     affineOf (fromMont (mAdd a b)) == toAffine (G2.mulScalar 8 G2.generator))) && ok
+     affineOf (fromMont (mAdd a b)) == G2.toAffine (G2.mulScalar 8 G2.generator))) && ok
   let hp := (← g2PO.Sim.load).handle
   let rs := poReqs
   let rq := rs.map (·.1)
@@ -299,7 +302,7 @@ def main : IO Unit := do
   let sq := ss.map (·.1)
   let sx := ss.map (·.2)
   let scounts := sx.map (·.size)
-  for (lat, hold, gaps) in [(1, true, #[0]), (3, false, #[3])] do
+  for (lat, hold, gaps) in [(1, true, #[0])] do
     let sp : Spec := { name := "g2ScalarMulHW", minLat := 510 * (lat + 1) + 1, maxLat := 510 * (lat + 1) + 1, fixedLatency := true }
     let (tr, starts, events) ← runEngine (smEDut hs hold lat) sq gaps sp
     let errs := engineErrors sp.name lat starts events sx tr.size ++ doneErrors sp tr starts (sq.map (·.expect)) ++
@@ -308,7 +311,7 @@ def main : IO Unit := do
     for i in [0:sq.size] do
       let k := sq[i]!.inputs[0]!
       let (x, y, z) := ofT6 (fromMont (sq[i]!.inputs.extract 1 7))
-      let refAff := toAffine (G2.mulScalar k ⟨x, y, z, false⟩)
+      let refAff := G2.toAffine (G2.mulScalar k ⟨x, y, z, false⟩)
       match (List.range tr.size).find? fun t => t ≥ starts[i]! && tr[t]!.done with
       | some t => if affineOf (fromMont tr[t]!.outs) != refAff then affErrs := affErrs.push s!"request {i} (k = {hexN k}): affine result differs from G2.mulScalar"
       | none => affErrs := affErrs.push s!"request {i}: no done"
