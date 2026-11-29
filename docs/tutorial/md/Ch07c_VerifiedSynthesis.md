@@ -429,6 +429,253 @@ extensions, a small change that makes the automatic proof stop, and the ways pas
 this snapshot supports), see
 [Writing circuits whose proofs go through](../../research/ProofFriendlyCircuits.md).
 
+## 7c.9 The same input on both sides: numbers
+
+§7c.2 states the theorem for every input stream.  This section fixes **one** stream and
+computes both sides of the theorem by hand.  Every number below is pinned in
+[`Ex7_TwoSides.lean`](../../research/examples/tutorial/Ex7_TwoSides.lean):
+
+```bash
+lake build Tools.VedU1Entry
+lake env lean docs/research/examples/tutorial/Ex7_TwoSides.lean ; echo "exit $?"
+```
+
+**Which checkout.** These examples are newer than the research snapshot `3af3889f`, which does not
+contain them; run them on a `main` that contains pull request #190. They were checked against the
+code of `fcb33734` (`main` before #190; #190 changes no code: `git diff --stat fcb33734 HEAD --
+Sparkle Tools IP Tests lakefile.lean` is empty) with Lean 4.32.1.
+
+The checks on `delay8.ved_mod` and `delay8.ved_contract` are `by decide +kernel`, not `#guard`:
+`#ved_u1` adds these two constants without compiled code, so `#guard` cannot call them.
+The kernel evaluates the statement; there is no `native_decide`.
+
+### The input
+
+One function `ins : Nat → String → Nat`: time, then port name, gives a number.
+
+```text
+t          0  1  2  3  4
+_gen_x     5  9  9  3  7
+rst        0  0  0  0  0
+clk        0  0  0  0  0      (the theorem lets clk be anything)
+```
+
+### DSL side
+
+`PTy.sig` turns the numbers of one port into a `Signal`.  For an 8-bit port, the value at `t` is
+`BitVec.ofNat 8 (ins t "_gen_x")`: `5#8, 9#8, 9#8, 3#8, 7#8`.  For a `Bool` port it is
+`ins t n != 0`.  `applyIns` gives `delay8` that signal.  `srcOf … "out" t` observes the result
+as a number:
+
+```text
+t               0  1  2  3  4
+srcOf … "out"   0  5  9  9  3
+```
+
+### IR side
+
+`st0` puts the register `_gen_out` at its init value, 0.  `runModule` counts its cycle index
+**down**, so `seedFwd m 5 ins j` reads `ins (5 - 1 - j)`:
+
+```text
+j                           0  1  2  3  4
+stream time 4 - j           4  3  2  1  0
+_gen_x fed by seedFwd       7  3  9  9  5
+```
+
+The run starts at j = 4 (the first entry of the trace).  Trace position `t` therefore sees
+stream time `t`.  The run, per cycle:
+
+```text
+t           0  1  2  3  4
+_gen_x      5  9  9  3  7
+_gen_out    0  5  9  9  3      (register, before the clock edge of this cycle)
+out         0  5  9  9  3
+```
+
+### Both in one table, and the theorem at this input
+
+```text
+t               0  1  2  3  4
+_gen_x          5  9  9  3  7
+DSL  srcOf      0  5  9  9  3
+IR   out        0  5  9  9  3
+```
+
+The file checks that the two lists are equal.  It then proves `InputsOk` for this `ins` (every
+value fits 8 bits; `rst` is 0) and instantiates `delay8.ved_u1` at it (`delay8_at_ins5`): the run
+does not fail, and `out` at t = 0..4 is 0, 5, 9, 9, 3.  The theorem is this table, for all
+streams in `InputsOk` and all K.
+
+### Inputs outside `InputsOk`
+
+Two streams the theorem does not cover (the file proves `¬ InputsOk` for both):
+
+| Stream | `delay8` DSL `out` | `delay8` IR `out` |
+|---|---|---|
+| `_gen_x` = 5, 9, **300**, 3, 7 | 0, 5, 9, 44, 3 | 0, 5, 9, 44, 3 |
+| `_gen_x` = 5, 9, 9, 3, 7 and **`rst` = 1 at t = 2** | 0, 5, 9, 9, 3 | 0, 5, 9, **0**, 3 |
+
+* **300 on an 8-bit port.**  `BitVec.ofNat 8 300 = 44` on the DSL side.  The IR keeps 300 on the
+  input wire and masks it where the register stores it (`_gen_out` = 44 at t = 3).  So `delay8`
+  still agrees.  A circuit that reads the input directly does not.  For `pass8 x = x` the
+  DSL gives 5, 9, 44, 3, 7 and the IR gives 5, 9, **300**, 3, 7: the first difference is at
+  t = 2.  For `eq44 x = (x === 44)` the DSL gives 0, 0, **1**, 0, 0 and the IR 0, 0, **0**, 0, 0.
+  `add8` with `a` = 300, `b` = 1 happens to agree (45 on both sides), because the IR masks the
+  sum.  Whether an out-of-range value matters depends on the circuit; the theorem does not look,
+  and excludes it.
+* **`rst` = 1.**  `Signal.register` has no reset input, so the DSL ignores `rst`.  The IR register
+  has a synchronous reset: at t = 2 it loads 0 instead of `_gen_x`.  `out` is 0 at t = 3 on the IR
+  side and 9 on the DSL side.  The first difference is at t = 3.
+
+This is why `InputsOk` is in the statement: outside it the two sides may differ.
+
+### More circuits
+
+Same method, same file.
+
+```text
+enReg8   t         0  1  2  3  4  5
+         en        1  0  1  1  0  0
+         x         5  9  9  3  7  1
+         DSL out   0  5  5  9  3  3
+         IR  out   0  5  5  9  3  3
+
+counter8 t         0  1  2  3  4  5
+         en        1  1  0  1  1  1
+         DSL out   0  1  2  2  3  4
+         IR  out   0  1  2  2  3  4      (well-ordered arrangement)
+
+add8     t         0    1    2    3  4
+         a         100  200  250  255  1
+         b         50   55   5    1    255
+         DSL out   150  255  255  0    0
+         IR  out   150  255  255  0    0
+```
+
+`add8` wraps at t = 3: 255 + 1 = 256, which is 0 in 8 bits.
+
+`counter8` shows why the theorem speaks about *every well-ordered arrangement* of the body
+(§7c.4).  The body as the synthesizer lists it reads a wire before assigning it.  Run in that
+order, `out` is 0, 0, 0, 0, 0, 0.  Run in a well-ordered arrangement, it is 0, 1, 2, 2, 3, 4.  The
+file checks both.
+
+## 7c.10 From the IR to SystemVerilog: proved cases and not-proved cases
+
+`delay8.ved_u1` stops at the IR (§7c.7).  The step from the IR to SystemVerilog has other
+theorems, for a fragment.  This section runs both kinds of case.  Every text, width, value and
+verdict below is pinned in
+[`Ex8_Roundtrip.lean`](../../research/examples/tutorial/Ex8_Roundtrip.lean):
+
+```bash
+lake build Tools.VedU1Entry Tools.SVParser.RoundtripProof
+lake env lean docs/research/examples/tutorial/Ex8_Roundtrip.lean ; echo "exit $?"
+```
+
+**Which checkout.** These examples are newer than the research snapshot `3af3889f`, which does not
+contain them; run them on a `main` that contains pull request #190. They were checked against the
+code of `fcb33734` (`main` before #190; #190 changes no code: `git diff --stat fcb33734 HEAD --
+Sparkle Tools IP Tests lakefile.lean` is empty) with Lean 4.32.1.
+
+Widths used: `a`, `b` are 8 bits, `s` is 1 bit, `w16` is 16 bits, `w40` is 40 bits.
+
+### Proved: three expressions
+
+The theorem is `roundtrip_sem` (`Tools/SVParser/RoundtripProof.lean`): if an IR expression is
+in the fragment `SFrag`, then emitting it (`emitAstExpr`) and lowering the result back
+(`lowerT`) gives an expression with the same width and the same value.
+
+| IR expression | `sfragCheck` | emitted text | width, value at a=200, b=100, s=0 |
+|---|---|---|---|
+| `a + b` | true | `(a + b)` | 8, 44 (300 mod 256) |
+| `s ? a : b` (arms 8 and 8 bits) | true | `(s ? a : b)` | 8, 100 |
+| `a[5:2]` (in range for 8 bits) | true | `a[5:2]` | 4, 2 |
+
+For each, the file builds `SFrag` from its constructors (`sfrag_add`, `sfrag_mux`,
+`sfrag_slice`) and applies `roundtrip_sem` (`add_roundtrip`, `mux_roundtrip`,
+`slice_roundtrip`).  The theorem gives: width kept, value kept, in every bounded environment.
+Here the lowered tree is even identical to the original.  `#print axioms` lists the standard
+three.
+
+One module: `delay8`.  `seqCheck` on its body returns `true`.  The theorem is
+`certified_forward_trace_module`; it has two hypotheses, written out for `delay8`:
+
+1. `hchk`: `seqCheck (moduleWof delayMod) (weOf (moduleWof delayMod)) delayMod.body = true`
+   (`delay8_seqCheck`);
+2. `hseed`: every environment the seed produces fits the declared widths, for every time and
+   every state (`seed8_bounded`).  The file's seed takes the stream 5, 9, 9, 3, 7 and clips
+   every value to its width.  The clipping is needed because the hypothesis speaks about every
+   state, not only the reachable ones.
+
+The conclusion (`delay8_certified`): the emitter produces its three programs, and for every
+cycle count, every state and every memory, the IR run equals the run of the SystemVerilog
+model (`Tools/SVParser/SVSemantics.lean`).  Run for 5 cycles, both give:
+
+```text
+t          0  1  2  3  4
+_gen_x     5  9  9  3  7
+_gen_out   0  5  9  9  3
+out        0  5  9  9  3      IR and SystemVerilog model: equal
+```
+
+The text the shipping emitter prints for the module is pinned in the file (an `always_ff`
+with `if (rst) _gen_out <= 8'd0; else _gen_out <= _gen_x;` and `assign out = _gen_out;`).
+
+This theorem and `delay8.ved_u1` are **not one theorem**.  They read different width functions:
+`ved_u1` uses `declWidth` (wire table only), this one `weOf (moduleWof m)` (wires, inputs and
+outputs).  They give 0 and 8 for `out`, and 0 and 1 for `clk`.
+
+### Not proved: outside the fragment
+
+| IR expression | `SFrag` / `sfragCheck` | what the emitter prints | what is not guaranteed |
+|---|---|---|---|
+| `~w40` (`not` of 40 bits) | false (`SFrag.not` needs width ≤ 32) | `(40'(w40 ^ 40'd1099511627775))` | `roundtrip_sem` is silent.  The module-level predicate `sf4Check` accepts it. |
+| `s ? a : w16` (arms 8 and 16 bits) | false | `(s ? a : w16)` | that the emitted ternary keeps the IR's width |
+| `a[11:4]` (past bit 7 of an 8-bit `a`) | false | `8'((a) >> 4)` | that the emitted shift-and-cast agrees with the IR slice |
+| `~unknown` (no declared width) | false | `~(unknown)` | everything: an unpinned `~` (see below) |
+
+What the file shows for each:
+
+* **Mux, different arm widths.**  With s = 0 the IR mux passes `w16` through unmasked: value
+  4660, but the width it reports is the then-arm's, 8, and 4660 does not fit 8 bits.  The
+  SystemVerilog model gives the ternary width 16.  Same value, two widths.  `SFrag.mux` rules
+  this out by requiring equal arm widths.  `sf4Check` also rejects it.
+* **Out-of-range slice.**  At a = 200 the IR gives 12 (200 >> 4).  The file does not compare it
+  with the model; there is no theorem for this shape.
+* **`~w40`.**  At w40 = 1 the IR gives 1099511627774 (2^40 − 2), and so does the model.  That is
+  one input, not a theorem for `roundtrip_sem`.
+
+**Text to tree.**  The tree is printed as text and parsed back by the shipping parser.
+`roundtrip_sem` is about the tree before printing.  For `s ? a : b` the text is `(s ? a : b)`,
+and the parser returns the same tree: a check on this input only.  A concrete loss in this
+step: a register with an asynchronous reset and one with a synchronous reset print as
+different text, and the parser makes the same tree of both (it keeps only the first `posedge`).
+The reset kind is re-detected later from the shape of the `if`.
+
+**Shipping `partial def`s.**  `Sparkle.Backend.Verilog.emitExpr` is `partial`: Lean makes it
+`opaque`, with no unfolding equation (`emitExpr.eq_1` does not exist; both facts are pinned), so
+no proof can compute with it.  The theorems are about total copies (`emitAstExpr`, `lowerT`).
+What ties a copy to the shipping function is `#guard`s: about 50 expressions in
+`Tools/SVParser/EmitAst.lean`.  They do not cover any expression that is not on that list.  The
+file adds a sweep of 1304 expressions (8 leaves; `not` and `neg` of each leaf; 12 binary
+operators over all leaf pairs; all muxes over leaves).  For all 1304, the shipping text parsed
+back equals the copy's tree.  Of the 1304, 679 are in the proved fragment.  The sweep is depth
+1 only: no deeper trees, slices, concats, other widths, statements or modules.
+
+**Bugs of this class.**  Three are named in
+[ReadingTheTheorem §6](../../research/ReadingTheTheorem.md#6-from-the-module-to-systemverilog-proved-for-a-fragment-tested-beyond-it):
+
+| Bug | Where it was | What the file shows for that shape | What checks it today |
+|---|---|---|---|
+| `~` widened by context (Test 58) | the emitted Verilog | `~a` with known width prints `(8'(a ^ 8'd255))`; with unknown width it still prints `~(unknown)`.  The unknown-width case is outside `SFrag` and `sf4Check`. | `ParserTest` Test 58 (one module: no `~(` in the output), the XiangShan co-simulation, the yosys gate.  No proof. |
+| dropped slice offset (Tests 51, 57, 60) | the C simulator only: Tests 51 and 57 record that the IR and the re-emitted Verilog were correct | `d138[137:69]` is in `SFrag` (`sliceRefKeep`); the text keeps `[137:69]`, and `roundtrip_sem` gives width 69 | the C simulator has no theorem; co-simulation tests only |
+| concat element width (MiscModule, HPTW; bench/xiangshan/README.md) | the emitted Verilog: concat elements are self-determined, so an operator element needs a width pin | `{a & b, b}` prints `{8'((a & b)), b}`; it is in `SFrag` (`concatCons`); width 16, value 2058 at a=12, b=10, kept.  With an operator element of unknown width, the text is `{(a & unknown), b}`: no cast, outside `SFrag` and `sf4Check` | `ParserTest`, XiangShan co-simulation.  No proof for the unknown-width case. |
+
+Test 52 (a wide concat narrower than its destination) is a different bug, also in the C
+simulator.  For the slice-offset bug, the proved fragment covers the IR-level shape; the bug
+itself was elsewhere.  For the other two (`~`, concat element width), the proved fragment
+excludes exactly the unknown-width input that still prints unpinned.
+
 ```lean
 end Notebooks.Ch07c
 ```
