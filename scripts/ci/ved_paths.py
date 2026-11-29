@@ -30,6 +30,7 @@ FIXED_PATHS = [
     "Sparkle.lean",
     "Sparkle/**",
     "Tools/**",
+    "c_src/**",
     "Tests/Ved/**",
     "Tests/Verification/**",
     "docs/research/examples/**",
