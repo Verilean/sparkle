@@ -56,23 +56,36 @@ def gm (x y : Nat) : Nat :=
 
 def inc32 (v : Nat) : Nat := (v - (v % (1 <<< 32))) + ((v % (1 <<< 32)) + 1) % (1 <<< 32)
 
-/-- Counter trace over a stimulus: returns the error list. -/
-def counterRun (h : JITHandle) (name : String) (stim : Array (Bool × Bool × Nat)) : IO (Array String) := do
+/-- Counter trace over a stimulus: the observed counter value of every cycle (JIT run, no judging). -/
+def counterTrace (h : JITHandle) (stim : Array (Bool × Bool × Nat)) : IO (Array Nat) := do
   JIT.reset h
-  let mut errs : Array String := #[]
-  let mut model := 0
+  let mut tr : Array Nat := #[]
   for c in [0:stim.size] do
     let (st, sp, j0) := stim[c]!
     JIT.setInput h 0 (if st then 1 else 0)
     JIT.setInput h 1 (if sp then 1 else 0)
     setWords h 2 4 j0
     JIT.eval h
-    let got ← getWords h 0 4
-    if got != model then
-      errs := errs.push s!"{name} cycle {c}: counter {hexN got}, expected {hexN model}"
+    tr := tr.push (← getWords h 0 4)
     JIT.tick h
+  return tr
+
+/-- Pure checker: the counter trace against the inc32 model (on every clock edge ctr <- j0 if start,
+    inc32 ctr if step, else ctr); one error per differing cycle. -/
+def counterCheck (name : String) (stim : Array (Bool × Bool × Nat)) (tr : Array Nat) : Array String := Id.run do
+  let mut errs : Array String := #[]
+  let mut model := 0
+  if tr.size != stim.size then
+    errs := errs.push s!"{name}: trace has {tr.size} cycles, stimulus {stim.size}"
+  for c in [0:min tr.size stim.size] do
+    let (st, sp, j0) := stim[c]!
+    if tr[c]! != model then
+      errs := errs.push s!"{name} cycle {c}: counter {hexN tr[c]!}, expected {hexN model}"
     model := if st then j0 else if sp then inc32 model else model
   return errs
+
+def counterRun (h : JITHandle) (name : String) (stim : Array (Bool × Bool × Nat)) : IO (Array String) := do
+  pure (counterCheck name stim (← counterTrace h stim))
 
 def randStim (seed : Nat) (n : Nat) (pStart pStep : Nat) : Array (Bool × Bool × Nat) := Id.run do
   let mut x := seed
@@ -209,12 +222,25 @@ def main : IO Unit := do
   for e in cerrs.toList.take 6 do IO.println s!"  ✗ {e}"
   ok := (← check s!"gcmCounterHW: {ncyc + directed.size} cycles vs the inc32 model (wrap, start priority, high 96 bits kept)" cerrs.isEmpty) && ok
   JIT.destroy ch
-  -- negative controls on the counter model
+  -- counter checker: accepts the correct (live) trace and rejects each kind of fault injected into it
   let csim2 ← ctrTop.Sim.load
   let ch2 := csim2.handle
-  let bad := (← counterRun ch2 "x" #[(true, false, iv + w), (false, true, 0), (false, false, 0)])
-  ok := (← check "counter: expected values flagged only when wrong (clean directed run has no errors)" bad.isEmpty) && ok
+  let dtr ← counterTrace ch2 directed
   JIT.destroy ch2
+  ok := (← check "counter control: the correct directed trace is accepted" (counterCheck "x" directed dtr).isEmpty) && ok
+  let wrap := (List.range dtr.size).find? fun c => c > 0 && dtr[c]! % (1 <<< 32) == 0 && dtr[c-1]! % (1 <<< 32) == w
+  let wc := wrap.getD 0
+  ok := (← check s!"counter control: the directed trace contains a 32-bit wrap (cycle {wc})" wrap.isSome) && ok
+  ok := (← check "counter control: a wrong value (low bit flipped, cycle 3) is rejected"
+    (!(counterCheck "x" directed (dtr.modify 3 (· ^^^ 1))).isEmpty)) && ok
+  ok := (← check s!"counter control: the upper 96 bits changing on the 32-bit wrap (cycle {wc}) is rejected"
+    (!(counterCheck "x" directed (dtr.modify wc (· + (1 <<< 32)))).isEmpty)) && ok
+  ok := (← check "counter control: the update one cycle late (trace delayed by 1) is rejected"
+    (!(counterCheck "x" directed (#[0] ++ dtr.pop)).isEmpty)) && ok
+  ok := (← check "counter control: the update one cycle early (trace advanced by 1) is rejected"
+    (!(counterCheck "x" directed (dtr.extract 1 dtr.size ++ #[dtr.back!])).isEmpty)) && ok
+  ok := (← check "counter control: a stimulus whose steps are one cycle later than the trace is rejected"
+    (!(counterCheck "x" (#[(false, false, 0)] ++ directed.pop) dtr).isEmpty)) && ok
   -- 2. accumulator
   let asim ← accTop.Sim.load
   let ah := asim.handle
@@ -223,7 +249,7 @@ def main : IO Unit := do
     let errs ← accRun ah s!"lat={lat}" lat hKey msgs gap
     for e in errs.toList.take 6 do IO.println s!"  ✗ {e}"
     ok := (← check s!"gcmTagAccumulatorHW lat={lat}: {msgs.size} messages, fire / mulX / ready / y every cycle" errs.isEmpty) && ok
-  IO.println "-- negative controls on the live design"
+  IO.println "-- accumulator controls (multiplier latency; unrelated to the counter)"
   let e2 ← accRun ah "x" 2 hKey msgs 0 (ans := 3)
   ok := (← check "accumulator: multiplier answering a cycle later than the expected latency flagged" (!e2.isEmpty)) && ok
   let e3 ← accRun ah "x" 3 hKey msgs 0 (ans := 2)

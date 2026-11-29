@@ -15,7 +15,10 @@
   the root of 2^k leaves = `Merkle.commit`.  Per accepted push (only offered while `ready`)
   checked on every cycle: `ready` low on exactly the cycles s+1 .. s+1+(lat+1)·k after a push at s
   that needs k combines (and never otherwise), exactly k `combineReq` requests with the
-  expected (left, right) operands in order and none outside, and once ready again the
+  expected (left, right) operands in order and none outside (the `combineReq` level is
+  also compared on EVERY cycle with the expected request level train (high lat+1 cycles per combine), independent of the
+  driver's response schedule, so an extra / stretched / missing req is seen; the level is held for the
+  whole wait, so an extra request raised inside a wait is not distinguishable from the held level), and once ready again the
   occupancy mask = the bits of the leaf count, each occupied slot = the root of its
   subtree (the 2^k-leaf root of the first 2^k leaves = `commit`), unoccupied slots
   untouched.  Junk: `push` is pulsed with a garbage leaf on random cycles while busy (must
@@ -176,11 +179,16 @@ def check1 (name : String) (lat : Nat) (leaves : Array Nat) (tr : Array Obs) (pu
       errs := errs.push s!"{name}: cycle {c} before the first push is not idle / all zero (req {o.req}, ready {o.ready}, occ {o.occ})"
       break
   let mut usedReqs := 0
+  -- expected `combineReq` level train (high lat+1 cycles per combine, the design holds it until `combineDone`); compared with the live trace below
+  let mut wantReq : Array Bool := Array.replicate tr.size false
   for i in [0:min pushes.size leaves.size] do
     let s := pushes[i]!
     let (slots', occ', ops) := refPush slots occ leaves[i]!
     let k := ops.size
     let busyLen := 1 + (lat + 1) * k
+    -- `combineReq` is a level: high while the current level waits for `combineDone`, i.e. lat+1 cycles per combine
+    for j in [0:k] do
+      for t in [0:lat + 1] do wantReq := wantReq.set! (s + 1 + j * (lat + 1) + t) true
     let hi := if i + 1 < pushes.size then pushes[i+1]! else tr.size
     for c in [s+1:min hi tr.size] do
       let want := !(c ≤ s + busyLen)
@@ -209,6 +217,12 @@ def check1 (name : String) (lat : Nat) (leaves : Array Nat) (tr : Array Obs) (pu
     occ := occ'
   if usedReqs != reqs.size then
     errs := errs.push s!"{name}: {reqs.size - usedReqs} combine requests outside the push windows"
+  -- `combineReq` as seen on EVERY cycle of the trace (not only the driver's recorded requests):
+  -- must equal the expected level train (extra req while busy / idle, stretched req, missing req)
+  let bad := (List.range tr.size).filter fun c => c ≥ from0 && tr[c]!.req != wantReq[c]!
+  if !bad.isEmpty then
+    let c := bad.head!
+    errs := errs.push s!"{name}: combineReq is {tr[c]!.req} at cycle {c} (expected {wantReq[c]!}); {bad.length} cycle(s) differ"
   return errs
 
 def leavesN (n : Nat) : Array Nat := (List.range n).toArray.map leafD
@@ -261,6 +275,25 @@ def main : IO Unit := do
     (!(check1 "x" 1 leaves tr pushes (reqs.eraseIdx! 0)).isEmpty)) && ok
   ok := (← check "an extra combine request flagged"
     (!(check1 "x" 1 leaves tr pushes (reqs.push (3, 0, 0))).isEmpty)) && ok
+  -- controls on the combineReq observation itself: injected into the LIVE trace (the driver's own
+  -- `reqs` stay untouched, so only the per-cycle observation of `tr[c].req` can see them)
+  for lat in [0, 1, 3] do
+    let leaves := leavesN 7
+    let (tr, pushes, reqs, _) ← run h lat leaves 0
+    let nm := s!"combineReq lat={lat}"
+    ok := (← check s!"{nm}: unmodified trace accepted" (check1 "x" lat leaves tr pushes reqs).isEmpty) && ok
+    let c0 := reqs[0]!.1
+    let flip (c : Nat) (v : Bool) := tr.modify c fun o => { o with req := v }
+    ok := (← check s!"{nm}: extra req on the last busy cycle of a 2-combine push (cycle {pushes[3]! + 1 + 2 * (lat + 1)}) rejected"
+      (!(check1 "x" lat leaves (flip (pushes[3]! + 1 + 2 * (lat + 1)) true) pushes reqs).isEmpty)) && ok
+    ok := (← check s!"{nm}: req stretched by 1 cycle (cycle {c0 + lat + 1}) rejected"
+      (!(check1 "x" lat leaves (flip (c0 + lat + 1) true) pushes reqs).isEmpty)) && ok
+    ok := (← check s!"{nm}: extra req while idle (cycle {tr.size - 3}) rejected"
+      (!(check1 "x" lat leaves (flip (tr.size - 3) true) pushes reqs).isEmpty)) && ok
+    ok := (← check s!"{nm}: extra req while idle before the first push (cycle 3) rejected"
+      (!(check1 "x" lat leaves (flip 3 true) pushes reqs).isEmpty)) && ok
+    ok := (← check s!"{nm}: req dropped in the trace (cycle {c0}) rejected"
+      (!(check1 "x" lat leaves (flip c0 false) pushes reqs).isEmpty)) && ok
   JIT.destroy h
   if !ok then
     IO.println "\nFAIL"

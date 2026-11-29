@@ -7,11 +7,13 @@
   the 128th iteration never happens.  Inputs: gmul(1, 1): expected
   0xe6080000000000000000000000000003 (x^127 · x^127 reduced... the reference product),
   observed 0 at the `done` cycle (+129); gmul(all-ones, all-ones) and gmul(1, all-ones)
-  likewise; every request with x's LSB clear matches (the "diagnosis" section below
-  re-runs the requests with the LSB cleared and passes).  The existing `ghash-hw-test`
-  uses x = 0x0388…fe78 (LSB clear) and so cannot see it.  `ghashFullHW` and the GCM
-  tag accumulator use `gmulHW`, so every GHASH tag over a block whose last bit is set
-  is wrong in hardware.
+  likewise.  Observed: of the 18 requests, indices 1, 4, 7, 9 mismatch and the other 14 match, in each of
+  the three runs against the reference (gap schedules [0], [1, 4, 0, 7], [40]); the "diagnosis"
+  section re-runs the 18 requests once (gaps [3]) with bit 0 of x cleared and all of them match, consistent with the dropped iteration as the cause
+  (inferred from the source) on these vectors.  The existing `ghash-hw-test` uses
+  x = 0x0388…fe78 (LSB clear), which would not exercise the last iteration.  `ghashFullHW` and
+  the GCM tag accumulator use `gmulHW`, so a GHASH tag over a block whose last bit is set is
+  expected to be affected; the tag path itself is not run by this test.
 
   Done-once-per-request JIT co-sim of `GHASHHW.gmulHW`, the GF(2^128) multiplier
   (generic harness `DoneHWJITHarness`).  Ports after `#sim` (128-bit values are 4

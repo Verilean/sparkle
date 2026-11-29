@@ -344,7 +344,9 @@ def runCurve (c : Curve) : IO Bool := do
   for (lat, hold, gaps) in [(1, true, #[0]), (3, false, #[2, 0, 5])] do
     let e := poEDut c hp hold lat
     let sp := poSpecs c lat
-    let (tr, starts, events) ← runEngine e rq gaps sp
+    let (er, dr) ← recordDrive (e)
+    let (tr, starts, events) ← runEngine er rq gaps sp
+    ok := (← driveCase "pointOp" hold (← dr.get) tr starts) && ok
     let errs := engineErrors sp.name lat starts events ex tr.size ++ doneErrors sp tr starts (rq.map (·.expect)) ++
       poExact c lat rs tr starts
     IO.println s!"  · {c.name} pointOp lat={lat} hold={hold}: {rq.size} requests, {tr.size} cycles, {events.size} multiplies"
@@ -370,7 +372,9 @@ def runCurve (c : Curve) : IO Bool := do
   for (lat, hold, gaps) in [(1, true, #[0]), (3, false, #[3])] do
     let e := smEDut c hs hold lat
     let sp : Spec := { name := s!"{c.name} scalarMulHW", minLat := 512 * (lat + 1) + 1, maxLat := 512 * (lat + 1) + 1, fixedLatency := true }
-    let (tr, starts, events) ← runEngine e sq gaps sp
+    let (er, dr) ← recordDrive (e)
+    let (tr, starts, events) ← runEngine er sq gaps sp
+    ok := (← driveCase "scalarMul" hold (← dr.get) tr starts) && ok
     let errs := engineErrors sp.name lat starts events sx tr.size ++ doneErrors sp tr starts (sq.map (·.expect)) ++
       smExact c lat tr starts
     -- affine result vs the pure double-and-add reference (independent of the ladder model)

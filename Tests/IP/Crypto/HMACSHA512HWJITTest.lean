@@ -6,16 +6,22 @@
   `inner digest ‖ 0x80 ‖ 0… ‖ len 192*8`, but the inner digest (the result of phase 2) has been
   overwritten by the result of phase 3 (outer block 1) by then, so the controller feeds the
   OUTER-BLOCK-1 chaining value as the message: the digest it produces is not HMAC-SHA-512.
-  Inputs: key = 32 zero bytes, message = 37 zero bytes (any request): expected block 4 message words
-  0..7 = the inner digest 0x…, observed = the outer-block-1 output (the same eight words as block 4's
-  hIn), expected digest = `Bip39.hmacSha512 key msg`, observed digest differs for every request
-  (cycle: the 4th `blkStart`, start + 1 + 3 (lat + 1)).  Suspected source: `selW … p0..p7` for
-  bWin0..7 and `latchW` on every `blkAck` (only `p0R..p7R` exist).  The "diagnosis" section below
-  re-runs the requests against a model in which block 4's message words are the chaining value
-  and passes, so this is the only deviation; the handshake and timing checks of the true
-  specification all pass.  `ckdPrivHW` (BIP-32) is built on this controller and has the same defect
-  (`bip32-ckd-hw-jit-test`); the previous tests (pure-data cross-check, no cycle run of the FSM)
-  could not see it.
+  Observed (7 requests: all-zero / all-ones key and message, BIP-32 style, random; engine
+  latencies 1, 2, 5, 82): in every run the 4th `blkStart` (cycle start + 1 + 3 (lat + 1))
+  carries message words 0..7 that differ from the expected inner digest (printed for all 7
+  requests at each latency), and the digest at `done` differs from `Bip39.hmacSha512 key msg`
+  (the output prints only the first 8 errors per run, so the digest mismatch is visible for
+  request 0).  Cause, inferred from the source (not proven by the tests): the module has one
+  register set p0..p7 (`latchW` on every `blkAck`, `selW … p0..p7` for bWin0..7), so the inner
+  digest is overwritten by the outer-block-1 result before phase 4, which is then fed as the
+  message.  The "diagnosis" section re-runs the same 7 requests at the same four latencies
+  against a model in which block 4's message words are the chaining value; all its checks pass
+  (4 `blkStart` pulses at start + 1 + k (lat + 1), the operands of the 4 blocks, `done` once at
+  start + 4 (lat + 1) + 1, digest, stability, nothing outside the requests).  That is
+  consistent with the inferred cause on these vectors; it does not exclude other deviations on
+  inputs not run.  `ckdPrivHW` (BIP-32) is built on this controller and shows the same block 4
+  mismatch on its vectors (`bip32-ckd-hw-jit-test`); the previous tests (pure-data
+  cross-check) did not run the FSM.
 
   Closed-loop cycle-accurate JIT co-sim of the controller `HMACSHA512HW.hmacSha512HW`
   (generic `DoneHWJITHarness` + `BlockEngineJITHarness`).  The SHA-512 block engine

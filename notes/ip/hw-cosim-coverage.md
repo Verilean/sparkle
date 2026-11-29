@@ -173,16 +173,16 @@ while busy (as the earlier fixes): the second pulse must be ignored; observed be
 
 | exe | checks | rc / time | CI |
 |---|---|---|---|
-| `rlp-hw-jit-test` | `rlpHeaderHW`: valid/byte/done on every cycle vs `RLP.encodeLength`, lengths 0..2047 string+list, 3 gap schedules, back-to-back, junk inputs | 0 / 46 s | crypto-cosim |
+| `rlp-hw-jit-test` | `rlpHeaderHW`: valid/byte/done on every cycle vs `RLP.encodeLength`, boundary examples of its items (string 0, 1, 55, 56, 255, 256, 2047, 7; list 0, 55, 56, 255, 256, 2047, 300 — not all of 0..2047), 3 gap schedules, back-to-back, junk inputs | 0 / 46 s | crypto-cosim |
 | `eip1559-envelope-hw-jit-test` | `eip1559EnvelopeHW`: 0x02 on the start cycle, RLP list header from +2 (one-cycle bubble, doc says back-to-back), done once, per cycle | 0 / 52 s | crypto-cosim |
 | `goldilocks-hw-jit-test` | `mulHW` (Goldilocks): 34 requests incl. boundaries, latency 66, held/garbage operands | 0 / 44 s | crypto-cosim |
 | `keccakf-hw-jit-test` | `keccakF1600HW`: 25 lanes vs `keccakF`, latency 25, chained permutations | 0 / 54 s | crypto-cosim |
 | `mod-inv-hw-jit-test` | `modInvHW` controller, mod p and n, 512 multiplier ops/request in order, latency 512(lat+1)+1, exponent 0/1/all-ones | 0 / 49 s | crypto-cosim |
-| `merkle-hw-jit-test` | `merkleRootHW` with modelled SHA-256 combiner (lat 0/1/3): leaf counts 1..15, ready window, combine operands and timing, slots/occ, start mid-combine, junk push | 0 / 67 s | crypto-cosim |
+| `merkle-hw-jit-test` | `merkleRootHW` with modelled SHA-256 combiner (lat 0/1/3): leaf counts 1..15, ready window, combine operands and timing, `combineReq` level compared on every cycle with the expected train (controls: extra req on the last busy cycle, 1-cycle stretch, extra req while idle, dropped req, all injected into the live trace and rejected), slots/occ, start mid-combine, junk push | 0 / 32 s | crypto-cosim |
 | `hkdf-hw-jit-test` | `hkdfExpandHW` with modelled HMAC round: trig/counter/tPrev per round, sticky done, N up to 255, restart | 0 / 60 s | crypto-cosim |
 | `ghash-full-hw-jit-test` | `ghashFullHW`: ready/result/acceptance per cycle over 5 messages (blocks chosen so the multiplier operand is even, see gmul defect) | 0 / 64 s | crypto-cosim |
-| `aes-gcm-hw-jit-test` | `gcmCounterHW` (inc32, 12k random cycles) and `gcmTagAccumulatorHW` with modelled multiplier | 0 / 56 s | crypto-cosim |
-| `curve-mul-hw-jit-test` | secp256k1 / P-256 / Ed25519 field + order multipliers: 27 requests each, latency 258 | 0 / 54 s | crypto-curve-cosim |
+| `aes-gcm-hw-jit-test` | `gcmCounterHW` (inc32, 12k random cycles; separate trace and checker; controls: correct trace accepted, wrong value / upper 96 bits on wrap / update one cycle late or early rejected) and `gcmTagAccumulatorHW` with modelled multiplier | 0 / 28 s | crypto-cosim |
+| `curve-mul-hw-jit-test` | secp256k1 / P-256 / Ed25519 field + order multipliers: 27 requests each, `done` observed at +258 on every request (checked exactly, windows [257,257] and [259,259] rejected) | 0 / 36 s | crypto-curve-cosim |
 | `secp256k1-jac-hw-jit-test`, `p256-jac-hw-jit-test` | `pointOpHW` (7/8/16 multiplies, exact latency, raw formulas) and `scalarMulHW` ladder (512 ops, R0 = ladder model, affine = `PointJac.mulScalar`), engines modelled, lat 1/3 | 0 / 48 s, 74 s | crypto-curve-cosim |
 | `ed25519-point-hw-jit-test` | Ed25519 point-op (8/9 multiplies) and scalar-mul (data-dependent op count) | 0 / 89 s | crypto-curve-cosim |
 | `g2-point-hw-jit-test` | G2 point-op over Fp2 (Montgomery domain) and scalar-mul (510 ops) | 0 / 173 s | not in CI (time) |
@@ -192,16 +192,23 @@ operands outside the field/scalar domain, degenerate ladder operands (k = n-1), 
 `aes128BlockHW` (see below), Fp2/Fp6/Fp12/Miller controllers.
 
 ### Defects found (tests committed, NOT in CI, designs unchanged)
-1. `gmulHW` (IP/Crypto/GHASHHW.lean) ignores bit 0 of `xIn`: 127 iterations, `done` presented at cycle 129.
-   `gmul-hw-jit-test`.  gmul(1,1) = 0 instead of 0xe608…03; all GHASH / GCM tags over blocks whose operand LSB
-   is set are wrong.  The existing `ghash-hw-test` uses an LSB-clear operand.  `ghash-hw-natural-blocks-probe`.
-2. `sha512BlockHW` σ1 uses ROTR63 instead of ROTR61 (`rotr w14 c63 c1`): every block with a nonzero message
-   gives a wrong digest (abc: 0xac88… vs 0xddaf…).  `sha512-block-hw-jit-test` (diagnosis section proves it is
-   the only deviation).
-3. `hmacSha512HW`: phase 4 (outer block 2) takes the message words from the same registers p0..p7 that
-   already hold the outer-block-1 chaining value, not the inner digest: not HMAC-SHA-512.
-   `hmac-sha512-hw-jit-test`; `ckdPrivHW` inherits it (`bip32-ckd-hw-jit-test`).  Everything else (handshake,
-   timing, (kpar+IL) mod n, chain-code split) is right (diagnosis sections).
+(Each item separates what the tests observed from the cause inferred from the source; a finite test does not prove the inferred cause for inputs not run.)
+1. `gmulHW` (IP/Crypto/GHASHHW.lean).  Observed (`gmul-hw-jit-test`): of 18 requests, 4 (indices 1, 4, 7, 9) differ from the
+   reference, e.g. gmul(1,1) = 0 instead of 0xe608…03, the other 14 match; re-running the same 18 requests with bit 0 of x
+   cleared, all match.  Inferred from the source: bit 0 of `xIn` is ignored (127 iterations, `done` presented at cycle 129),
+   so a GHASH / GCM tag over a block with that operand bit set is expected to be wrong (the tag path itself is not run by
+   this test).  The existing `ghash-hw-test` uses an LSB-clear operand.  `ghash-hw-natural-blocks-probe`.
+2. `sha512BlockHW`.  Observed (`sha512-block-hw-jit-test`): of 10 requests, the all-zero one matches, 8 (indices 0, 1, 3..8)
+   differ from FIPS 180-4 (abc: 0xac88… vs 0xddaf…) and request 9 is cut by the 8-error cap; the 10 requests all match a
+   model with σ1's second rotation = ROTR63 instead of ROTR61.  Inferred from the source: `rotr w14 c63 c1` in σ1, which is
+   only used from round 16 and vanishes for an all-zero block.  Request 5 is the "abc" output fed as the state of an empty
+   padded block, not a two-block message of a real 112-byte input.
+3. `hmacSha512HW` / `ckdPrivHW`.  Observed (`hmac-sha512-hw-jit-test` 7 requests, lat 1/2/5/82; `bip32-ckd-hw-jit-test` 8 requests,
+   lat 1/3/82): the 4th block start carries message words 0..7 that differ from the expected inner digest in every run; the
+   digest at `done` of request 0 differs (HMAC); the BIP-32 `done` values are not shown by the capped output.  Re-running the
+   same requests against a model whose block 4 message is the chaining value: handshake, timing, operands, digest and the
+   (kpar+IL) mod n / chain-code split all match on these vectors.  Inferred from the source: phase 4 takes the message
+   words from the same registers p0..p7 that hold the outer-block-1 chaining value.
 4. `merkleRootHW`: the 16th leaf (doc: "up to 2^4 = 16 leaves") loses the root: the carry reaches level 4, there
    is no slot, occ bit 3 is set over the stale 8-leaf root.  `merkle-hw-overflow-probe`.
 5. Start while busy (convention: ignored).  Observed: a pulse RESTARTS the core (last start wins, first request
