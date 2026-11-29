@@ -2032,3 +2032,10 @@ lean_exe «keccak256-sponge-done-hw-jit-test» where
 lean_exe «rfc6979-done-hw-jit-test» where
   root := `Tests.Drivers.Rfc6979DoneHWJITTestMain
   supportInterpreter := true
+
+-- JIT co-sim of the ARP parser / responder / requester: per packet one `done`
+-- one cycle after the last byte, 28-byte reply / request bursts, cache capture,
+-- plus every output of every cycle against a cycle model (directed + random).
+lean_exe «arp-hw-jit-test» where
+  root := `Tests.Drivers.ArpHWJITTestMain
+  supportInterpreter := true
