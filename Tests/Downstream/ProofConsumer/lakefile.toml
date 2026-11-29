@@ -1,0 +1,13 @@
+# Independent proof consumer of Sparkle (020-04).  Not buildable in place:
+# `@SPARKLE_URL@` / `@SPARKLE_REV@` are filled in by scripts/ci/proof_consumer.sh, which copies
+# this directory to a fresh temporary directory outside the checkout.
+name = "proofconsumer"
+defaultTargets = ["ProofConsumer"]
+
+[[require]]
+name = "sparkle"
+git = "@SPARKLE_URL@"
+rev = "@SPARKLE_REV@"
+
+[[lean_lib]]
+name = "ProofConsumer"
