@@ -9,8 +9,9 @@
   garbage and `blkDone` is low.  A new `blkStart` while a block is pending replaces
   it (the real engine restarts on `start`).
 
-  `runEngine` runs requests back to back like `DoneHWJITHarness.run` (operands held
-  from the start pulse until `done`, garbage while idle and in the gaps) and returns
+  `runEngine` runs requests back to back like `DoneHWJITHarness.run` (with `hold = true`
+  the operands are held from the start pulse until `done`; with `hold = false` they are
+  garbage while busy; garbage while idle and in the gaps in both modes) and returns
   the `done` trace plus every `blkStart` event (cycle, hIn, win); `engineErrors`
   checks per request that the controller asked the engine for exactly the expected
   blocks in order (operands equal; an expected block with an empty `win` only counts

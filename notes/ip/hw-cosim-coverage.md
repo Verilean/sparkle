@@ -191,7 +191,7 @@ Not checked: per-operand sequences of the point-op controllers (count, timing an
 operands outside the field/scalar domain, degenerate ladder operands (k = n-1), `nBlocks = 0` of HKDF,
 `aes128BlockHW` (see below), Fp2/Fp6/Fp12/Miller controllers.
 
-### Defects found (tests committed, NOT in CI, designs unchanged)
+### Defects found (tests committed; an item marked FIXED is fixed on this branch and its test is in CI, the other items stay NOT in CI with the design unchanged)
 (Each item separates what the tests observed from the cause inferred from the source; a finite test does not prove the inferred cause for inputs not run.)
 1. FIXED (`gmulHW` finish count now 129, so all 128 iterations run; `done` at +130, was +129): after the fix,
    `gmul-hw-jit-test` passes on all its requests and is in CI (crypto-cosim); `ghash-hw-test` has odd operands;

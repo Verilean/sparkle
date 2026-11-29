@@ -87,7 +87,7 @@ def main : IO Unit := do
     let r := engine.result.val t
     IO.println s!"  t={t}: done={d}, result={hexOfBytes (blockToBytes r)}"
 
-  -- Pipeline check: done MUST pulse exactly at cycle 129.
+  -- Pipeline check: done must NOT pulse early at cycle 129 (it pulses at 130, checked above).
   if engine.done.val 129 then
     IO.println "  ✗ done pulsed early (t=129)"
     ok := false

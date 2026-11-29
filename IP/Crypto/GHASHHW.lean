@@ -13,10 +13,12 @@
     inputs  start (Bool), xIn (BitVec 128), yIn (BitVec 128)
     outputs result (BitVec 128), done (Bool pulse)
 
-  Pipeline:
-    cycle 0   — start asserted ⇒ z=0, v=yIn, x=xIn, cnt=0, busy=true
-    cycle 1..128 — one bit per cycle
-    cycle 129 — done pulses, result valid
+  Pipeline (start sampled at cycle t):
+    cycle t       — start observed
+    cycle t+1     — operands loaded: z=0, v=yIn, x=xIn, busy=true
+    cycle t+2..t+129 — the 128 iterations, one bit of x per cycle
+                    (the last update is visible at t+129)
+    cycle t+130   — done pulses, result valid
 
   Sparkle sim caveat (Lean 4.28 Nat-backed BitVec for n > 64):
     `result.val k` for k > ~500 takes ~360ms/cycle.  See
@@ -48,7 +50,7 @@ structure GMulOut (dom : DomainConfig) where
   /-- The 128-bit product accumulator. -/
   result : Signal dom (BitVec 128)
   /-- Pulses for one cycle when the multiply finishes
-      (cycle 129 after `start`). -/
+      (cycle t+130 when `start` is sampled at cycle t). -/
   done   : Signal dom Bool
 
 instance {dom : DomainConfig} :
@@ -66,8 +68,9 @@ instance {dom : DomainConfig} :
 /-- Multi-cycle GHASH multiplier.
 
     `start` is a one-cycle pulse that captures `xIn`/`yIn`
-    and resets internal state.  After 128 cycles the `done`
-    output pulses and `result` holds the product. -/
+    and resets internal state.  After the 128 iterations the
+    `done` output pulses at cycle t+130 (start sampled at t)
+    and `result` holds the product. -/
 def gmulHW {dom : DomainConfig}
     (start : Signal dom Bool)
     (xIn yIn : Signal dom (BitVec 128)) :
@@ -158,9 +161,10 @@ def gmulHW {dom : DomainConfig}
     Caller asserts `start` once with `hIn` set to the hash
     subkey; then on each cycle they assert `blockValid` with
     `blockIn` set to the next 128-bit block.  The FSM
-    accepts a block only when `ready` is high (this happens
-    every ~129 cycles, after gmulHW has finished the
-    previous round).
+    accepts a block only when `ready` is high: after an
+    accepted block, `ready` is high again 131 cycles later
+    (gmulHW's `done` at +130, then the FSM latches y and
+    returns to IDLE).
 
     `result` always holds the current Y_i (= digest after
     the last accepted block). -/
