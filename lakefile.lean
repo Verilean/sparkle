@@ -2080,3 +2080,16 @@ lean_exe «ipv4-rx-headerok-hw-jit-probe» where
 lean_exe «tcp-hw-jit-test» where
   root := `Tests.Drivers.TcpHWJITTestMain
   supportInterpreter := true
+
+-- JIT co-sim of the HTTP burst emitters / request parser / status parser: 18- and 34-byte
+-- bursts, 'GET ' pulse timing and near misses, status digits and done, every output of every
+-- cycle against a cycle model (directed + random).
+lean_exe «http-hw-jit-test» where
+  root := `Tests.Drivers.HttpHWJITTestMain
+  supportInterpreter := true
+
+-- PROBE, NOT IN CI (expected rc=1 until fixed): httpRequestParser skips the byte after a
+-- recognised "GET ", so an immediately following "GET " is missed.
+lean_exe «http-request-parser-hw-jit-probe» where
+  root := `Tests.Drivers.HttpRequestParserHWJITProbeMain
+  supportInterpreter := true

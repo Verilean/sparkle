@@ -87,7 +87,7 @@ jobs:
           - group: ethernet
             exes: >-
               crc32-test ethernet-test ethernet-tx-test
-              arp-test arp-hw-jit-test ipv4-test icmp-test icmp-hw-jit-test ethernet-hw-jit-test ipv4-hw-jit-test tcp-hw-jit-test
+              arp-test arp-hw-jit-test ipv4-test icmp-test icmp-hw-jit-test ethernet-hw-jit-test ipv4-hw-jit-test tcp-hw-jit-test http-hw-jit-test
               tcp-header-test tcp-state-test tcp-loopback-test
               http-test hft-strategy-test hft-quote-test
 
