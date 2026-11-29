@@ -12,8 +12,11 @@
   is asserted).  Requests: canonical operands (< m): 0, 1, 2, m-1, m-2, 2^k-1 style patterns, the
   largest power of two below m, squares, and seeded random pairs; back to back with three gap
   schedules (operands held while busy for two, garbage for the third).  Checked per request:
-  `done` exactly once at a single fixed latency (258 cycles after the start pulse; 14 for
-  the Montgomery core), result = reference at `done`, unchanged until the next start, nothing
+  `done` exactly once at a single fixed latency (the generic window is 1..lat+20 and only
+  requires the same latency for every request; the exact value is checked separately: the
+  six curve multipliers must complete at +258 on every request, with the windows [257, 257]
+  and [259, 259] as controls that must reject; 14 is the Montgomery core's expected value,
+  only used by the probe), result = reference at `done`, unchanged until the next start, nothing
   before the first start / after the last request.  Controls: the harness' live controls.
   NOT checked: operands >= m (outside the field-element domain; the cores do one conditional
   subtract per step).  Start while busy: `curve-mul-busy-start-probe`.
@@ -158,6 +161,15 @@ def main : IO Unit := do
     for (gaps, hold) in [(#[0], true), (#[1, 4, 0, 7], false), (#[20], true)] do
       ok := (← runCase (mkDut c h hold) (spec c) reqs gaps) && ok
     ok := (← liveControls (mkDut c h true) (spec c) reqs) && ok
+    -- exact latency (the generic spec window is 1..lat+20): every request completes at +lat
+    let ex : Spec := { spec c with minLat := c.lat, maxLat := c.lat }
+    let exps := reqs.map (·.expect)
+    let (tr, starts) ← run (mkDut c h true) ex reqs #[3]
+    ok := (← check s!"{c.name}: done exactly at +{c.lat} on all {reqs.size} requests (window [{c.lat}, {c.lat}])"
+      (doneErrors ex tr starts exps).isEmpty) && ok
+    for d in [c.lat - 1, c.lat + 1] do
+      ok := (← check s!"{c.name}: control: the exact window [{d}, {d}] is rejected"
+        (!(doneErrors { ex with minLat := d, maxLat := d } tr starts exps).isEmpty)) && ok
     JIT.destroy h
   ok := (← busyVerdictControls { name := "x", maxLat := 20 }) && ok
   if !ok then
