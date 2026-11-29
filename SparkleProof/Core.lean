@@ -32,7 +32,11 @@ theorem u1_corr (h : U1Stmt c m f) : CorrStmt c := h.1
 /-- The returned module's ports and register shape match the contract. -/
 theorem u1_shape (h : U1Stmt c m f) : ShapeStmt c m := h.2.1
 
-/-- Declared widths of every port and wire agree with the module's types. -/
+/-- The width facts the semantics reads (`WidthStmt`): wire names are distinct; every data
+input is a scalar of positive width whose declared wire width (`declWidth`) equals its port
+width; every output port is a scalar; every register writes a declared scalar wire.  It does
+NOT say that every output, clock, reset or internal wire, or every expression, is
+width-consistent, and it is not the width hypothesis of the IR → SystemVerilog theorems. -/
 theorem u1_width (h : U1Stmt c m f) : WidthStmt c m := h.2.2.1
 
 /-- Some arrangement of the body assigns every wire before reading it (and the body is a

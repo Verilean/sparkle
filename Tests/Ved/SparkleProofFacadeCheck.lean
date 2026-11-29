@@ -6,8 +6,11 @@ import SparkleProof.Single
 1. `SparkleProof.Single` adds no declaration: the module's constant list is empty, and
    `SparkleProof.Core` adds only names under `SparkleProof.` (so the entry, the
    statement and the audit are the `Tools.*` ones, not copies).
-2. The theorem `#ved_u1` returns through the new import has the type and the axiom set
-   that `docs/research/examples/Delay8.lean` pins through `import Tools.VedU1Entry`.
+2. The theorem `#ved_u1` returns through the new import has the statement type
+   `U1Stmt delay8.ved_contract delay8.ved_mod delay8` and the standard axiom set, both
+   pinned here with `#guard_msgs`.  The entry behind it is the same implementation as the
+   old `import Tools.VedU1Entry` (point 1); `docs/research/examples/Delay8.lean` uses the
+   old import but does not pin the axioms with `#guard_msgs`.
 3. The extraction lemmas of `SparkleProof.Core` are proved from standard axioms only, and
    a downstream proof can use them instead of `.2.2.2.2`.
 -/

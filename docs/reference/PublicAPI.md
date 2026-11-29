@@ -143,8 +143,8 @@ promise. Use:
 | `SparkleProof.u1_order` | `OrderStmt m`: the output statement is not vacuous |
 | `SparkleProof.u1_outputs` | `OutputsStmt c m f` |
 | `SparkleProof.u1_outputsOn_body` | the same for `m.body` in its own order, given `woCheck [] m.body = true` |
-| `SparkleProof.u1_output_agrees` | output agreement: on admissible inputs and any `K`, the run exists and every output at every cycle `t < K` equals `srcOf c f ins o.name t` |
-| `SparkleProof.u1_output_at` | the same for one cycle and one port |
+| `SparkleProof.u1_output_agrees` | needs `woCheck [] m.body = true` (the body in its own order is well-ordered). Output agreement: on admissible inputs and any `K`, the run exists and every output at every cycle `t < K` equals `srcOf c f ins o.name t` |
+| `SparkleProof.u1_output_at` | needs `woCheck [] m.body = true`, like `u1_output_agrees`. The same for one cycle and one port |
 
 They are proved from the standard axioms only (pinned with `#print axioms` and `#guard_msgs`).
 Runnable use, from a generated theorem to a statement about the returned module with no
