@@ -2032,3 +2032,11 @@ lean_exe «keccak256-sponge-done-hw-jit-test» where
 lean_exe «rfc6979-done-hw-jit-test» where
   root := `Tests.Drivers.Rfc6979DoneHWJITTestMain
   supportInterpreter := true
+
+-- JIT co-sim of the framing blocks of LIN (checksumHW, pidParityHW), CRSF (crc8HW),
+-- S.BUS (frameAccumulatorHW) and MIL-STD-1553 (oddParityHW, manchesterEncoderHW):
+-- per-cycle models, frame-level done / error indications (footerOk once per good frame,
+-- checksum / CRC residue, parity), controls.
+lean_exe «bus-framing-hw-jit-test» where
+  root := `Tests.Drivers.BusFramingHWJITTestMain
+  supportInterpreter := true
