@@ -193,6 +193,60 @@ def liveControls (d : Dut) (spec : Spec) (reqs : Array Req) : IO Bool := do
     (!(doneErrors spec tr (starts.push (tr.size - 3)) (exps.push none)).isEmpty)) && ok
   pure ok
 
+/-! ## Start while busy -/
+
+/-- Request `a` is started at cycle 0, then a second `start` pulse carrying request
+    `b` arrives `off` cycles later, while the core is busy.  The convention checked
+    (the one the earlier fixes adopted: a command in flight is not corrupted) is that
+    the second pulse is ignored: exactly one `done`, within [minLat, maxLat] of the
+    first start, with the outputs of `a`.  Returns (ignored, description of what was
+    observed: done cycles relative to the first start and whether the outputs equal
+    those of a / b). -/
+def busyStart (d : Dut) (spec : Spec) (a b : Req) (off : Nat) : IO (Bool × String) := do
+  JIT.reset d.handle
+  let mut tr : Array Obs := #[]
+  let mut seed := 7
+  let step := fun (f : IO Unit) => do
+    f
+    JIT.eval d.handle
+    let o ← d.read
+    JIT.tick d.handle
+    pure o
+  for _ in [0:4] do
+    seed := lcg seed
+    discard (step (d.junk seed))
+  let n := spec.maxLat + off + 8
+  for c in [0:n] do
+    seed := lcg seed
+    let o ←
+      if c == 0 then step (d.set a.inputs true)
+      else if c == off then step (d.set b.inputs true)
+      else if d.hold then step (d.set (if c < off then a.inputs else b.inputs) false)
+      else step (d.junk seed)
+    tr := tr.push o
+  let dones := (List.range n).filter fun c => tr[c]!.done && (c == 0 || !tr[c-1]!.done)
+  let which := fun (c : Nat) =>
+    (if some tr[c]!.outs == a.expect then "=a" else "") ++ (if some tr[c]!.outs == b.expect then "=b" else "")
+  let desc := s!"second start at +{off}: done at {dones.map fun c => s!"+{c}{which c}"}"
+  let ignored := dones.length == 1 && dones.all (fun c => c ≥ spec.minLat && c ≤ spec.maxLat && some tr[c]!.outs == a.expect)
+  pure (ignored, desc)
+
+/-- `busyStart` for several offsets; prints one line each, returns whether all ignored. -/
+def busyStartCase (d : Dut) (spec : Spec) (a b : Req) (offs : List Nat) : IO Bool := do
+  let mut ok := true
+  for off in offs do
+    let (good, desc) ← busyStart d spec a b off
+    IO.println s!"  {if good then "✓" else "✗"} {spec.name}: {desc}"
+    ok := ok && good
+  pure ok
+
+/-- Control for the verdict: judged against the wrong reference (`b`'s outputs as
+    the expectation for `a`) the verdict must be "not ignored", even for a core that
+    does ignore the second start. -/
+def busyStartControl (d : Dut) (spec : Spec) (a b : Req) (off : Nat) : IO Bool := do
+  let (good, _) ← busyStart d spec { a with expect := b.expect } b off
+  check s!"{spec.name}: busy-start verdict against a wrong reference flagged" (!good)
+
 /-! ## Helpers shared by the instances -/
 
 /-- Write a value as ⌈w/32⌉ consecutive 32-bit input words (low word first), the

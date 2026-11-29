@@ -2052,3 +2052,13 @@ lean_exe «eip1559-envelope-hw-jit-test» where
 lean_exe «eip1559-envelope-hw-busy-start-probe» where
   root := `Tests.Drivers.Eip1559EnvelopeHWBusyStartProbeMain
   supportInterpreter := true
+
+-- Done-once-per-request JIT co-sim of `GoldilocksHW.mulHW` (generic DoneHWJITHarness).
+lean_exe «goldilocks-hw-jit-test» where
+  root := `Tests.Drivers.GoldilocksHWJITTestMain
+  supportInterpreter := true
+
+-- Probe: `mulHW` start pulse while a multiply is running.
+lean_exe «goldilocks-hw-busy-start-probe» where
+  root := `Tests.Drivers.GoldilocksHWBusyStartProbeMain
+  supportInterpreter := true
