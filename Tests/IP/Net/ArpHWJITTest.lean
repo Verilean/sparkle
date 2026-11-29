@@ -223,6 +223,7 @@ def respCase (h : JITHandle) (label : String) (mac ip : Nat) (idle gap : Nat) (p
   s := s.idle mk 4
   for p in pkts do
     s := (s.packet mk p gap).idle mk idle
+  s := s.idle mk 32   -- tail: the last 28-byte reply burst must lie inside the observed trace
   let tr ← runJit h 6 s.rows
   let exp := runModel respModel s.rows
   let mut bursts : Array (Nat × List Nat) := #[]

@@ -189,6 +189,7 @@ def respCase (h : JITHandle) (label : String) (idle gap : Nat) (pkts : List (Lis
   let mut s : Stream := {}
   s := s.idle mkRx 4
   for p in pkts do s := (s.packet mkRx p gap).idle mkRx idle
+  s := s.idle mkRx 16   -- tail: the last reply burst must lie inside the observed trace
   let tr ← runJit h 5 s.rows
   let mut bursts : Array (Nat × List Nat) := #[]
   for p in s.pkts do

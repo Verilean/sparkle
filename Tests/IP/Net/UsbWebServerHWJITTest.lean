@@ -30,6 +30,9 @@
      held for all its cycles, no frame before the first request / after the last
      reply; non-GET frames, END-only noise and a header-only frame get no reply.
      The reply is checked only up to its FIRST byte (0x45): see the defect below.
+  Guarantee, stated narrowly: the sequencer alone (valid / bytes / frameEnd) and,
+  on the real top, the FIRST UART byte and the number of reply starts; this is
+  NOT a passing complete HTTP response.
   Controls (no JIT) for the sequencer checker; live controls (wrong reference)
   on the real traces.
 
@@ -110,6 +113,7 @@ def sopModel : Model where
 def seqErrors (tr : Array Row) (trigs : Array Nat) : Array String := Id.run do
   let mut errs := burstErrors "seq" tr 1 0 none none (trigs.map fun t => (t, tbl))
   let mut expEnd : Array Bool := Array.replicate tr.size false
+  errs := errs ++ eventsInRange "seq" tr.size (trigs.toList.map fun t => ("frameEnd", t + 75))
   for t in trigs do if t + 75 < tr.size then expEnd := expEnd.set! (t + 75) true
   for c in [0:tr.size] do
     if (tr[c]![2]! != 0) != expEnd[c]! && errs.size < 6 then
@@ -139,6 +143,9 @@ def controls : IO Bool := do
   ok := (← check "sequencer checker rejects a 75th valid cycle" (!(seqErrors (tr.set! (t + 75) (tr[t + 75]!.set! 1 1)) trigs).isEmpty)) && ok
   ok := (← check "sequencer checker rejects a response cut at byte 40" (!(seqErrors (tr.set! (t + 41) (tr[t + 41]!.set! 1 0)) trigs).isEmpty)) && ok
   ok := (← check "sequencer checker rejects a frameEnd one cycle early" (!(seqErrors (tr.set! (t + 74) (tr[t + 74]!.set! 2 1)) trigs).isEmpty)) && ok
+  ok := (← check "sequencer checker rejects a trace cut just before frameEnd (t+75)" (!(seqErrors (tr.extract 0 (trigs[1]! + 75)) trigs).isEmpty)) && ok
+  ok := (← check "sequencer checker rejects an empty trace" (!(seqErrors #[] trigs).isEmpty)) && ok
+  ok := (← rangeControls) && ok
   pure ok
 
 def seqCase (h : JITHandle) (label : String) (spacings : List Nat) (clean : Bool) : IO Bool := do

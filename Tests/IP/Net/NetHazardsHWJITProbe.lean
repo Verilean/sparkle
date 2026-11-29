@@ -16,7 +16,8 @@
        TCP   20-byte header + 40 payload bytes: done at bytes 19 and 51
        HTTP  status line parser, 45-byte response: done at bytes 11 and 43
      Expected: exactly one done (resp. txStart) per packet.
-     (ARP needs 92 consecutive valid bytes to wrap: unreachable in an Ethernet frame.)
+     (ARP has a 6-bit counter and is not exercised here; whether a valid run long enough to
+      wrap it can reach the parser depends on an upstream limit that is not established.)
   B. A new start / trigger while a burst is in flight.  The builders reload their
      counter unconditionally (`cnt <~ mux start 1 ...`), so the in-flight burst is
      cut at that cycle (the byte of that cycle already mixes the new fields for the

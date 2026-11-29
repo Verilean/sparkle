@@ -124,10 +124,19 @@ def Stream.packet (s : Stream) (mk : Nat → Bool → Bool → Row) (bytes : Lis
 
 /-! ## Handshake checkers -/
 
+/-- Every expected event cycle must lie inside the observed trace: an event the
+    trace is too short to show would otherwise be skipped silently. -/
+def eventsInRange (name : String) (n : Nat) (events : List (String × Nat)) : Array String :=
+  (events.filter fun (_, c) => c >= n).toArray.map fun (what, c) =>
+    s!"{name}: expected {what} at cycle {c} is outside the observed trace ({n} cycles)"
+
 /-- Parser checker.  `doneCol` / `fieldCols` are output columns; `fields p` is
     the field vector the pure parse of packet `p` must give. -/
 def parserPacketErrors (name : String) (tr : Array Row) (pkts : Array (Nat × Nat × List Nat))
     (doneCol : Nat) (fieldCols : Array Nat) (fields : List Nat → Array Nat) : Array String := Id.run do
+  let oob := eventsInRange name tr.size (pkts.toList.flatMap fun p =>
+    [("the first byte", p.1), ("the last byte", p.2.1), ("done (one cycle after the last byte)", p.2.1 + 1)])
+  if !oob.isEmpty then return oob.extract 0 6
   let obs : Array Obs := tr.map fun r => { done := r[doneCol]! != 0, outs := fieldCols.map (r[·]!) }
   let spec : Spec := { name, minLat := 1, maxLat := tr.size, maxWidth := 1, stable := true }
   let starts := pkts.map (·.1)
@@ -146,12 +155,15 @@ def parserPacketErrors (name : String) (tr : Array Row) (pkts : Array (Nat × Na
 def burstErrors (name : String) (tr : Array Row) (validCol byteCol : Nat) (lastCol startCol : Option Nat)
     (bursts : Array (Nat × List Nat)) : Array String := Id.run do
   let n := tr.size
+  let oob := eventsInRange name n (bursts.toList.flatMap fun (t, bs) =>
+    ("start", t) :: (if bs.isEmpty then [] else [("the last byte of the burst", t + bs.length)]))
+  if !oob.isEmpty then return oob.extract 0 6
   let mut errs : Array String := #[]
   let mut expValid : Array Bool := Array.replicate n false
   let mut expLast : Array Bool := Array.replicate n false
   let mut expStart : Array Bool := Array.replicate n false
   for (t, bs) in bursts do
-    if t < n then expStart := expStart.set! t true
+    expStart := expStart.set! t true
     for k in [0:bs.length] do
       let c := t + 1 + k
       if c < n then
@@ -171,6 +183,29 @@ def burstErrors (name : String) (tr : Array Row) (validCol byteCol : Nat) (lastC
         errs := errs.push s!"{name}: start = {tr[c]![sc]!} at cycle {c}, expected {if expStart[c]! then 1 else 0}"
     | none => pure ()
   return errs
+
+/-- Controls of the range check of `parserPacketErrors` / `burstErrors` on synthetic
+    traces: a normal trace is accepted; an empty trace, a cut in the middle and a cut
+    just before the last expected cycle are rejected. -/
+def rangeControls : IO Bool := do
+  let mut ok := true
+  -- parser: column 0 = done, column 1 = field; packet cycles 0..3, done expected at 4
+  let pkts : Array (Nat × Nat × List Nat) := #[(0, 3, [1, 2, 3, 4])]
+  let ptr (n : Nat) (early := false) : Array Row := (Array.range n).map fun c => #[if c == (if early then 1 else 4) then 1 else 0, if c >= 4 then 7 else 0]
+  let pe (n : Nat) (early := false) := parserPacketErrors "ctl" (ptr n early) pkts 0 #[1] (fun _ => #[7])
+  ok := (← check "range control: parser checker accepts a normal trace (8 cycles)" (pe 8).isEmpty) && ok
+  ok := (← check "range control: parser checker rejects an empty trace" (!(pe 0).isEmpty)) && ok
+  ok := (← check "range control: parser checker rejects a cut in the middle (2 cycles)" (!(pe 2).isEmpty)) && ok
+  ok := (← check "range control: parser checker rejects a 3-cycle trace with an early done (done at 1, packet 0..3)" (!(pe 3 true).isEmpty)) && ok
+  ok := (← check "range control: parser checker rejects a cut just before the expected done (4 cycles)" (!(pe 4).isEmpty)) && ok
+  -- burst: column 0 = valid, column 1 = byte; trigger at 3, bytes 1, 2 on cycles 4, 5
+  let btr (n : Nat) : Array Row := (Array.range n).map fun c => #[if c == 4 || c == 5 then 1 else 0, if c == 4 then 1 else if c == 5 then 2 else 0]
+  let be (n : Nat) := burstErrors "ctl" (btr n) 0 1 none none #[(3, [1, 2])]
+  ok := (← check "range control: burst checker accepts a normal trace (8 cycles)" (be 8).isEmpty) && ok
+  ok := (← check "range control: burst checker rejects an empty trace" (!(be 0).isEmpty)) && ok
+  ok := (← check "range control: burst checker rejects a cut in the middle (4 cycles)" (!(be 4).isEmpty)) && ok
+  ok := (← check "range control: burst checker rejects a cut just before the last byte (5 cycles, last byte on 5)" (!(be 5).isEmpty)) && ok
+  pure ok
 
 /-- Big-endian concatenation of `n` bytes of value `v`. -/
 def beBytes (n v : Nat) : List Nat := (List.range n).map fun k => (v >>> (8 * (n - 1 - k))) % 256
