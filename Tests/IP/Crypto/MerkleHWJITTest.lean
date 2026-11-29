@@ -109,16 +109,14 @@ def run (h : JITHandle) (lat : Nat) (leaves : Array Nat) (gap : Nat) (midPush : 
   let mut stale := 0
   while c < 40000 && (next < leaves.size || pending.isSome || tr.size < 4 || !(tr.back!.ready) || idle < 8) do
     seed := lcg seed
-    let prevReady := if tr.size == 0 then true else tr.back!.ready
     let isMid := match midPush with
       | some m => midCycle == 0 && pushes.size == m + 1 && c == pushes[m]! + 2
       | none => false
     let doStart := c == 1 || isMid
-    let doPush := !doStart && c ≥ 3 && next < leaves.size && prevReady && idle ≥ gap && stale == 0
-    let junkPush := !doStart && !doPush && !prevReady && (seed >>> 20) % 3 == 0
+    let staleNow := stale
     JIT.setInput h 0 (if doStart then 1 else 0)
-    JIT.setInput h 1 (if doPush || junkPush then 1 else 0)
-    setWords h 2 8 (if doPush then leaves[next]! else garbage seed 1 256)
+    JIT.setInput h 1 0
+    setWords h 2 8 (garbage seed 1 256)
     if stale > 0 then
       JIT.setInput h 18 1
       setWords h 10 8 (garbage seed 3 256)
@@ -128,12 +126,20 @@ def run (h : JITHandle) (lat : Nat) (leaves : Array Nat) (gap : Nat) (midPush : 
       setWords h 10 8 (garbage seed 2 256)
     JIT.eval h
     let mut o ← readObs h
+    -- `ready` does not depend on the inputs: decide the push (real when ready, garbage when busy)
+    let doPush := !doStart && c ≥ 3 && next < leaves.size && o.ready && idle ≥ gap && staleNow == 0
+    let junkPush := !doStart && !doPush && !o.ready && (seed >>> 20) % 3 == 0
+    if doPush || junkPush then
+      JIT.setInput h 1 1
+      if doPush then setWords h 2 8 leaves[next]!
+      JIT.eval h
+      o ← readObs h
     if o.req && pending.isNone && !doStart then
       pending := some (c + lat, combine o.left o.right)
       reqs := reqs.push (c, o.left, o.right)
     match pending with
     | some (due, out) =>
-      if due == c && stale == 0 then
+      if due == c && staleNow == 0 then
         JIT.setInput h 18 1
         setWords h 10 8 out
         JIT.eval h
@@ -244,7 +250,7 @@ def main : IO Unit := do
   ok := (← check "unmodified run passes" (check1 "x" 1 leaves tr pushes reqs).isEmpty) && ok
   ok := (← check "wrong combiner latency in the model flagged" (!(check1 "x" 2 leaves tr pushes reqs).isEmpty)) && ok
   ok := (← check "other leaves flagged" (!(check1 "x" 1 (leavesN 8 |>.extract 1 8) tr pushes reqs).isEmpty)) && ok
-  let last := pushes.back! + 6
+  let last := pushes.back! + 2   -- leaf 7 lands in the empty slot 0: no combine, state visible 2 cycles after the push
   ok := (← check "a flipped slot word flagged"
     (!(check1 "x" 1 leaves (tr.modify last fun o => { o with slots := o.slots.modify 0 (· ^^^ 1) }) pushes reqs).isEmpty)) && ok
   ok := (← check "a wrong occupancy flagged"
@@ -257,6 +263,32 @@ def main : IO Unit := do
     (!(check1 "x" 1 leaves tr pushes (reqs.push (3, 0, 0))).isEmpty)) && ok
   JIT.destroy h
   if !ok then
+    IO.println "\nFAIL"
+    IO.Process.exit 1
+  IO.println "\nALL PASS"
+
+/-- Probe: the 16th leaf.  The module doc promises up to 2^4 = 16 leaves, but the root of a full
+    16-leaf tree would live in a fifth slot (the root of 2^k leaves is in slot k) which does not
+    exist.  Checked: after the 16th push `ready` returns and the 16-leaf `Merkle.commit` root is
+    visible in one of the slots. -/
+def overflowMain : IO Unit := do
+  IO.println "=== merkleRootHW — 16th leaf ==="
+  (← IO.getStdout).flush
+  let sim ← merkleTop.Sim.load
+  let h := sim.handle
+  let leaves := leavesN 16
+  let (tr, pushes, reqs, _) ← run h 1 leaves 0
+  let errs := check1 "16 leaves" 1 (leaves.extract 0 15) tr (pushes.extract 0 15) (reqs.filter (·.1 ≤ pushes[15]!))
+  IO.println s!"  {if errs.isEmpty then "✓" else "✗"} the first 15 leaves behave"
+  let root := digestToNat (commit ((List.range 16).toArray.map fun i => 100 + i))
+  let s := pushes[15]!
+  let o := tr[tr.size - 1]!
+  let found := o.slots.any (· == root)
+  IO.println s!"  final: ready {o.ready}, occ {o.occ}, slots hold the 16-leaf root: {found}"
+  IO.println s!"  {if found then "✓" else "✗"} the 16-leaf root is observable after the 16th push (module doc: up to 16 leaves)"
+  discard (pure s)
+  JIT.destroy h
+  if !found || !o.ready || !errs.isEmpty then
     IO.println "\nFAIL"
     IO.Process.exit 1
   IO.println "\nALL PASS"

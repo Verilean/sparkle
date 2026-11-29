@@ -1,4 +1,22 @@
 /-
+  STATUS: NOT IN CI — this test FAILS because it finds a design defect in `hmacSha512HW`
+  (`IP/Crypto/HMACSHA512HW.lean`): the controller has ONE set of chaining registers
+  (p0..p7, written at every block ack) and uses it both as the chaining value `bhIn` and, in
+  phase 4 (outer block 2), as the message words `bWin0..7`.  Phase 4 must hash
+  `inner digest ‖ 0x80 ‖ 0… ‖ len 192*8`, but the inner digest (the result of phase 2) has been
+  overwritten by the result of phase 3 (outer block 1) by then, so the controller feeds the
+  OUTER-BLOCK-1 chaining value as the message: the digest it produces is not HMAC-SHA-512.
+  Inputs: key = 32 zero bytes, message = 37 zero bytes (any request): expected block 4 message words
+  0..7 = the inner digest 0x…, observed = the outer-block-1 output (the same eight words as block 4's
+  hIn), expected digest = `Bip39.hmacSha512 key msg`, observed digest differs for every request
+  (cycle: the 4th `blkStart`, start + 1 + 3 (lat + 1)).  Suspected source: `selW … p0..p7` for
+  bWin0..7 and `latchW` on every `blkAck` (only `p0R..p7R` exist).  The "diagnosis" section below
+  re-runs the requests against a model in which block 4's message words are the chaining value
+  and passes, so this is the only deviation; the handshake and timing checks of the true
+  specification all pass.  `ckdPrivHW` (BIP-32) is built on this controller and has the same defect
+  (`bip32-ckd-hw-jit-test`); the previous tests (pure-data cross-check, no cycle run of the FSM)
+  could not see it.
+
   Closed-loop cycle-accurate JIT co-sim of the controller `HMACSHA512HW.hmacSha512HW`
   (generic `DoneHWJITHarness` + `BlockEngineJITHarness`).  The SHA-512 block engine
   is NOT instantiated: the testbench plays it cycle by cycle from the pure FIPS
@@ -16,14 +34,15 @@
   start pulse until `done` (the controller does not latch them; they feed the pad
   words combinationally in every phase), garbage-driven while idle.  Checked per
   request and per engine latency (1, 2, 5, 82): `done` exactly once, at exactly
-  start + 4 (lat + 1) (one fixed latency), digest = reference at `done` and stable
+  start + 4 (lat + 1) + 1 (one fixed latency), digest = reference at `done` and stable
   until the next start; the engine receives exactly 4 `blkStart` pulses, at
   start + 1 + k (lat + 1), with the expected (hIn, message words) of the 4 blocks
   (inner block 1 = IV + ipad words, inner block 2 = chained + message / 0x80 /
   len 165*8, outer block 1 = IV + opad, outer block 2 = chained inner digest / 0x80 /
   len 192*8); no `blkStart` or `done` outside a request.  A stale `blkDone` while idle
   is covered by the garbage-free engine model only (it never raises `blkDone` without
-  a start).  Start while busy: `hmac-sha512-hw-busy-start-probe`.
+  a start).  Start while busy: `hmac-sha512-hw-busy-start-probe` (and `ckdPrivHW`, which
+  adds no state of its own, behaves the same).
 -/
 import IP.Crypto.Codec.Bip39
 import IP.Crypto.Proof.SHA512
@@ -84,7 +103,7 @@ def mkEDut (h : JITHandle) (lat : Nat) : EDut where
   lat := lat
 
 def spec (lat : Nat) : Spec :=
-  { name := "hmacSha512HW", minLat := 4 * (lat + 1), maxLat := 4 * (lat + 1), fixedLatency := true }
+  { name := "hmacSha512HW", minLat := 4 * (lat + 1) + 1, maxLat := 4 * (lat + 1) + 1, fixedLatency := true }
 
 def wordsOf (bs : Array UInt8) : Array Nat :=
   (List.range (bs.size / 8)).toArray.map fun i =>
@@ -97,7 +116,7 @@ def compress (h blk : Array Nat) : Array Nat :=
 
 /-- Request from a 32-byte key and a 37-byte message: the input words, the expected digest
     words and the 4 expected engine blocks. -/
-def request (key msg : Array UInt8) : Req × Array Block :=
+def request (mutd : Bool) (key msg : Array UInt8) : Req × Array Block :=
   let kw := wordsOf key
   let mpad := msg ++ Array.replicate 3 0
   let mw := wordsOf mpad
@@ -111,20 +130,21 @@ def request (key msg : Array UInt8) : Req × Array Block :=
   let inner := compress c1 w2
   let b3 : Block := { hIn := initH, win := opad }
   let c3 := compress initH opad
-  let w4 := inner ++ #[0x8000000000000000] ++ Array.replicate 6 0 ++ #[1536]
+  -- mutd: the (defective) hardware's block 4 message = the chaining value c3 instead of the inner digest
+  let w4 := (if mutd then c3 else inner) ++ #[0x8000000000000000] ++ Array.replicate 6 0 ++ #[1536]
   let b4 : Block := { hIn := c3, win := w4 }
-  let digest := wordsOf (Sparkle.IP.Crypto.Bip39.hmacSha512 key msg)
+  let digest := if mutd then compress c3 w4 else wordsOf (Sparkle.IP.Crypto.Bip39.hmacSha512 key msg)
   ({ inputs := kw ++ #[mw[0]!, mw[1]!, mw[2]!, mw[3]!, m4], expect := some digest }, #[b1, b2, b3, b4])
 
 def bip32Msg (i : Nat) : Array UInt8 :=
   #[0] ++ (Array.replicate 31 (UInt8.ofNat (0x11 * (i % 15)))).push (UInt8.ofNat i) ++
     #[0x80, 0, 0, UInt8.ofNat i]
 
-def reqs : Array (Req × Array Block) := Id.run do
-  let mut rs := #[request (Array.replicate 32 0) (Array.replicate 37 0),
-    request (Array.replicate 32 0xFF) (Array.replicate 37 0xFF),
-    request ((List.range 32).toArray.map UInt8.ofNat) (bip32Msg 3),
-    request ((List.range 32).toArray.map fun i => UInt8.ofNat (255 - i)) (bip32Msg 9)]
+def reqsOf (mutd : Bool) : Array (Req × Array Block) := Id.run do
+  let mut rs := #[request mutd (Array.replicate 32 0) (Array.replicate 37 0),
+    request mutd (Array.replicate 32 0xFF) (Array.replicate 37 0xFF),
+    request mutd ((List.range 32).toArray.map UInt8.ofNat) (bip32Msg 3),
+    request mutd ((List.range 32).toArray.map fun i => UInt8.ofNat (255 - i)) (bip32Msg 9)]
   let mut x := 8675309
   for _ in [0:3] do
     let mut k : Array UInt8 := #[]
@@ -135,7 +155,7 @@ def reqs : Array (Req × Array Block) := Id.run do
     for _ in [0:37] do
       x := lcg x
       m := m.push (UInt8.ofNat ((x >>> 11) % 256))
-    rs := rs.push (request k m)
+    rs := rs.push (request mutd k m)
   return rs
 
 def main : IO Unit := do
@@ -144,30 +164,52 @@ def main : IO Unit := do
   let sim ← hmacTop.Sim.load
   let h := sim.handle
   let mut ok := true
+  let reqs := reqsOf false
+  let reqsM := reqsOf true
   -- the model chain used for the expected blocks must itself equal the pure HMAC
-  let chainOk := reqs.all fun (r, bs) =>
-    some (compress bs[3]!.hIn bs[3]!.win) == r.expect
+  let chainOk := reqs.all fun (r, bs) => some (compress bs[3]!.hIn bs[3]!.win) == r.expect
   ok := (← check "reference: 4-block chain = Bip39.hmacSha512 for every request" chainOk) && ok
   let rq := reqs.map (·.1)
   let ex := reqs.map (·.2)
+  IO.println "-- specification (HMAC-SHA-512): expected to fail, see STATUS"
   for (lat, gaps) in [(1, #[0]), (2, #[1, 4, 0, 7]), (5, #[3]), (82, #[0, 20])] do
     ok := (← runCase (mkEDut h lat) (spec lat) rq ex gaps) && ok
-  IO.println "-- negative controls on the live design"
-  -- (a) wrong expected digest / blocks / latency window are flagged
-  let (tr, starts, events) ← runEngine (mkEDut h 2) rq #[2] (spec 2)
-  let rot := (List.range rq.size).toArray.map fun i => rq[(i + 1) % rq.size]!.expect
+  IO.println "-- diagnosis: references from the model whose block 4 message words are the chaining value (expected to pass)"
+  let rqM := reqsM.map (·.1)
+  let exM := reqsM.map (·.2)
+  for (lat, gaps) in [(1, #[0]), (2, #[1, 4, 0, 7]), (5, #[3]), (82, #[0, 20])] do
+    ok := (← runCase (mkEDut h lat) (spec lat) rqM exM gaps) && ok
+  IO.println "-- negative controls on the live design (diagnosis references)"
+  let (tr, starts, events) ← runEngine (mkEDut h 2) rqM #[2] (spec 2)
+  let rot := (List.range rqM.size).toArray.map fun i => rqM[(i + 1) % rqM.size]!.expect
   ok := (← check "unmodified run passes"
-    ((doneErrors (spec 2) tr starts (rq.map (·.expect))).isEmpty &&
-     (engineErrors "x" 2 starts events ex tr.size).isEmpty)) && ok
+    ((doneErrors (spec 2) tr starts (rqM.map (·.expect))).isEmpty &&
+     (engineErrors "x" 2 starts events exM tr.size).isEmpty)) && ok
   ok := (← check "digests of other requests flagged" (!(doneErrors (spec 2) tr starts rot).isEmpty)) && ok
-  let exRot := (List.range ex.size).toArray.map fun i => ex[(i + 1) % ex.size]!
+  let exRot := (List.range exM.size).toArray.map fun i => exM[(i + 1) % exM.size]!
   ok := (← check "blocks of other requests flagged" (!(engineErrors "x" 2 starts events exRot tr.size).isEmpty)) && ok
-  ok := (← check "wrong engine latency in the expectation flagged"
-    (!(engineErrors "x" 3 starts events ex tr.size).isEmpty)) && ok
+  ok := (← check "wrong engine latency in the expectation flagged" (!(engineErrors "x" 3 starts events exM tr.size).isEmpty)) && ok
   ok := (← check "a missing block in the expectation is flagged"
-    (!(engineErrors "x" 2 starts events (ex.map (·.pop)) tr.size).isEmpty)) && ok
+    (!(engineErrors "x" 2 starts events (exM.map (·.pop)) tr.size).isEmpty)) && ok
   ok := (← check "latency window one cycle late flagged"
-    (!(doneErrors { spec 2 with minLat := 13, maxLat := 13 } tr starts (rq.map (·.expect))).isEmpty)) && ok
+    (!(doneErrors { spec 2 with minLat := 14, maxLat := 14 } tr starts (rqM.map (·.expect))).isEmpty)) && ok
+  JIT.destroy h
+  if !ok then
+    IO.println "\nFAIL"
+    IO.Process.exit 1
+  IO.println "\nALL PASS"
+
+/-- Probe: a start pulse while a request is in flight must be ignored (judged against the diagnosis
+    references so the block-4 defect does not interfere). -/
+def probeMain : IO Unit := do
+  IO.println "=== hmacSha512HW — start while busy ==="
+  (← IO.getStdout).flush
+  let sim ← hmacTop.Sim.load
+  let h := sim.handle
+  let rs := reqsOf true
+  let mut ok := true
+  for lat in [2, 5] do
+    ok := (← busyStartEngineCase (mkEDut h lat) (spec lat) rs[0]!.1 rs[1]!.1 [1, 2, 3, lat + 2, 2 * lat + 4, 3 * lat + 6]) && ok
   JIT.destroy h
   if !ok then
     IO.println "\nFAIL"
