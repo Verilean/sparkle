@@ -143,7 +143,7 @@ while busy (as the earlier fixes): the second pulse must be ignored; observed be
 | `hkdf-hw-jit-test` | `hkdfExpandHW` with modelled HMAC round: trig/counter/tPrev per round, sticky done, N up to 255, restart | 0 / 60 s | crypto-cosim |
 | `ghash-full-hw-jit-test` | `ghashFullHW`: ready/result/acceptance per cycle over 5 messages (blocks chosen so the multiplier operand is even, see gmul defect) | 0 / 64 s | crypto-cosim |
 | `aes-gcm-hw-jit-test` | `gcmCounterHW` (inc32, 12k random cycles) and `gcmTagAccumulatorHW` with modelled multiplier | 0 / 56 s | crypto-cosim |
-| `curve-mul-hw-jit-test` | secp256k1 / P-256 / Ed25519 field + order multipliers: 27 requests each, latency 258 | 0 / ~120 s | crypto-curve-cosim |
+| `curve-mul-hw-jit-test` | secp256k1 / P-256 / Ed25519 field + order multipliers: 27 requests each, latency 258 | 0 / 54 s | crypto-curve-cosim |
 | `secp256k1-jac-hw-jit-test`, `p256-jac-hw-jit-test` | `pointOpHW` (7/8/16 multiplies, exact latency, raw formulas) and `scalarMulHW` ladder (512 ops, R0 = ladder model, affine = `PointJac.mulScalar`), engines modelled, lat 1/3 | 0 / 48 s, 74 s | crypto-curve-cosim |
 | `ed25519-point-hw-jit-test` | Ed25519 point-op (8/9 multiplies) and scalar-mul (data-dependent op count) | 0 / 89 s | crypto-curve-cosim |
 | `g2-point-hw-jit-test` | G2 point-op over Fp2 (Montgomery domain) and scalar-mul (510 ops) | 0 / 173 s | not in CI (time) |
