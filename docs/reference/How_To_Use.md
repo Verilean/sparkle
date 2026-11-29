@@ -80,7 +80,9 @@ Replace them: `@SPARKLE_URL@` with `https://github.com/Verilean/sparkle.git` and
 with the pin (a full SHA, or the tag `v0.2.1` once it exists):
 
 ```bash
-sed -i "s|@SPARKLE_URL@|https://github.com/Verilean/sparkle.git|; s|@SPARKLE_REV@|$PIN|" lakefile.toml
+# portable (GNU and BSD/macOS sed): write a new file, then move it over
+sed -e "s|@SPARKLE_URL@|https://github.com/Verilean/sparkle.git|" -e "s|@SPARKLE_REV@|$PIN|" \
+    lakefile.toml > lakefile.toml.new && mv lakefile.toml.new lakefile.toml
 ```
 
 The package is called `sparkle` (the `name` must match the upstream package name). The library
@@ -109,7 +111,10 @@ and [`Consume.lean`](../../Tests/Downstream/ProofConsumer/ProofConsumer/Consume.
 
 [`scripts/ci/proof_consumer.sh`](../../scripts/ci/proof_consumer.sh) does Steps 1 to 3 in a fresh
 directory and, in addition, fails if the resolved dependency is not the pinned commit, if the
-toolchain differs, or if the build has a `sorry`:
+toolchain differs, or if the build has a `sorry`. It is the script CI runs, on Linux; it uses GNU
+`sed -i` and `date +%s.%N`, so on macOS run Steps 1 to 3 by hand instead (or install GNU sed and
+coreutils). Run it from the directory that holds the clone of Step 1 (the parent of `my_proofs`,
+so `cd ..` if you are inside it):
 
 ```bash
 sparkle-src/scripts/ci/proof_consumer.sh https://github.com/Verilean/sparkle.git "$FULL_SHA" /tmp/my_proofs_check
@@ -138,10 +143,14 @@ lake build                          # fetches the revision recorded in lake-mani
 
 ## Step 5 — Your own circuit
 
-Add a module to the library (`MyProject/Foo.lean`, imported from the library root) with the
-two imports and one `#ved_u1`, as in `Produce.lean`:
+Add a module to the project's library `ProofConsumer` (the only `lean_lib` in `lakefile.toml`):
+create `ProofConsumer/Foo.lean` with one import and one `#ved_u1`, as in `Produce.lean`, and add
+`import ProofConsumer.Foo` to `ProofConsumer.lean`, the library root, so that
+`lake build ProofConsumer` builds it. (To use your own name instead, rename the library in
+`lakefile.toml`, its root file and its directory together.)
 
 ```lean
+-- ProofConsumer/Foo.lean
 import SparkleProof.Single
 
 open Sparkle.Core.Domain Sparkle.Core.Signal
