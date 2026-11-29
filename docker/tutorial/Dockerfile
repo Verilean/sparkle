@@ -401,10 +401,12 @@ WORKDIR /workspace/sparkle
 #   - verilator/, firmware/, linux-patches/
 #                                    (RTL/firmware build, not used by tutorial)
 #   - Tests/                         (not in the tutorial build graph)
-#   - Examples/, IP/, Tools/         (other lean_libs the lakefile
+#   - Examples/                      (a lean_lib the lakefile
 #                                    declares but `lake build
 #                                    TutorialNotebooks Display` does
 #                                    not descend into)
+# IP/ IS copied: chapters 11, 12 and 14 import IP.Crypto, IP.Control
+# and IP.Net modules (the v0.2.0 tag build failed without it).
 #
 # Together these prune the build context from ~9 GB down to a few
 # MB and make the COPY layers stable across most edits.
@@ -440,6 +442,7 @@ RUN set -eux; \
 COPY Sparkle ./Sparkle
 COPY Sparkle.lean ./Sparkle.lean
 COPY Tools ./Tools
+COPY IP ./IP
 COPY docs/tutorial ./docs/tutorial
 COPY tutorial-extended ./tutorial-extended
 

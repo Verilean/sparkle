@@ -194,6 +194,56 @@ jobs:
         retention-days: 1
         compression-level: 0
 
+  # The runnable examples of the research documents: every file under
+  # docs/research/examples must exit 0 (outputs are pinned inside the files with
+  # `#guard`, `#guard_msgs` and `decide`, so a changed result makes the file fail).
+  # The gates `ved-pr` and `ved-full` below require this job to succeed.
+  docs-examples:
+    name: docs-examples
+    needs: ved-deps
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Install Elan
+      run: |
+        curl https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh -sSf | sh -s -- -y
+        echo "$HOME/.elan/bin" >> $GITHUB_PATH
+
+    - name: Install Lean toolchain
+      run: elan default $(cat lean-toolchain)
+
+    - name: Download shared .lake
+      uses: actions/download-artifact@v4
+      with:
+        name: ved-deps-lake
+        path: ${{ runner.temp }}
+
+    - name: Restore shared .lake
+      run: zstd -dc "$RUNNER_TEMP/lake.tar.zst" | tar -xf -
+
+    - name: Build the modules the examples import
+      run: |
+        set -euo pipefail
+        mods=$(grep -h '^import ' $(find docs/research/examples -name '*.lean') | awk '{print $2}' | sort -u)
+        lake build $mods
+
+    - name: Run every example (exit 0 required)
+      run: |
+        set -uo pipefail
+        fail=0
+        for f in $(find docs/research/examples -name '*.lean' | sort); do
+          echo "::group::lake env lean $f"
+          start=$(date +%s)
+          if lake env lean "$f"; then rc=0; else rc=$?; fi
+          echo "::endgroup::"
+          echo "exit $rc  $(( $(date +%s) - start )) s  $f"
+          [ "$rc" -eq 0 ] || fail=1
+        done
+        exit $fail
+
   ved-pr-part:
     name: ved-pr (${{ matrix.part }})
     if: github.event_name == 'pull_request' || inputs.set == 'pr'
@@ -370,11 +420,14 @@ jobs:
 
   ved-pr:
     if: always() && (github.event_name == 'pull_request' || inputs.set == 'pr')
-    needs: [ved-pr-part, ved-corpus]
+    needs: [ved-pr-part, docs-examples, ved-corpus]
     runs-on: ubuntu-latest
     steps:
-    - name: Every ved-pr part and the corpus succeeded
-      run: test "${{ needs.ved-pr-part.result }}" = success -a "${{ needs.ved-corpus.result }}" = success
+    - name: Every ved-pr part, the docs examples and the corpus succeeded
+      run: |
+        test "${{ needs.ved-pr-part.result }}" = success
+        test "${{ needs.docs-examples.result }}" = success
+        test "${{ needs.ved-corpus.result }}" = success
 
   # `ved-full` runs as a matrix of independent parts, like `ved-pr`; every
   # original check target is in exactly one part.  `ved-full` (below) fails
@@ -516,8 +569,11 @@ jobs:
 
   ved-full:
     if: always() && github.event_name != 'pull_request' && inputs.set != 'pr'
-    needs: [ved-full-part, ved-corpus]
+    needs: [ved-full-part, docs-examples, ved-corpus]
     runs-on: ubuntu-latest
     steps:
-    - name: Every ved-full part and the corpus succeeded
-      run: test "${{ needs.ved-full-part.result }}" = success -a "${{ needs.ved-corpus.result }}" = success
+    - name: Every ved-full part, the docs examples and the corpus succeeded
+      run: |
+        test "${{ needs.ved-full-part.result }}" = success
+        test "${{ needs.docs-examples.result }}" = success
+        test "${{ needs.ved-corpus.result }}" = success
