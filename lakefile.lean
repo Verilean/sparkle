@@ -2046,3 +2046,17 @@ lean_exe «arp-hw-jit-test» where
 lean_exe «icmp-hw-jit-test» where
   root := `Tests.Drivers.IcmpHWJITTestMain
   supportInterpreter := true
+
+-- JIT co-sim of the Ethernet RX / TX framers: hdrDone once per frame, header fields and
+-- payload beats, TX wire stream / sop / eop / valid, every output of every cycle against
+-- a cycle model (directed + random).
+lean_exe «ethernet-hw-jit-test» where
+  root := `Tests.Drivers.EthernetHWJITTestMain
+  supportInterpreter := true
+
+-- PROBE, NOT IN CI (expected rc=1 until fixed): rxFramer reports a phantom payload beat
+-- (payloadValid with the new frame's first DMAC byte) in the sop cycle of every frame after
+-- the first, because the payload state is sticky.
+lean_exe «ethernet-rx-sop-payload-hw-jit-probe» where
+  root := `Tests.Drivers.EthernetRxSopPayloadHWJITProbeMain
+  supportInterpreter := true
