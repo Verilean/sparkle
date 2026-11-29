@@ -27,50 +27,50 @@ variable {c : Contract} {m : Module} {f : c.table.Ty}
 
 /-- The declaration/contract correspondence (arity, coverage of every output projection,
 distinct port names, positive widths). -/
-theorem U1Stmt.corr (h : U1Stmt c m f) : CorrStmt c := h.1
+theorem u1_corr (h : U1Stmt c m f) : CorrStmt c := h.1
 
 /-- The returned module's ports and register shape match the contract. -/
-theorem U1Stmt.shape (h : U1Stmt c m f) : ShapeStmt c m := h.2.1
+theorem u1_shape (h : U1Stmt c m f) : ShapeStmt c m := h.2.1
 
 /-- Declared widths of every port and wire agree with the module's types. -/
-theorem U1Stmt.width (h : U1Stmt c m f) : WidthStmt c m := h.2.2.1
+theorem u1_width (h : U1Stmt c m f) : WidthStmt c m := h.2.2.1
 
 /-- Some arrangement of the body assigns every wire before reading it (and the body is a
 well-formed netlist in the sense of `OrderStmt`); the output statement is not vacuous. -/
-theorem U1Stmt.order (h : U1Stmt c m f) : OrderStmt m := h.2.2.2.1
+theorem u1_order (h : U1Stmt c m f) : OrderStmt m := h.2.2.2.1
 
 /-- The order-free output statement: every well-ordered arrangement of the module's
 statements produces the declaration's outputs. -/
-theorem U1Stmt.outputs (h : U1Stmt c m f) : OutputsStmt c m f := h.2.2.2.2
+theorem u1_outputs (h : U1Stmt c m f) : OutputsStmt c m f := h.2.2.2.2
 
 /-- The module's statements in their own order, when that order is already well-ordered
 (`woCheck [] m.body = true`, decidable): the output statement over `m.body` itself. -/
-theorem U1Stmt.outputsOn_body (h : U1Stmt c m f)
+theorem u1_outputsOn_body (h : U1Stmt c m f)
     (hwo : Sparkle.IR.Reorder.woCheck [] m.body = true) : OutputsOn c m m.body f :=
-  outputs_body h.outputs hwo
+  outputs_body (u1_outputs h) hwo
 
 /-- **Output agreement.**  On every admissible input stream (`InputsOk`: data inputs fit
 their widths, reset held at 0; the clock value is not constrained) and every horizon `K`,
 the run of the module body from the initial state `st0` exists, and at every cycle `t < K`
 every output port carries the value of the original declaration (`srcOf`). -/
-theorem U1Stmt.output_agrees (h : U1Stmt c m f)
+theorem u1_output_agrees (h : U1Stmt c m f)
     (hwo : Sparkle.IR.Reorder.woCheck [] m.body = true)
     (ins : Nat → String → Nat) (hok : InputsOk c m ins) (K : Nat) :
     ∃ envs, runModule (declWidth m) m.body (seedFwd m K ins) K (st0 c m)
         (fun _ _ => 0) = some envs ∧
       ∀ t, t < K → ∀ o ∈ c.outputs, ∃ env, envs[t]? = some env ∧
         env o.name = srcOf c f ins o.name t :=
-  h.outputsOn_body hwo ins hok K
+  u1_outputsOn_body h hwo ins hok K
 
 /-- The same, for one cycle `t < K` and one output port `o`. -/
-theorem U1Stmt.output_at (h : U1Stmt c m f)
+theorem u1_output_at (h : U1Stmt c m f)
     (hwo : Sparkle.IR.Reorder.woCheck [] m.body = true)
     (ins : Nat → String → Nat) (hok : InputsOk c m ins) (K : Nat)
     (t : Nat) (ht : t < K) (o : Port) (ho : o ∈ c.outputs) :
     ∃ envs, runModule (declWidth m) m.body (seedFwd m K ins) K (st0 c m)
         (fun _ _ => 0) = some envs ∧
       ∃ env, envs[t]? = some env ∧ env o.name = srcOf c f ins o.name t := by
-  obtain ⟨envs, hrun, hall⟩ := h.output_agrees hwo ins hok K
+  obtain ⟨envs, hrun, hall⟩ := u1_output_agrees h hwo ins hok K
   exact ⟨envs, hrun, hall t ht o ho⟩
 
 end SparkleProof

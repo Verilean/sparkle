@@ -559,6 +559,9 @@ lean_lib «Tests.Ved.PilotB0Fixture» where
 lean_lib «Tests.Ved.U1ContractCheck» where
   roots := #[`Tests.Ved.U1ContractCheck]
 
+lean_lib «Tests.Ved.SparkleProofFacadeCheck» where
+  roots := #[`Tests.Ved.SparkleProofFacadeCheck]
+
 lean_lib «Tests.Ved.U1EntryCheck» where
   roots := #[`Tests.Ved.U1EntryCheck]
 
