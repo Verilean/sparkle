@@ -130,13 +130,11 @@ def eventsInRange (name : String) (n : Nat) (events : List (String × Nat)) : Ar
   (events.filter fun (_, c) => c >= n).toArray.map fun (what, c) =>
     s!"{name}: expected {what} at cycle {c} is outside the observed trace ({n} cycles)"
 
-/-- Parser checker.  `doneCol` / `fieldCols` are output columns; `fields p` is
-    the field vector the pure parse of packet `p` must give. -/
-def parserPacketErrors (name : String) (tr : Array Row) (pkts : Array (Nat × Nat × List Nat))
+/-- The parser checker WITHOUT the range pre-check (`parserPacketErrors` below adds it).
+    Kept separate only so that `rangeControls` can show a trace that this part alone
+    accepts and the full checker rejects. -/
+def parserPacketErrorsNoRange (name : String) (tr : Array Row) (pkts : Array (Nat × Nat × List Nat))
     (doneCol : Nat) (fieldCols : Array Nat) (fields : List Nat → Array Nat) : Array String := Id.run do
-  let oob := eventsInRange name tr.size (pkts.toList.flatMap fun p =>
-    [("the first byte", p.1), ("the last byte", p.2.1), ("done (one cycle after the last byte)", p.2.1 + 1)])
-  if !oob.isEmpty then return oob.extract 0 6
   let obs : Array Obs := tr.map fun r => { done := r[doneCol]! != 0, outs := fieldCols.map (r[·]!) }
   let spec : Spec := { name, minLat := 1, maxLat := tr.size, maxWidth := 1, stable := true }
   let starts := pkts.map (·.1)
@@ -148,6 +146,16 @@ def parserPacketErrors (name : String) (tr : Array Row) (pkts : Array (Nat × Na
     if c < tr.size && tr[c]![doneCol]! == 0 then
       errs := errs.push s!"{name}: no done one cycle after the last byte (cycle {p.2.1}, expected done at {c})"
   return errs
+
+/-- Parser checker.  `doneCol` / `fieldCols` are output columns; `fields p` is
+    the field vector the pure parse of packet `p` must give.  Every expected event
+    must lie inside the trace (`eventsInRange`). -/
+def parserPacketErrors (name : String) (tr : Array Row) (pkts : Array (Nat × Nat × List Nat))
+    (doneCol : Nat) (fieldCols : Array Nat) (fields : List Nat → Array Nat) : Array String :=
+  let oob := eventsInRange name tr.size (pkts.toList.flatMap fun p =>
+    [("the first byte", p.1), ("the last byte", p.2.1), ("done (one cycle after the last byte)", p.2.1 + 1)])
+  if !oob.isEmpty then oob.extract 0 6
+  else parserPacketErrorsNoRange name tr pkts doneCol fieldCols fields
 
 /-- Burst checker.  Column `validCol`, `byteCol`, optional `lastCol` / `startCol`;
     `bursts[i] = (trigger cycle, expected bytes)`; the burst's bytes appear on
@@ -198,6 +206,15 @@ def rangeControls : IO Bool := do
   ok := (← check "range control: parser checker rejects a cut in the middle (2 cycles)" (!(pe 2).isEmpty)) && ok
   ok := (← check "range control: parser checker rejects a 3-cycle trace with an early done (done at 1, packet 0..3)" (!(pe 3 true).isEmpty)) && ok
   ok := (← check "range control: parser checker rejects a cut just before the expected done (4 cycles)" (!(pe 4).isEmpty)) && ok
+  -- A trace that only the range check rejects: done at 1 with the right field 7, stable
+  -- afterwards, cut before the expected done at 4.  Without the range check the done
+  -- check at 4 is skipped and no error is reported; with it the trace is rejected.
+  -- If the range check is removed, the second check below fails.
+  let cutGood : Array Row := #[#[0, 0], #[1, 7], #[0, 7]]
+  ok := (← check "range control: without the range check, the cut trace with a correct early done is accepted (the hole)"
+    (parserPacketErrorsNoRange "ctl" cutGood pkts 0 #[1] (fun _ => #[7])).isEmpty) && ok
+  ok := (← check "range control: the parser checker rejects that cut trace (expected done at 4 is outside 3 cycles)"
+    (!(parserPacketErrors "ctl" cutGood pkts 0 #[1] (fun _ => #[7])).isEmpty)) && ok
   -- burst: column 0 = valid, column 1 = byte; trigger at 3, bytes 1, 2 on cycles 4, 5
   let btr (n : Nat) : Array Row := (Array.range n).map fun c => #[if c == 4 || c == 5 then 1 else 0, if c == 4 then 1 else if c == 5 then 2 else 0]
   let be (n : Nat) := burstErrors "ctl" (btr n) 0 1 none none #[(3, [1, 2])]
