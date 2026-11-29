@@ -19,7 +19,8 @@
     per cycle (random start / valid / bytes) and per frame `CRSF.frameCrc`;
     error indication: the register after type + payload + CRC byte is 0 for
     every frame `CRSF.buildFrame` makes (for 3 real frame kinds and random
-    payloads), non-zero when any single byte is corrupted.
+    payloads), non-zero after each tried corruption (bit 0 and bit 7 flipped
+    in every byte position of the frame).
   * `frameAccumulatorHW` (S.BUS; start, byteIn, valid → idx, headerOk,
     footerOk, ch0).  Reference: documented per-cycle model (including the
     5-bit index wrap) and, per frame, `SBUS.buildFrame` / `unpackChannels`:
@@ -30,7 +31,8 @@
     `unpackChannels[0]` once bytes 1 and 2 are in; `headerOk` rises the cycle
     after byte 0 and stays until the next `start`.
   * `oddParityHW` (MIL1553; content → parity): all 65536 contents vs
-    `MIL1553.oddParity` and vs the last bit of `MIL1553.encodeWord`.
+    `MIL1553.oddParity`; vs the last bit of `MIL1553.encodeWord` only on the
+    sampled contents (every 251st, the first 64 and the last ~36).
     `manchesterEncoderHW` (bitIn, enable, start → line): per-cycle model
     (`start` clears the phase and beats `enable`, `enable` toggles it), and
     per word: the 40 half-bit levels for the 20 bits of `encodeWord`
@@ -344,7 +346,7 @@ def crsfSuite (h : JITHandle) : IO Bool := do
       tot := tot + 1
       if crcOk && resid && detected then good := good + 1
       else IO.println s!"    ✗ type=0x{String.ofList (Nat.toDigits 16 f.ftype.toNat)} len={f.payload.size} gap={gap}: crc={crcOk} residue0={resid} corruptionDetected={detected}"
-  ok := (← check s!"{tot} frames: register = frameCrc after the body, 0 after the CRC byte, every single-byte corruption leaves it non-zero ({good}/{tot})"
+  ok := (← check s!"{tot} frames: register = frameCrc after the body, 0 after the CRC byte, every tried corruption (bit 0 / bit 7 flip of each byte) leaves it non-zero ({good}/{tot})"
     (good == tot)) && ok
   IO.println "-- CRSF: live negative control"
   let ins := linRandom 3000 13
@@ -580,8 +582,14 @@ def milSuite (par man : JITHandle) : IO Bool := do
   IO.println "-- Manchester: start mid-bit resets the phase"
   let ins : Array (Nat × Nat × Nat) := #[(1, 1, 1), (1, 1, 0), (0, 1, 0), (0, 1, 1), (0, 1, 0), (1, 1, 0)]
   let act ← runVec man 1 (toVec ins)
-  ok := (← check "bit/enable/start sequence gives 0,1,1,0,0,1 (phase cleared by start, start beats enable)"
-    ((col act 0).toList == [0, 1, 1, 1, 1, 1] || (col act 0).toList == (manRef false ins).toList)) && ok
+  let expWave : List Nat := [0, 0, 0, 1, 1, 1]
+  let wrongWave : List Nat := [0, 1, 1, 1, 1, 1]   -- accepted by the former OR; differs from the model
+  ok := (← check "model gives the unique waveform 0,0,0,1,1,1 for the sequence"
+    ((manRef false ins).toList == expWave)) && ok
+  ok := (← check "bit/enable/start sequence gives 0,0,0,1,1,1 (phase cleared by start, start beats enable)"
+    ((col act 0).toList == expWave)) && ok
+  ok := (← check "control: the waveform 0,1,1,1,1,1 is rejected (neither the model nor the expected waveform)"
+    (wrongWave != expWave && wrongWave != (manRef false ins).toList)) && ok
   IO.println s!"  · observed {(col act 0).toList}, model {(manRef false ins).toList}"
   IO.println "-- MIL1553: live negative control"
   let ins := manRandom 3000 17
