@@ -35,8 +35,8 @@ Test classes:
 | IP/Crypto/EcdsaSignDemo, P256SignDemo, EcdsaSign cores | sign cores / UART top | `done`, `signDone` | `*HWJITTest` | **C** | done |
 | IP/Crypto/EcdsaSignSmall(+Demo) | small sign core | `done`, `busy` | Drivers/EcdsaSignSmallSim (S/driver) | S | low (driver-only, not in CI) |
 | IP/Crypto/SHA256, SHA256Stream, Keccak256Sponge, HMACSHA256HW, Rfc6979HW | | `done` | `*JITTest`; **`*-done-hw-jit-test` (C)** | C | was medium |
-| IP/Crypto/{AES,AESGCM,GHASH,Keccak256,SHA512Block,HMACSHA512,HKDF,Merkle,RLP,Eip1559Envelope,BIP32CKD,ModInv,Goldilocks}HW | | `done`, `ready`, `headerValid` | `*HWTest` (S) | S | low-medium (data-heavy; `done` waited, values compared) |
-| IP/Crypto/{Secp256k1,P256,Ed25519,BLS12-381,G2}* HW (Field/Order/PointOp/ScalarMul/ECDSA/Sign, Fp2/6/12) | | `done` | `*HWTest` (S) | S | low (reusable `SignHWJITHarness` covers sign cores already) |
+| IP/Crypto/{AES,AESGCM,GHASH,Keccak256,SHA512Block,HMACSHA512,HKDF,Merkle,RLP,Eip1559Envelope,BIP32CKD,ModInv,Goldilocks}HW | | `done`, `ready`, `headerValid` | `*HWTest` (S); **batch 3 `*-hw-jit-test` (C)** for all but `aes128BlockHW` | C (AES: S) | was low-medium; 4 real defects found (see Batch 3) |
+| IP/Crypto/{Secp256k1,P256,Ed25519,BLS12-381,G2}* HW (Field/Order/PointOp/ScalarMul/ECDSA/Sign, Fp2/6/12) | | `done` | `*HWTest` (S); sign cores `SignHWJITHarness`; **batch 3: field/order multipliers, point-op and scalar-mul controllers of secp256k1, P-256, Ed25519, G2 (C)** | C (BLS Fp Montgomery, Fp2/6/12, Miller: S) | `montMulHW` not simulable by the JIT (wide multiply), Fp2/Fp6/Fp12/Miller not covered |
 | IP/Control, IP/Drone, IP/Humanoid, IP/YOLOv8, IP/BitNet, IP/RV32 | datapaths / SoCs | internal `done`/`valid` of sub-blocks; no top-level protocol | pure-data / SoC tests | P/S | out of scope (SoC-level tests) |
 
 ## Chosen for this issue (top priority lacking HW co-sim)
@@ -159,3 +159,62 @@ live controls (wrong reference on the real trace).  All exes ~30-50 s including 
 Each of the first five has its model-equals-hardware counterpart in the main test; the main
 tests pass because the cycle models reproduce the observed behaviour, and the probes assert
 the documented / expected behaviour.
+
+
+## Batch 3 — remaining crypto cores (branch test/hw-cosim-3-crypto)
+
+Method.  Standalone start/done cores: `DoneHWJITHarness` (added `busyStart` / `busyVerdict` + synthetic
+controls).  Controllers that drive an external engine over start/done (HMAC-SHA512, BIP-32, ModInv, point-op,
+scalar-mul): new `BlockEngineJITHarness`, a closed loop in which the testbench plays the sub-engine cycle by
+cycle from the pure reference (result ports garbage unless `done`, restart on a new start, configurable latency
+1..82).  Byte-stream / Merkle / HKDF / GHASH / AES-GCM handshakes: own drivers (`HeaderStreamHWJITHarness`
+for RLP and the EIP-1559 header).  Every test has synthetic and live negative controls.  Convention for start
+while busy (as the earlier fixes): the second pulse must be ignored; observed behaviour is recorded per probe.
+
+| exe | checks | rc / time | CI |
+|---|---|---|---|
+| `rlp-hw-jit-test` | `rlpHeaderHW`: valid/byte/done on every cycle vs `RLP.encodeLength`, lengths 0..2047 string+list, 3 gap schedules, back-to-back, junk inputs | 0 / 46 s | crypto-cosim |
+| `eip1559-envelope-hw-jit-test` | `eip1559EnvelopeHW`: 0x02 on the start cycle, RLP list header from +2 (one-cycle bubble, doc says back-to-back), done once, per cycle | 0 / 52 s | crypto-cosim |
+| `goldilocks-hw-jit-test` | `mulHW` (Goldilocks): 34 requests incl. boundaries, latency 66, held/garbage operands | 0 / 44 s | crypto-cosim |
+| `keccakf-hw-jit-test` | `keccakF1600HW`: 25 lanes vs `keccakF`, latency 25, chained permutations | 0 / 54 s | crypto-cosim |
+| `mod-inv-hw-jit-test` | `modInvHW` controller, mod p and n, 512 multiplier ops/request in order, latency 512(lat+1)+1, exponent 0/1/all-ones | 0 / 49 s | crypto-cosim |
+| `merkle-hw-jit-test` | `merkleRootHW` with modelled SHA-256 combiner (lat 0/1/3): leaf counts 1..15, ready window, combine operands and timing, slots/occ, start mid-combine, junk push | 0 / 67 s | crypto-cosim |
+| `hkdf-hw-jit-test` | `hkdfExpandHW` with modelled HMAC round: trig/counter/tPrev per round, sticky done, N up to 255, restart | 0 / 60 s | crypto-cosim |
+| `ghash-full-hw-jit-test` | `ghashFullHW`: ready/result/acceptance per cycle over 5 messages (blocks chosen so the multiplier operand is even, see gmul defect) | 0 / 64 s | crypto-cosim |
+| `aes-gcm-hw-jit-test` | `gcmCounterHW` (inc32, 12k random cycles) and `gcmTagAccumulatorHW` with modelled multiplier | 0 / 56 s | crypto-cosim |
+| `curve-mul-hw-jit-test` | secp256k1 / P-256 / Ed25519 field + order multipliers: 27 requests each, latency 258 | 0 / 54 s | crypto-curve-cosim |
+| `secp256k1-jac-hw-jit-test`, `p256-jac-hw-jit-test` | `pointOpHW` (7/8/16 multiplies, exact latency, raw formulas) and `scalarMulHW` ladder (512 ops, R0 = ladder model, affine = `PointJac.mulScalar`), engines modelled, lat 1/3 | 0 / 48 s, 74 s | crypto-curve-cosim |
+| `ed25519-point-hw-jit-test` | Ed25519 point-op (8/9 multiplies) and scalar-mul (data-dependent op count) | 0 / 89 s | crypto-curve-cosim |
+| `g2-point-hw-jit-test` | G2 point-op over Fp2 (Montgomery domain) and scalar-mul (510 ops) | 0 / 173 s | not in CI (time) |
+
+Not checked: per-operand sequences of the point-op controllers (count, timing and final coordinates only),
+operands outside the field/scalar domain, degenerate ladder operands (k = n-1), `nBlocks = 0` of HKDF,
+`aes128BlockHW` (see below), Fp2/Fp6/Fp12/Miller controllers.
+
+### Defects found (tests committed, NOT in CI, designs unchanged)
+1. `gmulHW` (IP/Crypto/GHASHHW.lean) ignores bit 0 of `xIn`: 127 iterations, `done` presented at cycle 129.
+   `gmul-hw-jit-test`.  gmul(1,1) = 0 instead of 0xe608…03; all GHASH / GCM tags over blocks whose operand LSB
+   is set are wrong.  The existing `ghash-hw-test` uses an LSB-clear operand.  `ghash-hw-natural-blocks-probe`.
+2. `sha512BlockHW` σ1 uses ROTR63 instead of ROTR61 (`rotr w14 c63 c1`): every block with a nonzero message
+   gives a wrong digest (abc: 0xac88… vs 0xddaf…).  `sha512-block-hw-jit-test` (diagnosis section proves it is
+   the only deviation).
+3. `hmacSha512HW`: phase 4 (outer block 2) takes the message words from the same registers p0..p7 that
+   already hold the outer-block-1 chaining value, not the inner digest: not HMAC-SHA-512.
+   `hmac-sha512-hw-jit-test`; `ckdPrivHW` inherits it (`bip32-ckd-hw-jit-test`).  Everything else (handshake,
+   timing, (kpar+IL) mod n, chain-code split) is right (diagnosis sections).
+4. `merkleRootHW`: the 16th leaf (doc: "up to 2^4 = 16 leaves") loses the root: the carry reaches level 4, there
+   is no slot, occ bit 3 is set over the stale 8-leaf root.  `merkle-hw-overflow-probe`.
+5. Start while busy (convention: ignored).  Observed: a pulse RESTARTS the core (last start wins, first request
+   lost) for goldilocks, gmul, keccakF, sha512Block, the curve multipliers, modInv, hmac, point-op and
+   scalar-mul controllers; a pulse on the last busy cycle additionally lets the first `done` fire with an
+   unfinished value.  `rlpHeaderHW` and `eip1559EnvelopeHW` get their header CORRUPTED (mixed bytes, early done,
+   a spurious 0x02).  `ghashFullHW` / `gcmTagAccumulatorHW`: a start mid-block, or a stray `mulDone` while idle,
+   lets the stale multiply latch its result into Y later (`ghash-hw-start-busy-probe`,
+   `gcm-tag-acc-stale-done-probe`).  HKDF and Merkle define `start` as a reset and behave as documented.
+   Probes: `*-busy-start-probe`.  Design choice for the coordinator (ignore vs restart); undocumented today.
+
+### Tool limitations found
+- `aes128BlockHW` cannot be elaborated for the JIT (`#sim`): "Cannot synthesise Signal.map … Unbound variable
+  (slice_src)" inside the round byte slicing; no JIT co-sim of AES.  Left to the Signal-level `aes-hw-test`.
+- The JIT C backend's wide multiply (`Sparkle/Backend/CSim.lean`, `.mul` arm) uses only the low 64 bits of each
+  operand: `montMulHW` (384x32 CIOS) returns 0 under the JIT.  `fp381-mont-hw-jit-probe`.

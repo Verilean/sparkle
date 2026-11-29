@@ -2133,3 +2133,175 @@ lean_exe «usb-webserver-hw-jit-test» where
 lean_exe «usb-webserver-e2e-hw-jit-probe» where
   root := `Tests.Drivers.UsbWebServerE2EHWJITProbeMain
   supportInterpreter := true
+
+-- Cycle-accurate JIT co-sim of `rlpHeaderHW` (byte stream, valid, done per cycle).
+lean_exe «rlp-hw-jit-test» where
+  root := `Tests.Drivers.RLPHWJITTestMain
+  supportInterpreter := true
+
+-- Probe: `rlpHeaderHW` start pulse while a header is being emitted.
+lean_exe «rlp-hw-busy-start-probe» where
+  root := `Tests.Drivers.RLPHWBusyStartProbeMain
+  supportInterpreter := true
+
+-- Cycle-accurate JIT co-sim of `eip1559EnvelopeHW` (byte stream, valid, done per cycle).
+lean_exe «eip1559-envelope-hw-jit-test» where
+  root := `Tests.Drivers.Eip1559EnvelopeHWJITTestMain
+  supportInterpreter := true
+
+-- Probe: `eip1559EnvelopeHW` start pulse while a header is being emitted.
+lean_exe «eip1559-envelope-hw-busy-start-probe» where
+  root := `Tests.Drivers.Eip1559EnvelopeHWBusyStartProbeMain
+  supportInterpreter := true
+
+-- Done-once-per-request JIT co-sim of `GoldilocksHW.mulHW` (generic DoneHWJITHarness).
+lean_exe «goldilocks-hw-jit-test» where
+  root := `Tests.Drivers.GoldilocksHWJITTestMain
+  supportInterpreter := true
+
+-- Probe: `mulHW` start pulse while a multiply is running.
+lean_exe «goldilocks-hw-busy-start-probe» where
+  root := `Tests.Drivers.GoldilocksHWBusyStartProbeMain
+  supportInterpreter := true
+
+-- Done-once-per-request JIT co-sim (generic DoneHWJITHarness): GmulHWJITTest.
+lean_exe «gmul-hw-jit-test» where
+  root := `Tests.Drivers.GmulJITTestMain
+  supportInterpreter := true
+
+-- Probe: start pulse while the core is busy (GmulHWJITTest).
+lean_exe «gmul-hw-busy-start-probe» where
+  root := `Tests.Drivers.GmulBusyStartProbeMain
+  supportInterpreter := true
+
+-- Done-once-per-request JIT co-sim (generic DoneHWJITHarness): SHA512BlockHWJITTest.
+lean_exe «sha512-block-hw-jit-test» where
+  root := `Tests.Drivers.SHA512BlockHWJITTestMain
+  supportInterpreter := true
+
+-- Probe: start pulse while the core is busy (SHA512BlockHWJITTest).
+lean_exe «sha512-block-hw-busy-start-probe» where
+  root := `Tests.Drivers.SHA512BlockHWBusyStartProbeMain
+  supportInterpreter := true
+
+-- Done-once-per-request JIT co-sim (generic DoneHWJITHarness): KeccakFHWJITTest.
+lean_exe «keccakf-hw-jit-test» where
+  root := `Tests.Drivers.KeccakFHWJITTestMain
+  supportInterpreter := true
+
+-- Probe: start pulse while the core is busy (KeccakFHWJITTest).
+lean_exe «keccakf-hw-busy-start-probe» where
+  root := `Tests.Drivers.KeccakFHWBusyStartProbeMain
+  supportInterpreter := true
+
+-- Closed-loop JIT co-sim of the `hmacSha512HW` controller (block engine modelled in the testbench).
+lean_exe «hmac-sha512-hw-jit-test» where
+  root := `Tests.Drivers.HMACSHA512HWJITTestMain
+  supportInterpreter := true
+
+-- Closed-loop JIT co-sim of `ckdPrivHW` (block engine modelled in the testbench).
+lean_exe «bip32-ckd-hw-jit-test» where
+  root := `Tests.Drivers.BIP32CKDHWJITTestMain
+  supportInterpreter := true
+
+-- Cycle-accurate JIT co-sim of `merkleRootHW` (SHA-256 combiner modelled in the testbench).
+lean_exe «merkle-hw-jit-test» where
+  root := `Tests.Drivers.MerkleHWJITTestMain
+  supportInterpreter := true
+
+-- Closed-loop JIT co-sim of the `modInvHW` controller (field multiplier modelled in the testbench).
+lean_exe «mod-inv-hw-jit-test» where
+  root := `Tests.Drivers.ModInvHWJITTestMain
+  supportInterpreter := true
+
+-- Probe: `modInvHW` start pulse while an inverse is running.
+lean_exe «mod-inv-hw-busy-start-probe» where
+  root := `Tests.Drivers.ModInvHWBusyStartProbeMain
+  supportInterpreter := true
+
+-- Cycle-accurate JIT co-sim of `hkdfExpandHW` (HMAC round modelled in the testbench).
+lean_exe «hkdf-hw-jit-test» where
+  root := `Tests.Drivers.HKDFHWJITTestMain
+  supportInterpreter := true
+
+-- Cycle-accurate JIT co-sim of `ghashFullHW` (ready / result / acceptance per cycle, even-operand blocks).
+lean_exe «ghash-full-hw-jit-test» where
+  root := `Tests.Drivers.GHashFullHWJITTestMain
+  supportInterpreter := true
+
+-- Probe: `ghashFullHW` over natural blocks (exposes the gmulHW dropped-bit defect).
+lean_exe «ghash-hw-natural-blocks-probe» where
+  root := `Tests.Drivers.GHashFullNaturalProbeMain
+  supportInterpreter := true
+
+-- Probe: `ghashFullHW` start while busy / together with blockValid.
+lean_exe «ghash-hw-start-busy-probe» where
+  root := `Tests.Drivers.GHashFullStartBusyProbeMain
+  supportInterpreter := true
+
+-- Cycle-accurate JIT co-sim of the AES-GCM glue (`gcmCounterHW`, `gcmTagAccumulatorHW`).
+lean_exe «aes-gcm-hw-jit-test» where
+  root := `Tests.Drivers.AESGCMHWJITTestMain
+  supportInterpreter := true
+
+-- Probe: `gcmTagAccumulatorHW` mulDone while idle.
+lean_exe «gcm-tag-acc-stale-done-probe» where
+  root := `Tests.Drivers.GcmTagAccStaleDoneProbeMain
+  supportInterpreter := true
+
+-- Done-once-per-request JIT co-sim of the curve-core modular multipliers (secp256k1, P-256, Ed25519 field and order, BLS12-381 Fp Montgomery).
+lean_exe «curve-mul-hw-jit-test» where
+  root := `Tests.Drivers.FieldMulHWJITTestMain
+  supportInterpreter := true
+
+-- Probe: start pulse while a curve-core multiplier is running.
+lean_exe «curve-mul-busy-start-probe» where
+  root := `Tests.Drivers.CurveMulBusyStartProbeMain
+  supportInterpreter := true
+
+-- Probe: `merkleRootHW` 16th leaf (the root of a full 4-level tree has no slot).
+lean_exe «merkle-hw-overflow-probe» where
+  root := `Tests.Drivers.MerkleHWOverflowProbeMain
+  supportInterpreter := true
+
+-- Closed-loop JIT co-sim of the secp256k1 / P-256 point-op and ladder scalar-mul FSMs (engines modelled in the testbench).
+lean_exe «secp256k1-jac-hw-jit-test» where
+  root := `Tests.Drivers.CurveJacHWJITTestMain
+  supportInterpreter := true
+
+lean_exe «p256-jac-hw-jit-test» where
+  root := `Tests.Drivers.P256JacHWJITTestMain
+  supportInterpreter := true
+
+-- Closed-loop JIT co-sim of the Ed25519 point-op and scalar-mul FSMs (engines modelled in the testbench).
+lean_exe «ed25519-point-hw-jit-test» where
+  root := `Tests.Drivers.Ed25519PointHWJITTestMain
+  supportInterpreter := true
+
+-- Closed-loop JIT co-sim of the BLS12-381 G2 point-op and scalar-mul FSMs (engines modelled in the testbench).
+lean_exe «g2-point-hw-jit-test» where
+  root := `Tests.Drivers.G2PointHWJITTestMain
+  supportInterpreter := true
+
+-- Probe: BLS12-381 Fp Montgomery multiplier through the JIT (fails: the C backend's wide multiply is truncated).
+lean_exe «fp381-mont-hw-jit-probe» where
+  root := `Tests.Drivers.Fp381MontHWJitProbeMain
+  supportInterpreter := true
+
+-- Probe: `hmacSha512HW` start pulse while a request is in flight.
+lean_exe «hmac-sha512-hw-busy-start-probe» where
+  root := `Tests.Drivers.HMACSHA512HWBusyStartProbeMain
+  supportInterpreter := true
+
+-- Probes: start pulse while a point-op / scalar-mul FSM is in flight.
+lean_exe «curve-jac-busy-start-probe» where
+  root := `Tests.Drivers.CurveJacHWBusyStartProbeMain
+  supportInterpreter := true
+
+lean_exe «ed25519-point-hw-busy-start-probe» where
+  root := `Tests.Drivers.Ed25519PointHWBusyStartProbeMain
+  supportInterpreter := true
+
+lean_exe «g2-point-hw-busy-start-probe» where
+  root := `Tests.Drivers.G2PointHWBusyStartProbeMain
+  supportInterpreter := true
