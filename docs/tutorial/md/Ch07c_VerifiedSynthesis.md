@@ -440,6 +440,11 @@ lake build Tools.VedU1Entry
 lake env lean docs/research/examples/tutorial/Ex7_TwoSides.lean ; echo "exit $?"
 ```
 
+**Which checkout.** These examples are newer than the research snapshot `3af3889f`, which does not
+contain them; run them on a `main` that contains pull request #190. They were checked against the
+code of `fcb33734` (`main` before #190; #190 changes no code: `git diff --stat fcb33734 HEAD --
+Sparkle Tools IP Tests lakefile.lean` is empty) with Lean 4.32.1.
+
 The checks on `delay8.ved_mod` and `delay8.ved_contract` are `by decide +kernel`, not `#guard`:
 `#ved_u1` adds these two constants without compiled code, so `#guard` cannot call them.
 The kernel evaluates the statement; there is no `native_decide`.
@@ -566,6 +571,11 @@ verdict below is pinned in
 lake build Tools.VedU1Entry Tools.SVParser.RoundtripProof
 lake env lean docs/research/examples/tutorial/Ex8_Roundtrip.lean ; echo "exit $?"
 ```
+
+**Which checkout.** These examples are newer than the research snapshot `3af3889f`, which does not
+contain them; run them on a `main` that contains pull request #190. They were checked against the
+code of `fcb33734` (`main` before #190; #190 changes no code: `git diff --stat fcb33734 HEAD --
+Sparkle Tools IP Tests lakefile.lean` is empty) with Lean 4.32.1.
 
 Widths used: `a`, `b` are 8 bits, `s` is 1 bit, `w16` is 16 bits, `w40` is 40 bits.
 

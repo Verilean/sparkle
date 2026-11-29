@@ -243,7 +243,8 @@ def eNotUnk : Expr := .op .not [.ref "unknown"]
 -- What is not guaranteed: that the emitted ternary keeps the IR's width. No theorem says so.
 
 -- (2) Out-of-range slice. The emitted text is a cast of a shift, not a part-select. On this input
--- both models give 12 (200 >> 4); there is no theorem that they always agree.
+-- the IR gives 12 (200 >> 4); the SV side is not evaluated here, and there is no theorem that
+-- the two agree.
 #guard evalExpr we env eSliceOut == some 12
 
 -- (3) `~` of 40 bits: IR value of `~w40` at w40 = 1 is 2^40 - 2; the SystemVerilog model agrees.
@@ -275,10 +276,18 @@ def delayModAsync : Module :=
              .assign "out" (.ref "_gen_out")] }
 
 #guard Sparkle.Backend.Verilog.emitModule delayModAsync != Sparkle.Backend.Verilog.emitModule delayMod
-#guard ((Tools.SVParser.Parser.parseModuleFromString (Sparkle.Backend.Verilog.emitModule delayModAsync)).toOption.map
-    fun m => toString (repr m)) ==
-  ((Tools.SVParser.Parser.parseModuleFromString (Sparkle.Backend.Verilog.emitModule delayMod)).toOption.map
-    fun m => toString (repr m))
+/-- Both texts parse, and to the same tree.  A text that fails to parse is never "the same". -/
+def sameTree (a b : String) : Bool :=
+  match Tools.SVParser.Parser.parseModuleFromString a, Tools.SVParser.Parser.parseModuleFromString b with
+  | .ok x, .ok y => toString (repr x) == toString (repr y)
+  | _, _ => false
+
+#guard (Tools.SVParser.Parser.parseModuleFromString (Sparkle.Backend.Verilog.emitModule delayMod)).toOption.isSome
+#guard sameTree (Sparkle.Backend.Verilog.emitModule delayModAsync) (Sparkle.Backend.Verilog.emitModule delayMod)
+-- Controls: two texts that both fail to parse are not "the same tree" (comparing the two
+-- `Option`s directly would say `none == none`), and a failing text never matches a good one.
+#guard !sameTree "not verilog" "not verilog either"
+#guard !sameTree "not verilog" (Sparkle.Backend.Verilog.emitModule delayMod)
 -- (the reset KIND is re-detected later from the shape of the `if`; see EmitAst.lean M0 notes.)
 
 /-! ## D. NOT PROVED: the shipping emitter and parser are `partial def`s -/

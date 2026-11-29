@@ -14,9 +14,15 @@ Two kinds of data are used.
   [`data/coverage-327.tsv`](data/coverage-327.tsv) (row numbers `R…` as in
   [appendix F](appendix/F-AllCommandRows.md)). It records the stage that stopped each route, the
   wall time and the peak memory. It does **not** record the message text.
-- **This run**: runs made for this page on the checkout that contains it (Lean 4.32.1, a shared
-  4-core machine, other jobs running at times, so wall times are upper bounds of what a quiet
-  machine gives). They give the message text.
+- **This run**: one run per row made for this page, on the code of `fcb33734` (`main` before pull
+  request #190, which adds this page and changes no code), Lean 4.32.1, on a shared 4-core machine
+  with other jobs running at times. Each run is `lake env lean F` where `F` is a copy of the row's
+  test file with its `#synthesizeVerilog` command replaced by `#ved_u1` on the same declaration and
+  every other line, including the file's own `set_option`s, unchanged (the sign demo and sponge
+  files set `maxHeartbeats 8000000` and `maxRecDepth 8000`; the point-operation file sets none).
+  Each wall time and memory figure is a single observation on that busy machine, not a bound.
+  They give the message text. The new examples' CI (the `docs-examples` job) runs on a different
+  commit, the head of #190, and does not re-run these rows.
 
 Small circuits that show the same blockers in seconds are in
 [`examples/tutorial/Ex9_CryptoRefusals.lean`](examples/tutorial/Ex9_CryptoRefusals.lean):
@@ -164,9 +170,14 @@ VED U1 REFUSED synth_demoTx [hier-shape]: instance _tmp_inst_…wRx_3: child …
 (multi-output children: H3)
 ```
 
-**Not known.** Whether extending the hierarchy entry to children with several output ports (H3,
-named in the message and in `Tools/VedU2HierEntry.lean:77`) would be enough for these two rows:
-the parents have eight and three instances, and other shape limits may follow.
+**Scope of this result.** These messages are from the hierarchy entry's DEFAULT route, with the
+option `ved.compose.multiOut` off (its default, `Tools/VedU2HierMultiOut.lean:1043`). That option
+already exists: when it is on, the entry accepts children with several outputs (shape
+`HierShapeK`, statement `U2HRStmtK`; `Tools/VedU2HierRegEntry.lean:1082`, `:1101`). It was **not
+measured** for these two rows here.
+
+**Not known.** Whether these two rows go through with `ved.compose.multiOut` on: the parents
+have eight and three instances, and other shape limits may follow.
 
 **Small circuit.** `Ex9_CryptoRefusals.lean`, section 1: `twice a = incMod (incMod a)` is
 refused with the same `[order]` message, and a second command lists the undriven read
@@ -223,10 +234,13 @@ or memory is **not known** for these rows.
 
 - It does not say any of these circuits is wrong, or right. A refused row has no theorem and no
   counterexample.
-- It does not say the entries could never prove them. Section 2 and section 5 are resource
-  limits of one proof script; sections 3 and 4 are the scope of the entry (no instances, one
-  level of hierarchy, one output per child).
-- The messages in sections 2–4 are from one run each, on this checkout. The recorded data in
+- It does not say the entries could never prove them. Section 2 is a resource limit of one proof
+  script (the observed message: a `simp` step limit). Section 5 is only a hypothesis of the same
+  kind: no message was recorded or re-run. Sections 3 and 4 are the scope of the entries on their
+  default routes (no instances in U1; one level of hierarchy and, with `ved.compose.multiOut`
+  off, one output per child).
+- The messages in sections 2–4 are from one run each, on the code of `fcb33734` (see "This run"
+  above). The recorded data in
   `coverage-327.tsv` came from the release measurement and may differ in time and memory.
 
 ## Where next

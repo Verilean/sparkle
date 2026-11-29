@@ -27,6 +27,8 @@ There are two kinds of commit; only the first is a place to work.
   pull request #165). It has the code, these
   pages, `scripts/research/` and `docs/research/examples/`. Every short procedure in this
   directory (CONTRIBUTING-research, OpenProblems, this appendix up to the TSV section) starts here.
+  Exception: `examples/tutorial/Ex7`–`Ex9` and `CryptoNotProved.md` are newer than this
+  checkout and name the checkout they need.
 * **Provenance only**: the code SHA `2bcf256b` (the head of the merged #163, branch `ved/consolidated-1`, the code the numbers
   describe; it has no `docs/research/`, no `scripts/research/`) and the measured SHA `fb7124fc`
   (code plus the harness). `git diff --stat 2bcf256b <reader's checkout>` shows only `docs/`,

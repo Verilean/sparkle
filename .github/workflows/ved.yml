@@ -103,6 +103,7 @@ jobs:
   # The runnable examples of the research documents: every file under
   # docs/research/examples must exit 0 (outputs are pinned inside the files with
   # `#guard`, `#guard_msgs` and `decide`, so a changed result makes the file fail).
+  # The gates `ved-pr` and `ved-full` below require this job to succeed.
   docs-examples:
     name: docs-examples
     needs: ved-deps
@@ -276,11 +277,13 @@ jobs:
 
   ved-pr:
     if: always() && (github.event_name == 'pull_request' || inputs.set == 'pr')
-    needs: ved-pr-part
+    needs: [ved-pr-part, docs-examples]
     runs-on: ubuntu-latest
     steps:
-    - name: Every ved-pr part succeeded
-      run: test "${{ needs.ved-pr-part.result }}" = success
+    - name: Every ved-pr part and the docs examples succeeded
+      run: |
+        test "${{ needs.ved-pr-part.result }}" = success
+        test "${{ needs.docs-examples.result }}" = success
 
   # `ved-full` runs as a matrix of independent parts, like `ved-pr`; every
   # original check target is in exactly one part.  `ved-full` (below) fails
@@ -422,8 +425,10 @@ jobs:
 
   ved-full:
     if: always() && github.event_name != 'pull_request' && inputs.set != 'pr'
-    needs: ved-full-part
+    needs: [ved-full-part, docs-examples]
     runs-on: ubuntu-latest
     steps:
-    - name: Every ved-full part succeeded
-      run: test "${{ needs.ved-full-part.result }}" = success
+    - name: Every ved-full part and the docs examples succeeded
+      run: |
+        test "${{ needs.ved-full-part.result }}" = success
+        test "${{ needs.docs-examples.result }}" = success
