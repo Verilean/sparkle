@@ -43,7 +43,7 @@ theorem delay8_ir (ins : Nat → String → Nat)
 through `u1_order`, is available to a downstream development. -/
 theorem enReg8_order : OrderStmt enReg8.ved_mod := u1_order enReg8.ved_u1
 
-/-- info: 'ProofConsumer.enReg8_order' depends on axioms: [propext] -/
+/-- info: 'ProofConsumer.enReg8_order' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms enReg8_order
 
