@@ -2060,3 +2060,16 @@ lean_exe «ethernet-hw-jit-test» where
 lean_exe «ethernet-rx-sop-payload-hw-jit-probe» where
   root := `Tests.Drivers.EthernetRxSopPayloadHWJITProbeMain
   supportInterpreter := true
+
+-- JIT co-sim of the IPv4 checksum / TX header builder / RX parser: checksum vs the pure
+-- function, 20-cycle header bursts, done once per packet, headerOk timing, every output of
+-- every cycle against a cycle model (directed + random).
+lean_exe «ipv4-hw-jit-test» where
+  root := `Tests.Drivers.Ipv4HWJITTestMain
+  supportInterpreter := true
+
+-- PROBE, NOT IN CI (expected rc=1 until fixed): ipv4RxParser.headerOk lags `done` by one
+-- cycle (documented as sampled together with done) and rejects a valid header with TTL != 64.
+lean_exe «ipv4-rx-headerok-hw-jit-probe» where
+  root := `Tests.Drivers.Ipv4RxHeaderOkHWJITProbeMain
+  supportInterpreter := true
