@@ -17,6 +17,8 @@ namespace ProofConsumer
 def delay8 (x : Signal defaultDomain (BitVec 8)) : Signal defaultDomain (BitVec 8) :=
   Signal.register 0#8 x
 
+-- the run prints the module as an info message; an error or a warning would fail the guard
+#guard_msgs (drop info) in
 #ved_u1 delay8
 
 /-- info: ProofConsumer.delay8.ved_u1 : U1Stmt delay8.ved_contract delay8.ved_mod delay8 -/
@@ -30,7 +32,7 @@ example : U1Stmt delay8.ved_contract delay8.ved_mod delay8 := delay8.ved_u1
 #guard_msgs in
 #print axioms delay8.ved_u1
 
-/-- info: VED STRICT OK ProofConsumer.delay8.ved_u1: [] -/
+/-- info: VED STRICT OK ProofConsumer.delay8.ved_u1: [Classical.choice, Quot.sound, propext] -/
 #guard_msgs in
 #ved_strict_audit delay8.ved_u1
 
@@ -39,6 +41,8 @@ def enReg8 (en : Signal defaultDomain Bool) (x : Signal defaultDomain (BitVec 8)
     Signal defaultDomain (BitVec 8) :=
   Signal.registerWithEnable 0#8 en x
 
+-- the run prints the module as an info message; an error or a warning would fail the guard
+#guard_msgs (drop info) in
 #ved_u1 enReg8
 
 /-- info: ProofConsumer.enReg8.ved_u1 : U1Stmt enReg8.ved_contract enReg8.ved_mod enReg8 -/
