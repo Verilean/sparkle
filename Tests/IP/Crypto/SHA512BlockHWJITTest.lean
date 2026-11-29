@@ -1,31 +1,11 @@
 /-
-  STATUS: NOT IN CI — this test FAILS because it finds a design defect in
-  `sha512BlockHW` (`IP/Crypto/SHA512BlockHW.lean`, the message-schedule word
-  `sig1w14`): σ1(x) = ROTR19 ⊕ ROTR61 ⊕ SHR6 is built as
-  `rotr w14 c19 c45 ^ rotr w14 c63 c1 ^ shr w14 c6`, i.e. the second rotation is ROTR63
-  (shift 63, complement 1) instead of ROTR61 (shift 61, complement 3) — the comment
-  above it says "61 → left-shift 3".  Inferred from the source (the tests do not prove it
-  for inputs not run): the schedule is only used from round 16 on and is all-zero for an
-  all-zero block, which would explain why the all-zero request is the one that matches.
-  Observed, per request (10 requests: 4 of them randomly seeded; three runs against the
-  reference with gap schedules [0], [1, 4, 0, 7], [30]; the output prints only the first 8
-  errors per run): request 2 (all-zero state and block) matched in every run; requests 0, 1,
-  3, 4, 5, 6, 7, 8 mismatched in every run (request 9 is cut by the 8-error cap, so its result is not shown in
-  the output).  E.g. state = SHA-512 IV, block = padded "abc": expected 0xddaf35a193617aba…
-  (FIPS 180-4), observed 0xac88ce737552f7cf… at the `done` cycle (+82).  The "diagnosis"
-  section re-runs the 10 requests once (gaps [3]) against a pure model identical to
-  `compressBlock` except σ1 uses ROTR63, and all of them match; that is consistent with the σ1 cause on these
-  requests and does not exclude other deviations on inputs not run.  The previous test
-  (`sha512-hw-test`) never ran the FSM (pure-data cross-check only), hence it did not see
-  it.  `hmacSha512HW` / `ckdPrivHW` compose this block engine, and their own tests (HMAC /
-  BIP-32 CKD) show a different mismatch on their vectors (see their headers).
-
   Done-once-per-request JIT co-sim of `SHA512BlockHW.sha512BlockHW` (generic harness
   `DoneHWJITHarness`).  Ports after `#sim`: inputs start = 0, hIn0..7 = 1..8,
   win0..15 = 9..24 (64-bit); outputs out0..7 = 0..7, done = 8 (the packed 513-bit
   view is not read).
 
-  Reference: `SHA512.compressBlock hIn block` (pure data).  Requests: the SHA-512
+  Reference: `SHA512.compressBlock hIn block` (pure data); the "abc" digest is also checked
+  against the FIPS 180-4 vector (ddaf35a193617aba cc417349ae204131 …).  Requests: the SHA-512
   initial value with the padded blocks of "" and "abc", the output of the "abc" block
   fed as the state of an empty padded block (request 5; not a two-block message of a real
   112-byte input), all-zero and
@@ -80,23 +60,6 @@ def request (hs : Array Nat) (blk : Array Nat) : Req :=
   let ref := Sparkle.IP.Crypto.SHA512.compressBlock (hs.map (BitVec.ofNat 64)) (blk.map (BitVec.ofNat 64))
   { inputs := hs ++ blk, expect := some (ref.map (·.toNat)) }
 
-/-- `compressBlock` with σ1's second rotation replaced by `rot2` (61 is FIPS; the
-    hardware uses 63). -/
-def compressMut (rot2 : Nat) (h : Array (BitVec 64)) (block : Array (BitVec 64)) : Array (BitVec 64) := Id.run do
-  let sig1 := fun (x : BitVec 64) =>
-    (Sparkle.IP.Crypto.SHA512.rotr64 x 19) ^^^ (Sparkle.IP.Crypto.SHA512.rotr64 x rot2) ^^^ (Sparkle.IP.Crypto.SHA512.shr64 x 6)
-  let mut w : Array (BitVec 64) := Array.replicate 80 0#64
-  for i in [0:16] do w := w.set! i (block.getD i 0#64)
-  for i in [16:80] do
-    w := w.set! i (sig1 w[i - 2]! + w[i - 7]! + Sparkle.IP.Crypto.SHA512.smallSigma0 w[i - 15]! + w[i - 16]!)
-  let mut v := h
-  for t in [0:80] do
-    let t1 := v[7]! + Sparkle.IP.Crypto.SHA512.bigSigma1 v[4]! + Sparkle.IP.Crypto.SHA512.chFn v[4]! v[5]! v[6]!
-      + Sparkle.IP.Crypto.SHA512.kTable[t]! + w[t]!
-    let t2 := Sparkle.IP.Crypto.SHA512.bigSigma0 v[0]! + Sparkle.IP.Crypto.SHA512.majFn v[0]! v[1]! v[2]!
-    v := #[t1 + t2, v[0]!, v[1]!, v[2]!, v[3]! + t1, v[4]!, v[5]!, v[6]!]
-  return (List.range 8).toArray.map fun i => h[i]! + v[i]!
-
 def initH : Array Nat := Sparkle.IP.Crypto.SHA512.initH.map (·.toNat)
 
 /-- First block of the padded message (up to 111 bytes: a single block). -/
@@ -132,11 +95,6 @@ def reqs : Array Req := Id.run do
     rs := rs.push (request hs ws)
   return rs
 
-/-- The reference with the hardware's σ1 deviation (see STATUS): isolates the handshake
-    checks from the value defect. -/
-def mutReqs : Array Req := reqs.map fun r =>
-  { r with expect := some ((compressMut 63 ((r.inputs.extract 0 8).map (BitVec.ofNat 64)) ((r.inputs.extract 8 24).map (BitVec.ofNat 64))).map (·.toNat)) }
-
 def main : IO Unit := do
   IO.println "=== sha512BlockHW — done-once-per-request JIT co-sim ==="
   (← IO.getStdout).flush
@@ -145,11 +103,14 @@ def main : IO Unit := do
   let mut ok := true
   for (gaps, hold) in [(#[0], true), (#[1, 4, 0, 7], false), (#[30], true)] do
     ok := (← runCase (mkDut h hold) spec reqs gaps) && ok
-  IO.println "-- diagnosis: references from a model with sigma1 using ROTR63 instead of ROTR61 (expected to pass)"
-  let diag ← runCase (mkDut h true) spec mutReqs #[3]
-  IO.println s!"  {if diag then "✓" else "✗"} hardware = FIPS model except sigma1's second rotation (63 instead of 61)"
+  let abcDigest := (reqs[0]!.expect.getD #[])
+  let fips : Array Nat := #[0xddaf35a193617aba, 0xcc417349ae204131, 0x12e6fa4e89a97ea2, 0x0a9eeee64b55d39a,
+    0x2192992a274fc1a8, 0x36ba3c23a3feebbd, 0x454d4423643ce80e, 0x2a9ac94fa54ca49f]
+  let fipsOk := abcDigest == fips
+  IO.println s!"  {if fipsOk then "✓" else "✗"} reference digest of \"abc\" = FIPS 180-4 vector"
+  ok := fipsOk && ok
   IO.println "-- negative controls on the live design"
-  ok := (← liveControls (mkDut h true) spec mutReqs) && ok
+  ok := (← liveControls (mkDut h true) spec reqs) && ok
   ok := (← busyVerdictControls spec) && ok
   JIT.destroy h
   if !ok then
@@ -165,7 +126,7 @@ def probeMain : IO Unit := do
   let h := sim.handle
   let mut ok := true
   for hold in [true, false] do
-    ok := (← busyStartCase (mkDut h hold) spec mutReqs[0]! mutReqs[1]! [1, 2, 40, 80]) && ok
+    ok := (← busyStartCase (mkDut h hold) spec reqs[0]! reqs[1]! [1, 2, 40, 80]) && ok
   JIT.destroy h
   if !ok then
     IO.println "\nFAIL"

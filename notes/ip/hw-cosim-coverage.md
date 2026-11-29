@@ -198,7 +198,8 @@ operands outside the field/scalar domain, degenerate ladder operands (k = n-1), 
    cleared, all match.  Inferred from the source: bit 0 of `xIn` is ignored (127 iterations, `done` presented at cycle 129),
    so a GHASH / GCM tag over a block with that operand bit set is expected to be wrong (the tag path itself is not run by
    this test).  The existing `ghash-hw-test` uses an LSB-clear operand.  `ghash-hw-natural-blocks-probe`.
-2. `sha512BlockHW`.  Observed (`sha512-block-hw-jit-test`): of 10 requests, the all-zero one matches, 8 (indices 0, 1, 3..8)
+2. FIXED (`sha512BlockHW` σ1 now `rotr w14 c61 c3`): after the fix, `sha512-block-hw-jit-test` passes on all its requests,
+   including the FIPS 180-4 "abc" vector, and is in CI (crypto-cosim).  Before the fix — Observed (`sha512-block-hw-jit-test`): of 10 requests, the all-zero one matches, 8 (indices 0, 1, 3..8)
    differ from FIPS 180-4 (abc: 0xac88… vs 0xddaf…) and request 9 is cut by the 8-error cap; the 10 requests all match a
    model with σ1's second rotation = ROTR63 instead of ROTR61.  Inferred from the source: `rotr w14 c63 c1` in σ1, which is
    only used from round 16 and vanishes for an all-zero block.  Request 5 is the "abc" output fed as the state of an empty
