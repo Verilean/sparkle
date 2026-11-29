@@ -213,8 +213,7 @@ def linSuite (chk pid : JITHandle) : IO Bool := do
     for lid in [0, 1, 0x3C, 0x3D, 0x3F, 0x15] do
       for gap in [0, 2] do
         for enhanced in [false, true] do
-          let f : LIN.Frame := { id := lid, data := d,
-            checksum := if enhanced then .enhanced else .classic }
+          let f : LIN.Frame := { id := lid, data := d, checksum := (if enhanced then LIN.ChecksumKind.enhanced else LIN.ChecksumKind.classic) }
           let sumIn := if enhanced then #[LIN.encodePid lid] ++ d else d
           let c := LIN.frameChecksum f
           let ins := linFrameStim sumIn 0xA5 gap
@@ -268,11 +267,13 @@ def linSuite (chk pid : JITHandle) : IO Bool := do
 
 def crsfRef (poly : Bool) (ins : Array (Nat × Nat × Nat)) : Array Nat := Id.run do
   let mut crc := 0
+  let mut hist : Array UInt8 := #[]   -- bytes folded since the last start (CRSF.crc8 starts from 0)
   let mut out := #[]
   for (s, b, v) in ins do
     out := out.push crc
+    hist := if s != 0 then #[] else if v != 0 then hist.push (UInt8.ofNat b) else hist
     crc := if s != 0 then 0 else if v != 0 then
-        (if poly then (CRSF.crc8Step (UInt8.ofNat crc) (UInt8.ofNat b)).toNat
+        (if poly then (CRSF.crc8 hist).toNat
          else
            -- wrong polynomial (control): CRC-8/0x07
            Id.run do
@@ -329,7 +330,7 @@ def crsfSuite (h : JITHandle) : IO Bool := do
       let ins := crsfStim body gap
       let act ← runVec h 1 (toVec ins)
       let crcOk := (act[act.size - 1]!)[0]! == (CRSF.frameCrc f).toNat
-        && traceErrors "crsf" (crsfRef true ins) (col act 0) |>.isEmpty
+        && (traceErrors "crsf" (crsfRef true ins) (col act 0)).isEmpty
       let insRx := crsfStim (body.push wire.back!) gap
       let actRx ← runVec h 1 (toVec insRx)
       let resid := (actRx[actRx.size - 1]!)[0]! == 0
@@ -378,7 +379,7 @@ def sbusFrameStim (seed : Nat) (bytes : Array UInt8) (maxGap : Nat) :
     Array (Nat × Nat × Nat) × Array Nat := Id.run do
   let mut x := seed
   let mut out : Array (Nat × Nat × Nat) := #[(1, 0x0F, 0)]
-  let mut at : Array Nat := #[]
+  let mut atp : Array Nat := #[]
   for b in bytes do
     let (x1, a) := rnd x
     x := x1
@@ -387,10 +388,10 @@ def sbusFrameStim (seed : Nat) (bytes : Array UInt8) (maxGap : Nat) :
       x := x2
       -- junk, including header / footer values, while valid is low
       out := out.push (0, (match j % 3 with | 0 => 0x0F | 1 => 0 | _ => j % 256), 0)
-    at := at.push out.size
+    atp := atp.push out.size
     out := out.push (0, b.toNat, 1)
   for _ in [0:3] do out := out.push (0, 0, 0)
-  return (out, at)
+  return (out, atp)
 
 def sbusRandom (n seed : Nat) : Array (Nat × Nat × Nat) := Id.run do
   let mut x := seed
@@ -413,7 +414,7 @@ def sbusSuite (h : JITHandle) : IO Bool := do
   ok := (← traceControls "sbus idx" (col exp0 0)) && ok
   ok := (← strobeControls "sbus footerOk" (col exp0 2)) && ok
   ok := (← check "ideal model: footerOk high exactly once, in the cycle presenting byte 24"
-    ((col exp0 2).toList.filter (· != 0)).length == 1 && (col exp0 2)[at0[24]!]! == 1) && ok
+    ((((col exp0 2).toList.filter (· != 0)).length == 1) && ((col exp0 2)[at0[24]!]! == 1))) && ok
   IO.println "-- S.BUS: random start / valid / byte streams vs the model, per cycle"
   for seed in [1, 2, 3, 4] do
     let ins := sbusRandom 3000 seed
@@ -431,20 +432,20 @@ def sbusSuite (h : JITHandle) : IO Bool := do
     let chs := if seed == 0 then Array.replicate 16 0 else if seed == 1 then Array.replicate 16 2047 else chs
     let fr := SBUS.buildFrame { channels := chs, ch17 := seed % 2 == 0, ch18 := seed % 3 == 0,
                                 frameLost := seed % 5 == 0, failsafe := seed % 7 == 0 }
-    let (st, at) := sbusFrameStim seed fr (seed % 4)
+    let (st, atp) := sbusFrameStim seed fr (seed % 4)
     let act ← runVec h 4 (toVec st)
     let ftr := col act 2
     let strobes := (List.range ftr.size).filter fun i => ftr[i]! != 0
     nFr := nFr + 1
-    let okFtr := strobes == [at[24]!]
-    let okCh0 := (act[at[2]! + 1]!)[3]! == (SBUS.unpackChannels (fr.extract 1 23))[0]!
+    let okFtr := strobes == [atp[24]!]
+    let okCh0 := (act[atp[2]! + 1]!)[3]! == (SBUS.unpackChannels (fr.extract 1 23))[0]!
       && (act[act.size - 1]!)[3]! == chs[0]!
-    let okHdr := (act[at[0]!]!)[1]! == 0 && (act[at[0]! + 1]!)[1]! == 1 && (act[act.size - 1]!)[1]! == 1
+    let okHdr := (act[atp[0]!]!)[1]! == 0 && (act[atp[0]! + 1]!)[1]! == 1 && (act[act.size - 1]!)[1]! == 1
     let okIdx := (act[act.size - 1]!)[0]! == 25
-    let none_before := (List.range at[24]!).all fun i => ftr[i]! == 0
+    let none_before := (List.range atp[24]!).all fun i => ftr[i]! == 0
     if !(okFtr && okCh0 && okHdr && okIdx && none_before) then
       goodOk := false
-      IO.println s!"    ✗ frame {seed}: footer strobes at {strobes} (byte 24 at {at[24]!}) ch0={okCh0} hdr={okHdr} idx={okIdx}"
+      IO.println s!"    ✗ frame {seed}: footer strobes at {strobes} (byte 24 at {atp[24]!}) ch0={okCh0} hdr={okHdr} idx={okIdx}"
   ok := (← check s!"{nFr} frames: footerOk once at byte 24, never before; ch0 = channel 0 once byte 2 is in and held; headerOk rises after byte 0; idx = 25 at the end"
     goodOk) && ok
   IO.println "-- S.BUS: bad frames never strobe"
@@ -518,7 +519,7 @@ def manRandom (n seed : Nat) : Array (Nat × Nat × Nat) := Id.run do
 /-- Word transmission: start cycle, then for each bit `en` cycles twice (two half-bits),
     with `gap` idle (enable low) cycles before every half-bit. -/
 def manWordStim (bits : List Bool) (gap : Nat) : Array (Nat × Nat × Nat) := Id.run do
-  let mut out : Array (Nat × Nat × Nat) := #[(0, 1, 1)]   -- start (enable high at the same time: start wins)
+  let mut out : Array (Nat × Nat × Nat) := #[(0, 1, 1)]   -- start (enable high atp the same time: start wins)
   for b in bits do
     for _ in [0:2] do
       for _ in [0:gap] do out := out.push (b2n b, 0, 0)
