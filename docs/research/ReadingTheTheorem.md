@@ -103,6 +103,11 @@ the standard axioms only.
 `#print axioms delay8.ved_u1` lists `propext`, `Classical.choice` and `Quot.sound`: Lean's
 standard axioms. That means no `sorry` and no extra assumption was used.
 
+To see this statement with real numbers, for one input stream, on the DSL side and the IR side
+side by side (and with streams outside the assumptions), read
+[tutorial chapter 7c.9](../tutorial/md/Ch07c_VerifiedSynthesis.md#7c9-the-same-input-on-both-sides-numbers)
+and run `docs/research/examples/tutorial/Ex7_TwoSides.lean`.
+
 ## 5. What it does not say
 
 | Not covered | Why it matters |
