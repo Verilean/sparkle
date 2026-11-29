@@ -121,10 +121,11 @@ private def synth_encryptHW
 end SynthesisChecks
 ```
 
-If `#synthesizeVerilog` fails, scan for the patterns in the
-"Synth elaborator gotchas" note (see your auto-memory) —
-the most common ones are `(fun b => !b)` Bool lifts,
-`(· != ·)` comparisons, and tuple returns from `circuit do`.
+If `#synthesizeVerilog` fails, look up the error in
+[`docs/reference/Troubleshooting_Synthesis.md`](docs/reference/Troubleshooting_Synthesis.md):
+its sections "Synthesis Compiler Patterns" (what is and is not
+supported, with fix patterns), "Pattern Matching on Tuples" and
+"If-Then-Else in Signal Contexts" cover the usual causes.
 
 The synth check runs at **`lake build` time** of the test
 module, so it's automatically covered once you wire the test
@@ -234,9 +235,12 @@ Core/CircuitMonad), please open an issue with:
 * `SPARKLE_PROFILE=1` output of `/tmp/sparkle-profile.log`.
 * Any trace excerpts that show the failure point.
 
-The Compiler bug class is small but bites hard — see
-`project_memcached_status.md` in the maintainer's auto-memory
-for an example of how to debug a synth hang end-to-end.
+The Compiler bug class is small but bites hard.  For a worked
+example of narrowing a synthesis hang down to a minimal repro, read
+the header of
+[`Tests/Compiler/MultiOutputSubModuleHangRepro.lean`](Tests/Compiler/MultiOutputSubModuleHangRepro.lean)
+(what works, what hangs, the `SPARKLE_PROFILE=1` evidence) and run
+it with `lake exe multi-output-submodule-hang-repro`.
 
 ---
 
