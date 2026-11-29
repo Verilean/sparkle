@@ -31,7 +31,7 @@ cp -r "$FIXTURE"/. "$WORK"/
 cd "$WORK"
 sed -i "s|@SPARKLE_URL@|$URL|; s|@SPARKLE_REV@|$SHA|" lakefile.toml
 ! grep -q '@SPARKLE_' lakefile.toml
-! grep -rq 'Tests\.' ProofConsumer ProofConsumer.lean || { echo "::error::consumer imports Tests.*"; exit 1; }
+! grep -rEq '^import +(Tests|Tools)\b' ProofConsumer ProofConsumer.lean || { echo "::error::consumer imports Tests.* or Tools.*"; exit 1; }
 
 now() { date +%s.%N; }
 : > "$LOGDIR/timings.tsv"
