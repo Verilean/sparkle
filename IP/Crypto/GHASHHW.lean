@@ -77,9 +77,9 @@ def gmulHW {dom : DomainConfig}
     let zR ← Signal.reg (0#128)
     let vR ← Signal.reg (0#128)
     let xR ← Signal.reg (0#128)
-    -- 8-bit counter (0..128).
+    -- 8-bit counter (0..129).
     let cntR ← Signal.reg (0#8)
-    -- doneR pulses for one cycle when cnt reaches 128.
+    -- doneR pulses for one cycle when cnt reaches 129 (cnt = 1..128 are the 128 bit steps).
     let doneR ← Signal.reg false
 
     let zSig := (zR : Signal dom (BitVec 128))
@@ -90,12 +90,12 @@ def gmulHW {dom : DomainConfig}
     -- Constants.
     let p0_8   := (Signal.pure 0#8   : Signal dom (BitVec 8))
     let p1_8   := (Signal.pure 1#8   : Signal dom (BitVec 8))
-    let p128_8 := (Signal.pure 128#8 : Signal dom (BitVec 8))
+    let p129_8 := (Signal.pure 129#8 : Signal dom (BitVec 8))
     let pR     := (Signal.pure R     : Signal dom (BitVec 128))
 
     -- Predicates.
     let isIdle   := cntSig === p0_8
-    let isFinish := cntSig === p128_8
+    let isFinish := cntSig === p129_8
     let busy     := ~~~((fun a b => a || b) <$> isIdle <*> isFinish)
 
     -- One bit per cycle: read top bit of x and low bit of v.

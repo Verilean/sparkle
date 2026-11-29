@@ -193,7 +193,9 @@ operands outside the field/scalar domain, degenerate ladder operands (k = n-1), 
 
 ### Defects found (tests committed, NOT in CI, designs unchanged)
 (Each item separates what the tests observed from the cause inferred from the source; a finite test does not prove the inferred cause for inputs not run.)
-1. `gmulHW` (IP/Crypto/GHASHHW.lean).  Observed (`gmul-hw-jit-test`): of 18 requests, 4 (indices 1, 4, 7, 9) differ from the
+1. FIXED (`gmulHW` finish count now 129, so all 128 iterations run; `done` at +130, was +129): after the fix,
+   `gmul-hw-jit-test` passes on all its requests and is in CI (crypto-cosim); `ghash-hw-test` has odd operands;
+   `ghash-full-hw-jit-test` uses unrestricted random blocks and the +131 block latency.  Before the fix — Observed (`gmul-hw-jit-test`): of 18 requests, 4 (indices 1, 4, 7, 9) differ from the
    reference, e.g. gmul(1,1) = 0 instead of 0xe608…03, the other 14 match; re-running the same 18 requests with bit 0 of x
    cleared, all match.  Inferred from the source: bit 0 of `xIn` is ignored (127 iterations, `done` presented at cycle 129),
    so a GHASH / GCM tag over a block with that operand bit set is expected to be wrong (the tag path itself is not run by

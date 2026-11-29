@@ -1,26 +1,12 @@
 /-
-  STATUS: NOT IN CI — this test FAILS because it finds a design defect in
-  `gmulHW` (`IP/Crypto/GHASHHW.lean`): the product ignores bit 0 of `xIn` (the last
-  bit consumed in the NIST MSB-first order), i.e. the multiplier performs 127
-  iterations instead of 128.  The busy phase runs for counts 1..127 (`busy` is false
-  at `cnt = 128`, `isFinish`), and `done` / `result` are presented at cycle 129, so
-  the 128th iteration never happens.  Inputs: gmul(1, 1): expected
-  0xe6080000000000000000000000000003 (x^127 · x^127 reduced... the reference product),
-  observed 0 at the `done` cycle (+129); gmul(all-ones, all-ones) and gmul(1, all-ones)
-  likewise.  Observed: of the 18 requests, indices 1, 4, 7, 9 mismatch and the other 14 match, in each of
-  the three runs against the reference (gap schedules [0], [1, 4, 0, 7], [40]); the "diagnosis"
-  section re-runs the 18 requests once (gaps [3]) with bit 0 of x cleared and all of them match, consistent with the dropped iteration as the cause
-  (inferred from the source) on these vectors.  The existing `ghash-hw-test` uses
-  x = 0x0388…fe78 (LSB clear), which would not exercise the last iteration.  `ghashFullHW` and
-  the GCM tag accumulator use `gmulHW`, so a GHASH tag over a block whose last bit is set is
-  expected to be affected; the tag path itself is not run by this test.
-
   Done-once-per-request JIT co-sim of `GHASHHW.gmulHW`, the GF(2^128) multiplier
   (generic harness `DoneHWJITHarness`).  Ports after `#sim` (128-bit values are 4
   consecutive 32-bit words, low word first): inputs start = 0, xIn = 1..4,
   yIn = 5..8; outputs result = 0..3, done = 4.
 
-  Reference: `GHASH.gmul` (pure data).  Requests: 0, 1, the GCM identity element
+  Reference: `GHASH.gmul` (pure data), which equals the NIST GCM test-case-2 products for the
+  listed hash-key pairs; requests include odd x (bit 0 set), the case a 127-iteration
+  multiplier gets wrong.  Requests: 0, 1, the GCM identity element
   (MSB set), all ones, sparse operands, the NIST GCM test-case-2 hash-key product, and
   seeded random pairs, back to back with three gap schedules (operands held while busy
   for two, garbage for the third).  Checked per request: `done` exactly once in
@@ -96,12 +82,8 @@ def main : IO Unit := do
   let reqs := pairs.map fun (a, b) => request a b
   for (gaps, hold) in [(#[0], true), (#[1, 4, 0, 7], false), (#[40], true)] do
     ok := (← runCase (mkDut h hold) spec reqs gaps) && ok
-  IO.println "-- diagnosis: the same requests with x's bit 0 cleared (expected to pass)"
-  let cleared := pairs.map fun (a, b) => request (a &&& (full - 1)) b
-  let diag ← runCase (mkDut h true) spec cleared #[3]
-  IO.println s!"  {if diag then "✓" else "✗"} all products match once bit 0 of x is cleared: the defect is exactly the dropped last iteration"
   IO.println "-- negative controls on the live design"
-  ok := (← liveControls (mkDut h true) spec cleared) && ok
+  ok := (← liveControls (mkDut h true) spec reqs) && ok
   ok := (← busyVerdictControls spec) && ok
   JIT.destroy h
   if !ok then
