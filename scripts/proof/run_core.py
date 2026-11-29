@@ -7,7 +7,7 @@
 
 Runs from the repository root of a checkout, with the Lake/Lean of this repository only.  Everything it
 writes (logs, results.jsonl, meta.json, summary.md) goes under --out, which must be outside the source
-tree.  Every case is one `lake env lean --json FILE`; the outcome is decided from the messages Lean
+tree and new or empty (one run per directory).  Every case is one `lake env lean --json FILE`; the outcome is decided from the messages Lean
 printed, not from the exit code alone (a file whose refusal is pinned with `#guard_msgs` exits 0).
 
 Outcomes
@@ -31,6 +31,7 @@ import os
 import platform
 import re
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
@@ -173,6 +174,7 @@ def classify(row, rc, timed_out, msgs, other, probe_msgs=None):
 
 
 SELECT_CASES = 11
+RUNDIR_CASES = 6
 
 
 def selftest_select():
@@ -220,6 +222,56 @@ def selftest_select():
     return bad
 
 
+def selftest_rundir():
+    """Controls for --out with a fake `lake` (no Lean): a run directory holds one run only, so the
+    results of candidate A can never be summarised under the build failure of candidate B."""
+    import tempfile
+    bad = []
+    with tempfile.TemporaryDirectory() as d:
+        fake = os.path.join(d, "lake")
+        with open(fake, "w") as f:
+            f.write('#!/bin/sh\nif [ "$1" = build ]; then echo build; exit ${FAKE_BUILD_RC:-0}; fi\n'
+                    'if [ "$2" = lean ] && [ "$3" = --version ]; then echo "Lean (version fake)"; fi\nexit 0\n')
+        os.chmod(fake, 0o755)
+
+        def run(*args, rc="0"):
+            return subprocess.run([sys.executable, "-I", os.path.abspath(__file__), "--lake", fake, *args],
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                  env=dict(os.environ, FAKE_BUILD_RC=rc))
+
+        def snapshot(o):
+            return {n: open(os.path.join(o, n), "rb").read() for n in sorted(os.listdir(o))
+                    if os.path.isfile(os.path.join(o, n))}
+
+        a = os.path.join(d, "run")
+        r = run("--out", a, "--cases", "accept-delay8")
+        if r.returncode not in (0, 1) or not os.path.isfile(os.path.join(a, "summary.md")):
+            bad.append(("run A completes", f"rc {r.returncode}", "summary.md written"))
+        before = snapshot(a)
+        r = run("--out", a, "--cases", "accept-delay8", rc="1")        # candidate B, same directory
+        if r.returncode == 0 or snapshot(a) != before:
+            bad.append(("B build failure reusing A's dir", f"rc {r.returncode}, dir changed: {snapshot(a) != before}",
+                        "refused, dir untouched"))
+        r = run("--out", a, "--cases", "accept-delay8")                 # also a successful rerun
+        if r.returncode == 0 or snapshot(a) != before:
+            bad.append(("rerun into a used dir", f"rc {r.returncode}", "refused, dir untouched"))
+        e = os.path.join(d, "empty")
+        os.makedirs(e)
+        r = run("--out", e, "--cases", "accept-delay8")
+        if r.returncode not in (0, 1) or not os.path.isfile(os.path.join(e, "summary.md")):
+            bad.append(("empty existing dir", f"rc {r.returncode}", "accepted"))
+        f_ = os.path.join(d, "fail")                                   # B alone: build failure, fresh dir
+        r = run("--out", f_, "--cases", "accept-delay8", rc="1")
+        r2 = run("--summarize", f_)
+        if r.returncode == 0 or r2.returncode == 0 or os.path.exists(os.path.join(f_, "summary.md")):
+            bad.append(("summarise a build-failed run", f"rc {r.returncode}/{r2.returncode}", "both non-zero, no summary"))
+        # results of another run placed next to this meta.json do not summarise
+        shutil.copy(os.path.join(a, "results.jsonl"), os.path.join(f_, "results.jsonl"))
+        if run("--summarize", f_).returncode == 0:
+            bad.append(("A's results under B's meta", "summarised", "refused"))
+    return bad
+
+
 def selftest():
     row = {"limits": {"timeout_s": "1"}, "expected_theorem": "", "expected_statement_regex": "",
            "expected_message_regex": r"\[proof\]"}
@@ -246,9 +298,10 @@ def selftest():
     ]
     bad = [(n, got, want) for n, (got, _), want in cases if got != want]
     bad += selftest_select()
+    bad += selftest_rundir()
     for n, got, want in bad:
         print(f"SELFTEST FAIL {n}: {got} != {want}")
-    print(f"selftest: {len(cases) + SELECT_CASES - len(bad)}/{len(cases) + SELECT_CASES} ok")
+    print(f"selftest: {len(cases) + SELECT_CASES + RUNDIR_CASES - len(bad)}/{len(cases) + SELECT_CASES + RUNDIR_CASES} ok")
     return 1 if bad else 0
 
 
@@ -328,7 +381,11 @@ def candidate_meta(lake):
 def summarize(out):
     """summary.md, generated from results.jsonl and meta.json only."""
     meta = json.load(open(os.path.join(out, "meta.json")))
+    if meta.get("status") != "complete":
+        raise SystemExit(f"{out}: the run is not complete (status {meta.get('status')!r}); nothing to summarise")
     rows = [json.loads(l) for l in open(os.path.join(out, "results.jsonl")) if l.strip()]
+    if not rows or [r["case_id"] for r in rows] != meta.get("cases"):
+        raise SystemExit(f"{out}: results.jsonl does not hold exactly the cases of meta.json")
     counts = {o: sum(1 for r in rows if r["outcome"] == o) for o in OUTCOMES}
     passed = sum(1 for r in rows if r["outcome"] == r["expected_outcome"])
     L = ["# Proof corpus result", "",
@@ -376,17 +433,24 @@ def main():
         raise SystemExit("--out must be outside the source tree")
     lake = shlex.split(a.lake)
     rows = select_cases(read_manifest(os.path.join(ROOT, MANIFEST)), a.cases)
+    # One run per directory: nothing of an earlier run (results, summary, logs) may sit next to the
+    # meta.json of this one, also when this run stops at the build.
+    if os.path.lexists(out) and (not os.path.isdir(out) or os.listdir(out)):
+        raise SystemExit(f"--out {out} exists and is not an empty directory; use a new directory per run")
     os.makedirs(out, exist_ok=True)
     meta = candidate_meta(lake)
+    meta["cases"] = [r["case_id"] for r in rows]
     if not a.no_build:
         t0 = time.time()
         b = sh(lake + ["build"] + BUILD_TARGETS, cwd=ROOT)
         open(os.path.join(out, "build.log"), "w").write(b.stdout)
         meta["build"] = f"`lake build {' '.join(BUILD_TARGETS)}` rc {b.returncode}, {time.time() - t0:.0f}s (build.log)"
         if b.returncode != 0:
+            meta["status"] = "build-failed"
             json.dump(meta, open(os.path.join(out, "meta.json"), "w"), indent=1)
             print("infrastructure-error: the build of the public targets failed; see", out + "/build.log")
             return 2
+    meta["status"] = "running"
     json.dump(meta, open(os.path.join(out, "meta.json"), "w"), indent=1)
     with open(os.path.join(out, "results.jsonl"), "w") as f:
         for r in rows:
@@ -394,6 +458,8 @@ def main():
             f.write(json.dumps(res) + "\n")
             f.flush()
             print(f"{res['case_id']:<24} expected {r['expected_outcome']:<26} got {res['outcome']}")
+    meta["status"] = "complete"
+    json.dump(meta, open(os.path.join(out, "meta.json"), "w"), indent=1)
     ok = summarize(out)
     print(open(os.path.join(out, "summary.md")).read())
     return 0 if ok else 1
