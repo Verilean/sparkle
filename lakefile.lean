@@ -2032,3 +2032,23 @@ lean_exe «keccak256-sponge-done-hw-jit-test» where
 lean_exe «rfc6979-done-hw-jit-test» where
   root := `Tests.Drivers.Rfc6979DoneHWJITTestMain
   supportInterpreter := true
+
+-- Cycle-accurate JIT co-sim of `rlpHeaderHW` (byte stream, valid, done per cycle).
+lean_exe «rlp-hw-jit-test» where
+  root := `Tests.Drivers.RLPHWJITTestMain
+  supportInterpreter := true
+
+-- Probe: `rlpHeaderHW` start pulse while a header is being emitted.
+lean_exe «rlp-hw-busy-start-probe» where
+  root := `Tests.Drivers.RLPHWBusyStartProbeMain
+  supportInterpreter := true
+
+-- Cycle-accurate JIT co-sim of `eip1559EnvelopeHW` (byte stream, valid, done per cycle).
+lean_exe «eip1559-envelope-hw-jit-test» where
+  root := `Tests.Drivers.Eip1559EnvelopeHWJITTestMain
+  supportInterpreter := true
+
+-- Probe: `eip1559EnvelopeHW` start pulse while a header is being emitted.
+lean_exe «eip1559-envelope-hw-busy-start-probe» where
+  root := `Tests.Drivers.Eip1559EnvelopeHWBusyStartProbeMain
+  supportInterpreter := true
