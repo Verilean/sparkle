@@ -57,8 +57,8 @@ The chapters are authored as plain Markdown in `docs/tutorial/md/`.
 Running `bash docs/tutorial/build-from-md.sh` regenerates the
 JupyterLab `.ipynb` notebooks and the Lake-build sources
 (`docs/tutorial/Notebooks/Gen/`) for every chapter; `lake build
-TutorialNotebooks` type-checks the code cells of chapters 0 to 12
-only (13 and 14 are not imported). Both are produced by xeus-lean's
+TutorialNotebooks` type-checks the code cells of every chapter (0 to
+14). Both are produced by xeus-lean's
 `xlean-convert` CLI and are not committed to the repo.
 
 Older single-page tutorials remain at the top of `docs/` (see
