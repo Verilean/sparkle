@@ -3,7 +3,7 @@
 what the VED checks actually import.
 
 The checks are every module named in ved.yml (`lake build` targets) plus every
-file under Tests/Ved, Tests/Verification, docs/research/examples and SparkleProof.  Their import closure (files in
+file under Tests/Ved, Tests/Verification, docs/research/examples, Tests/ProofCorpus and SparkleProof.  Their import closure (files in
 this repository) must all be matched by the filter, otherwise a change to such
 a file would merge without running VED.
 
@@ -31,6 +31,8 @@ FIXED_PATHS = [
     "Sparkle/**",
     "Tools/**",
     "SparkleProof/**",
+    "Tests/ProofCorpus/**",
+    "scripts/proof/**",
     "c_src/**",
     "Tests/Ved/**",
     "Tests/Verification/**",
@@ -65,7 +67,7 @@ def closure():
         f = module_file(m)
         if f:
             seeds.add(f)
-    for d in ("Tests/Ved", "Tests/Verification", "docs/research/examples", "SparkleProof"):
+    for d in ("Tests/Ved", "Tests/Verification", "Tests/ProofCorpus", "docs/research/examples", "SparkleProof"):
         seeds.update(glob.glob(d + "/**/*.lean", recursive=True))
     seen, todo = set(), sorted(seeds)
     while todo:
