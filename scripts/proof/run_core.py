@@ -70,7 +70,31 @@ def read_manifest(path):
             raise SystemExit(f"{path}: bad expected_outcome in {row['case_id']}")
         row["limits"] = dict(kv.split("=", 1) for kv in row["limits"].split(";") if kv)
         rows.append(row)
+    if not rows:
+        raise SystemExit(f"{path}: the manifest has no case")
+    ids = [r["case_id"] for r in rows]
+    dup = sorted({i for i in ids if ids.count(i) > 1})
+    if dup:
+        raise SystemExit(f"{path}: duplicate case ids {dup}")
     return rows
+
+
+def select_cases(rows, spec):
+    """The rows named by --cases (manifest order).  The given ids must be exactly known ids: an empty
+    selection, an empty item, a repeated id and an unknown id are all refused."""
+    if spec is None:
+        return rows
+    want = [w.strip() for w in spec.split(",")]
+    if not spec.strip() or "" in want:
+        raise SystemExit("--cases: empty selection or empty item")
+    dup = sorted({w for w in want if want.count(w) > 1})
+    if dup:
+        raise SystemExit(f"--cases: duplicate case ids {dup}")
+    known = {r["case_id"] for r in rows}
+    unknown = [w for w in want if w not in known]
+    if unknown:
+        raise SystemExit(f"--cases: unknown case ids {unknown}; known: {sorted(known)}")
+    return [r for r in rows if r["case_id"] in want]
 
 
 def parse_messages(text):
@@ -148,6 +172,54 @@ def classify(row, rc, timed_out, msgs, other, probe_msgs=None):
     return "unexpected-result", f"rc {rc} with {len(errors)} error message(s)"
 
 
+SELECT_CASES = 11
+
+
+def selftest_select():
+    """Controls for --cases: only exact, known, non-repeated ids select; the rest must be refused."""
+    rows = [{"case_id": c} for c in ("a", "b", "c")]
+    bad = []
+
+    def refused(name, spec):
+        try:
+            got = [r["case_id"] for r in select_cases(rows, spec)]
+        except SystemExit:
+            return
+        bad.append((name, f"selected {got}", "refused"))
+
+    def selects(name, spec, want):
+        try:
+            got = [r["case_id"] for r in select_cases(rows, spec)]
+        except SystemExit as e:
+            got = f"refused: {e}"
+        if got != want:
+            bad.append((name, got, want))
+
+    refused("only a typo", "zz")
+    refused("known plus unknown", "a,zz")
+    refused("empty string", "")
+    refused("blank items", " , ")
+    refused("trailing comma", "a,")
+    refused("duplicate id", "a,a")
+    selects("normal subset", "c,a", ["a", "c"])
+    selects("single", "b", ["b"])
+    selects("no --cases", None, ["a", "b", "c"])
+    # the manifest itself: header only, and a repeated id
+    import tempfile
+    head = "\t".join(COLUMNS)
+    row = "\t".join(["x", "f.lean", "e", "accepted", "", "", "", ""])
+    for name, body in (("empty manifest", head + "\n"), ("duplicate manifest ids", f"{head}\n{row}\n{row}\n")):
+        with tempfile.TemporaryDirectory() as d:
+            mp = os.path.join(d, "m.tsv")
+            open(mp, "w").write(body)
+            try:
+                read_manifest(mp)
+                bad.append((name, "read", "refused"))
+            except SystemExit:
+                pass
+    return bad
+
+
 def selftest():
     row = {"limits": {"timeout_s": "1"}, "expected_theorem": "", "expected_statement_regex": "",
            "expected_message_regex": r"\[proof\]"}
@@ -173,9 +245,10 @@ def selftest():
         ("rc 1 without message", classify(row, 1, False, [], []), "unexpected-result"),
     ]
     bad = [(n, got, want) for n, (got, _), want in cases if got != want]
+    bad += selftest_select()
     for n, got, want in bad:
         print(f"SELFTEST FAIL {n}: {got} != {want}")
-    print(f"selftest: {len(cases) - len(bad)}/{len(cases)} ok")
+    print(f"selftest: {len(cases) + SELECT_CASES - len(bad)}/{len(cases) + SELECT_CASES} ok")
     return 1 if bad else 0
 
 
@@ -301,12 +374,9 @@ def main():
     out = os.path.abspath(a.out)
     if (out + os.sep).startswith(ROOT + os.sep):
         raise SystemExit("--out must be outside the source tree")
-    os.makedirs(out, exist_ok=True)
     lake = shlex.split(a.lake)
-    rows = read_manifest(os.path.join(ROOT, MANIFEST))
-    if a.cases:
-        want = a.cases.split(",")
-        rows = [r for r in rows if r["case_id"] in want]
+    rows = select_cases(read_manifest(os.path.join(ROOT, MANIFEST)), a.cases)
+    os.makedirs(out, exist_ok=True)
     meta = candidate_meta(lake)
     if not a.no_build:
         t0 = time.time()
