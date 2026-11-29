@@ -3,7 +3,7 @@
 what the VED checks actually import.
 
 The checks are every module named in ved.yml (`lake build` targets) plus every
-file under Tests/Ved and Tests/Verification.  Their import closure (files in
+file under Tests/Ved, Tests/Verification, docs/research/examples and SparkleProof.  Their import closure (files in
 this repository) must all be matched by the filter, otherwise a change to such
 a file would merge without running VED.
 
@@ -30,6 +30,7 @@ FIXED_PATHS = [
     "Sparkle.lean",
     "Sparkle/**",
     "Tools/**",
+    "SparkleProof/**",
     "c_src/**",
     "Tests/Ved/**",
     "Tests/Verification/**",
@@ -42,7 +43,8 @@ FIXED_PATHS = [
 ]
 
 MODULE_RE = re.compile(r"\b((?:Tests|Tools|IP|Sparkle|Examples)(?:\.[A-Za-z0-9_]+)+)\b")
-IMPORT_RE = re.compile(r"^\s*import\s+(\S+)")
+IMPORT_RE = re.compile(r"^\s*(?:public\s+|private\s+)?(?:meta\s+)?import\s+(.*)")
+IMPORT_KEYWORDS = {"runtime", "all", "public", "private", "meta"}
 
 
 def module_file(mod):
@@ -63,7 +65,7 @@ def closure():
         f = module_file(m)
         if f:
             seeds.add(f)
-    for d in ("Tests/Ved", "Tests/Verification"):
+    for d in ("Tests/Ved", "Tests/Verification", "docs/research/examples", "SparkleProof"):
         seeds.update(glob.glob(d + "/**/*.lean", recursive=True))
     seen, todo = set(), sorted(seeds)
     while todo:
@@ -73,8 +75,13 @@ def closure():
         seen.add(f)
         for line in open(f, errors="replace"):
             m = IMPORT_RE.match(line)
-            if m:
-                g = module_file(m.group(1))
+            if not m:
+                continue
+            # every module named on the line (`import A B` names two), up to a comment
+            for tok in m.group(1).split("--")[0].split():
+                if tok in IMPORT_KEYWORDS:
+                    continue
+                g = module_file(tok)
                 if g and g not in seen:
                     todo.append(g)
     return seen

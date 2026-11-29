@@ -18,6 +18,7 @@ on:
       - 'Sparkle.lean'
       - 'Sparkle/**'
       - 'Tools/**'
+      - 'SparkleProof/**'
       - 'c_src/**'
       - 'Tests/Ved/**'
       - 'Tests/Verification/**'
@@ -211,7 +212,7 @@ jobs:
           - part: multiloop-entry-a
             builds: |
               Tests.Ved.U1MultiLoopCheck
-              Tests.Ved.U1ContractCheck Tests.Ved.U1EntryCheck Tests.Ved.U1DeepCheck Tests.Ved.U1DomainCheck Tests.Ved.U1MultiOutCheck Tests.Ved.U1StructOutCheck Tests.Ved.U1StructSeqCheck
+              Tests.Ved.U1ContractCheck Tests.Ved.U1EntryCheck Tests.Ved.U1DeepCheck Tests.Ved.U1DomainCheck Tests.Ved.U1MultiOutCheck Tests.Ved.U1StructOutCheck Tests.Ved.U1StructSeqCheck Tests.Ved.SparkleProofFacadeCheck
           - part: mem-close
             builds: |
               Tests.Ved.VedMemCloseCheck
@@ -339,7 +340,7 @@ jobs:
         include:
           - part: entry-a-h2
             builds: |
-              Tests.Ved.U1ContractCheck Tests.Ved.U1EntryCheck Tests.Ved.U1DeepCheck Tests.Ved.U1DomainCheck Tests.Ved.U1MultiOutCheck Tests.Ved.U1StructOutCheck Tests.Ved.U1StructSeqCheck
+              Tests.Ved.U1ContractCheck Tests.Ved.U1EntryCheck Tests.Ved.U1DeepCheck Tests.Ved.U1DomainCheck Tests.Ved.U1MultiOutCheck Tests.Ved.U1StructOutCheck Tests.Ved.U1StructSeqCheck Tests.Ved.SparkleProofFacadeCheck
               Tests.Ved.U2HierSemCheck Tests.Ved.H2OpenParentProbe Tests.Ved.U2HierCheck Tests.Ved.U2HierRegCheck Tests.Ved.U2HierWireCheck Tests.Ved.U2HierPin
               Tests.Ved.U2HierMultiCheck
           - part: entry-b
