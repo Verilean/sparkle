@@ -2040,3 +2040,96 @@ lean_exe «rfc6979-done-hw-jit-test» where
 lean_exe «bus-framing-hw-jit-test» where
   root := `Tests.Drivers.BusFramingHWJITTestMain
   supportInterpreter := true
+
+-- JIT co-sim of the ARP parser / responder / requester: per packet one `done`
+-- one cycle after the last byte, 28-byte reply / request bursts, cache capture,
+-- plus every output of every cycle against a cycle model (directed + random).
+lean_exe «arp-hw-jit-test» where
+  root := `Tests.Drivers.ArpHWJITTestMain
+  supportInterpreter := true
+
+-- JIT co-sim of the ICMP echo parser / responder / requester: one `done` per packet,
+-- 8-cycle reply / request bursts, replyOk only for the matching reply, every output of
+-- every cycle against a cycle model (directed + random).
+lean_exe «icmp-hw-jit-test» where
+  root := `Tests.Drivers.IcmpHWJITTestMain
+  supportInterpreter := true
+
+-- JIT co-sim of the Ethernet RX / TX framers: hdrDone once per frame, header fields and
+-- payload beats, TX wire stream / sop / eop / valid, every output of every cycle against
+-- a cycle model (directed + random).
+lean_exe «ethernet-hw-jit-test» where
+  root := `Tests.Drivers.EthernetHWJITTestMain
+  supportInterpreter := true
+
+-- PROBE, NOT IN CI (expected rc=1 until fixed): rxFramer reports a phantom payload beat
+-- (payloadValid with the new frame's first DMAC byte) in the sop cycle of every frame after
+-- the first, because the payload state is sticky.
+lean_exe «ethernet-rx-sop-payload-hw-jit-probe» where
+  root := `Tests.Drivers.EthernetRxSopPayloadHWJITProbeMain
+  supportInterpreter := true
+
+-- JIT co-sim of the IPv4 checksum / TX header builder / RX parser: checksum vs the pure
+-- function, 20-cycle header bursts, done once per packet, headerOk timing, every output of
+-- every cycle against a cycle model (directed + random).
+lean_exe «ipv4-hw-jit-test» where
+  root := `Tests.Drivers.Ipv4HWJITTestMain
+  supportInterpreter := true
+
+-- PROBE, NOT IN CI (expected rc=1 until fixed): ipv4RxParser.headerOk lags `done` by one
+-- cycle (documented as sampled together with done) and rejects a valid header with TTL != 64.
+lean_exe «ipv4-rx-headerok-hw-jit-probe» where
+  root := `Tests.Drivers.Ipv4RxHeaderOkHWJITProbeMain
+  supportInterpreter := true
+
+-- JIT co-sim of the TCP checksum / header byte mux / RX parser: checksum and every header
+-- byte vs the pure layout, one `done` per segment, every output of every cycle against a
+-- cycle model (directed + random).  (TCP.lean has no TX burst wrapper.)
+lean_exe «tcp-hw-jit-test» where
+  root := `Tests.Drivers.TcpHWJITTestMain
+  supportInterpreter := true
+
+-- JIT co-sim of the HTTP burst emitters / request parser / status parser: 18- and 34-byte
+-- bursts, 'GET ' pulse timing and near misses, status digits and done, every output of every
+-- cycle against a cycle model (directed + random).
+lean_exe «http-hw-jit-test» where
+  root := `Tests.Drivers.HttpHWJITTestMain
+  supportInterpreter := true
+
+-- PROBE, NOT IN CI (expected rc=1 until fixed): httpRequestParser skips the byte after a
+-- recognised "GET ", so an immediately following "GET " is missed.
+lean_exe «http-request-parser-hw-jit-probe» where
+  root := `Tests.Drivers.HttpRequestParserHWJITProbeMain
+  supportInterpreter := true
+
+-- PROBE, NOT IN CI (expected rc=1 until fixed): parser counters wrap on trailing valid bytes
+-- (second `done` / echo reply) and builders accept a new start while a burst is in flight
+-- (burst cut, no `last`).
+lean_exe «net-hazards-hw-jit-probe» where
+  root := `Tests.Drivers.NetHazardsHWJITProbeMain
+  supportInterpreter := true
+
+-- Cycle-accurate JIT co-sim of the memcached byte-stream server: outValid runs (length, start
+-- cycle, bytes) vs the pure oracle + T1 wire format, and every cycle vs an FSM model
+-- (directed schedules, junk, dropped commands, random streams).
+lean_exe «memcached-server-hw-jit-test» where
+  root := `Tests.Drivers.MemcachedServerHWJITTestMain
+  supportInterpreter := true
+
+-- PROBE, NOT IN CI (expected rc=1 until fixed): a command line terminated by a bare LF is
+-- never executed by memcachedServer (state KEY ignores LF).
+lean_exe «memcached-server-hw-jit-probe» where
+  root := `Tests.Drivers.MemcachedServerHWJITProbeMain
+  supportInterpreter := true
+
+-- Cycle-level JIT co-sim of the USB web server: txSequencer `valid` / byte / frameEnd, sopPulse,
+-- and the real `usbWebServer` end to end on its serial pins (reply bytes, framing, no extra frames).
+lean_exe «usb-webserver-hw-jit-test» where
+  root := `Tests.Drivers.UsbWebServerHWJITTestMain
+  supportInterpreter := true
+
+-- PROBE, NOT IN CI (expected rc=1 until fixed): usbWebServer sends only the first byte of its
+-- response (txSequencer streams 1 byte/cycle into the UART with no flow control).
+lean_exe «usb-webserver-e2e-hw-jit-probe» where
+  root := `Tests.Drivers.UsbWebServerE2EHWJITProbeMain
+  supportInterpreter := true

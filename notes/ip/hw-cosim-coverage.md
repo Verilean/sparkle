@@ -22,9 +22,13 @@ Test classes:
 | IP/Bus/CANHW, CANopenHW, DroneCANHW | `crc15HW`, `nmtStateFsmHW`, `transferIdTrackerHW` (no CAN frame controller exists) | crc start/valid, NMT state, tracker `error` strobe | `*HWTest` (S); **can-family-hw-jit-test (C)** | C | was medium |
 | IP/Bus/LINHW, MIL1553HW, SBUSHW, CRSFHW | per file | frame-done / error strobes | `*HWTest` (S); **bus-framing-hw-jit-test (C)** | C | was medium. No frame controller exists in these files; checked per cycle vs documented models and per frame vs `LIN` / `CRSF` / `SBUS` / `MIL1553` pure code: LIN accumulator residue 0xFF on good frames only, PID parity (all 64 / 256); CRSF crc register and zero residue, every single-byte corruption detected; S.BUS `footerOk` exactly once at byte 24 (never for bad header/footer/truncated frame, junk while `valid` low), `ch0`, `headerOk`, 5-bit idx wrap; 1553 parity (all 65536) and Manchester line (mid-bit transition, start beats enable). Not checked: line bit timing, S.BUS flag byte / channels 1-15. No defect found. |
 | IP/Net/MemcachedHW.lean | memcached HW | `replyValid`, `busy` | MemcachedHWTest (S), MultiOutputSubModuleHangRepro; **memcached-hw-jit-test (C)** | C | was medium |
-| IP/Net/MemcachedServer.lean | server top | `outValid` | MemcachedServerJITTest | J | medium |
-| IP/Net/UsbWebServer.lean | web server top | `valid` | UsbWebServerSimTest (S), UsbWebServerJITTest (J) | J | medium |
-| IP/Net/ARP, Ethernet, ICMP, IPv4, TCP, HTTP, HFTStrategy | parsers/builders | `done`, `valid`, `hdrDone`, `payloadValid`, `txValid`, `outValid` | per-file tests (S); IPv4JITTest (J) | S/J | medium |
+| IP/Net/MemcachedServer.lean | server top | `outValid` | MemcachedServerJITTest (J); **memcached-server-hw-jit-test (C)**; probe `memcached-server-hw-jit-probe` (bare-LF defect, not in CI) | C | was medium |
+| IP/Net/UsbWebServer.lean | web server top, `txSequencer`, `sopPulse` | `valid`, `frameEnd`, `uartTx` | UsbWebServerSimTest (S), UsbWebServerJITTest (J); **usb-webserver-hw-jit-test (C)**; probe `usb-webserver-e2e-hw-jit-probe` (response truncated to 1 byte, not in CI) | C (reply bytes: defect) | was medium |
+| IP/Net/ARP, ICMP | `arpRxParser/arpResponder/arpRequester`, `icmpRxParser/icmpEchoResponder/icmpEchoRequester` | `done`, `txStart`, `payloadValid/txValid`, `last`, `cacheValid/replyOk` | per-file tests (S); **arp-hw-jit-test, icmp-hw-jit-test (C)** | C | was medium |
+| IP/Net/Ethernet | `rxFramer`, `txFramer` | `hdrDone`, `payloadValid`, `txValid`, `txSop`, `txEop` | EthernetTest, EthernetTxTest (S); **ethernet-hw-jit-test (C)**; probe `ethernet-rx-sop-payload-hw-jit-probe` (phantom payload beat, not in CI) | C (payloadValid at sop: defect) | was medium |
+| IP/Net/IPv4, TCP | `ipv4HeaderChecksumSig/ipv4TxBuilder/ipv4RxParser`, `tcpHeaderChecksumSig/tcpHeaderByte/tcpRxParser` | `done`, `headerOk`, `headerValid/headerLast` | IPv4JITTest (J, one `srcIp` read); **ipv4-hw-jit-test, tcp-hw-jit-test (C)**; probe `ipv4-rx-headerok-hw-jit-probe` (not in CI) | C (headerOk timing / TTL: defect) | was medium |
+| IP/Net/HTTP | `httpGetEmitter/httpRespEmitter`, `httpRequestParser`, `httpStatusParser` | `valid`, `last`, `start`, `gotRequest`, `done` | HTTPTest (S); **http-hw-jit-test (C)**; probe `http-request-parser-hw-jit-probe` (not in CI) | C (byte after "GET " skipped: defect) | was medium |
+| IP/Net/HFTStrategy | | | HFTStrategyTest (S) | S | medium (not in this batch) |
 | IP/Bus/PCIe, PCIeHFT | | `valid`, `cplValid`, `writePulse`, `outValid` | PCIeTest, PCIeHFTTest (S) | S | low |
 | IP/USB/Fido2Demo.lean (+CTAPHID, CBOREmitHW) | `fido2Demo` UART top | `assertionDone`, `msgDone`, `headValid` | Fido2DemoHWJITTest | **C** | done |
 | IP/Crypto/PolicySignDemo, PolicySignDemoM2 | UART tops | `signDone`, `rejected` | `*HWJITTest` | **C** | done |
@@ -120,3 +124,38 @@ live controls in every instance.  Instances (all pass, ~35 s each incl. build):
 (269 / 336), `keccak256-sponge-done-hw-jit-test` (27 / 54; done 1 cycle wide,
 digest held), `rfc6979-done-hw-jit-test` (1486, d = 1).  Not covered: the
 Secp256k1/P256/Ed25519/BLS cores (`*HWTest`, S) — same harness applies.
+
+## Batch 3 (net: ARP, Ethernet, ICMP, IPv4, TCP, HTTP, memcached server, USB web server)
+
+Shared harness `Tests/IP/Net/NetHWJITHarness.lean`: `runJit` (one input row per cycle,
+all outputs sampled before the tick), `Model` / `runModel` (a documented cycle model per
+test, written next to it because no pure model of the parsers exists), `diffRows`,
+`parserPacketErrors` (one `done` per packet exactly one cycle after its last byte, fields =
+pure parse, stable until the next packet; reuses the crypto `doneErrors`), `burstErrors`
+(valid window, `last`, `start`, bytes of a builder burst) and `randRows` (random packets
+with aborts, valid-without-sop, byte gaps).  Every test checks (1) the packet-level
+handshake against a pure reference and (2) every output of every cycle against the cycle
+model, over directed cases and 3 x 4000 random cycles, with synthetic checker controls and
+live controls (wrong reference on the real trace).  All exes ~30-50 s including build.
+
+| exe (group) | checks | not checked |
+|---|---|---|
+| `arp-hw-jit-test` (ethernet) | rx: done +1 after byte 27, oper/sha/spa/tpa; responder: txStart at done, 28-byte reply only for requests for ownIp, replyDmac / EthType; requester: 28-byte request, target latched at trigger, cache + cacheValid | Ethernet side; trailing bytes (hazard probe) |
+| `icmp-hw-jit-test` (ethernet) | rx: done +1 after byte 7, typ/ident/seq; responder: 8-cycle reply only for type 8, checksum vs pure `icmpEchoChecksum` + RFC 1071 residue; requester: request burst, replyOk only for the matching reply, clear at next trigger | RX checksum (never verified by design), payload |
+| `ethernet-hw-jit-test` (ethernet) | rx: hdrDone once per frame +1 after EtherType, fields, payload beats / bytes, short frames; tx: txSop at start, 14 header cycles, wire stream = frame, txEop, header latched at start, back to back, payload gaps; contract violations vs model | FCS, `rxEop` (unused) |
+| `ipv4-hw-jit-test` (ethernet) | checksum vs pure `ipv4HeaderChecksum` (400 inputs), tx 20-cycle burst, rx done +1, fields, headerOk at done + 1 | options, payload |
+| `tcp-hw-jit-test` (ethernet) | checksum vs pure `tcpHeaderChecksum` + RFC 793 residue, `tcpHeaderByte` for all 20 counters x 150 field sets, rx done +1 and 8 fields (no TX wrapper exists in TCP.lean) | options, payload, state machine |
+| `http-hw-jit-test` (ethernet) | emitters: 18 / 34-byte bursts, start = trigger, last; request parser: pulse +1 after each "GET " incl. near misses and byte gaps; status parser: done +1 after byte 11, decimal status | path / headers |
+| `memcached-server-hw-jit-test` (memcached) | `outValid` runs: one run per command, exact length per reply kind, start at last byte + 6 + slot (hit) / + 21 (miss), bytes = oracle reply in the T1 format, no `outValid` elsewhere; whole-FSM cycle model incl. junk, dropped commands, over-long values, FIFO wrap | ERROR replies (never emitted), key echo / flags (fixed text) |
+| `usb-webserver-hw-jit-test` (usb-webserver) | `txSequencer` valid t+1..t+74 / frameEnd t+75 / bytes = `respPacketBytes`; `sopPulse`; real `usbWebServer` on its pins: exactly one reply frame per GET window, none for non-GET / noise / header-only, serial framing | the response beyond its first byte (defect), 1 Mbps timing |
+
+### Defects found (probes, all NOT in CI, each header gives inputs / cycle / expected / observed / suspected source)
+1. `ethernet-rx-sop-payload-hw-jit-probe` (rc=1): `rxFramer` sticky payload state makes the sop cycle of every frame after the first report `payloadValid` with the new DMAC byte 0.
+2. `ipv4-rx-headerok-hw-jit-probe` (rc=1): `headerOk` is valid one cycle after `done` (documented: together with done), and a valid header with TTL != 64 / ident != 0 gets `headerOk = 0`.
+3. `http-request-parser-hw-jit-probe` (rc=1): the byte after a recognised "GET " is skipped ("GET GET /" -> one pulse).
+4. `memcached-server-hw-jit-probe` (rc=1): a bare-LF terminated command is never executed.
+5. `usb-webserver-e2e-hw-jit-probe` (rc=1): `usbWebServer` sends only the first byte of its response (no flow control from `txSequencer` into the UART).
+6. `net-hazards-hw-jit-probe` (rc=1): parser counters wrap (ICMP 4 bit / IPv4, TCP, HTTP status 5 bit) so a packet followed by its payload with valid high yields a second `done` (4 echo replies for a 64-byte ping); builders / sequencers restart on a trigger while busy (burst cut, no `last`).
+Each of the first five has its model-equals-hardware counterpart in the main test; the main
+tests pass because the cycle models reproduce the observed behaviour, and the probes assert
+the documented / expected behaviour.
