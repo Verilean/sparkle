@@ -175,6 +175,7 @@ def classify(row, rc, timed_out, msgs, other, probe_msgs=None):
 
 SELECT_CASES = 11
 RUNDIR_CASES = 6
+PROBE_CASES = 9
 
 
 def selftest_select():
@@ -220,6 +221,40 @@ def selftest_select():
             except SystemExit:
                 pass
     return bad
+
+
+def selftest_probe():
+    """Controls for the type check of an accepted theorem (`probe_result`), with the statement pin of
+    the manifest row `accept-public-lemmas` (the whole type, hypotheses and conclusion)."""
+    row = next(r for r in read_manifest(os.path.join(ROOT, MANIFEST)) if r["case_id"] == "accept-public-lemmas")
+    th, rx = row["expected_theorem"], row["expected_statement_regex"]
+    hyps = ("(ins : Nat → String → Nat) (hok : InputsOk delay8.ved_contract delay8.ved_mod ins) "
+            "(K t : Nat)\n  (ht : t + 1 < K) :\n  ")
+    concl = ("∃ envs,\n    (runModule (declWidth delay8.ved_mod) delay8.ved_mod.body (seedFwd delay8.ved_mod K ins) K\n"
+             "          (st0 delay8.ved_contract delay8.ved_mod) fun x x_1 => 0) =\n        some envs ∧\n"
+             "      ∃ env, envs[t + 1]? = some env ∧ env \"out\" = ins t \"_gen_x\"")
+    std = ("information", f"'{th}' depends on axioms: [propext, Classical.choice, Quot.sound]")
+
+    def msgs(concl_=concl, hyps_=hyps, axioms=std, name=th):
+        out = [("information", f"{name} {hyps_}{concl_}")] if name else []
+        return out + ([axioms] if axioms else [])
+    cases = [
+        ("probe: normal", probe_result(msgs(), th, rx)[0], True),
+        ("probe: theorem missing", probe_result(msgs(name=None), th, rx)[0], False),
+        ("probe: no axiom audit", probe_result(msgs(axioms=None), th, rx)[0], False),
+        ("probe: non-standard axiom",
+         probe_result(msgs(axioms=("information", f"'{th}' depends on axioms: [propext, ax_fake]")), th, rx)[0], False),
+        ("probe: same hypotheses, conclusion True", probe_result(msgs(concl_="True"), th, rx)[0], False),
+        ("probe: same hypotheses, other output value",
+         probe_result(msgs(concl_=concl.replace('ins t "_gen_x"', 'ins (t + 1) "_gen_x"')), th, rx)[0], False),
+        ("probe: same hypotheses, other cycle",
+         probe_result(msgs(concl_=concl.replace("envs[t + 1]?", "envs[t]?")), th, rx)[0], False),
+        ("probe: weaker hypothesis (no InputsOk)",
+         probe_result(msgs(hyps_=hyps.replace("(hok : InputsOk delay8.ved_contract delay8.ved_mod ins) ", "")), th, rx)[0], False),
+        ("probe: extra trailing conclusion",
+         probe_result(msgs(concl_=concl + " ∧ True"), th, rx)[0], False),
+    ]
+    return [(n, got, want) for n, got, want in cases if got != want]
 
 
 def selftest_rundir():
@@ -299,9 +334,10 @@ def selftest():
     bad = [(n, got, want) for n, (got, _), want in cases if got != want]
     bad += selftest_select()
     bad += selftest_rundir()
+    bad += selftest_probe()
     for n, got, want in bad:
         print(f"SELFTEST FAIL {n}: {got} != {want}")
-    print(f"selftest: {len(cases) + SELECT_CASES + RUNDIR_CASES - len(bad)}/{len(cases) + SELECT_CASES + RUNDIR_CASES} ok")
+    print(f"selftest: {len(cases) + SELECT_CASES + RUNDIR_CASES + PROBE_CASES - len(bad)}/{len(cases) + SELECT_CASES + RUNDIR_CASES + PROBE_CASES} ok")
     return 1 if bad else 0
 
 
