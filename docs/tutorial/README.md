@@ -38,6 +38,7 @@ automatically.
 | 4 | Modules and Composition | [`md/Ch04_Modules.md`](md/Ch04_Modules.md) |
 | 5 | Verilog Generation | [`md/Ch05_Verilog.md`](md/Ch05_Verilog.md) |
 | 6 | Proofs: LTL Invariants | [`md/Ch06_LTL.md`](md/Ch06_LTL.md) |
+| 6b | Automatic checks with an SMT solver (`#bmc`, `#kinduction`) | [`md/Ch06b_ModelChecking.md`](md/Ch06b_ModelChecking.md) |
 | 7 | Proofs: Equivalence Checking | [`md/Ch07_Equivalence.md`](md/Ch07_Equivalence.md) |
 | 7b | Equivalence across number types (FP, fixed-point, quantisation) | [`md/Ch07b_FpQuantEquivalence.md`](md/Ch07b_FpQuantEquivalence.md) |
 | 7c | Synthesis With a Proof Attached (`#ved_u1`) | [`md/Ch07c_VerifiedSynthesis.md`](md/Ch07c_VerifiedSynthesis.md) |
