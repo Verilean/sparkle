@@ -139,9 +139,6 @@ def reqModel : Model where
     (outs, rx'.push tx' |>.push (if trig then i[1]! else tpaReg)
       |>.push (if cap then rx[2]! else st[8]!) |>.push (if trig then 0 else if cap then 1 else st[9]!))
 
-def normBurst (validCol byteCol : Nat) (r : Row) : Row :=
-  if r[validCol]! == 0 then r.set! byteCol 0 else r
-
 /-! ## Stimulus -/
 
 def mkRx (b : Nat) (v s : Bool) : Row := #[b, if v then 1 else 0, if s then 1 else 0]
@@ -162,29 +159,6 @@ def randPacket (seed ip : Nat) : List Nat :=
   | 3 => arpBytes 2 peerMac peerIp ownMac ip
   | 4 => arpBytes 1 0xFFFFFFFFFFFF 0xFFFFFFFF 0 ip
   | _ => (List.range 28).map fun k => rnd (lcg (seed + k * 977)) 256
-
-/-- Random cycle stimulus of byte-stream parsers: packets with aborts, gaps,
-    valid without sop and sop while busy. -/
-def randRows (mk : Nat → Bool → Bool → Row) (gen : Nat → List Nat) (cycles seed0 : Nat) : Array Row := Id.run do
-  let mut rows : Array Row := #[]
-  let mut seed := seed0
-  let mut cur : List Nat := []
-  let mut first := true
-  while rows.size < cycles do
-    seed := lcg seed
-    let r := rnd seed 100
-    if !cur.isEmpty then
-      if r < 80 then
-        rows := rows.push (mk cur.head! true first); cur := cur.tail; first := false
-      else if r < 90 then rows := rows.push (mk (rnd (lcg seed) 256) false false)
-      else cur := []
-    else
-      if r < 30 then
-        seed := lcg seed
-        cur := gen seed; first := true
-      else if r < 40 then rows := rows.push (mk (rnd (lcg seed) 256) true false)
-      else rows := rows.push (mk (rnd (lcg seed) 256) false false)
-  return rows
 
 /-! ## Controls (no JIT) -/
 
@@ -309,13 +283,6 @@ def reqCase (h : JITHandle) : IO Bool := do
   ok := (← report "req directed: every output of every cycle = model"
     (diffRows #["dmac", "ethType", "byte", "valid", "last", "txStart", "cache", "cacheValid"] exp tr (normBurst 3 2))) && ok
   pure ok
-
-def randCase (name : String) (h : JITHandle) (nOut : Nat) (m : Model) (names : Array String) (norm : Row → Row)
-    (events : Array (String × Nat)) (rows : Array Row) : IO Bool := do
-  let tr ← runJit h nOut rows
-  let cnt := events.map fun (n, c) => s!"{n}={(tr.filter (·[c]! != 0)).size}"
-  report s!"{name}: {rows.size} random cycles ({", ".intercalate cnt.toList} cycles), every output = model"
-    (diffRows names (runModel m rows) tr norm)
 
 def main : IO Unit := do
   IO.println "=== ARP parser / responder / requester — JIT co-sim ==="

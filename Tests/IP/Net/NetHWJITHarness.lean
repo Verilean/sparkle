@@ -183,4 +183,37 @@ def report (tag : String) (errs : Array String) : IO Bool := do
   else for e in errs.toList.take 6 do IO.println s!"  ✗ {tag}: {e}"
   pure errs.isEmpty
 
+def normBurst (validCol byteCol : Nat) (r : Row) : Row :=
+  if r[validCol]! == 0 then r.set! byteCol 0 else r
+
+/-- Random cycle stimulus of byte-stream parsers: packets with aborts, gaps,
+    valid without sop and sop while busy. -/
+def randRows (mk : Nat → Bool → Bool → Row) (gen : Nat → List Nat) (cycles seed0 : Nat) : Array Row := Id.run do
+  let mut rows : Array Row := #[]
+  let mut seed := seed0
+  let mut cur : List Nat := []
+  let mut first := true
+  while rows.size < cycles do
+    seed := lcg seed
+    let r := rnd seed 100
+    if !cur.isEmpty then
+      if r < 80 then
+        rows := rows.push (mk cur.head! true first); cur := cur.tail; first := false
+      else if r < 90 then rows := rows.push (mk (rnd (lcg seed) 256) false false)
+      else cur := []
+    else
+      if r < 30 then
+        seed := lcg seed
+        cur := gen seed; first := true
+      else if r < 40 then rows := rows.push (mk (rnd (lcg seed) 256) true false)
+      else rows := rows.push (mk (rnd (lcg seed) 256) false false)
+  return rows
+
+def randCase (name : String) (h : JITHandle) (nOut : Nat) (m : Model) (names : Array String) (norm : Row → Row)
+    (events : Array (String × Nat)) (rows : Array Row) : IO Bool := do
+  let tr ← runJit h nOut rows
+  let cnt := events.map fun (n, c) => s!"{n}={(tr.filter (·[c]! != 0)).size}"
+  report s!"{name}: {rows.size} random cycles ({", ".intercalate cnt.toList} cycles), every output = model"
+    (diffRows names (runModel m rows) tr norm)
+
 end Sparkle.Tests.IP.Net.NetHW

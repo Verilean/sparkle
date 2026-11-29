@@ -2039,3 +2039,10 @@ lean_exe «rfc6979-done-hw-jit-test» where
 lean_exe «arp-hw-jit-test» where
   root := `Tests.Drivers.ArpHWJITTestMain
   supportInterpreter := true
+
+-- JIT co-sim of the ICMP echo parser / responder / requester: one `done` per packet,
+-- 8-cycle reply / request bursts, replyOk only for the matching reply, every output of
+-- every cycle against a cycle model (directed + random).
+lean_exe «icmp-hw-jit-test» where
+  root := `Tests.Drivers.IcmpHWJITTestMain
+  supportInterpreter := true
