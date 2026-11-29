@@ -144,6 +144,11 @@ by the route (a Lean error outside the checked block, a command form the route c
 declaration that cannot be resolved). The complete definitions are
 in [appendix F](appendix/F-AllCommandRows.md#how-to-read-the-table).
 
+For the refused crypto rows, with the message of a run, the circuit line that triggers it, what is
+missing and what is not known, see [CryptoNotProved.md](CryptoNotProved.md). It also shows that
+the `order` stage, for the crypto rows measured there, stopped on a read of an instance output
+and not on a combinational cycle.
+
 ## Which code these numbers are for
 
 The commits (code, measurement, earlier baseline, `main`) are listed in the
