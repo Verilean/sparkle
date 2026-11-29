@@ -136,6 +136,11 @@ The step from the IR module to SystemVerilog is not left unchecked, but it is co
 | The official SystemVerilog standard, a simulator's or a synthesis tool's reading of the file | not connected: the Lean meaning above is a model, not the standard | [appendix B](appendix/B-TrustBase.md) |
 | Joining these with `delay8.ved_u1` into one theorem from `delay8` to the `.sv` file | not done | |
 
+Worked cases with real expressions, texts and numbers (three expressions inside the fragment,
+one module through `seqCheck`, four outside it, a `partial def` and a sweep) are in
+[tutorial chapter 7c.10](../tutorial/md/Ch07c_VerifiedSynthesis.md#7c10-from-the-ir-to-systemverilog-proved-cases-and-not-proved-cases),
+pinned by `docs/research/examples/tutorial/Ex8_Roundtrip.lean`.
+
 Bugs of exactly this kind have happened: the XiangShan campaign found emitted Verilog that dropped
 a slice offset, gave a concatenation the wrong width, and widened `~` by context. All were fixed, and
 they are the reason the proved fragment is the translation layer.
