@@ -24,6 +24,7 @@
        arpRequester, icmpEchoRequester, ipv4TxBuilder, httpGetEmitter: second
        trigger 7 cycles after the first.  Expected (like the memcached busy-start
        fix): second trigger ignored, `valid` high for exactly one burst.
+       txSequencer (UsbWebServer): second trigger 10 cycles in: expected 74 valid cycles.
        txFramer: second `start` 5 cycles into the frame loses DMAC byte 0 of the
        new frame and cuts the old one.  Expected: only the first frame on the wire.
   Suspected sources: the `cnt <~ mux trigger/start p1 ...` lines in IP/Net/{ARP,
@@ -35,6 +36,7 @@ import Tests.IP.Net.Ipv4HWJITTest
 import Tests.IP.Net.TcpHWJITTest
 import Tests.IP.Net.HttpHWJITTest
 import Tests.IP.Net.EthernetHWJITTest
+import Tests.IP.Net.UsbWebServerHWJITTest
 
 open Sparkle.Core.JIT
 open Sparkle.Tests.IP.Net.NetHW
@@ -92,6 +94,10 @@ def main : IO Unit := do
   let hgRows : Array Row := (Array.replicate 50 #[0]).set! 2 #[1] |>.set! 9 #[1]
   fails := fails + (← verdict "HTTP GET emitter, 2nd trigger 7 cycles in" (count (← runJit hg.handle 4 hgRows) 1) 18 "valid cycles")
   JIT.destroy hg.handle
+  let us ← Sparkle.Tests.IP.Net.UsbWebServerHWJITTest.txSeqTop.Sim.load
+  let usRows : Array Row := (Array.replicate 120 #[0]).set! 2 #[1] |>.set! 12 #[1]
+  fails := fails + (← verdict "UsbWebServer txSequencer, 2nd trigger 10 cycles in" (count (← runJit us.handle 3 usRows) 1) 74 "valid cycles")
+  JIT.destroy us.handle
   let et ← Sparkle.Tests.IP.Net.EthernetHWJITTest.ethTxTop.Sim.load
   let (r1, f) := Sparkle.Tests.IP.Net.EthernetHWJITTest.txFrame (Sparkle.Tests.IP.Net.EthernetHWJITTest.txIdle #[] 3 1) 0x0102030405FF 0xAABBCCDDEE01 0x0806 [1, 2, 3, 4, 5, 6] 0 9
   let r2 := r1.set! (f.1 + 5) #[0x1112131415FF, 0x2122232425FF, 0x0800, 0x42, 1, 0, 1]

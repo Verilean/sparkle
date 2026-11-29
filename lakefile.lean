@@ -2113,3 +2113,15 @@ lean_exe «memcached-server-hw-jit-test» where
 lean_exe «memcached-server-hw-jit-probe» where
   root := `Tests.Drivers.MemcachedServerHWJITProbeMain
   supportInterpreter := true
+
+-- Cycle-level JIT co-sim of the USB web server: txSequencer `valid` / byte / frameEnd, sopPulse,
+-- and the real `usbWebServer` end to end on its serial pins (reply bytes, framing, no extra frames).
+lean_exe «usb-webserver-hw-jit-test» where
+  root := `Tests.Drivers.UsbWebServerHWJITTestMain
+  supportInterpreter := true
+
+-- PROBE, NOT IN CI (expected rc=1 until fixed): usbWebServer sends only the first byte of its
+-- response (txSequencer streams 1 byte/cycle into the UART with no flow control).
+lean_exe «usb-webserver-e2e-hw-jit-probe» where
+  root := `Tests.Drivers.UsbWebServerE2EHWJITProbeMain
+  supportInterpreter := true
