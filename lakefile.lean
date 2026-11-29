@@ -2100,3 +2100,16 @@ lean_exe «http-request-parser-hw-jit-probe» where
 lean_exe «net-hazards-hw-jit-probe» where
   root := `Tests.Drivers.NetHazardsHWJITProbeMain
   supportInterpreter := true
+
+-- Cycle-accurate JIT co-sim of the memcached byte-stream server: outValid runs (length, start
+-- cycle, bytes) vs the pure oracle + T1 wire format, and every cycle vs an FSM model
+-- (directed schedules, junk, dropped commands, random streams).
+lean_exe «memcached-server-hw-jit-test» where
+  root := `Tests.Drivers.MemcachedServerHWJITTestMain
+  supportInterpreter := true
+
+-- PROBE, NOT IN CI (expected rc=1 until fixed): a command line terminated by a bare LF is
+-- never executed by memcachedServer (state KEY ignores LF).
+lean_exe «memcached-server-hw-jit-probe» where
+  root := `Tests.Drivers.MemcachedServerHWJITProbeMain
+  supportInterpreter := true
