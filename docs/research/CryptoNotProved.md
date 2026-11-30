@@ -23,6 +23,9 @@ Two kinds of data are used.
   Each wall time and memory figure is a single observation on that busy machine, not a bound.
   They give the message text. The new examples' CI (the `docs-examples` job) runs on a different
   commit, the head of #190, and does not re-run these rows.
+- **U2 not run for this table on the release candidate.** The `#ved_u1` messages and the
+  `#ved_u2_hier` messages below are from the run on `fcb33734` only; the rows were not re-run on
+  the `v0.2.1` candidate, which also contains the crypto design fixes of pull request #196.
 
 Small circuits that show the same blockers in seconds are in
 [`examples/tutorial/Ex9_CryptoRefusals.lean`](examples/tutorial/Ex9_CryptoRefusals.lean):
@@ -31,6 +34,10 @@ Small circuits that show the same blockers in seconds are in
 lake build Tools.VedU2HierRegEntry
 lake env lean docs/research/examples/tutorial/Ex9_CryptoRefusals.lean ; echo "exit $?"
 ```
+
+`Ex9_CryptoRefusals.lean` is not in the tag `v0.2.0`. Check out `a97a0def` (the squash of pull
+request #190 on `main`, the first commit that has it) or a later commit (`v0.2.1` once it is
+tagged); `Sparkle/` and `Tools/` are identical between `fcb33734` and `a97a0def`.
 
 ## 1. The contrast: what is strict and what is not
 
