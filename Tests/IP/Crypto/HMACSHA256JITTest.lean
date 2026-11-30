@@ -39,6 +39,9 @@ def hmacTop
     (threeBlk : Signal defaultDomain Bool) : HmacOut defaultDomain :=
   hmacSha256 start key blk1 blk2 threeBlk
 
+-- `#sim` writes gen/sim/<last name component>_jit.c; keep the name unique (scripts/ci/sim_names.py).
+-- A cache restored from an earlier commit can hold this file as written by another test with the
+-- same short name; editing this module makes Lake re-elaborate it and rewrite the file.
 #sim hmacTop
 
 open hmacTop.Sim
