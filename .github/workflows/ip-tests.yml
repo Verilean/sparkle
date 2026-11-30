@@ -148,9 +148,7 @@ jobs:
               keccak256-sponge-done-hw-jit-test rfc6979-done-hw-jit-test
 
           # Cycle-accurate JIT co-sim of the remaining crypto cores (batch 3).
-          # NOT in CI (design defects found, tests fail by design): gmul-hw-jit-test,
-          # sha512-block-hw-jit-test, hmac-sha512-hw-jit-test, bip32-ckd-hw-jit-test,
-          # fp381-mont-hw-jit-probe (JIT wide-multiply limitation), g2-point-hw-jit-test
+          # NOT in CI: fp381-mont-hw-jit-probe (JIT wide-multiply limitation), g2-point-hw-jit-test
           # (passes, 173 s incl. build: over the ~2 min budget), and every
           # *-busy-start-probe / ghash-hw-*-probe / merkle-hw-overflow-probe /
           # gcm-tag-acc-stale-done-probe (see notes/ip/hw-cosim-coverage.md).
@@ -160,6 +158,8 @@ jobs:
               goldilocks-hw-jit-test keccakf-hw-jit-test
               mod-inv-hw-jit-test merkle-hw-jit-test hkdf-hw-jit-test
               ghash-full-hw-jit-test aes-gcm-hw-jit-test
+              sha512-block-hw-jit-test gmul-hw-jit-test
+              hmac-sha512-hw-jit-test bip32-ckd-hw-jit-test
 
           - group: crypto-curve-cosim
             exes: >-

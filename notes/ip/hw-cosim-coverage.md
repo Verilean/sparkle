@@ -191,19 +191,24 @@ Not checked: per-operand sequences of the point-op controllers (count, timing an
 operands outside the field/scalar domain, degenerate ladder operands (k = n-1), `nBlocks = 0` of HKDF,
 `aes128BlockHW` (see below), Fp2/Fp6/Fp12/Miller controllers.
 
-### Defects found (tests committed, NOT in CI, designs unchanged)
+### Defects found (tests committed; an item marked FIXED is fixed on this branch and its test is in CI, the other items stay NOT in CI with the design unchanged)
 (Each item separates what the tests observed from the cause inferred from the source; a finite test does not prove the inferred cause for inputs not run.)
-1. `gmulHW` (IP/Crypto/GHASHHW.lean).  Observed (`gmul-hw-jit-test`): of 18 requests, 4 (indices 1, 4, 7, 9) differ from the
+1. FIXED (`gmulHW` finish count now 129, so all 128 iterations run; `done` at +130, was +129): after the fix,
+   `gmul-hw-jit-test` passes on all its requests and is in CI (crypto-cosim); `ghash-hw-test` has odd operands;
+   `ghash-full-hw-jit-test` uses unrestricted random blocks and the +131 block latency.  Before the fix — Observed (`gmul-hw-jit-test`): of 18 requests, 4 (indices 1, 4, 7, 9) differ from the
    reference, e.g. gmul(1,1) = 0 instead of 0xe608…03, the other 14 match; re-running the same 18 requests with bit 0 of x
    cleared, all match.  Inferred from the source: bit 0 of `xIn` is ignored (127 iterations, `done` presented at cycle 129),
    so a GHASH / GCM tag over a block with that operand bit set is expected to be wrong (the tag path itself is not run by
    this test).  The existing `ghash-hw-test` uses an LSB-clear operand.  `ghash-hw-natural-blocks-probe`.
-2. `sha512BlockHW`.  Observed (`sha512-block-hw-jit-test`): of 10 requests, the all-zero one matches, 8 (indices 0, 1, 3..8)
+2. FIXED (`sha512BlockHW` σ1 now `rotr w14 c61 c3`): after the fix, `sha512-block-hw-jit-test` passes on all its requests,
+   including the FIPS 180-4 "abc" vector, and is in CI (crypto-cosim).  Before the fix — Observed (`sha512-block-hw-jit-test`): of 10 requests, the all-zero one matches, 8 (indices 0, 1, 3..8)
    differ from FIPS 180-4 (abc: 0xac88… vs 0xddaf…) and request 9 is cut by the 8-error cap; the 10 requests all match a
    model with σ1's second rotation = ROTR63 instead of ROTR61.  Inferred from the source: `rotr w14 c63 c1` in σ1, which is
    only used from round 16 and vanishes for an all-zero block.  Request 5 is the "abc" output fed as the state of an empty
    padded block, not a two-block message of a real 112-byte input.
-3. `hmacSha512HW` / `ckdPrivHW`.  Observed (`hmac-sha512-hw-jit-test` 7 requests, lat 1/2/5/82; `bip32-ckd-hw-jit-test` 8 requests,
+3. FIXED (`hmacSha512HW` latches the inner digest in q0..q7 at the phase-2 ack and uses it as the block-4 message):
+   after the fix, `hmac-sha512-hw-jit-test` and `bip32-ckd-hw-jit-test` (also checked against BIP-32 test vector 1)
+   pass on all their requests and are in CI (crypto-cosim).  Before the fix — Observed (`hmac-sha512-hw-jit-test` 7 requests, lat 1/2/5/82; `bip32-ckd-hw-jit-test` 8 requests,
    lat 1/3/82): the 4th block start carries message words 0..7 that differ from the expected inner digest in every run; the
    digest at `done` of request 0 differs (HMAC); the BIP-32 `done` values are not shown by the capped output.  Re-running the
    same requests against a model whose block 4 message is the chaining value: handshake, timing, operands, digest and the

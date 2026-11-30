@@ -5,14 +5,12 @@
   5..8, blockValid = 9; outputs result = 0..3, ready = 4.
 
   Reference: `GHASH.gmul`, Y_i = (Y_{i-1} xor X_i) * H, Y_0 = 0 (pure data).
-  `main` (CI) feeds blocks X_i = Y_{i-1} xor r_i with r_i EVEN, i.e. the multiplier operand
-  (Y xor X) always has bit 0 clear, because `gmulHW` ignores bit 0 of its x operand (defect
-  found by `gmul-hw-jit-test`; this test must not depend on it).  Per message (H, k blocks;
+  `main` (CI) feeds blocks X_i = Y_{i-1} xor r_i with r_i uniformly random (odd and even).  Per message (H, k blocks;
   k = 1, 2, 3, 5, 8 and H = the GCM test-case-2 hash key, all-ones, 1, random), on every
   cycle: after `start` (a pulse on an idle cycle) `result` = 0 and `ready` = 1; a block
   offered on a ready cycle (`blockValid` with `blockIn`) is accepted: `ready` is low on
-  exactly the next 129 cycles, `result` keeps the previous Y during them and becomes Y_i
-  on the cycle `ready` returns (+130), `blockValid` pulses with garbage blocks while busy
+  exactly the next 130 cycles, `result` keeps the previous Y during them and becomes Y_i
+  on the cycle `ready` returns (+131), `blockValid` pulses with garbage blocks while busy
   are ignored, `blockIn` / `hIn` are garbage when not used (H is latched at `start`);
   blocks offered on the first ready cycle (back to back) and after 0..7 idle cycles; the
   result holds in the idle cycles.  Messages run back to back, each with a fresh `start`.
@@ -75,13 +73,13 @@ def expectState (s : S) (what : String) (got : Nat × Bool) (y : Nat) (ready : B
   if got.1 != y then fail s s!"{what}: result {hexN got.1} expected {hexN y}"
   if got.2 != ready then fail s s!"{what}: ready = {got.2} expected {ready}"
 
-/-- One accepted block: the cycle with `blockValid`, 129 busy cycles, then the update. -/
+/-- One accepted block: the cycle with `blockValid`, 130 busy cycles, then the update. -/
 def block (s : S) (hv : Nat) (y x : Nat) (junkValid : Bool) : IO Nat := do
   let y' := gm (y ^^^ x) hv
   let (jh, jb) ← junk s 3
   let r0 ← cyc s false jh x true      -- accepted here (ready was high before this cycle)
   expectState s "accept cycle" r0 y true
-  for i in [0:129] do
+  for i in [0:130] do
     let (jh, jb) ← junk s (10 + i)
     let sd ← s.seed.get
     let v := junkValid && (sd >>> 21) % 3 == 0
@@ -89,7 +87,7 @@ def block (s : S) (hv : Nat) (y x : Nat) (junkValid : Bool) : IO Nat := do
     expectState s s!"busy +{i + 1}" r y false
   let (jh, jb) ← junk s 4
   let r ← cyc s false jh jb false
-  expectState s "block done (+130)" r y' true
+  expectState s "block done (+131)" r y' true
   pure y'
 
 def message (s : S) (hv : Nat) (xs : Array Nat) (gap : Nat) (natural : Bool) : IO Unit := do
@@ -108,9 +106,9 @@ def message (s : S) (hv : Nat) (xs : Array Nat) (gap : Nat) (natural : Bool) : I
     let x := if natural then xs[i]! else (y ^^^ xs[i]!)
     y ← block s hv y x true
 
-def evenRand (s : S) : IO Nat := do
+def randBlock (s : S) : IO Nat := do
   let (a, _) ← junk s 9
-  pure (a &&& ((1 <<< 128) - 2))
+  pure a
 
 def main : IO Unit := do
   IO.println "=== ghashFullHW — cycle-accurate JIT co-sim ==="
@@ -128,7 +126,7 @@ def main : IO Unit := do
   let ks := #[1, 2, 3, 5, 8]
   for m in [0:hs.size] do
     let mut xs : Array Nat := #[]
-    for _ in [0:ks[m]!] do xs := xs.push (← evenRand s)
+    for _ in [0:ks[m]!] do xs := xs.push (← randBlock s)
     message s hs[m]! xs m false
   let errs ← s.errs.get
   for e in errs.toList.take 8 do IO.println s!"  ✗ {e}"
@@ -141,7 +139,7 @@ def main : IO Unit := do
   JIT.reset h
   let r ← cyc s false 0 0 false
   discard (pure r)
-  let x ← evenRand s
+  let x ← randBlock s
   discard (cyc s true hs[0]! 0 false)
   discard (cyc s false 0 0 false)
   let _ ← block s hs[1]! 0 x false      -- model H differs from the latched H
@@ -151,11 +149,11 @@ def main : IO Unit := do
   discard (cyc s false 0 0 false)
   discard (cyc s true hs[0]! 0 false)
   discard (cyc s false 0 0 false)
-  let x2 ← evenRand s
+  let x2 ← randBlock s
   discard (cyc s false 0 x2 true)
-  for _ in [0:128] do discard (cyc s false 0 0 false)
-  let r2 ← cyc s false 0 0 false     -- cycle +129: still busy
-  expectState s "probe +129" r2 0 true
+  for _ in [0:129] do discard (cyc s false 0 0 false)
+  let r2 ← cyc s false 0 0 false     -- cycle +130: still busy
+  expectState s "probe +130" r2 0 true
   ok := (← check "ready expected one cycle early is flagged" (!(← s.errs.get).isEmpty)) && ok
   JIT.destroy h
   if !ok then

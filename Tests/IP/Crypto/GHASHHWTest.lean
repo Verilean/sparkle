@@ -7,11 +7,11 @@
        reference on the NIST GCM Test Case 2 inputs
        (H × C_1, both 128-bit).
     2. Confirm the pipeline timing: start at cycle 0,
-       done pulses at cycle 129 (= start + 128 round
-       cycles + 1 strobe cycle).
+       done pulses at cycle 130 (= start + 128 round
+       cycles + 1 finish cycle + 1 strobe cycle).
 
   This is the first crypto HW block that uses the post-C2
-  fix — the simulator now reaches all 129 cycles in O(N)
+  fix — the simulator now reaches all 130 cycles in O(N)
   time instead of timing out.
 -/
 import Sparkle
@@ -81,31 +81,43 @@ def main : IO Unit := do
   -- HW circuit: feed start at cycle 0, hold c on xIn, h on yIn.
   let engine := gmulHW startSig (constSig c) (constSig h)
 
-  -- Done should pulse at cycle 129 (start at 0 ⇒ cnt reaches 128 at cycle 129).
-  for t in [0, 1, 2, 128, 129, 130] do
+  -- Done should pulse at cycle 130 (start at 0 ⇒ cnt reaches 129 at cycle 129, doneR at 130).
+  for t in [0, 1, 2, 129, 130, 131] do
     let d := engine.done.val t
     let r := engine.result.val t
     IO.println s!"  t={t}: done={d}, result={hexOfBytes (blockToBytes r)}"
 
-  -- Pipeline check: done MUST pulse exactly at cycle 129.
-  if engine.done.val 128 then
-    IO.println "  ✗ done pulsed early (t=128)"
+  -- Pipeline check: done must NOT pulse early at cycle 129 (it pulses at 130, checked above).
+  if engine.done.val 129 then
+    IO.println "  ✗ done pulsed early (t=129)"
     ok := false
   else
-    IO.println "  ✓ done not asserted at t=128"
-  if engine.done.val 129 then
-    IO.println "  ✓ done asserted at t=129"
+    IO.println "  ✓ done not asserted at t=129"
+  if engine.done.val 130 then
+    IO.println "  ✓ done asserted at t=130"
   else
-    IO.println "  ✗ done missed t=129"
+    IO.println "  ✗ done missed t=130"
     ok := false
 
-  -- Correctness check: at cycle 129 the result should equal `expected`.
-  let hwResult := engine.result.val 129
+  -- Correctness check: at cycle 130 the result should equal `expected`.
+  let hwResult := engine.result.val 130
   if hwResult = expected then
     IO.println s!"  ✓ HW result matches pure-data gmul"
   else
     IO.println s!"  ✗ HW result {hexOfBytes (blockToBytes hwResult)} ≠ expected {hexOfBytes (blockToBytes expected)}"
     ok := false
+
+  -- Odd multiplier operand (bit 0 of x set): the last of the 128 iterations
+  -- must take effect.  gmul(1, 1) and (C_1 | 1) × H.
+  for (x, y) in [((1 : BitVec 128), (1 : BitVec 128)), (c ||| 1, h)] do
+    let e : BitVec 128 := gmul x y
+    let eng := gmulHW startSig (constSig x) (constSig y)
+    let r := eng.result.val 130
+    if eng.done.val 130 && r = e then
+      IO.println s!"  ✓ odd-operand product matches gmul ({hexOfBytes (blockToBytes e)})"
+    else
+      IO.println s!"  ✗ odd-operand product {hexOfBytes (blockToBytes r)} ≠ {hexOfBytes (blockToBytes e)}"
+      ok := false
 
   if !ok then
     IO.println "\nFAIL (gmulHW)"
