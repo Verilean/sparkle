@@ -1,0 +1,22 @@
+name: CI config
+
+# Cheap checks on the CI configuration itself.  Runs on every pull request
+# (no paths filter), so a path filter that went stale is caught even when
+# the workflow it guards would not start.
+on:
+  pull_request:
+    branches: [ main, master ]
+  push:
+    branches: [ main ]
+
+permissions:
+  contents: read
+
+jobs:
+  ved-paths:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+    - uses: actions/checkout@v4
+    - name: ved.yml paths filter covers the import closure of the VED checks
+      run: python3 -I scripts/ci/ved_paths.py --check

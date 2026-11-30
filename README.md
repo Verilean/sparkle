@@ -19,7 +19,7 @@ theorem proving to hardware design.
   Docker path in [Quick Start](#quick-start) below.)*
 - 🔎 [**API reference (doc-gen4)**](https://verilean.github.io/sparkle/api/) —
   fully cross-linked documentation for every public definition, generated
-  from the source with `lake build Sparkle:docs`.
+  from the source with `cd docbuild && lake build Sparkle:docs`.
 - 📈 **Benchmarks** — CI-driven history of the RV32 JIT vs Verilator numbers:
   [RV32 SoC](https://verilean.github.io/sparkle/dev/rv32-bench/) ·
   [LiteX PicoRV32](https://verilean.github.io/sparkle/dev/litex-bench/) ·
@@ -399,7 +399,8 @@ Each IP has a dedicated getting-started recipe in its own doc
 
 
 ```bash
-lake -R -Kenv=dev build Sparkle:docs
+cd docbuild                  # doc-gen4 lives in this sub-project, not in the root package
+lake build Sparkle:docs      # the same command the main-branch CI runs
 open .lake/build/doc/index.html
 ```
 
