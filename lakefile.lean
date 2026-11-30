@@ -523,6 +523,12 @@ lean_lib «Tools.VedU1LemmasExt1» where
 lean_lib «Tools.VedU1Entry» where
   roots := #[`Tools.VedU1Entry]
 
+-- Public proof facade (docs/reference/PublicAPI.md): ONE lib owns both modules.
+-- Core = contract / audit / extraction lemmas (no entry command); Single = the U1
+-- entry `#ved_u1`.  They import the Tools.* libs above; nothing is copied here.
+lean_lib «SparkleProof» where
+  roots := #[`SparkleProof.Core, `SparkleProof.Single]
+
 lean_lib «Tools.VedU1Packed» where
   roots := #[`Tools.VedU1Packed]
 
@@ -552,6 +558,9 @@ lean_lib «Tests.Ved.PilotB0Fixture» where
 
 lean_lib «Tests.Ved.U1ContractCheck» where
   roots := #[`Tests.Ved.U1ContractCheck]
+
+lean_lib «Tests.Ved.SparkleProofFacadeCheck» where
+  roots := #[`Tests.Ved.SparkleProofFacadeCheck]
 
 lean_lib «Tests.Ved.U1EntryCheck» where
   roots := #[`Tests.Ved.U1EntryCheck]

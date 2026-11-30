@@ -1,5 +1,11 @@
 # VED: per-circuit proofs that the synthesised IR matches the Signal source
 
+> **What you may depend on, and what each theorem is about:** [reference/PublicAPI.md](reference/PublicAPI.md).
+> That page marks each import, command and generated name public / experimental / internal. This
+> page is the support matrix: which circuit shapes each entry covers today. Only `#ved_u1`
+> (`import SparkleProof.Single`) and `#ved_strict_audit` are public in 0.2; every other command
+> below is experimental.
+
 This is the developer page for `#verify_elab_deep` ("VED") and the `#ved_*` entry commands.
 It describes what is supported today, which Check file tests each shape, and where each shape
 stops. Results per IP row are in [research/Coverage327.md](research/Coverage327.md); the public
@@ -25,10 +31,29 @@ reordered. It is not about the optimised IR or the printed SystemVerilog.
 embedding (`Cdo`) and proves `f_deep_trace` and the related facts from the general theorem
 `Cdo.elab_general`. Several entries reuse these facts.
 
+## The three guarantees
+
+Keep these apart (details and the exact conditions: [reference/PublicAPI.md](reference/PublicAPI.md)):
+
+1. **Source → IR.** The kernel-checked `f.ved_u1` about the IR that one synthesis run returned,
+   for the declaration-derived term (for `defaultDomain`-specialised declarations the specialisation,
+   not every domain), under the IR semantics, for admissible inputs (widths fit, reset held at 0,
+   clock unconstrained) from the recorded initial state, over every output and every cycle. This
+   is what the sections below describe. It does not prove the synthesiser correct in general.
+2. **IR → SystemVerilog model (conditional).** A width-conditional trace theorem about the emitter's
+   AST-level output and a syntactic round trip for a fragment exist
+   (`Tools/SVParser/EmitSem.lean`, `RoundtripProof.lean`). They are not part of any `#ved_*` entry.
+3. **The printed SV text.** Not proved in general. `#ved_write_checked` fixes which design was
+   written; it does not make the writer's output a proved artifact.
+
+A refusal is not a counterexample, and resource limits are not yet separated from ordinary
+refusals (a heartbeat limit lands in `[proof]`, `[kernel]` or `[checker]`); see
+[reference/PublicAPI.md](reference/PublicAPI.md#7-three-guarantees-and-what-failure-means).
+
 ## How to run it
 
 ```lean
-import Tools.VedU1Entry
+import SparkleProof.Single       -- or, unchanged since before 0.2: import Tools.VedU1Entry
 #ved_u1 delay8                  -- synthesise, prove, kernel-check, strict audit
 #print axioms delay8.ved_u1
 #check delay8.ved_u1            -- delay8.ved_u1 : U1Stmt delay8.ved_contract delay8.ved_mod delay8
