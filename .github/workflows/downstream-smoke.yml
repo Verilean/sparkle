@@ -7,10 +7,15 @@ name: Downstream Smoke Test
 # and for tracking how long the first-time setup actually takes on each
 # OS — the timings land in GITHUB_STEP_SUMMARY.
 #
-# This is intentionally NOT in build.yml: it pulls Sparkle from `main`
-# in a separate tmpdir, so it stays insulated from the workspace
-# checkout's local edits.  That mirrors what a user typing
-# `lake new my-blinky` actually does.
+# This is intentionally NOT in build.yml: it pulls Sparkle by repository
+# URL and exact commit (the PR head, or the pushed commit) in a separate
+# tmpdir, so it stays insulated from the workspace checkout's local edits.
+# That mirrors what a user typing `lake new my-blinky` actually does.
+#
+# `proof-consumer` (Linux) goes further: a Lake package outside the checkout
+# requires Sparkle at that commit, produces a theorem with `#ved_u1` through
+# `import SparkleProof.Single`, uses it in another module, and pins an
+# intended refusal and the axiom closure.  Fixture: Tests/Downstream/ProofConsumer.
 
 on:
   push:
@@ -227,6 +232,71 @@ jobs:
           echo "| lake build              | ${lake_build_secs:-?} |"
           echo "| lake exe blinky         | ${lake_exe_secs:-?} |"
         } >> "$GITHUB_STEP_SUMMARY"
+
+  # ----------------------------------------------------------------------
+  # Independent proof consumer (Linux).  The fixture, the toolchain and the
+  # dependency all come from ONE commit: the PR head (not the merge revision
+  # that a plain checkout would give) or the pushed commit.  For a fork PR the
+  # head repository is used, as in the jobs above.  No secrets, no
+  # pull_request_target.  scripts/ci/proof_consumer.sh copies the fixture to a
+  # fresh directory outside the checkout, requires Sparkle by URL + SHA, checks
+  # what Lake resolved (HEAD, manifest pin, toolchain), builds explicitly, and
+  # fails on any mismatch.  A timeout of the job is a failure, never a refusal:
+  # the expected refusal is pinned by its exact text in Refusal.lean.
+  # ----------------------------------------------------------------------
+  proof-consumer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+    - name: "Checkout the candidate commit (fixture + script)"
+      uses: actions/checkout@v4
+      with:
+        repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+        ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+    - name: "Check that the checkout is the candidate commit"
+      run: |
+        SHA="${{ github.event.pull_request.head.sha || github.sha }}"
+        [ "$(git rev-parse HEAD)" = "$SHA" ] || { echo "::error::checkout is not $SHA"; exit 1; }
+
+    - name: "Install elan (Lean toolchain manager)"
+      run: |
+        curl https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh \
+          -sSf | sh -s -- -y --default-toolchain none
+        echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+    - name: "Build the proof consumer against the pinned Sparkle"
+      run: |
+        REPO_URL="${{ github.event.pull_request.head.repo.clone_url || format('https://github.com/{0}.git', github.repository) }}"
+        SHA="${{ github.event.pull_request.head.sha || github.sha }}"
+        scripts/ci/proof_consumer.sh "$REPO_URL" "$SHA" \
+          "$RUNNER_TEMP/proof-consumer" "$RUNNER_TEMP/proof-consumer-logs"
+
+    - name: "Report timings"
+      if: always()
+      run: |
+        {
+          echo "## Proof consumer (ubuntu-latest)"
+          echo ""
+          echo '```'
+          cat "$RUNNER_TEMP/proof-consumer-logs/resolved.txt" 2>/dev/null || true
+          echo '```'
+          echo ""
+          echo "| Step | Seconds |"
+          echo "| --- | ---: |"
+          awk -F'\t' '{printf "| %s | %s |\n", $1, $2}' "$RUNNER_TEMP/proof-consumer-logs/timings.tsv" 2>/dev/null || true
+        } >> "$GITHUB_STEP_SUMMARY"
+
+    - name: "Upload build logs"
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: proof-consumer-logs
+        path: ${{ runner.temp }}/proof-consumer-logs
+        if-no-files-found: ignore
 
   # ----------------------------------------------------------------------
   # Windows-via-WSL: native Windows is unsupported (sparkle_jit.c needs

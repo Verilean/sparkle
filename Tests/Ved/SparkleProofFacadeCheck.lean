@@ -104,3 +104,58 @@ theorem delay8_ir (ins : Nat → String → Nat)
 /-- info: 'delay8_ir' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms delay8_ir
+
+/-! ## 4. The public import does not bypass the old path (020-05)
+
+The refusals and the trust policy that `U1EntryCheck` / `StrictAuditCheck` pin through
+`Tools.VedU1Entry` hold unchanged when only `SparkleProof.Single` is imported: the same
+command refuses the same circuit with the same text and leaves nothing behind, and the
+entry's checker (`checkU1`, which `#ved_u1` ends in) refuses a proof that rests on an added axiom
+at the strict audit (`sorryAx` and `native_decide` are pinned in `StrictAuditCheck` /
+`U1EntryCheck`).  Controls that substitute a statement, a module or
+a writer input stay in the old checks and are not copied here. -/
+
+section Bypass
+open Lean Elab Command Term Tools.VedU1Entry
+
+def pair8 (x : Signal defaultDomain (BitVec 8)) : Signal defaultDomain (BitVec 8 × BitVec 8) :=
+  (fun v => (v, v)) <$> Signal.register 0#8 x
+
+/--
+error: VED U1 REFUSED pair8 [multi-output]: 2 output projections in one `Signal` (the synthesizer packs it into one port `out`); refused
+-/
+#guard_msgs (error) in
+#ved_u1 pair8
+
+/-- info: [false, false, false] -/
+#guard_msgs in
+#eval show CoreM _ from do
+  let env ← getEnv
+  return [`pair8.ved_u1, `pair8.ved_mod, `pair8.ved_contract].map env.contains
+
+/-- NEGATIVE test axiom: only here to be refused. -/
+axiom ax_fake_u1 : delay8.ved_mod = delay8.ved_mod
+
+/-- Run the entry's checker with a hand-written proof term; it must be refused at
+`[audit]` and leave none of its constants behind. -/
+def expectAuditRefusal (tag : Name) (stx : TermElabM Syntax) : CommandElabM Unit := liftTermElabM do
+  let accepted ← try
+      let stx ← stx
+      discard <| checkU1 ``delay8 tag ``delay8
+        (← do let some v := (← getConstInfo (`delay8 ++ `ved_mod)).value? | throwError "no value"
+              evalModule v) (.term stx)
+      pure true
+    catch e =>
+      let s ← e.toMessageData.toString
+      unless s.startsWith "VED U1 REFUSED" && (s.splitOn "[audit]").length > 1 do throw e
+      pure false
+  if accepted then throwError "ACCEPTED (expected a refusal at [audit])"
+  for n in [`ved_mod, `ved_contract, `ved_outs, `ved_body, `ved_u1] do
+    if (← getEnv).contains (tag ++ n) then throwError "left behind: {tag ++ n}"
+  logInfo m!"refused [audit], clean"
+
+/-- info: refused [audit], clean -/
+#guard_msgs in
+run_cmd expectAuditRefusal `ctlAxiom (`((fun (_ : delay8.ved_mod = delay8.ved_mod) => delay8.ved_u1) ax_fake_u1))
+
+end Bypass

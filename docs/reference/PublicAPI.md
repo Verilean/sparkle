@@ -208,8 +208,9 @@ the proof is reported as `[proof]`, in the kernel step as `[kernel]`, and inside
 the table or during synthesis, and an interrupt, propagate as their own errors. So a `[proof]`,
 `[kernel]` or `[checker]` refusal may be a timeout, and a timeout must never be counted as an
 expected refusal or as a success: a runner that classifies results has to treat those stages
-as "unknown unless the refusal text is exactly the expected one". Such a runner is a requirement
-of the 0.2 release plan (`notes/release/`); it is not in this checkout yet. A refusal removes the constants the checker
+as "unknown unless the refusal text is exactly the expected one". Such a runner is
+`scripts/proof/run_core.py` (section 10): it decides the resource-limit class first, so a heartbeat
+text that is wrapped in `VED U1 REFUSED … [proof]` is still not an expected refusal. A refusal removes the constants the checker
 added; it does not undo what synthesis did before the checker began (environment changes in
 caches or files).
 
@@ -227,3 +228,47 @@ Core is not free of the native link: `Tools.VedU1Contract` imports `Sparkle.Core
 needs the precompiled `Sparkle` library. The two targets differ in how much Lean they compile, not
 in whether they need a C compiler. Times of the checks above, on the node they were measured on, are
 recorded in the pull request that introduced the facade.
+
+## 9. Which check guards which promise
+
+The promises of section 5 and section 7, and the check that fails if one is weakened. The checks are
+the `Tests/Ved/*Check.lean` files named here (VED CI builds them); none is copied for the public
+import: `SparkleProof.Single` adds no declaration; `SparkleProof.Core` adds only the extraction lemmas and does not copy or change the entry, the statement or the audit. So the old checks run on the same code.
+`SparkleProofFacadeCheck` shows that, and adds the two controls below.
+
+| Promise | Guarded by |
+|---|---|
+| **P1** The theorem is about the declaration `f` (or the term derived from it) and the module that one synthesis returned, not an easier statement or another module | `U1EntryCheck`: same type with another meaning (identity into the delay's statement and back), mutated modules (init, output, width, constant), another declaration's proof or artifact, each refused at `[proof]`; `U1DomainCheck`: the `defaultDomain` specialisation, and mutated or swapped statements for the representatives; `U1MultiOutCheck`: the bundled statement; `SparkleProofFacadeCheck` §2: the public import gives the same theorem type |
+| **P2** The expected statement is rebuilt and compared, and the audit runs | `U1EntryCheck` §1 (statement constant of the registered theorem), the `ctl*` controls above; `StrictAuditCheck` (the audit alone: it does not check the type, see section 3); `SparkleProofFacadeCheck` §2 (`example : U1Stmt … := f.ved_u1`) |
+| **P3** Closure inside `{propext, Classical.choice, Quot.sound}`, no name exceptions | `StrictAuditCheck`: `native_decide`, `Lean.ofReduceBool`, an added axiom (also one named like an auxiliary), `sorry`, a missing declaration; `U1EntryCheck` §7 (`native_decide` proof refused at `[audit]`); `SparkleProofFacadeCheck` §3 (the lemmas' axioms) and §4 (a proof resting on an added axiom is refused at `[audit]` through the public import) |
+| **P4** All outputs, and an order must exist; no vacuous statement | `U1ContractCheck`: missing output, merged inputs, width mismatch, `OrderOk` controls (`decide`); `U1MultiOutCheck`: dropped, swapped and renamed outputs, changed initial value or value; `U1EntryCheck`: `ctlInit`, `ctlOut`, `ctlNoOut`, `ctlInAssign` |
+| **P5** The assumptions are the stated ones; the clock is not fixed; `defaultDomain` is not "every domain" | `U1ContractCheck` §3 (the full statement for every clock stream and run length); `U1DomainCheck` (other implicit binders, instance binders and a fixed non-default domain are refused at `[table]`). This is also the documentation in section 5; no test can show that a sentence is not over-claimed |
+| **P6** A refusal is not a counterexample, and a resource limit is not a refusal | the corpus (section 10): `control-heartbeat` and `control-wallclock` must be `timeout-or-resource-limit`, and `run_core.py --selftest` pins the case in which the message looks like a refusal; the consumer fixture pins its refusal by its exact text (`Tests/Downstream/ProofConsumer`, `Refusal.lean`) |
+| **P7** The IR → SystemVerilog boundary is not claimed beyond what is checked | `WriteCheckedCheck`: the written files are those of the checked design (swapped design, tampered top or child, dropped or reordered child, extra module, renamed top are refused at `[written]` and no file is written); the "not proved" part is only stated (section 7), not testable |
+| **P8** Only a synchronously registered and checked theorem counts as success | **indirect**: every control above is refused inside the command, with the checker's constants absent afterwards (`U1EntryCheck`, `U1MultiOutCheck`, `U1DomainCheck`: `expectRefused`; `SparkleProofFacadeCheck` §4). No test submits a proof that would only fail when an asynchronous task is awaited; the listing commands are documented, not tested, as not forcing it |
+| User-supplied lemma for one local condition (experimental `ved.mem.userLemma`) | `VedSupplementCheck`: a lemma of the wrong type or for another circuit, with `sorry`, with `native_decide`, with an open hypothesis, an unknown constant, a definition are all refused and the final theorem has the automatic run's type and the standard axioms. Not part of the public entry |
+
+What no check covers on purpose: that the synthesiser is correct in general (not claimed, section 5),
+and the printed SystemVerilog text (section 7).
+
+## 10. Reproduction set and runner
+
+`Tests/ProofCorpus/manifest.tsv` lists eight cases (accepted, sequential, public lemma reuse, an
+intended refusal, two tamper refusals, and two limit controls). Most point to files that already
+exist (`docs/research/examples`, `Tests/Ved`); only the refusal, tamper and control files are new, in
+`Tests/ProofCorpus/Cases/`. From a checkout, after the toolchain is installed:
+
+```
+python3 -I scripts/proof/run_core.py --out /tmp/proof-corpus      # builds the public targets, runs every case
+python3 -I scripts/proof/run_core.py --selftest                   # classifier checks only, no Lean
+```
+
+For each case it records the candidate commit, toolchain, OS, the outcome (`accepted`,
+`expected-refusal`, `timeout-or-resource-limit`, `infrastructure-error`, `unexpected-result`), the
+exit code, the check of the theorem's statement and axioms, and the log path; `summary.md` is
+generated from `results.jsonl`. The outcome is decided from Lean's messages, not from the exit code,
+and a limit hit is decided first. The corpus is a small reproduction of the 0.2 claims; it is **not**
+the old 327-row snapshot (`docs/research/data/coverage-327.tsv` is kept as it was and is not
+regenerated here). A separate consumer outside the checkout is `Tests/Downstream/ProofConsumer`,
+run by the `proof-consumer` job of `downstream-smoke.yml` (`scripts/ci/proof_consumer.sh`).
+
