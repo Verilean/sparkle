@@ -11,9 +11,13 @@
 --out            a new or empty directory.  It receives  sparkle-proof-evidence-<sha12>/  and
                  sparkle-proof-evidence-<sha12>.tar.gz  (the same content).
 --corpus         the --out directory of an already finished `scripts/proof/run_core.py` run
-                 (meta.json status "complete", candidate_sha = SHA, no dirty worktree).
---consumer-logs  the LOGDIR of an already finished `scripts/ci/proof_consumer.sh` run (resolved.txt
-                 must name SHA; timings.tsv and the build logs are copied).
+                 of the whole manifest: meta.json status "complete", candidate_sha = SHA,
+                 worktree_dirty false, cases = every manifest case in order; results.jsonl holds each
+                 manifest case exactly once with outcome = the manifest's expected_outcome.  A --cases
+                 run or a run with a mismatch is not release evidence and is refused.
+--consumer-logs  the LOGDIR of a `scripts/ci/proof_consumer.sh` run that finished: result.json, which
+                 the script writes only after every build and check passed, with status ok and
+                 required_sha = resolved_sha = SHA (timings.tsv and the build logs are copied too).
 --timings        optional file with run names, exit codes and durations, copied as RUNS.txt.
 
 The package holds: SHA, lean-toolchain, lake-manifest.json, manifest.tsv (Tests/ProofCorpus), corpus/
@@ -21,8 +25,8 @@ The package holds: SHA, lean-toolchain, lake-manifest.json, manifest.tsv (Tests/
 promises of section 4 of the release plan), and SHA256SUMS over every other file.
 
 --verify extracts a .tar.gz into a new temporary directory (never into the source tree) and checks
-every checksum, that no file is missing or extra, and that the SHA file agrees with the corpus
-meta.json and the consumer's resolved.txt.  Exit 0 only if all hold.
+every checksum, that no file is missing or extra, and the same corpus and consumer conditions as
+packaging against the SHA file and the packaged manifest.tsv.  Exit 0 only if all hold.
 """
 import argparse
 import hashlib
@@ -69,6 +73,73 @@ def promises_section(text):
     return m.group(0).rstrip() + "\n"
 
 
+def manifest_cases(path):
+    """(case_id, expected_outcome) of every row of a corpus manifest.tsv; duplicates are kept."""
+    lines = [l.rstrip("\n") for l in open(path, encoding="utf-8") if l.strip()]
+    if not lines:
+        return []
+    head = lines[0].split("\t")
+    if "case_id" not in head or "expected_outcome" not in head:
+        raise ValueError(f"{path}: no case_id / expected_outcome column")
+    i, j = head.index("case_id"), head.index("expected_outcome")
+    return [(c[i], c[j]) for c in (l.split("\t") for l in lines[1:])]
+
+
+def corpus_problems(sha, manifest, corpus):
+    """A release corpus record: a complete run on `sha`, clean worktree, exactly the manifest's cases
+    (no case missing, extra or repeated) and every outcome equal to the manifest's expected outcome."""
+    problems = []
+    try:
+        meta = json.load(open(os.path.join(corpus, "meta.json")))
+        rows = [json.loads(l) for l in open(os.path.join(corpus, "results.jsonl")) if l.strip()]
+        want = manifest_cases(manifest)
+    except (OSError, ValueError) as e:
+        return [f"cannot read the corpus record: {e}"]
+    if meta.get("status") != "complete":
+        problems.append(f"corpus run is not complete (status {meta.get('status')!r})")
+    if meta.get("candidate_sha") != sha:
+        problems.append(f"corpus ran on {meta.get('candidate_sha')}, not {sha}")
+    if meta.get("worktree_dirty") is not False:
+        problems.append("corpus did not record a clean worktree (worktree_dirty must be false)")
+    ids = [c for c, _ in want]
+    if not ids or len(set(ids)) != len(ids):
+        problems.append("manifest.tsv has no case or a repeated case_id")
+    if meta.get("cases") != ids:
+        problems.append("corpus meta.json cases is not the full manifest in order (a --cases run?)")
+    expected = dict(want)
+    got = [r.get("case_id") for r in rows]
+    for c in sorted({c for c in got if got.count(c) > 1}):
+        problems.append(f"corpus result repeated: {c}")
+    for c in [c for c in ids if c not in got]:
+        problems.append(f"corpus result missing: {c}")
+    for r in rows:
+        c = r.get("case_id")
+        if c not in expected:
+            problems.append(f"corpus result for a case not in the manifest: {c!r}")
+            continue
+        if r.get("expected_outcome") != expected[c]:
+            problems.append(f"{c}: recorded expected_outcome {r.get('expected_outcome')!r} != manifest {expected[c]!r}")
+        if r.get("outcome") != expected[c]:
+            problems.append(f"{c}: outcome {r.get('outcome')!r} != expected {expected[c]!r}")
+    return problems
+
+
+def consumer_problems(sha, consumer):
+    """A release consumer record: result.json, written by proof_consumer.sh only after every build and
+    check passed, with the resolved and the required SHA both equal to `sha`."""
+    try:
+        res = json.load(open(os.path.join(consumer, "result.json")))
+    except (OSError, ValueError) as e:
+        return [f"consumer result.json missing or unreadable (the run did not finish): {e}"]
+    problems = []
+    if res.get("status") != "ok":
+        problems.append(f"consumer status {res.get('status')!r}, not 'ok'")
+    for k in ("required_sha", "resolved_sha"):
+        if res.get(k) != sha:
+            problems.append(f"consumer {k} {res.get(k)!r} != {sha}")
+    return problems
+
+
 def check_empty_out(out):
     if os.path.exists(out) and (not os.path.isdir(out) or os.listdir(out)):
         raise Refuse(f"--out {out} exists and is not an empty directory")
@@ -86,22 +157,10 @@ def check_inputs(sha, repo, corpus, consumer):
                 RELEASE_NOTES, os.path.join("docs", "reference", "PublicAPI.md"), PROMISES_SRC]:
         if not os.path.isfile(os.path.join(repo, rel)):
             raise Refuse(f"{repo}: {rel} is missing")
-    mp = os.path.join(corpus, "meta.json")
-    if not os.path.isfile(mp) or not os.path.isfile(os.path.join(corpus, "results.jsonl")) \
-            or not os.path.isfile(os.path.join(corpus, "summary.md")):
-        raise Refuse(f"--corpus {corpus}: meta.json, results.jsonl and summary.md are needed (a finished run_core.py --out)")
-    meta = json.load(open(mp))
-    if meta.get("status") != "complete":
-        raise Refuse(f"corpus run is not complete (status {meta.get('status')!r})")
-    if meta.get("candidate_sha") != sha:
-        raise Refuse(f"corpus ran on {meta.get('candidate_sha')}, not {sha}")
-    if meta.get("worktree_dirty"):
-        raise Refuse("corpus ran on a worktree with uncommitted changes")
-    rp = os.path.join(consumer, "resolved.txt")
-    if not os.path.isfile(rp) or not os.path.isfile(os.path.join(consumer, "timings.tsv")):
-        raise Refuse(f"--consumer-logs {consumer}: resolved.txt and timings.tsv are needed (a finished proof_consumer.sh run)")
-    if sha not in open(rp).read():
-        raise Refuse(f"consumer resolved.txt does not name {sha}")
+    problems = corpus_problems(sha, os.path.join(repo, "Tests", "ProofCorpus", "manifest.tsv"), corpus) \
+        + consumer_problems(sha, consumer)
+    if problems:
+        raise Refuse("; ".join(problems))
 
 
 def copy_tree(src, dst):
@@ -201,15 +260,13 @@ def verify(path):
             problems.append(f"not in SHA256SUMS: {rel}")
         try:
             sha = open(os.path.join(pkg, "SHA")).read().strip()
-            meta = json.load(open(os.path.join(pkg, "corpus", "meta.json")))
-            if not SHA_RE.match(sha):
-                problems.append("SHA file is not 40 hex digits")
-            if meta.get("candidate_sha") != sha:
-                problems.append("corpus meta.json candidate_sha differs from SHA")
-            if sha not in open(os.path.join(pkg, "consumer", "resolved.txt")).read():
-                problems.append("consumer resolved.txt does not name SHA")
-        except (OSError, ValueError) as e:
-            problems.append(f"cannot read the SHA / corpus / consumer records: {e}")
+        except OSError as e:
+            problems.append(f"cannot read SHA: {e}")
+            return problems
+        if not SHA_RE.match(sha):
+            problems.append("SHA file is not 40 hex digits")
+        problems += corpus_problems(sha, os.path.join(pkg, "manifest.tsv"), os.path.join(pkg, "corpus"))
+        problems += consumer_problems(sha, os.path.join(pkg, "consumer"))
         return problems
     finally:
         if tmp:
@@ -224,11 +281,11 @@ def selftest():
         if not cond:
             fails.append(name)
 
-    def refused(fn):
+    def refused(fn, why=None):
         try:
             fn()
-        except Refuse:
-            return True
+        except Refuse as e:
+            return why is None or why in str(e)
         return False
 
     with tempfile.TemporaryDirectory() as td:
@@ -237,8 +294,9 @@ def selftest():
         os.makedirs(os.path.join(repo, "docs", "releases"))
         os.makedirs(os.path.join(repo, "docs", "reference"))
         os.makedirs(os.path.join(repo, "notes", "release"))
+        manifest = "case_id\tsource\texpected_outcome\na\tx\taccepted\nb\ty\texpected-refusal\n"
         files = {"lean-toolchain": "leanprover/lean4:v0\n", "lake-manifest.json": "{}\n",
-                 "Tests/ProofCorpus/manifest.tsv": "case_id\n", RELEASE_NOTES: "notes\n",
+                 "Tests/ProofCorpus/manifest.tsv": manifest, RELEASE_NOTES: "notes\n",
                  "docs/reference/PublicAPI.md": "api\n",
                  PROMISES_SRC: "## 3. x\n\n## 4. promises\n\n1. one\n\n## 5. next\n"}
         for k, v in files.items():
@@ -246,15 +304,37 @@ def selftest():
         for c in (["init", "-q"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"]):
             subprocess.run(["git", "-C", repo] + c, check=True)
         sha = git(repo, "rev-parse", "HEAD")
-        corpus = os.path.join(td, "corpus")
-        os.makedirs(corpus)
-        json.dump({"status": "complete", "candidate_sha": sha, "worktree_dirty": False}, open(os.path.join(corpus, "meta.json"), "w"))
-        open(os.path.join(corpus, "results.jsonl"), "w").write("{}\n")
-        open(os.path.join(corpus, "summary.md"), "w").write("s\n")
-        consumer = os.path.join(td, "consumer")
-        os.makedirs(consumer)
-        open(os.path.join(consumer, "resolved.txt"), "w").write(f"resolved sparkle HEAD: {sha}\n")
-        open(os.path.join(consumer, "timings.tsv"), "w").write("first_build\t1.0\n")
+        wrong = "0" * 40
+        good_rows = [{"case_id": "a", "expected_outcome": "accepted", "outcome": "accepted"},
+                     {"case_id": "b", "expected_outcome": "expected-refusal", "outcome": "expected-refusal"}]
+        good_meta = {"status": "complete", "candidate_sha": sha, "worktree_dirty": False, "cases": ["a", "b"]}
+
+        def corpus_dir(name, meta=None, rows=None):
+            d = os.path.join(td, name)
+            os.makedirs(d)
+            json.dump(good_meta if meta is None else meta, open(os.path.join(d, "meta.json"), "w"))
+            with open(os.path.join(d, "results.jsonl"), "w") as f:
+                for r in (good_rows if rows is None else rows):
+                    f.write(json.dumps(r) + "\n")
+            open(os.path.join(d, "summary.md"), "w").write("s\n")
+            return d
+
+        def consumer_dir(name, result=None, write=True):
+            d = os.path.join(td, name)
+            os.makedirs(d)
+            open(os.path.join(d, "resolved.txt"), "w").write(f"resolved sparkle HEAD: x (required {sha}, url)\n")
+            open(os.path.join(d, "timings.tsv"), "w").write("lake_update\t1.0\n")
+            if write:
+                r = {"status": "ok", "required_sha": sha, "resolved_sha": sha} if result is None else result
+                json.dump(r, open(os.path.join(d, "result.json"), "w"))
+            return d
+
+        corpus, consumer = corpus_dir("corpus"), consumer_dir("consumer")
+        n = [0]
+
+        def pk(c=corpus, k=consumer, s=None):
+            n[0] += 1
+            return package(sha if s is None else s, os.path.join(td, f"o{n[0]}"), repo, c, k)
 
         out = os.path.join(td, "out")
         pkg, tgz = package(sha, out, repo, corpus, consumer)
@@ -264,23 +344,60 @@ def selftest():
         check("promises excerpt holds section 4 only",
               "1. one" in open(os.path.join(pkg, "policy", "PROOF-PROMISES.md")).read()
               and "## 5." not in open(os.path.join(pkg, "policy", "PROOF-PROMISES.md")).read())
-        # control: wrong SHA refused
-        wrong = "0" * 40
-        check("wrong SHA refused", refused(lambda: package(wrong, os.path.join(td, "o2"), repo, corpus, consumer)))
-        check("malformed SHA refused", refused(lambda: package(sha[:12], os.path.join(td, "o3"), repo, corpus, consumer)))
-        # control: corpus of another commit refused
-        other = os.path.join(td, "corpus2")
-        shutil.copytree(corpus, other)
-        json.dump({"status": "complete", "candidate_sha": wrong, "worktree_dirty": False}, open(os.path.join(other, "meta.json"), "w"))
-        check("corpus of another SHA refused", refused(lambda: package(sha, os.path.join(td, "o4"), repo, other, consumer)))
-        # control: non-empty out refused
+        check("wrong SHA refused", refused(lambda: pk(s=wrong)))
+        check("malformed SHA refused", refused(lambda: pk(s=sha[:12])))
         check("non-empty out refused", refused(lambda: package(sha, out, repo, corpus, consumer)))
+        # corpus controls
+        check("corpus of another SHA refused",
+              refused(lambda: pk(c=corpus_dir("c-sha", meta=dict(good_meta, candidate_sha=wrong))), "corpus ran on"))
+        check("corpus on a dirty worktree refused",
+              refused(lambda: pk(c=corpus_dir("c-dirty", meta=dict(good_meta, worktree_dirty=True))), "clean worktree"))
+        check("corpus still running refused",
+              refused(lambda: pk(c=corpus_dir("c-run", meta=dict(good_meta, status="running"))), "not complete"))
+        check("corpus with a mismatched outcome refused (status complete)",
+              refused(lambda: pk(c=corpus_dir("c-mis", rows=[good_rows[0], dict(good_rows[1], outcome="accepted")])),
+                      "b: outcome"))
+        check("partial --cases run refused (status complete)",
+              refused(lambda: pk(c=corpus_dir("c-part", meta=dict(good_meta, cases=["a"]), rows=good_rows[:1])),
+                      "full manifest"))
+        check("corpus with a missing case refused",
+              refused(lambda: pk(c=corpus_dir("c-miss", rows=good_rows[:1])), "missing: b"))
+        check("corpus with a repeated case refused",
+              refused(lambda: pk(c=corpus_dir("c-dup", rows=good_rows + good_rows[1:])), "repeated: b"))
+        check("corpus with an empty {} result row refused",
+              refused(lambda: pk(c=corpus_dir("c-empty", rows=good_rows + [{}])), "not in the manifest"))
+        check("corpus whose expected_outcome differs from the manifest refused",
+              refused(lambda: pk(c=corpus_dir("c-exp", rows=[good_rows[0], dict(good_rows[1], expected_outcome="accepted",
+                                                                               outcome="accepted")])),
+                      "!= manifest"))
+        # consumer controls
+        check("consumer that resolved another SHA refused (required SHA right)",
+              refused(lambda: pk(k=consumer_dir("k-got", result={"status": "ok", "required_sha": sha,
+                                                                  "resolved_sha": wrong})), "resolved_sha"))
+        check("consumer stopped before the end (no result.json) refused",
+              refused(lambda: pk(k=consumer_dir("k-mid", write=False)), "did not finish"))
+        check("consumer for another required SHA refused",
+              refused(lambda: pk(k=consumer_dir("k-req", result={"status": "ok", "required_sha": wrong,
+                                                                  "resolved_sha": wrong})), "required_sha"))
         # control: dirty checkout refused
         open(os.path.join(repo, "lean-toolchain"), "w").write("changed\n")
-        check("dirty checkout refused", refused(lambda: package(sha, os.path.join(td, "o5"), repo, corpus, consumer)))
+        check("dirty checkout refused", refused(lambda: pk()))
         open(os.path.join(repo, "lean-toolchain"), "w").write(files["lean-toolchain"])
-        # control: checksum mismatch detected (directory and tarball)
-        with open(os.path.join(pkg, "corpus", "results.jsonl"), "a") as f:
+        # verify re-checks the contents, not only the checksums: a package whose corpus or consumer record
+        # is bad but whose SHA256SUMS was rewritten to match is still refused
+        bad = os.path.join(td, "bad")
+        shutil.copytree(pkg, bad)
+        with open(os.path.join(bad, "corpus", "results.jsonl"), "w") as f:
+            f.write(json.dumps(good_rows[0]) + "\n")
+        json.dump({"status": "ok", "required_sha": sha, "resolved_sha": wrong},
+                  open(os.path.join(bad, "consumer", "result.json"), "w"))
+        write_sums(bad)
+        vb = verify(bad)
+        check("verify refuses a re-summed package with a missing corpus case", any("missing: b" in p for p in vb))
+        check("verify refuses a re-summed package whose consumer resolved another SHA",
+              any("resolved_sha" in p for p in vb))
+        # checksum controls (directory and tarball)
+        with open(os.path.join(pkg, "corpus", "summary.md"), "a") as f:
             f.write("tampered\n")
         check("checksum mismatch detected in a directory", any("checksum mismatch" in p for p in verify(pkg)))
         tampered = os.path.join(td, "tampered")
@@ -289,8 +406,8 @@ def selftest():
         with tarfile.open(t2, "w:gz") as t:
             t.add(os.path.join(tampered, os.path.basename(pkg)), arcname=os.path.basename(pkg))
         check("checksum mismatch detected in a tarball", any("checksum mismatch" in p for p in verify(t2)))
-        os.remove(os.path.join(pkg, "SHA"))
-        check("missing file detected", any("missing: SHA" in p for p in verify(pkg)))
+        os.remove(os.path.join(pkg, "lean-toolchain"))
+        check("missing file detected", any("missing: lean-toolchain" in p for p in verify(pkg)))
         open(os.path.join(pkg, "extra.txt"), "w").write("x")
         check("extra file detected", any("not in SHA256SUMS" in p for p in verify(pkg)))
     print("selftest:", "FAILED " + ", ".join(fails) if fails else "all controls behave as required")
