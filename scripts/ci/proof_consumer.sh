@@ -39,6 +39,8 @@ sed -i "s|@SPARKLE_URL@|$URL|; s|@SPARKLE_REV@|$SHA|" lakefile.toml
 
 now() { date +%s.%N; }
 : > "$LOGDIR/timings.tsv"
+# result.json is written only after every step and check below has passed.
+rm -f "$LOGDIR/result.json"
 step() { # name, log, command...
   local n=$1 l=$2; shift 2
   local t0 t1; t0=$(now)
@@ -70,4 +72,7 @@ fi
 for m in Produce Consume Refusal; do
   grep -q "ProofConsumer.$m" "$LOGDIR/build1.log" || { echo "::error::$m not built"; exit 1; }
 done
+# Machine-readable completion record (the release evidence packager reads it).
+printf '{"status": "ok", "required_sha": "%s", "resolved_sha": "%s", "url": "%s", "toolchain": "%s"}\n' \
+  "$SHA" "$GOT" "$URL" "$(cat lean-toolchain)" > "$LOGDIR/result.json"
 echo "OK: consumer built against $URL @ $SHA"

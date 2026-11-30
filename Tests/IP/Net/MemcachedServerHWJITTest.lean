@@ -1,6 +1,6 @@
 /-
   Cycle-accurate JIT co-sim of the memcached byte-stream server
-  `IP.Net.MemcachedServer.memcachedServer` (top `memcachedServerTop`: input 0 =
+  `IP.Net.MemcachedServer.memcachedServer` (top `memcachedServerHWTop`: input 0 =
   inByte, 1 = inValid; the single output packs `outValid` in bit 8 and `outByte`
   in bits 7..0).  The existing MemcachedServerJITTest only greps the output
   string of two commands.
@@ -64,13 +64,13 @@ set_option maxHeartbeats 40000000
 
 abbrev D := defaultDomain
 
-@[hardware_module] def memcachedServerTop
+@[hardware_module] def memcachedServerHWTop
     (inByte : Signal D (BitVec 8)) (inValid : Signal D Bool) : Signal D (BitVec 9) :=
   let out := memcachedServer inByte inValid
   let vBit : Signal D (BitVec 1) := Signal.mux out.outValid (Signal.pure 1#1) (Signal.pure 0#1)
   (· ++ ·) <$> vBit <*> out.outByte
 
-#sim memcachedServerTop
+#sim memcachedServerHWTop
 
 /-! ## Pure reference (oracle + T1 wire format) -/
 
@@ -361,7 +361,7 @@ def main : IO Unit := do
   IO.println "=== memcachedServer — cycle-accurate JIT co-sim (outValid / outByte) ==="
   (← IO.getStdout).flush
   let mut ok ← controls
-  let h ← memcachedServerTop.Sim.load
+  let h ← memcachedServerHWTop.Sim.load
   for (label, gap, after) in [("script, gap 0, next command at the first accepted cycle", 0, 0), ("script, gap 1", 1, 2), ("script, gap 3", 3, 5)] do
     ok := (← schedCase h.handle label gap after script) && ok
   ok := (← schedCase h.handle "20 keys: FIFO wrap, evictions, re-add" 0 0 manyKeys) && ok

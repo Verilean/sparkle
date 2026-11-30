@@ -44,6 +44,9 @@ abbrev D := defaultDomain
     Signal.mux out.outValid (Signal.pure 1#1) (Signal.pure 0#1)
   (· ++ ·) <$> vBit <*> out.outByte
 
+-- `#sim` writes gen/sim/<last name component>_jit.c; keep the name unique (scripts/ci/sim_names.py).
+-- A cache restored from an earlier commit can hold this file as written by another test with the
+-- same short name; editing this module makes Lake re-elaborate it and rewrite the file.
 #sim memcachedServerTop
 
 -- The `#sim` macro emitted everything under namespace

@@ -31,13 +31,13 @@ namespace Sparkle.Tests.IP.Crypto.SHA512BlockHWJITTest
 set_option maxRecDepth 100000
 set_option maxHeartbeats 40000000
 
-def shaTop (start : Signal defaultDomain Bool)
+def sha512BlockTop (start : Signal defaultDomain Bool)
     (h0 h1 h2 h3 h4 h5 h6 h7 : Signal defaultDomain (BitVec 64))
     (w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15 : Signal defaultDomain (BitVec 64)) :
     BlockOut defaultDomain :=
   sha512BlockHW start h0 h1 h2 h3 h4 h5 h6 h7 w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15
 
-#sim shaTop
+#sim sha512BlockTop
 
 def mkDut (h : JITHandle) (hold : Bool) : Dut where
   handle := h
@@ -98,7 +98,7 @@ def reqs : Array Req := Id.run do
 def main : IO Unit := do
   IO.println "=== sha512BlockHW — done-once-per-request JIT co-sim ==="
   (← IO.getStdout).flush
-  let sim ← shaTop.Sim.load
+  let sim ← sha512BlockTop.Sim.load
   let h := sim.handle
   let mut ok := true
   for (gaps, hold) in [(#[0], true), (#[1, 4, 0, 7], false), (#[30], true)] do
@@ -122,7 +122,7 @@ def main : IO Unit := do
 def probeMain : IO Unit := do
   IO.println "=== sha512BlockHW — start while busy ==="
   (← IO.getStdout).flush
-  let sim ← shaTop.Sim.load
+  let sim ← sha512BlockTop.Sim.load
   let h := sim.handle
   let mut ok := true
   for hold in [true, false] do

@@ -2,6 +2,13 @@
 
 This document tracks the development phases and implementation milestones of Sparkle HDL.
 
+## 0.2.1
+
+**Release notes**: [releases/0.2.1.md](releases/0.2.1.md) (version, public API, what the guarantee
+covers, known limitations, migration from v0.2.0). Once it is tagged, `v0.2.1` will be the first tag
+that contains `SparkleProof`, the proof consumer fixture and the public corpus; `v0.2.0` does not. The product
+version is `version` in the `package` of `lakefile.lean`. The phase history below is unchanged.
+
 ## Phase 74: XiangShan production validation — round-trip 99.95 %, CI gate, `#verify_emit`
 
 **Date**: 2026-08-28

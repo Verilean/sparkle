@@ -275,6 +275,12 @@ jobs:
         scripts/ci/proof_consumer.sh "$REPO_URL" "$SHA" \
           "$RUNNER_TEMP/proof-consumer" "$RUNNER_TEMP/proof-consumer-logs"
 
+    - name: "Completion record names this commit (read by the release evidence packager)"
+      run: |
+        SHA="${{ github.event.pull_request.head.sha || github.sha }}"
+        python3 -I -c 'import json,sys; r=json.load(open(sys.argv[1])); sys.exit(0 if r.get("status")=="ok" and r.get("required_sha")==sys.argv[2]==r.get("resolved_sha") else "bad result.json: %r" % r)' \
+          "$RUNNER_TEMP/proof-consumer-logs/result.json" "$SHA"
+
     - name: "Report timings"
       if: always()
       run: |

@@ -29,12 +29,12 @@ namespace Sparkle.Tests.IP.Crypto.HmacSha256DoneHWJITTest
 set_option maxRecDepth 100000
 set_option maxHeartbeats 40000000
 
-def hmacTop (start : Signal defaultDomain Bool) (key : Signal defaultDomain (BitVec 256))
+def hmacSha256DoneTop (start : Signal defaultDomain Bool) (key : Signal defaultDomain (BitVec 256))
     (blk1 blk2 : Signal defaultDomain (BitVec 512)) (threeBlk : Signal defaultDomain Bool) :
     HmacOut defaultDomain :=
   hmacSha256 start key blk1 blk2 threeBlk
 
-#sim hmacTop
+#sim hmacSha256DoneTop
 
 def bytesToNat (a : Array UInt8) : Nat := a.foldl (fun v b => (v <<< 8) ||| b.toNat) 0
 
@@ -78,7 +78,7 @@ def requests : Array Req := #[
 def main : IO Unit := do
   IO.println "=== hmacSha256 — done-once-per-request JIT co-sim ==="
   (← IO.getStdout).flush
-  let sim ← hmacTop.Sim.load
+  let sim ← hmacSha256DoneTop.Sim.load
   let h := sim.handle
   let mut ok := true
   for gaps in [#[0], #[1, 4, 0, 7], #[20]] do

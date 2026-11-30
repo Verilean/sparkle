@@ -14,8 +14,10 @@ Two kinds of data are used.
   [`data/coverage-327.tsv`](data/coverage-327.tsv) (row numbers `R…` as in
   [appendix F](appendix/F-AllCommandRows.md)). It records the stage that stopped each route, the
   wall time and the peak memory. It does **not** record the message text.
-- **This run**: one run per row made for this page, on the code of `fcb33734` (`main` before pull
-  request #190, which adds this page and changes no code), Lean 4.32.1, on a shared 4-core machine
+- **This run**: one run per row made for this page, on the code of `fcb33734` (#188 on `main`; pull
+  request #190, which adds this page, changes no code, and #189 in between changes nothing under
+  `Sparkle/` or `Tools/`: only `IP/Bus/I2CHW.lean`, `IP/Net/MemcachedHW.lean`, tests and their
+  `lakefile.lean` targets), Lean 4.32.1, on a shared 4-core machine
   with other jobs running at times. Each run is `lake env lean F` where `F` is a copy of the row's
   test file with its `#synthesizeVerilog` command replaced by `#ved_u1` on the same declaration and
   every other line, including the file's own `set_option`s, unchanged (the sign demo and sponge
@@ -23,6 +25,9 @@ Two kinds of data are used.
   Each wall time and memory figure is a single observation on that busy machine, not a bound.
   They give the message text. The new examples' CI (the `docs-examples` job) runs on a different
   commit, the head of #190, and does not re-run these rows.
+- **U2 not run for this table on the release candidate.** The `#ved_u1` messages and the
+  `#ved_u2_hier` messages below are from the run on `fcb33734` only; the rows were not re-run on
+  the `v0.2.1` candidate, which also contains the crypto design fixes of pull request #196.
 
 Small circuits that show the same blockers in seconds are in
 [`examples/tutorial/Ex9_CryptoRefusals.lean`](examples/tutorial/Ex9_CryptoRefusals.lean):
@@ -31,6 +36,10 @@ Small circuits that show the same blockers in seconds are in
 lake build Tools.VedU2HierRegEntry
 lake env lean docs/research/examples/tutorial/Ex9_CryptoRefusals.lean ; echo "exit $?"
 ```
+
+`Ex9_CryptoRefusals.lean` is not in the tag `v0.2.0`. Check out `a97a0def` (the squash of pull
+request #190 on `main`, the first commit that has it) or a later commit (`v0.2.1` once it is
+tagged); `Sparkle/` and `Tools/` are identical between `fcb33734` and `a97a0def`.
 
 ## 1. The contrast: what is strict and what is not
 

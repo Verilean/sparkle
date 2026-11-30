@@ -441,9 +441,12 @@ lake env lean docs/research/examples/tutorial/Ex7_TwoSides.lean ; echo "exit $?"
 ```
 
 **Which checkout.** These examples are newer than the research snapshot `3af3889f`, which does not
-contain them; run them on a `main` that contains pull request #190. They were checked against the
-code of `fcb33734` (`main` before #190; #190 changes no code: `git diff --stat fcb33734 HEAD --
-Sparkle Tools IP Tests lakefile.lean` is empty) with Lean 4.32.1.
+contain them, and neither does the tag `v0.2.0`; check out `a97a0def` (the squash of pull request
+#190 on `main`, the first commit that has them) or a later commit (`v0.2.1` once it is tagged) and run
+them there, with Lean 4.32.1. They were first checked on the code of `fcb33734`; from there to
+`a97a0def` nothing under `Sparkle/` or `Tools/` changed (`git diff --stat fcb33734 a97a0def --
+Sparkle Tools` is empty), only `IP/Bus/I2CHW.lean` and `IP/Net/MemcachedHW.lean`, which the examples
+do not use.
 
 The checks on `delay8.ved_mod` and `delay8.ved_contract` are `by decide +kernel`, not `#guard`:
 `#ved_u1` adds these two constants without compiled code, so `#guard` cannot call them.
@@ -573,9 +576,12 @@ lake env lean docs/research/examples/tutorial/Ex8_Roundtrip.lean ; echo "exit $?
 ```
 
 **Which checkout.** These examples are newer than the research snapshot `3af3889f`, which does not
-contain them; run them on a `main` that contains pull request #190. They were checked against the
-code of `fcb33734` (`main` before #190; #190 changes no code: `git diff --stat fcb33734 HEAD --
-Sparkle Tools IP Tests lakefile.lean` is empty) with Lean 4.32.1.
+contain them, and neither does the tag `v0.2.0`; check out `a97a0def` (the squash of pull request
+#190 on `main`, the first commit that has them) or a later commit (`v0.2.1` once it is tagged) and run
+them there, with Lean 4.32.1. They were first checked on the code of `fcb33734`; from there to
+`a97a0def` nothing under `Sparkle/` or `Tools/` changed (`git diff --stat fcb33734 a97a0def --
+Sparkle Tools` is empty), only `IP/Bus/I2CHW.lean` and `IP/Net/MemcachedHW.lean`, which the examples
+do not use.
 
 Widths used: `a`, `b` are 8 bits, `s` is 1 bit, `w16` is 16 bits, `w40` is 40 bits.
 
