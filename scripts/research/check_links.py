@@ -4,7 +4,9 @@
 Usage: python3 -I scripts/research/check_links.py
 
 Checked files: docs/research/*.md, docs/research/appendix/*.md,
-docs/tutorial/md/Ch07c_VerifiedSynthesis.md, docs/tutorial/README.md.
+docs/tutorial/md/Ch07c_VerifiedSynthesis.md, docs/tutorial/README.md, and the way in
+(README.md, CONTRIBUTING.md, docs/reference/How_To_Use.md, docs/reference/PublicAPI.md,
+docs/tutorial/md/Ch01b_YourFirstProject.md, docs/ip-catalog/README.md).
 A link `[text](target#anchor)` passes when `target` exists in the tree (file or directory,
 resolved relative to the linking file) and, for a markdown target with an anchor, the anchor
 equals the GitHub-style slug of one of its headings. http(s) and mailto links are not fetched.
@@ -19,7 +21,12 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 FILES = (sorted(glob.glob(os.path.join(ROOT, "docs/research/*.md")))
          + sorted(glob.glob(os.path.join(ROOT, "docs/research/appendix/*.md")))
          + [os.path.join(ROOT, "docs/tutorial/md/Ch07c_VerifiedSynthesis.md"),
-            os.path.join(ROOT, "docs/tutorial/README.md")])
+            os.path.join(ROOT, "docs/tutorial/README.md")]
+         # the way in for users and contributors (020-07, 020-08)
+         + [os.path.join(ROOT, f) for f in (
+             "README.md", "CONTRIBUTING.md", "docs/reference/How_To_Use.md",
+             "docs/reference/PublicAPI.md", "docs/tutorial/md/Ch01b_YourFirstProject.md",
+             "docs/ip-catalog/README.md")])
 LINK = re.compile(r"(?<!!)\[[^\]]*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
 
 
