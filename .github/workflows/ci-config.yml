@@ -22,3 +22,5 @@ jobs:
       run: python3 -I scripts/ci/ved_paths.py --check
     - name: "#sim targets do not share a generated file name (gen/sim/<last component>_jit.c)"
       run: python3 -I scripts/ci/sim_names.py
+    - name: "tutorial Markdown has no line that hangs xlean-convert --site (main-only site step)"
+      run: python3 -I scripts/ci/tutorial_md_lines.py

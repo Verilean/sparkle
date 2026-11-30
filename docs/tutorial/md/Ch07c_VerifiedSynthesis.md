@@ -441,8 +441,8 @@ lake env lean docs/research/examples/tutorial/Ex7_TwoSides.lean ; echo "exit $?"
 ```
 
 **Which checkout.** These examples are newer than the research snapshot `3af3889f`, which does not
-contain them, and neither does the tag `v0.2.0`; check out `a97a0def` (the squash of pull request
-#190 on `main`, the first commit that has them) or a later commit (`v0.2.1` once it is tagged) and run
+contain them, and neither does the tag `v0.2.0`; check out `a97a0def` (the squash of pull
+request #190 on `main`, the first commit that has them) or a later commit (`v0.2.1` once it is tagged) and run
 them there, with Lean 4.32.1. They were first checked on the code of `fcb33734`; from there to
 `a97a0def` nothing under `Sparkle/` or `Tools/` changed (`git diff --stat fcb33734 a97a0def --
 Sparkle Tools` is empty), only `IP/Bus/I2CHW.lean` and `IP/Net/MemcachedHW.lean`, which the examples
@@ -576,8 +576,8 @@ lake env lean docs/research/examples/tutorial/Ex8_Roundtrip.lean ; echo "exit $?
 ```
 
 **Which checkout.** These examples are newer than the research snapshot `3af3889f`, which does not
-contain them, and neither does the tag `v0.2.0`; check out `a97a0def` (the squash of pull request
-#190 on `main`, the first commit that has them) or a later commit (`v0.2.1` once it is tagged) and run
+contain them, and neither does the tag `v0.2.0`; check out `a97a0def` (the squash of pull
+request #190 on `main`, the first commit that has them) or a later commit (`v0.2.1` once it is tagged) and run
 them there, with Lean 4.32.1. They were first checked on the code of `fcb33734`; from there to
 `a97a0def` nothing under `Sparkle/` or `Tools/` changed (`git diff --stat fcb33734 a97a0def --
 Sparkle Tools` is empty), only `IP/Bus/I2CHW.lean` and `IP/Net/MemcachedHW.lean`, which the examples
