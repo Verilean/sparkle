@@ -30,11 +30,11 @@ namespace Sparkle.Tests.IP.Crypto.Sha256BlockDoneHWJITTest
 set_option maxRecDepth 100000
 set_option maxHeartbeats 40000000
 
-def shaTop (start : Signal defaultDomain Bool) (blockIn : Signal defaultDomain (BitVec 512))
+def sha256BlockDoneTop (start : Signal defaultDomain Bool) (blockIn : Signal defaultDomain (BitVec 512))
     (first : Signal defaultDomain Bool) : SHA256Out defaultDomain :=
   sha256Block start blockIn first
 
-#sim shaTop
+#sim sha256BlockDoneTop
 
 def refDigest (msg : Array UInt8) : Nat := Id.run do
   let mut v : Nat := 0
@@ -78,7 +78,7 @@ def msgs : Array (Array UInt8) := #[
 def main : IO Unit := do
   IO.println "=== sha256Block — done-once-per-request JIT co-sim ==="
   (← IO.getStdout).flush
-  let sim ← shaTop.Sim.load
+  let sim ← sha256BlockDoneTop.Sim.load
   let h := sim.handle
   let mut ok := true
   let reqs := requests msgs

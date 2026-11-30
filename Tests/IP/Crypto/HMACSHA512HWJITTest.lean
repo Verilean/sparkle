@@ -44,14 +44,14 @@ namespace Sparkle.Tests.IP.Crypto.HMACSHA512HWJITTest
 set_option maxRecDepth 100000
 set_option maxHeartbeats 40000000
 
-def hmacTop (start : Signal defaultDomain Bool)
+def hmacSha512Top (start : Signal defaultDomain Bool)
     (k0 k1 k2 k3 : Signal defaultDomain (BitVec 64))
     (m0 m1 m2 m3 m4 : Signal defaultDomain (BitVec 64))
     (b0 b1 b2 b3 b4 b5 b6 b7 : Signal defaultDomain (BitVec 64))
     (bd : Signal defaultDomain Bool) : HmacOut defaultDomain :=
   hmacSha512HW start k0 k1 k2 k3 m0 m1 m2 m3 m4 b0 b1 b2 b3 b4 b5 b6 b7 bd
 
-#sim hmacTop
+#sim hmacSha512Top
 
 def mkDut (h : JITHandle) : Dut where
   handle := h
@@ -142,7 +142,7 @@ def reqsOf : Array (Req × Array Block) := Id.run do
 def main : IO Unit := do
   IO.println "=== hmacSha512HW controller — closed-loop JIT co-sim (block engine modelled) ==="
   (← IO.getStdout).flush
-  let sim ← hmacTop.Sim.load
+  let sim ← hmacSha512Top.Sim.load
   let h := sim.handle
   let mut ok := true
   let reqs := reqsOf
@@ -178,7 +178,7 @@ def main : IO Unit := do
 def probeMain : IO Unit := do
   IO.println "=== hmacSha512HW — start while busy ==="
   (← IO.getStdout).flush
-  let sim ← hmacTop.Sim.load
+  let sim ← hmacSha512Top.Sim.load
   let h := sim.handle
   let rs := reqsOf
   let mut ok := true

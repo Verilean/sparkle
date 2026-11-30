@@ -7,7 +7,7 @@
   Ports after `#sim`:
     txSeqTop      in  trigger                        out byte, valid, frameEnd
     sopTop        in  validIn, reset                 out sop
-    usbWebServerTop in uartRxLine, bitDiv            out uartTx
+    usbWebServerHWTop in uartRxLine, bitDiv          out uartTx
 
   Reference: the pure packet `respPacketBytes` of UsbWebServer.lean (74 bytes:
   IPv4 header + TCP header + "HTTP/1.0 200 OK\r\n\r\nHello, Sparkle!"), the SLIP
@@ -70,12 +70,12 @@ abbrev D := defaultDomain
 
 def txSeqTop (trigger : Signal D Bool) : TxSeqOut D := txSequencer trigger
 def sopTop (validIn reset : Signal D Bool) : Signal D Bool := sopPulse validIn reset
-def usbWebServerTop (uartRxLine : Signal D Bool) (bitDiv : Signal D (BitVec 16)) : Signal D Bool :=
+def usbWebServerHWTop (uartRxLine : Signal D Bool) (bitDiv : Signal D (BitVec 16)) : Signal D Bool :=
   (usbWebServer uartRxLine bitDiv).uartTx
 
 #sim txSeqTop
 #sim sopTop
-#sim usbWebServerTop
+#sim usbWebServerHWTop
 
 /-! ## Pure reference -/
 
@@ -259,7 +259,7 @@ def main : IO Unit := do
       #[if rnd (lcg (sd + k * 7919)) 3 == 0 then 1 else 0, if rnd (lcg (sd * 3 + k * 104729)) 12 == 0 then 1 else 0]
     ok := (← randCase s!"sopPulse seed {sd}" sp.handle 1 sopModel #["sop"] id #[("sop", 0)] rows) && ok
   JIT.destroy sp.handle
-  let top ← usbWebServerTop.Sim.load
+  let top ← usbWebServerHWTop.Sim.load
   ok := (← e2e top.handle false) && ok
   JIT.destroy top.handle
   if !ok then
