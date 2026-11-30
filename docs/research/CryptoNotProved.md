@@ -14,8 +14,9 @@ Two kinds of data are used.
   [`data/coverage-327.tsv`](data/coverage-327.tsv) (row numbers `R…` as in
   [appendix F](appendix/F-AllCommandRows.md)). It records the stage that stopped each route, the
   wall time and the peak memory. It does **not** record the message text.
-- **This run**: one run per row made for this page, on the code of `fcb33734` (`main` before pull
-  request #190, which adds this page and changes no code), Lean 4.32.1, on a shared 4-core machine
+- **This run**: one run per row made for this page, on the code of `fcb33734` (#188 on `main`; pull
+  request #190, which adds this page, changes no code, and #189 in between changes only
+  `IP/Bus/I2CHW.lean` and `IP/Net/MemcachedHW.lean`), Lean 4.32.1, on a shared 4-core machine
   with other jobs running at times. Each run is `lake env lean F` where `F` is a copy of the row's
   test file with its `#synthesizeVerilog` command replaced by `#ved_u1` on the same declaration and
   every other line, including the file's own `set_option`s, unchanged (the sign demo and sponge
