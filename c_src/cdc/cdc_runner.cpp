@@ -54,10 +54,22 @@ CDCRunResult cdc_run(
     std::atomic<uint64_t> received{0};
     std::atomic<uint64_t> rollbacks{0};
 
+    /* Start barrier: neither thread enters its loop before both have
+     * started.  Without it the consumer could finish all of its cycles
+     * before the producer thread was scheduled at all (0 messages
+     * received; seen on CI). */
+    std::atomic<int> started{0};
+    auto wait_both_started = [&]() {
+        started.fetch_add(1, std::memory_order_acq_rel);
+        while (started.load(std::memory_order_acquire) < 2)
+            std::this_thread::yield();
+    };
+
     auto t_start = std::chrono::high_resolution_clock::now();
 
     /* ---- Thread A: Producer (fast clock domain) ---- */
     std::thread thread_a([&]() {
+        wait_both_started();
         uint64_t msg_count = 0;
 
         for (uint64_t cyc = 0; cyc < cycles_a; cyc++) {
@@ -90,6 +102,7 @@ CDCRunResult cdc_run(
 
     /* ---- Thread B: Consumer (slow clock domain) ---- */
     std::thread thread_b([&]() {
+        wait_both_started();
         uint64_t msg_count = 0;
         uint64_t rb_count = 0;
 
