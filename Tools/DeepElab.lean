@@ -2836,7 +2836,7 @@ elab "#verify_elab_deep" id:ident : command =>
         let eqId : Ident := mkIdent (c ++ `eq_1)
         `(tactic| rw [$eqId:ident])
       let projRwS : Lean.TSyntax `tactic ← match proj? with
-        | some pj => `(tactic| rw [runCircuitH_proj_eq $pj])
+        | some pj => `(tactic| erw [runCircuitH_proj_eq $pj])
         | none => `(tactic| rw [runCircuitH_eq])
       let outUnfoldS : Array Term := match proj? with
         | some pj => #[(⟨pj.raw⟩ : Term)]
@@ -4719,7 +4719,7 @@ elab "#verify_elab_deep" id:ident : command =>
         let eqId : Ident := mkIdent (c ++ `eq_1)
         `(tactic| rw [$eqId:ident])
       let projRw : Lean.TSyntax `tactic ← match proj? with
-        | some pj => `(tactic| rw [runCircuitH_proj_eq $pj])
+        | some pj => `(tactic| erw [runCircuitH_proj_eq $pj])
         | none => `(tactic| rw [runCircuitH_eq])
       let outUnfoldIds : Array Ident := match proj? with
         | some pj => helperIds.push pj
