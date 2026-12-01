@@ -103,8 +103,10 @@ inductive PTy
   | bv (w : Nat)
   deriving Repr, DecidableEq, Lean.ToExpr
 
-/-- The Lean value type of a port. -/
-def PTy.val : PTy → Type
+/-- The Lean value type of a port.  Reducible, so that `simp` sees `BitVec w` through
+    `(PTy.bv w).val` when it matches lemmas stated for `Signal dom (BitVec w)` (Lean 4.35+
+    no longer unfolds a plain definition there). -/
+@[reducible] def PTy.val : PTy → Type
   | .bit => Bool
   | .bv w => BitVec w
 
@@ -132,7 +134,7 @@ inductive OTy
   | pair (a b : OTy)
   deriving Repr, DecidableEq, Lean.ToExpr
 
-def OTy.val : OTy → Type
+@[reducible] def OTy.val : OTy → Type
   | .leaf p => p.val
   | .pair a b => a.val × b.val
 
