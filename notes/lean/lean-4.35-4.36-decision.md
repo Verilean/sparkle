@@ -42,7 +42,7 @@ Already fixed on the branch (build on all three versions):
 - `Core.Context` gained `optionFlags` in 4.36: options set with
   `withOptions`, with the caller's limits read first.
 
-## What is left
+## What is left (as measured before the fixes, 2026-12-01; see Progress below)
 
 1. **VED proof generator (the main cost).**  The generated proof scripts
    no longer close on 4.35/4.36, so `#ved_u1` refuses circuits it accepts
