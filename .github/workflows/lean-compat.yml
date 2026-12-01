@@ -1,6 +1,7 @@
 name: Lean compatibility (informational)
 
-# Builds the default targets with newer Lean toolchains than the pinned one,
+# Builds the default targets with newer Lean toolchains than the pinned one
+# (the supported older versions are built on every PR by lean-versions.yml),
 # and on toolchains that have it (v4.35.0+) runs `lake check` and
 # `lake check --paranoid`:
 #
@@ -44,7 +45,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        toolchain: [ pinned, 'leanprover/lean4:v4.35.0', 'leanprover/lean4:stable' ]
+        toolchain: [ pinned, 'leanprover/lean4:stable' ]
     steps:
     - name: Checkout code
       uses: actions/checkout@v4
