@@ -459,10 +459,13 @@ private unsafe def memoryImpl {addrWidth dataWidth : Nat}
       let stepRef ← IO.mkRef (0 : Nat)
       -- Process writes and read in a single IO action so the result is used
       -- and the compiler cannot DCE the write operations.
-      -- IMPORTANT: Never hold a `take`d array while evaluating signals (.val).
-      -- Signal evaluation can re-enter this function at a different timestep,
-      -- causing a double-take on arrRef → segfault (Lean's take leaves a dummy).
-      -- Fix: evaluate signals first, then briefly take/mutate/set.
+      -- IMPORTANT: Never hold the swapped-out array while evaluating signals (.val).
+      -- Signal evaluation can re-enter this function at a different timestep and
+      -- would then see the placeholder `#[]`.
+      -- Fix: evaluate signals first, then briefly swap out/mutate/set.
+      -- `swap … #[]`, not `take`: since Lean 4.35 `Ref.set` is `swap`, which
+      -- panics ("null reference read") on a taken (empty) ref, and the matching
+      -- `put` does not exist in 4.32.1.
       let processAndRead (t : Nat) : IO (BitVec dataWidth) := do
         if t == 0 then return 0#dataWidth
         let mut step ← stepRef.get
@@ -472,15 +475,15 @@ private unsafe def memoryImpl {addrWidth dataWidth : Nat}
           let waddr := (writeAddr.val step).toNat
           let wdata := writeData.val step
           if we && waddr < size then
-            -- Briefly take, mutate in-place (rc=1), set back
-            let arr ← arrRef.take
+            -- Briefly swap out, mutate in-place (rc=1), set back
+            let arr ← arrRef.swap #[]
             arrRef.set (arr.set! waddr wdata)
           step := step + 1
         stepRef.set step
         -- Evaluate read address first
         let raddr := (readAddr.val (t - 1)).toNat
-        -- Briefly take to read
-        let arr ← arrRef.take
+        -- Briefly swap out to read
+        let arr ← arrRef.swap #[]
         let result := if raddr < arr.size then arr[raddr]! else 0#dataWidth
         arrRef.set arr
         return result
@@ -611,10 +614,13 @@ private unsafe def memoryComboReadImpl {addrWidth dataWidth : Nat}
     match unsafeIO (do
       let arrRef ← IO.mkRef (Array.replicate size (0#dataWidth))
       let stepRef ← IO.mkRef (0 : Nat)
-      -- IMPORTANT: Never hold a `take`d array while evaluating signals (.val).
-      -- Signal evaluation can re-enter this function at a different timestep,
-      -- causing a double-take on arrRef → segfault (Lean's take leaves a dummy).
-      -- Fix: evaluate signals first, then briefly take/mutate/set.
+      -- IMPORTANT: Never hold the swapped-out array while evaluating signals (.val).
+      -- Signal evaluation can re-enter this function at a different timestep and
+      -- would then see the placeholder `#[]`.
+      -- Fix: evaluate signals first, then briefly swap out/mutate/set.
+      -- `swap … #[]`, not `take`: since Lean 4.35 `Ref.set` is `swap`, which
+      -- panics ("null reference read") on a taken (empty) ref, and the matching
+      -- `put` does not exist in 4.32.1.
       let processAndRead (t : Nat) : IO (BitVec dataWidth) := do
         let mut step ← stepRef.get
         -- Process writes from step 0..t-1
@@ -624,15 +630,15 @@ private unsafe def memoryComboReadImpl {addrWidth dataWidth : Nat}
           let waddr := (writeAddr.val step).toNat
           let wdata := writeData.val step
           if we && waddr < size then
-            -- Briefly take, mutate in-place (rc=1), set back
-            let arr ← arrRef.take
+            -- Briefly swap out, mutate in-place (rc=1), set back
+            let arr ← arrRef.swap #[]
             arrRef.set (arr.set! waddr wdata)
           step := step + 1
         stepRef.set step
         -- Evaluate read address BEFORE taking array
         let raddr := (readAddr.val t).toNat
-        -- Briefly take to read
-        let arr ← arrRef.take
+        -- Briefly swap out to read
+        let arr ← arrRef.swap #[]
         let result := if raddr < arr.size then arr[raddr]! else 0#dataWidth
         arrRef.set arr
         return result
@@ -711,10 +717,13 @@ private unsafe def memoryWithInitImpl {addrWidth dataWidth : Nat}
     match unsafeIO (do
       let arrRef ← IO.mkRef initArr
       let stepRef ← IO.mkRef (0 : Nat)
-      -- IMPORTANT: Never hold a `take`d array while evaluating signals (.val).
-      -- Signal evaluation can re-enter this function at a different timestep,
-      -- causing a double-take on arrRef → segfault (Lean's take leaves a dummy).
-      -- Fix: evaluate signals first, then briefly take/mutate/set.
+      -- IMPORTANT: Never hold the swapped-out array while evaluating signals (.val).
+      -- Signal evaluation can re-enter this function at a different timestep and
+      -- would then see the placeholder `#[]`.
+      -- Fix: evaluate signals first, then briefly swap out/mutate/set.
+      -- `swap … #[]`, not `take`: since Lean 4.35 `Ref.set` is `swap`, which
+      -- panics ("null reference read") on a taken (empty) ref, and the matching
+      -- `put` does not exist in 4.32.1.
       let processAndRead (t : Nat) : IO (BitVec dataWidth) := do
         if t == 0 then return initData (readAddr.val 0)
         let mut step ← stepRef.get
@@ -724,15 +733,15 @@ private unsafe def memoryWithInitImpl {addrWidth dataWidth : Nat}
           let waddr := (writeAddr.val step).toNat
           let wdata := writeData.val step
           if we && waddr < size then
-            -- Briefly take, mutate in-place (rc=1), set back
-            let arr ← arrRef.take
+            -- Briefly swap out, mutate in-place (rc=1), set back
+            let arr ← arrRef.swap #[]
             arrRef.set (arr.set! waddr wdata)
           step := step + 1
         stepRef.set step
         -- Evaluate read address first
         let raddr := (readAddr.val (t - 1)).toNat
-        -- Briefly take to read
-        let arr ← arrRef.take
+        -- Briefly swap out to read
+        let arr ← arrRef.swap #[]
         let result := if raddr < arr.size then arr[raddr]! else initData (readAddr.val (t - 1))
         arrRef.set arr
         return result
