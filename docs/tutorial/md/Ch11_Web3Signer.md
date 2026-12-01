@@ -40,24 +40,22 @@ GW2A-18) signing two live transfers on a local `anvil` node.
 The private key never travels the wire, and the nonce never leaves the
 chip — the two properties a "blind" software signer can't give you.
 
-```
-              Tang Nano 20K · GW2A-18 · rPLL 27→13.5 MHz (global clock)
- host (PC)   ┌────────────────────────────────────────────────────────────────┐
-    │ z(32B) │   ┌─────────┐   z     ┌─────────────────────┐                    │
-    ├───────▶│──▶│ UART RX │───────▶ │ RFC-6979  (on-chip) │   d = 12345         │
- ttyUSB1     │   └─────────┘         │ HMAC-SHA-256  K/V   │◀── baked, never     │
-    │        │                       └──────────┬──────────┘    on the wire      │
-    │        │                          k (never leaves the die)                 │
-    │        │                                  ▼                                │
-    │        │           ┌──────────────────────────────────────────┐           │
-    │        │           │ secp256k1 signer                          │           │
-    │        │           │  · 16-bit word-serial multiplier (no DSP) │           │
-    │        │           │  · bit-serial modular add/sub ALU         │           │
-    │        │           │  · BRAM register file + microcode FSM     │           │
-    │[A5 5A  │   ┌─────────┐  r‖s    └─────────────────────┬──────────┘           │
-    ◀─01|r|s]│◀──│ UART TX │◀──────────────────────────────┘                     │
-             │   └─────────┘                                                      │
-             └────────────────────────────────────────────────────────────────┘
+```mermaid
+flowchart LR
+  host["host (PC)<br/>ttyUSB1"]
+  subgraph fpga["Tang Nano 20K · GW2A-18 · rPLL 27→13.5 MHz (global clock)"]
+    rx["UART RX"]
+    key[("d = 12345<br/>baked, never on the wire")]
+    rfc["RFC-6979 (on-chip)<br/>HMAC-SHA-256 K/V"]
+    sign["secp256k1 signer<br/>· 16-bit word-serial multiplier (no DSP)<br/>· bit-serial modular add/sub ALU<br/>· BRAM register file + microcode FSM"]
+    tx["UART TX"]
+  end
+  host -- "z (32 B)" --> rx
+  rx -- "z" --> rfc
+  key --> rfc
+  rfc -- "k (never leaves the die)" --> sign
+  sign -- "r‖s" --> tx
+  tx -- "A5 5A 01 | r | s" --> host
 ```
 
 ```lean
