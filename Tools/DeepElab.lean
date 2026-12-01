@@ -600,7 +600,8 @@ theorem Cdo.elab_general {Γr Γi wOut} (c : Cdo Γr Γi wOut)
       (fun j => (inpS j).val t))
     (fun j => weOfC_names names _ hinj j)
     (fun j => by
-      rw [envOfC_names names _ hinj j, ← natJoin_eq_join]
+      rw [envOfC_names names _ hinj j]
+      refine Eq.trans ?_ (natJoin_eq_join _ _ j)
       congr 1
       funext k
       exact c.irState_eq names hinj _ t k)]
@@ -965,7 +966,8 @@ theorem CMem.natView_latch {Γm : List MemSig} (μ : CMem Γm) (k : Fin Γm.leng
     mask dw (μ.natView k (mask aw av)) = (μ k (BitVec.ofNat _ av)).toNat := by
   subst haw; subst hdw
   simp only [CMem.natView, mask]
-  rw [if_pos (Nat.mod_lt _ (Nat.two_pow_pos _)), Nat.mod_eq_of_lt (BitVec.isLt _)]
+  erw [if_pos (Nat.mod_lt _ (Nat.two_pow_pos _))]
+  rw [Nat.mod_eq_of_lt (BitVec.isLt _)]
   congr 2
   apply BitVec.eq_of_toNat_eq
   simp only [BitVec.toNat_ofNat, Nat.mod_mod]
@@ -1253,7 +1255,7 @@ theorem CdoW.elab_general (c : CdoW Γr Γi Γw wOut)
       = fun m => (CEnv.join (c.stateAt (fun t j => (inpS j).val t) t)
           (fun j => (inpS j).val t) m).toNat := by
     funext m
-    rw [← natJoin_eq_join]
+    refine Eq.trans ?_ (natJoin_eq_join _ _ m)
     congr 1
     funext k
     exact c.irState_eq names hinj _ t k
@@ -3848,7 +3850,7 @@ elab "#verify_elab_deep" id:ident : command =>
       let (sigRunId, extras) ← sharedReplay ()
       -- audit: exists, no sorryAx, only decision-procedure auxiliaries beyond
       -- the standard axioms — for the replay AND every bridge theorem
-      let isAux (a : Name) : Bool := a == ``Lean.ofReduceBool ||
+      let isAux (a : Name) : Bool := a == `Lean.ofReduceBool ||
         (match a with
          | .str (.str (.str _ "_native") "native_decide") ax => ax.startsWith "ax_"
          | .str (.str (.str _ "_native") "bv_decide") ax => ax.startsWith "ax_"
