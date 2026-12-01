@@ -1225,7 +1225,7 @@ private theorem emit_immune {wof : String → Option Nat} {we : WEnv}
             + ((2 ^ w : Nat) : Int)) % ((2 ^ w : Nat) : Int)).toNat
             : Int) < ((2 ^ w : Nat) : Int) := by
         rw [Int.toNat_of_nonneg hge]; exact hlt
-      exact Int.ofNat_lt.mp hcast
+      simpa using Int.ofNat_lt.mp hcast
     · simp only [Tools.SVParser.EmitAst.emitAstExpr, hne,
         if_neg hneg, Option.some_inj] at hsv
       subst hsv
