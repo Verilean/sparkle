@@ -110,6 +110,7 @@ def treeSize : Nat → Nat
 
 #guard treeSize 10 == 118097
 #guard treeSize 11 == 354293
+#guard treeSize 12 == 1062881
 #guard treeSize 16 == 86093441
 
 def sq10 (a : Signal defaultDomain (BitVec 8)) : Signal defaultDomain (BitVec 8) :=
@@ -125,7 +126,7 @@ def sq10 (a : Signal defaultDomain (BitVec 8)) : Signal defaultDomain (BitVec 8)
   let x10 := x9 * x9 + x9
   x10
 
-def sq11 (a : Signal defaultDomain (BitVec 8)) : Signal defaultDomain (BitVec 8) :=
+def sq12 (a : Signal defaultDomain (BitVec 8)) : Signal defaultDomain (BitVec 8) :=
   let x1 := a * a + a
   let x2 := x1 * x1 + x1
   let x3 := x2 * x2 + x2
@@ -137,21 +138,24 @@ def sq11 (a : Signal defaultDomain (BitVec 8)) : Signal defaultDomain (BitVec 8)
   let x9 := x8 * x8 + x8
   let x10 := x9 * x9 + x9
   let x11 := x10 * x10 + x10
-  x11
+  let x12 := x11 * x11 + x11
+  x12
 
 -- depth 10: accepted at the default budgets.
 #ved_u1 sq10
 
--- depth 11: refused at `proof`. The first logged error is a failed instance search for a
+-- depth 12: refused at `proof`. The first logged error is a failed instance search for a
 -- `Decidable` goal over the unfolded expression (the text prints that whole expression, so only
--- the start of the message is pinned).
-#refuses "VED U1 REFUSED sq11 [proof]: errors were logged while elaborating the proof; first: failed to synthesize\n  Decidable" in
-#ved_u1 sq11
+-- the start of the message is pinned). (Depth 11 was already refused on Lean 4.32.1; on 4.36 the
+-- instance search is cheaper and depth 11 is accepted at the default budget, so the example uses
+-- the depth that is refused on both.)
+#refuses "VED U1 REFUSED sq12 [proof]: errors were logged while elaborating the proof; first: failed to synthesize\n  Decidable" in
+#ved_u1 sq12
 
--- Raise only the instance-search heartbeat limit (default 20000) and depth 11 is accepted.
+-- Raise only the instance-search heartbeat limit (default 20000) and depth 12 is accepted.
 -- So the cause of this refusal is that limit, not a missing lemma.
-set_option synthInstance.maxHeartbeats 2000000 in
-#ved_u1 sq11
+set_option synthInstance.maxHeartbeats 20000000 in
+#ved_u1 sq12
 
 /-! ## 4. Blocker `hier-shape`: a child that is not a leaf
 
