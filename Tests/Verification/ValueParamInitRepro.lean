@@ -188,7 +188,7 @@ def vpiClassify (ns c : Name) (allowNative : Bool) (axs : Array Name) :
   let mut n := 0
   for a in axs do
     if vpiIsStd a then pure ()
-    else if allowNative && a == ``Lean.ofReduceBool then pure ()
+    else if allowNative && a == `Lean.ofReduceBool then pure ()
     else if allowNative && vpiIsNativeAuxOf ns c a then n := n + 1
     else throw a
   return n
