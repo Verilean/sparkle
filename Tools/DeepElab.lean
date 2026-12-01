@@ -1913,6 +1913,24 @@ elab "gen_occ " e:term:51 " = " x:ident : tactic => do
     let (_, goal') ← goal.generalize #[{ expr := e, xName? := x.getId, hName? := none }]
     Lean.Elab.Tactic.replaceMainGoal [goal']
 
+/-- `gen_loop h : e = x` — `generalize h : e = x`, matching the pattern at DEFAULT transparency.  Core `generalize`
+    matches at `instances` transparency; on Lean 4.36 a loop whose type lists are spelled `[a] ++ [b, c]` (the circuit
+    body's own) is then no instance of the pattern with `[a, b, c]` and the generalization is vacuous, which leaves the
+    pattern's `_` holes unassigned in the proof.  Fails when the pattern does not occur. -/
+elab "gen_loop " h:ident " : " e:term:51 " = " x:ident : tactic => do
+  let goal ← Lean.Elab.Tactic.getMainGoal
+  goal.withContext do
+    let e ← Lean.Elab.Tactic.elabTerm e none
+    let tgt ← Lean.instantiateMVars (← goal.getType)
+    let abst ← Lean.Meta.withTransparency .default (Lean.Meta.kabstract tgt e)
+    unless abst.hasLooseBVars do
+      throwError "gen_loop: pattern does not occur in the goal"
+    let e ← Lean.instantiateMVars e
+    if e.hasMVar then
+      throwError "gen_loop: pattern still has metavariables after matching"
+    let (_, goal') ← goal.generalize #[{ expr := e, xName? := x.getId, hName? := some h.getId }] .default
+    Lean.Elab.Tactic.replaceMainGoal [goal']
+
 set_option maxHeartbeats 1000000 in
 -- the generator is one long `do` block; its desugaring exceeds the
 -- default recursion depth
@@ -2837,7 +2855,7 @@ elab "#verify_elab_deep" id:ident : command =>
         `(tactic| rw [$eqId:ident])
       let projRwS : Lean.TSyntax `tactic ← match proj? with
         | some pj => `(tactic| erw [runCircuitH_proj_eq $pj])
-        | none => `(tactic| rw [runCircuitH_eq])
+        | none => `(tactic| erw [runCircuitH_eq])
       let outUnfoldS : Array Term := match proj? with
         | some pj => #[(⟨pj.raw⟩ : Term)]
         | none => #[]
@@ -2936,7 +2954,7 @@ elab "#verify_elab_deep" id:ident : command =>
         refine congrArg BitVec.toNat ?_
         $[$headTacs:tactic]*
         simp -zeta only [outFOf, mkHolds, Signal.map, $[$outUnfoldS:term],*]
-        generalize $hLId : Signal.loop (loopFOf
+        gen_loop $hLId : Signal.loop (loopFOf
           (dom := Sparkle.Core.Domain.defaultDomain)
           (αs := [$topTys,*]) (ρ := $retTyS) _ _) = $LId
         have $hLtId : ∀ ($uId : Nat), ($LId).val $uId = $packU := by
@@ -4720,7 +4738,7 @@ elab "#verify_elab_deep" id:ident : command =>
         `(tactic| rw [$eqId:ident])
       let projRw : Lean.TSyntax `tactic ← match proj? with
         | some pj => `(tactic| erw [runCircuitH_proj_eq $pj])
-        | none => `(tactic| rw [runCircuitH_eq])
+        | none => `(tactic| erw [runCircuitH_eq])
       let outUnfoldIds : Array Ident := match proj? with
         | some pj => helperIds.push pj
         | none => helperIds
@@ -4800,7 +4818,7 @@ elab "#verify_elab_deep" id:ident : command =>
         let tO4 ← tk "out: genLines (gen_occ)"
         let tO5 ← tk "out: closers"
         let exportTac ← `(tactic| (
-          generalize $hLId : Signal.loop (loopFOf
+          gen_loop $hLId : Signal.loop (loopFOf
             (dom := Sparkle.Core.Domain.defaultDomain)
             (αs := [$topTys,*]) (ρ := $retTyStx) _ _) = $LId
           ($[$tG:tactic]*)
