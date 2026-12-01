@@ -5458,8 +5458,9 @@ elab "#verify_elab_deep" id:ident : command =>
                 rfl))
               pre := pre.push (← `(tactic| have $hbndId:ident :
                   env1 $(quote w) < 2 ^ $(quote regWs[i]!) := by
-                rw [← $hnextId:ident, Cdo.irState_eq _ _ (by decide)]
-                exact BitVec.isLt _))
+                rw [← $hnextId:ident]
+                exact Eq.mpr (congrArg (· < 2 ^ _)
+                  (Cdo.irState_eq _ _ (by decide) _ _ _)) (BitVec.isLt _)))
             finalArgs := finalArgs.push (← `(Nat.mod_eq_of_lt $hbndId:ident))
             finalArgs := finalArgs.push (← `($hrstId:ident))
             finalArgs := finalArgs.push (← `($hnextId:ident))
