@@ -13,7 +13,10 @@ name: Lean compatibility (informational)
 #
 # Informational: the build, check and paranoid steps are continue-on-error,
 # so their failures are recorded (outcome, failing declarations and axioms)
-# and do not fail the job.  Infrastructure steps are not: a row whose elan
+# before anything stops.  A failed build then fails the job in the last
+# step, so a toolchain that cannot build Sparkle does not show as a green
+# row; `lake check` / `--paranoid` failures do not fail the job (the
+# `native_decide` ones above are expected).  Infrastructure steps: a row whose elan
 # install or toolchain download fails, or whose log upload fails, fails the
 # job, so such errors stay visible instead of being reported as results.
 # Do not make this a required check.  Per toolchain, the outcomes and the
@@ -146,3 +149,9 @@ jobs:
       with:
         name: lean-compat-${{ strategy.job-index }}
         path: '*.log'
+
+    - name: Fail the row if the build failed
+      if: steps.build.outcome == 'failure'
+      run: |
+        echo "lake build failed on ${{ matrix.toolchain }} (see the summary and the build.log artifact)"
+        exit 1
