@@ -9,7 +9,8 @@ name: Lean compatibility (informational)
 #   `native_decide` (`Lean.ofReduceBool`) is outside that set, and several
 #   `Sparkle/Verification/*` files use it, so a failure there is expected
 #   until that is decided.
-# * `--paranoid` also runs the bundled external checkers.
+# * `--paranoid` also runs the bundled external checkers.  It runs only on
+#   schedule / dispatch, with a time limit (it can exhaust a hosted runner).
 #
 # Informational: the build, check and paranoid steps are continue-on-error,
 # so their failures are recorded (outcome, failing declarations and axioms)
@@ -94,7 +95,11 @@ jobs:
 
     - name: lake check --paranoid
       id: paranoid
-      if: steps.check.outputs.skipped != 'true'
+      # Not on pull requests: its external checkers (lean4lean, nanoda over ~170k
+      # declarations) ran past the runner's limits (exit 143 / "runner lost
+      # communication", run 46571285286).  Bounded so it cannot take the row down.
+      if: steps.check.outputs.skipped != 'true' && github.event_name != 'pull_request'
+      timeout-minutes: 25
       continue-on-error: true
       run: |
         set -o pipefail
