@@ -496,8 +496,7 @@ def scriptTextR (nm : HNames) (F : Name) (nDom : Nat) (tbl : DeclTable) (opn : O
   L := L.push s!"  have hltS : ∀ (ins : Nat → String → Nat) (t : Nat), ∀ i : Fin {kF}, {irS} ins t i < 2 ^ ([{", ".intercalate (di.regWs.map toString)}].get ⟨i.val, by simp⟩) := by"
   L := L.push s!"    intro ins t i"
   L := L.push s!"    unfold {irS}"
-  L := L.push s!"    rw [Cdo.irState_eq {ODeep} {ONm} hinj]"
-  L := L.push s!"    exact BitVec.isLt _"
+  L := L.push s!"    exact Eq.mpr (congrArg (· < 2 ^ _) (Cdo.irState_eq {ODeep} {ONm} hinj _ _ _)) (BitVec.isLt _)"
   let st := insts.any (·.stateArg)
   if st then
     -- H2c-state: the instance fact is asked at cycle t under the invariant (goals: h0, hkid, hstep)
