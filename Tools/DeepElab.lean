@@ -3222,7 +3222,7 @@ elab "#verify_elab_deep" id:ident : command =>
         let hstvCases ← (List.range nR).toArray.mapM fun i => do
           let (rn, _, _) := regs[i]!
           let hId := mkBinder s!"hst{i}"
-          `(tactic| (show st $(quote rn) % 2 ^ $(quote regWs[i]!) = _; rw [$hId:ident]; exact Nat.mod_eq_of_lt (by rw [CdoW.irState_eq $sdeepId $snmId $hinjId]; exact BitVec.isLt _)))
+          `(tactic| (show st $(quote rn) % 2 ^ $(quote regWs[i]!) = _; rw [$hId:ident]; exact Nat.mod_eq_of_lt (Eq.mpr (congrArg (· < 2 ^ _) (CdoW.irState_eq $sdeepId $snmId $hinjId _ _ _)) (BitVec.isLt _))))
         let hstvSeq ← natSeq hstvCases jvId
         elabSyncS (← `(theorem $henvId $paramBinders* (t : Nat) (st : String → Nat) $hstBinders* :
             $envStId $appArgs* t st = $envAtId $appArgs* t := by
@@ -5151,8 +5151,8 @@ elab "#verify_elab_deep" id:ident : command =>
             exact BitVec.isLt _)
         else
           `(tactic| have $hbndId:ident : $irTi ⟨$(quote i), by decide⟩ < 2 ^ $(quote regWs[i]!) := by
-            rw [Cdo.irState_eq _ _ (by decide)]
-            exact BitVec.isLt _)
+            exact Eq.mpr (congrArg (· < 2 ^ _)
+              (Cdo.irState_eq _ _ (by decide) _ _ _)) (BitVec.isLt _))
       let noReplay := sparkle.deepNoReplay.get (← getOptions)
       let bridgeOk := !noReplay && nR > 0 && refWiresD?.isSome && regRstsD.length == nReg
         && memPortWires?.isSome && stateOrder.length == nR && comboRaWires?.isSome
