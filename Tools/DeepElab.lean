@@ -1428,6 +1428,33 @@ open Lean Elab Tactic in
   unless (t.find? fun e => e.isAppOf ``Sparkle.Core.Signal.Signal.loop).isSome do
     throwError "ved_has_loop: no Signal.loop in the goal"
 
+open Lean Elab Tactic Meta in
+/-- `sparkle_clear_values`: `clear_value *` without the per-hypothesis `isTypeCorrect` of core's `MVarId.clearValue`.
+On Lean 4.36 that check (now at `implicit` transparency) exhausted the heartbeat budget on the first `let` of crc16's
+shared route (73 s; 5 ms without it, 4.32.1: within budget).  The kernel checks the final proof term, so a clearing that
+made the context ill-typed would be rejected there, not accepted. -/
+elab "sparkle_clear_values" : tactic => do
+  let mut g ← popMainGoal
+  let toClear ← g.withContext do pure <| (← getLocalHyps).map Expr.fvarId!
+  let mut succeeded := false
+  for fvarId in toClear.reverse do
+    unless ← g.withContext fvarId.isLetVar do continue
+    try
+      g.checkNotAssigned `clear_value
+      let tag ← g.getTag
+      let (_, g2) ← g.withRevertedFrom fvarId fun mvarId' fvars => mvarId'.withContext do
+        let tgt ← mvarId'.getType
+        unless tgt.isLet do throwError "Tactic `clear_value` failed, `{Expr.fvar fvarId}` is not a local definition."
+        let tgt' ← instantiateMVars (Expr.forallE tgt.letName! tgt.letType! tgt.letBody! .default)
+        let m ← mkFreshExprSyntheticOpaqueMVar tgt' tag
+        mvarId'.assign <| .app m tgt.letValue!
+        return ((), fvars.map .some, m.mvarId!)
+      g := g2
+      succeeded := true
+    catch _ => pure ()
+  unless succeeded do throwError "Tactic `clear_value` failed to clear any values."
+  pushGoal g
+
 /-- `signal_lets tv [extra,*]` — the DSL half of the linear (cone-sharing)
 trace recipe, generically.
 
@@ -1514,7 +1541,7 @@ elab_rules : tactic
     --    (measured on crc16).  `generalize … at *` was tried first and
     --    trivialised the equations of constant signals.
     checkPhase "equations"
-    evalTactic (← `(tactic| all_goals (try clear_value *)))
+    evalTactic (← `(tactic| all_goals (try sparkle_clear_values)))
     checkPhase "clear_value"
     -- 4. and the bindings' own types: `Signal dom (BitVec (8 + 8))` → literal width
     for wId in sigIds do
