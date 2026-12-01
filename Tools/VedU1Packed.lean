@@ -117,7 +117,7 @@ theorem _root_.Tools.VedU1Contract.OTy.slices_obs (o : OTy) (v : o.val) :
     have hlt := (p.pack v).isLt
     unfold sliceOf
     cases p with
-    | bit => simp [PTy.pack, PTy.obs, PTy.width] at hlt ⊢; exact hlt
+    | bit => cases v <;> simp [PTy.pack, PTy.obs, PTy.width] at hlt ⊢
     | bv w => simp [PTy.pack, PTy.obs, PTy.width, Nat.mod_eq_of_lt (BitVec.isLt v)]
   | pair a b iha ihb =>
     simp only [OTy.slices, OTy.obs, OTy.pack, OTy.width, BitVec.toNat_append]

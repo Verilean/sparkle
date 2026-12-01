@@ -195,7 +195,8 @@ open Tools.VedU2HierBudget
 
 /-- The limits `withNestedBudget` hands on, for a caller context with the given limits and options `o`. -/
 def nestedLimits (o : Options) (callerRec callerHb : Nat) : CoreM (Nat × Nat) :=
-  withReader (fun (c : Core.Context) => { c with options := o, maxRecDepth := callerRec, maxHeartbeats := callerHb }) do
+  withOptions (fun _ => o) <|
+  withReader (fun (c : Core.Context) => { c with maxRecDepth := callerRec, maxHeartbeats := callerHb }) do
     withNestedBudget (do let c ← read; pure (c.maxRecDepth, c.maxHeartbeats))
 
 def nestedOpts (r h : Nat) : Options :=

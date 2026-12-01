@@ -1543,7 +1543,7 @@ def phase2 (decl : Name) (stmt : Lean.Expr) (nDom : Nat) (m : Sparkle.IR.AST.Mod
     let marks := ["· ", "have hrunF", "have hasgF", "have hregE", "have hEr0 ", "have hAl", "have e_0 ", "have bs0_a0", "rw [hdl] at hp", "obtain ⟨x, hx, hv⟩", "generalize hNS", "have hsig0", "have hx'", "have e_1 ", "have e_2 ", "have hRd0 ", "have hrdE0 ", "have hLhstA", "try unfold loopFOf", "all_goals ved_unfold_helpers", "all_goals (try ved_rw_loops", "all_goals (try (ved_port_ctx", "have hstA", "simp only [hrdE", "rw [hrdE", "have bs0_a0", "have bs1_a0", "have bs2_a0", "have bs2_s16 ", "have f_bs0"]
     let ls := text.splitOn "\n"
     let out := ls.zipIdx.flatMap fun (l, i) =>
-      let tr := l.trimLeft
+      let tr := l.trimAsciiStart.toString
       if i > 0 && (marks.any (tr.startsWith ·) || (i < 45 && (tr.startsWith "have " || tr.startsWith "refine"))) then
         [String.mk (List.replicate (l.length - tr.length) ' ') ++ (if hbOn then s!"ved_hb \"{i + 1}\"" else s!"ved_tick \"{i + 1}\""), l]
       else [l]

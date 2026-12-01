@@ -951,13 +951,17 @@ register_option ved.u1.debugStage : Nat := {
 /-- The budget is read from the options in scope (defaults 20000 / 8000000):
 the stage checks set both to 0 so that their own small context limits are the
 ones that apply. -/
-def withProofBudget {α} (k : TermElabM α) : TermElabM α :=
+def withProofBudget {α} (k : TermElabM α) : TermElabM α := do
+  -- The limits come from the caller's context, read before `withOptions`: `withOptions`
+  -- resets `maxRecDepth` from the options, which would drop a caller's own small limit.
+  let c ← readThe Core.Context
+  let recDepth := max c.maxRecDepth (ved.u1.proofRecDepth.get c.options)
+  let heartbeats := max c.maxHeartbeats (ved.u1.proofHeartbeats.get c.options * 1000)
+  -- 384-bit registers (`2 ^ 384`) are evaluated, not left symbolic.  `withOptions` (not
+  -- `{ c with options := … }`) keeps Lean 4.36's `Core.Context.optionFlags` in step.
+  withOptions (fun o => o.insert `exponentiation.threshold (.ofNat 4096)) <|
   withTheReader Core.Context
-    (fun c => { c with
-      maxRecDepth := max c.maxRecDepth (ved.u1.proofRecDepth.get c.options),
-      maxHeartbeats := max c.maxHeartbeats (ved.u1.proofHeartbeats.get c.options * 1000),
-      -- 384-bit registers (`2 ^ 384`) are evaluated, not left symbolic
-      options := c.options.insert `exponentiation.threshold (.ofNat 4096) }) k
+    (fun c => { c with maxRecDepth := recDepth, maxHeartbeats := heartbeats }) k
 
 /-- The same finite recursion budget for the checker's own evaluation of `toExpr m` back to a
 module (`Meta.evalExpr` compiles the closed term, which recurses once per list element:

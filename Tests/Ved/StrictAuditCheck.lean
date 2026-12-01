@@ -57,14 +57,30 @@ error: #ved_strict_audit: Tests.Ved.StrictAuditCheck.negNative REJECTED: non-sta
 
 def negCheck : Bool := (List.range 10).foldl (· + ·) 0 == 45
 
-set_option linter.deprecated false in
-theorem negReduceBool : negCheck = true := Lean.ofReduceBool negCheck true rfl
+/-- `expectRejected d off`: the strict audit throws for `d`, and the axioms outside the strict set
+are exactly `off`.  The full closure is not compared: it depends on the Lean version. -/
+def expectRejected (d : Lean.Name) (off : List Lean.Name) : Lean.Elab.Command.CommandElabM Unit := do
+  let ok ← Lean.Elab.Command.liftCoreM do
+    try discard <| Tools.VedStrictAudit.strictAudit d; pure true
+    catch _ => pure false
+  if ok then throwError "{d}: accepted, expected a rejection"
+  let got := Tools.VedStrictAudit.offendingOf (← Lean.Elab.Command.liftCoreM <| Tools.VedStrictAudit.rawAxioms d)
+  unless got.toList == off do throwError "{d}: offending axioms {got}, expected {off}"
 
-/--
-error: #ved_strict_audit: Tests.Ved.StrictAuditCheck.negReduceBool REJECTED: non-standard axioms [Lean.ofReduceBool, Lean.trustCompiler] (closure [Lean.ofReduceBool, Lean.trustCompiler])
--/
-#guard_msgs in
-#ved_strict_audit negReduceBool
+/-- `expectAccepted d`: the strict audit accepts `d`. -/
+def expectAccepted (d : Lean.Name) : Lean.Elab.Command.CommandElabM Unit := do
+  discard <| Lean.Elab.Command.liftCoreM <| Tools.VedStrictAudit.strictAudit d
+
+-- `Lean.ofReduceBool` exists up to Lean 4.34; 4.35 removed it (and `Lean.trustCompiler`), so
+-- the theorem is elaborated only where the constant exists.  The `native_decide` case below
+-- covers compiler trust on every version.
+open Lean Elab Command in
+run_cmd do
+  if (← getEnv).contains `Lean.ofReduceBool then
+    -- `mkIdent`: a quoted name would be hygienic and not be `negReduceBool`
+    elabCommand (← `(set_option linter.deprecated false in
+      theorem $(mkIdent `negReduceBool) : negCheck = true := Lean.ofReduceBool negCheck true rfl))
+    expectRejected `Tests.Ved.StrictAuditCheck.negReduceBool [`Lean.ofReduceBool, `Lean.trustCompiler]
 
 /-! ## NEGATIVE: user axioms, including auxiliary-looking names -/
 
@@ -202,14 +218,11 @@ theorem g1Native : G1Obl := by unfold G1Obl; native_decide
 
 theorem g1Kernel : G1Obl := by unfold G1Obl; decide +kernel
 
-/--
-error: #ved_strict_audit: Tests.Ved.StrictAuditCheck.g1Native REJECTED: non-standard axioms [Tests.Ved.StrictAuditCheck.g1Native._native.native_decide.ax_1_1] (closure [Tests.Ved.StrictAuditCheck.g1Native._native.native_decide.ax_1_1, propext])
--/
-#guard_msgs in
-#ved_strict_audit g1Native
+-- rejected on every version, naming only the `native_decide` auxiliary axiom
+run_cmd do
+  expectRejected `Tests.Ved.StrictAuditCheck.g1Native
+    [`Tests.Ved.StrictAuditCheck.g1Native._native.native_decide.ax_1_1]
 
-/-- info: VED STRICT OK Tests.Ved.StrictAuditCheck.g1Kernel: [propext] -/
-#guard_msgs in
-#ved_strict_audit g1Kernel
+run_cmd expectAccepted `Tests.Ved.StrictAuditCheck.g1Kernel
 
 end Tests.Ved.StrictAuditCheck

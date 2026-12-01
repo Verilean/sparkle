@@ -338,8 +338,8 @@ theorem beq_ofNat (w a b : Nat) :
   simp [BitVec.toNat_eq, BitVec.toNat_ofNat]
 
 /-- `Bool.toNat` of a `decide`: a Prop-level `if` (what `split` and `omega` handle). -/
-theorem toNat_decide_ite (p : Prop) [Decidable p] : (decide p).toNat = if p then 1 else 0 :=
-  apply_ite Bool.toNat p true false
+theorem toNat_decide_ite (p : Prop) [Decidable p] : (decide p).toNat = if p then 1 else 0 := by
+  by_cases h : p <;> simp [h]
 
 theorem toNat_not_decide_ite (p : Prop) [Decidable p] : (!decide p).toNat = if p then 0 else 1 := by
   by_cases h : p <;> simp [h]

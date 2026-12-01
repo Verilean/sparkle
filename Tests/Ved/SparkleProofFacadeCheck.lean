@@ -53,32 +53,21 @@ def delay8 (x : Signal defaultDomain (BitVec 8)) : Signal defaultDomain (BitVec 
 -- the statement is the old one, by `rfl`-checked identity of the expected type
 example : Tools.VedU1Contract.U1Stmt delay8.ved_contract delay8.ved_mod delay8 := delay8.ved_u1
 
-/-! ## 3. Extraction lemmas: standard axioms only -/
+/-! ## 3. Extraction lemmas: standard axioms only
 
-/-- info: 'SparkleProof.u1_corr' depends on axioms: [propext] -/
-#guard_msgs in
-#print axioms u1_corr
-/-- info: 'SparkleProof.u1_shape' depends on axioms: [propext] -/
-#guard_msgs in
-#print axioms u1_shape
-/-- info: 'SparkleProof.u1_width' depends on axioms: [propext] -/
-#guard_msgs in
-#print axioms u1_width
-/-- info: 'SparkleProof.u1_order' depends on axioms: [propext] -/
-#guard_msgs in
-#print axioms u1_order
-/-- info: 'SparkleProof.u1_outputs' depends on axioms: [propext] -/
-#guard_msgs in
-#print axioms u1_outputs
-/-- info: 'SparkleProof.u1_outputsOn_body' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in
-#print axioms u1_outputsOn_body
-/-- info: 'SparkleProof.u1_output_agrees' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in
-#print axioms u1_output_agrees
-/-- info: 'SparkleProof.u1_output_at' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in
-#print axioms u1_output_at
+Checked as a subset of {propext, Classical.choice, Quot.sound}, not as an exact list: the
+exact list depends on the Lean version (4.32.1 gives `[propext]` for `u1_corr`, 4.36 gives all
+three), while the claim is only that nothing outside the three is used. -/
+
+open Lean in
+run_meta do
+  let std := [``propext, ``Classical.choice, ``Quot.sound]
+  for n in [``u1_corr, ``u1_shape, ``u1_width, ``u1_order, ``u1_outputs, ``u1_outputsOn_body,
+            ``u1_output_agrees, ``u1_output_at] do
+    let axs ← collectAxioms n
+    let bad := axs.filter (fun a => !std.contains a)
+    unless bad.isEmpty do
+      throwError "{n} uses non-standard axioms {bad}"
 
 /-- A downstream use: the output of `delay8`'s module at time `t+1` is the input at `t`,
 with no `.2.2.2.2`. -/
