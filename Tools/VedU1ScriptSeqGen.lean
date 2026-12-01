@@ -208,7 +208,14 @@ open Lean Meta Elab Tactic in
     setGoals saved
     let val ← instantiateMVars mv
     let T1 ← instantiateMVars ty
-    mkAuxTheorem T1 val (zetaDelta := true)
+    -- The kernel check of the auxiliary theorem is bounded: it runs here (not as an asynchronous task that is awaited
+    -- much later) under a kernel heartbeat limit of 20 000 thousand, 7 times the largest one of the 2 500 auxiliary theorems of
+    -- the VED checks (2 878 thousand).  On the 384-bit rows (`synth_fp2MulC0`) the proof of the `hv` step leaves the
+    -- unfolding of `BitVec.extractLsb'` / `BitVec.ule` on a symbolic 385-bit value to the kernel (`simp` skips
+    -- definitional steps, `implicitDefEqProofs`), which ran 160 s and 24 GiB on Lean 4.36 before "deep recursion" (Lean 4.32.1
+    -- stops this attempt earlier, in the `simp`).  The attempt then fails as before and the fallback script runs.
+    withOptions (fun o => (o.setBool `Elab.async false).set `maxHeartbeats (20000 : Nat)) do
+      mkAuxTheorem T1 val (zetaDelta := true)
   let auxS ← Term.exprToSyntax aux
   evalTactic (← `(tactic| have $h:ident := $auxS))
 
