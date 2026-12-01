@@ -1,6 +1,8 @@
 # Lean 4.35 / 4.36 support: what breaks and what to decide
 
-Status: decision needed (Issue sparkle-lean436).  Measured on branch
+Status: decided 2026-12-01 by the user: option A now (keep 4.32.1, merge the
+compatible fixes), and fix the rest toward 0.2.5 without changing the API much
+(Issue sparkle-lean436).  Measured on branch
 `feat/lean-4.36`; code at 9b21bb4c, the same code built with the pin set
 to each toolchain.
 
