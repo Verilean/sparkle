@@ -73,7 +73,7 @@ inductive CExpr : List Nat → Nat → Type where
   | neg   {Γ w} (a : CExpr Γ w) : CExpr Γ w
 
 /-- Shallow denotation: BitVec values for the variables, BitVec out. -/
-def CEnv (Γ : List Nat) := ∀ i : Fin Γ.length, BitVec (Γ.get i)
+abbrev CEnv (Γ : List Nat) := ∀ i : Fin Γ.length, BitVec (Γ.get i)
 
 def CExpr.denote {Γ w} (ρ : CEnv Γ) : CExpr Γ w → BitVec w
   | .const _ v => BitVec.ofNat _ v
@@ -631,7 +631,7 @@ only the state recurrence and the cone environment change. -/
 abbrev MemSig := Nat × Nat
 
 /-- Memory contents: one array per memory. -/
-def CMem (Γm : List MemSig) :=
+abbrev CMem (Γm : List MemSig) :=
   ∀ k : Fin Γm.length, BitVec (Γm.get k).1 → BitVec (Γm.get k).2
 
 instance {Γm : List MemSig} : Inhabited (CMem Γm) := ⟨fun _ _ => default⟩
@@ -3129,7 +3129,7 @@ elab "#verify_elab_deep" id:ident : command =>
             $ρnId $appArgs* t = fun m => (CEnv.join (CdoW.stateAt $sdeepId ($inpFId $appArgs*) t) ($inpFId $appArgs* t) m).toNat := by
           funext m
           unfold $ρnId
-          rw [← natJoin_eq_join]
+          refine Eq.trans ?_ (natJoin_eq_join _ _ m)
           congr 1
           funext k
           exact CdoW.irState_eq $sdeepId $snmId $hinjId ($inpFId $appArgs*) t k))
@@ -3217,7 +3217,7 @@ elab "#verify_elab_deep" id:ident : command =>
               ((fun j => match j with $bvArms:matchAlt*) : CEnv $ΓrT) ($inpFId $appArgs* t) m).toNat := by
           funext m
           unfold $ρnSId
-          rw [← natJoin_eq_join]
+          refine Eq.trans ?_ (natJoin_eq_join _ _ m)
           congr 1
           funext k
           rcases k with ⟨$kvId:ident, $hkId:ident⟩
@@ -4617,7 +4617,7 @@ elab "#verify_elab_deep" id:ident : command =>
                 innerBlock (← `((($qId).val $iId = $packI) ∧ $gBody))
                   (← `((fun $iId $hiId => ⟨$hqId $iId (by omega), $hgId $iId (by omega)⟩))) d (lvl + 1)
             alts := alts.push (← `(tactic| (
-              rw [loop_trace_guardedP_at _ (fun $sId => $packS) (fun $iId => $gBody) ?$hsId _ $guard]
+              erw [loop_trace_guardedP_at _ (fun $sId => $packS) (fun $iId => $gBody) ?$hsId _ $guard]
               case $hsId:ident =>
                 intro $uId:ident $qId:ident $hqId:ident $hgId:ident
                 cases $uId:ident with
@@ -4662,7 +4662,7 @@ elab "#verify_elab_deep" id:ident : command =>
                 `(tactic| all_goals (try funext $addrId:ident))
               else `(tactic| skip)
             alts := alts.push (← `(tactic| (
-              rw [loop_trace_guardedP_at _ (fun $sId => $packS) (fun $iId => $gBody) ?$hsId _ $guard]
+              erw [loop_trace_guardedP_at _ (fun $sId => $packS) (fun $iId => $gBody) ?$hsId _ $guard]
               case $hsId:ident =>
                 intro $uId:ident $qId:ident $hqId:ident $hgId:ident
                 cases $uId:ident with
@@ -5290,7 +5290,8 @@ elab "#verify_elab_deep" id:ident : command =>
             have hag : ∀ i : Fin ($ΓAllT).length,
                 $weMId ($nmId i) = ($ΓAllT).get i := by
               native_decide
-            rw [hag i, CdoM.irEnv_eq]
+            rw [hag i]
+            erw [CdoM.irEnv_eq]
             exact BitVec.isLt _))
         else
           elabSync (← `(theorem $irFunextId $paramBinders* (t : Nat) :
