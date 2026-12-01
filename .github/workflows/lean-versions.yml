@@ -8,7 +8,9 @@ name: Supported Lean versions
 # IP Tests, Downstream).  Newer, not-yet-supported toolchains are in
 # lean-compat.yml (informational).
 #
-# Per version it builds the default targets and two VED checks:
+# The whole VED check set runs on each of these versions in ved.yml (only on
+# pull requests that touch the proof code); this workflow runs on every pull
+# request.  Per version it builds the default targets and two VED checks:
 # Tests.Ved.U1EntryCheck (the generated proofs; the 4.35 port-type
 # reducibility break showed up there) and Tests.Ved.StrictAuditCheck (the
 # axiom audit, whose fixtures depend on the version).

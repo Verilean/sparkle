@@ -82,7 +82,8 @@ artifact to the written files (byte comparison in `Tests/Ved/WriteCheckedCheck.l
 
 The VED tools and Checks are `lean_lib` targets in `lakefile.lean` and are not default targets:
 build them by name, for example `lake build Tests.Ved.U1EntryCheck`. CI
-(`.github/workflows/ved.yml`) has two jobs: `ved-pr` (representative Checks, on pull requests
+(`.github/workflows/ved.yml`, which runs the jobs of `ved-run.yml` once per supported Lean
+version, see the README) has two jobs: `ved-pr` (representative Checks, on pull requests
 that touch the compiler, the VED tools or their tests) and `ved-full` (a larger set
 of Checks listed in the workflow, weekly and on demand; some Checks named below are not in CI
 at all). Build times and the CI layout are in [research/BuildAndCI.md](research/BuildAndCI.md).
