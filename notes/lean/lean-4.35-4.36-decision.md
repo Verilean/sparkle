@@ -42,7 +42,7 @@ Already fixed on the branch (build on all three versions):
 - `Core.Context` gained `optionFlags` in 4.36: options set with
   `withOptions`, with the caller's limits read first.
 
-## What is left
+## What is left (as measured before the fixes, 2026-12-01; see Progress below)
 
 1. **VED proof generator (the main cost).**  The generated proof scripts
    no longer close on 4.35/4.36, so `#ved_u1` refuses circuits it accepts
@@ -104,3 +104,20 @@ make every later step smaller.  The VED generator and the strict audit are
 the guarantee itself, so they deserve their own reviewed units with the
 coverage re-measured, not a side effect of a toolchain bump.  If no
 decision is made, the branch stays as is and the release keeps 4.32.1.
+
+## Next decision: how 4.36 becomes supported (after PR 201 is merged)
+
+Status 2026-12-01: every measured 4.36 break is fixed and builds on 4.32.1
+and 4.36 (PR 201).  4.36 is not slower: `U1WireShareCheck` on one node took
+394 s on 4.36 and 494 s on 4.32.1 (kjob f395 / on43-e089).
+
+| Option | What users see | Cost | Risk |
+|---|---|---|---|
+| P. Move the pin to 4.36 | one supported toolchain, 4.36 | one PR: lean-toolchain, CI on 4.36, release notes; 4.32.1 no longer tested | users on 4.32.1 must upgrade; nothing checks 4.32.1 any more |
+| M. Keep the pin at 4.32.1 and make 4.36 a required CI row | both 4.32.1 and 4.36 supported | one more toolchain per PR in CI (Build, VED, IP on 4.36); each change must build on both | slower PR CI; every fix must use APIs present in both versions |
+
+Recommendation: M, because more than one Lean version will need support
+later (user, 2026-12-01).  Version differences stay in code written for both
+versions (no version-switch macros); a later move of the pin is one file.
+Both options are reversible.  Without a decision the pin stays 4.32.1 and
+4.36 stays an informational row.

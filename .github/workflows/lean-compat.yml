@@ -6,9 +6,11 @@ name: Lean compatibility (informational)
 #
 # * `lake check` re-checks the exported default targets in the kernel and
 #   fails on any axiom outside {propext, Classical.choice, Quot.sound}.
-#   `native_decide` (`Lean.ofReduceBool`) is outside that set, and several
-#   `Sparkle/Verification/*` files use it, so a failure there is expected
-#   until that is decided.
+#   `native_decide` / `bv_decide` axioms are outside that set.  Since PR 201
+#   (2026-12-01) the default targets use neither (`MulProps` was the last), so
+#   `lake check` is expected to pass; a failure is a new violation.  It checks
+#   the default targets only: it is not a re-check of the VED checks or of the
+#   327-row coverage.
 # * `--paranoid` also runs the bundled external checkers.  It runs only on
 #   schedule / dispatch, with a time limit (it can exhaust a hosted runner).
 #
@@ -16,8 +18,7 @@ name: Lean compatibility (informational)
 # so their failures are recorded (outcome, failing declarations and axioms)
 # before anything stops.  A failed build then fails the job in the last
 # step, so a toolchain that cannot build Sparkle does not show as a green
-# row; `lake check` / `--paranoid` failures do not fail the job (the
-# `native_decide` ones above are expected).  Infrastructure steps: a row whose elan
+# row; `lake check` / `--paranoid` failures do not fail the job.  Infrastructure steps: a row whose elan
 # install or toolchain download fails, or whose log upload fails, fails the
 # job, so such errors stay visible instead of being reported as results.
 # Do not make this a required check.  Per toolchain, the outcomes and the
