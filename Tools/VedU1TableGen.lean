@@ -266,7 +266,7 @@ theorem memNames_bodyN (inp : String) (W : Nat → String) (Fn : Nat → Form) :
   intro n
   induction n with
   | zero => intro i; rfl
-  | succ n ih => intro i; simp [bodyN, stmtMemName, ih]
+  | succ n ih => intro i; exact ih (i + 1)
 
 /-- A position-indexed body is a well-ordered netlist (`OrderOk`): no `O(n²)` string scan. -/
 theorem orderOk_bodyN (m : Sparkle.IR.AST.Module) (inp : String) (W : Nat → String) (Fn : Nat → Form)
