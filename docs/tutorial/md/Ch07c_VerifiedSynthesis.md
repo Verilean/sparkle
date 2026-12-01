@@ -44,6 +44,59 @@ the command refuses and returns nothing.
 > - Everything outside the covered scope is *refused*, never accepted
 >   with a weaker claim.
 
+
+## The overall picture: what is proved where
+
+The figure follows `delay8` (§7c.1) from the Lean declaration to the
+tools that consume the SystemVerilog.  Solid arrows are the compiler's
+steps.  Dotted links are theorems.  A step with no dotted link has no
+theorem; it is checked by tests at most.
+
+```mermaid
+flowchart TD
+  F["delay8<br/>Lean declaration (Signal)"]
+  M["IR module delay8.ved_mod<br/>from synthesizeCombinational"]
+  O["optimised IR<br/>optimizeModule"]
+  T["SystemVerilog text<br/>shipping printer (partial def)"]
+  P["IR read back<br/>parser"]
+  S["SystemVerilog model<br/>runModuleSV (SVSemantics)"]
+  H["yosys, FPGA, C simulator"]
+  F -->|synthesise| M
+  M -->|optimise| O
+  O -->|print| T
+  T -->|parse back| P
+  T -->|consumed by| H
+  F <-.->|"① delay8.ved_u1: PROVED<br/>same outputs at every cycle"| M
+  M <-.->|"② delay8_certified: PROVED<br/>IR run = SV model run"| S
+  M <-.->|"③ roundtrip_sem: PROVED for SFrag expressions<br/>emit then lower back keeps width and value"| P
+  classDef proved fill:#e6f4ea,stroke:#1e7e34
+  classDef open fill:#fdecea,stroke:#b3261e
+  class F,M,S proved
+  class O,T,P,H open
+```
+
+| | Between | Theorem | What it gives | Section |
+|---|---|---|---|---|
+| ① | the declaration and the IR module | `delay8.ved_u1` | the same outputs at every cycle, for every input stream that fits the widths, with reset held at 0 | §7c.1–§7c.6 |
+| ② | the IR module and the SystemVerilog model | `delay8_certified` | the run of the IR equals the run of the SystemVerilog model, for every cycle count and every state | §7c.10 |
+| ③ | an IR expression and the expression read back from its text | `roundtrip_sem` | the width and the value are kept, for expressions in the fragment `SFrag` | §7c.10 |
+
+What the figure does not connect (red boxes):
+
+- **① and ② are two theorems, not one.** They use different width
+  functions (§7c.10), so they do not chain into one statement from
+  `delay8` to the SystemVerilog model.
+- **The optimiser.** `optimizeModule` has no theorem.  ① and ② are about
+  the module before it.
+- **The printed text.** ② and ③ are about total copies of the printer
+  and the parser (`emitAssigns`/`emitRegs`, `emitAstExpr`, `lowerT`).
+  The shipping printer is a `partial def`, so no proof can compute with
+  it.  `#guard` checks tie it to the copies on listed inputs only.
+- **Parsing back loses facts.** For example, an asynchronous and a
+  synchronous reset print differently, but parse to the same tree.
+- **The tools.** yosys, the FPGA flow and the C simulator have no
+  theorem; co-simulation tests only.
+
 The command blocks below are shown as `text` because they need the VED
 tools.  The real, CI-checked versions are in `Tests/Ved/U1EntryCheck.lean`
 and `Tests/Ved/U1DeepCheck.lean`.  §7c.4 has a cell you can run with plain
@@ -442,7 +495,7 @@ lake env lean docs/research/examples/tutorial/Ex7_TwoSides.lean ; echo "exit $?"
 
 **Which checkout.** These examples are newer than the research snapshot `3af3889f`, which does not
 contain them, and neither does the tag `v0.2.0`; check out `a97a0def` (the squash of pull
-request #190 on `main`, the first commit that has them) or a later commit (`v0.2.1` once it is tagged) and run
+request #190 on `main`, the first commit that has them) or a later commit such as the tag `v0.2.1`, and run
 them there, with Lean 4.32.1. They were first checked on the code of `fcb33734`; from there to
 `a97a0def` nothing under `Sparkle/` or `Tools/` changed (`git diff --stat fcb33734 a97a0def --
 Sparkle Tools` is empty), only `IP/Bus/I2CHW.lean` and `IP/Net/MemcachedHW.lean`, which the examples
@@ -577,7 +630,7 @@ lake env lean docs/research/examples/tutorial/Ex8_Roundtrip.lean ; echo "exit $?
 
 **Which checkout.** These examples are newer than the research snapshot `3af3889f`, which does not
 contain them, and neither does the tag `v0.2.0`; check out `a97a0def` (the squash of pull
-request #190 on `main`, the first commit that has them) or a later commit (`v0.2.1` once it is tagged) and run
+request #190 on `main`, the first commit that has them) or a later commit such as the tag `v0.2.1`, and run
 them there, with Lean 4.32.1. They were first checked on the code of `fcb33734`; from there to
 `a97a0def` nothing under `Sparkle/` or `Tools/` changed (`git diff --stat fcb33734 a97a0def --
 Sparkle Tools` is empty), only `IP/Bus/I2CHW.lean` and `IP/Net/MemcachedHW.lean`, which the examples
