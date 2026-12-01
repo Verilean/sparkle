@@ -77,8 +77,9 @@ def expectAccepted (d : Lean.Name) : Lean.Elab.Command.CommandElabM Unit := do
 open Lean Elab Command in
 run_cmd do
   if (← getEnv).contains `Lean.ofReduceBool then
+    -- `mkIdent`: a quoted name would be hygienic and not be `negReduceBool`
     elabCommand (← `(set_option linter.deprecated false in
-      theorem negReduceBool : negCheck = true := Lean.ofReduceBool negCheck true rfl))
+      theorem $(mkIdent `negReduceBool) : negCheck = true := Lean.ofReduceBool negCheck true rfl))
     expectRejected `Tests.Ved.StrictAuditCheck.negReduceBool [`Lean.ofReduceBool, `Lean.trustCompiler]
 
 /-! ## NEGATIVE: user axioms, including auxiliary-looking names -/
@@ -218,8 +219,9 @@ theorem g1Native : G1Obl := by unfold G1Obl; native_decide
 theorem g1Kernel : G1Obl := by unfold G1Obl; decide +kernel
 
 -- rejected on every version, naming only the `native_decide` auxiliary axiom
-run_cmd expectRejected `Tests.Ved.StrictAuditCheck.g1Native
-  [`Tests.Ved.StrictAuditCheck.g1Native._native.native_decide.ax_1_1]
+run_cmd do
+  expectRejected `Tests.Ved.StrictAuditCheck.g1Native
+    [`Tests.Ved.StrictAuditCheck.g1Native._native.native_decide.ax_1_1]
 
 run_cmd expectAccepted `Tests.Ved.StrictAuditCheck.g1Kernel
 
