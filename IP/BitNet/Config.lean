@@ -16,15 +16,16 @@ def layers    : Nat := 24
 
 /-- Ternary weight packing parameters -/
 def groupSize    : Nat := 128
-def romWordBits  : Nat := 256   -- 128 ternary × 2 bits
+abbrev romWordBits  : Nat := 256   -- 128 ternary × 2 bits
 
-/-- Fixed-point format parameters -/
-def actTotalBits   : Nat := 32  -- Q16.16 signed activation
-def accBits        : Nat := 48  -- 48-bit signed accumulator
-def scaleTotalBits : Nat := 32  -- Q8.24 signed scale factor
-def scaleFracBits  : Nat := 24  -- Fractional bits in scale
-def squaredBits    : Nat := 64  -- Q16.16 × Q16.16 intermediate width
-def mulProductBits : Nat := 80  -- 48-bit acc × 32-bit scale product width
+/-- Fixed-point format parameters.  `abbrev`, so that instance search sees `BitVec 32` through
+    `Activation` (= `BitVec actTotalBits`); Lean 4.35+ does not unfold a plain `def` there. -/
+abbrev actTotalBits   : Nat := 32  -- Q16.16 signed activation
+abbrev accBits        : Nat := 48  -- 48-bit signed accumulator
+abbrev scaleTotalBits : Nat := 32  -- Q8.24 signed scale factor
+abbrev scaleFracBits  : Nat := 24  -- Fractional bits in scale
+abbrev squaredBits    : Nat := 64  -- Q16.16 × Q16.16 intermediate width
+abbrev mulProductBits : Nat := 80  -- 48-bit acc × 32-bit scale product width
 
 /-- Attention / INT8 quantization parameters -/
 def qkvBits      : Nat := 8   -- INT8 quantized activation width
