@@ -28,15 +28,15 @@ abbrev squaredBits    : Nat := 64  -- Q16.16 × Q16.16 intermediate width
 abbrev mulProductBits : Nat := 80  -- 48-bit acc × 32-bit scale product width
 
 /-- Attention / INT8 quantization parameters -/
-def qkvBits      : Nat := 8   -- INT8 quantized activation width
-def productBits  : Nat := 16  -- INT8 × INT8 signed product width
+abbrev qkvBits      : Nat := 8   -- INT8 quantized activation width
+abbrev productBits  : Nat := 16  -- INT8 × INT8 signed product width
 def scaleDkShift : Nat := 3   -- 1/sqrt(headDim=64) = 1/8 ≈ asr 3
 
 /-- Softmax fixed-point parameters -/
-def softmaxFracBits  : Nat := 24  -- Q8.24 attention weights
-def softmaxTotalBits : Nat := 32  -- Total width of Q8.24 value
-def expLutBits       : Nat := 8   -- 256-entry exp LUT index width
-def recipLutBits     : Nat := 8   -- 256-entry reciprocal LUT index width
+abbrev softmaxFracBits  : Nat := 24  -- Q8.24 attention weights
+abbrev softmaxTotalBits : Nat := 32  -- Total width of Q8.24 value
+abbrev expLutBits       : Nat := 8   -- 256-entry exp LUT index width
+abbrev recipLutBits     : Nat := 8   -- 256-entry reciprocal LUT index width
 
 /-- Compute ceil(log2(n)), minimum 1 -/
 def ceilLog2 (n : Nat) : Nat :=
