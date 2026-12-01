@@ -5640,9 +5640,9 @@ elab "#verify_elab_deep" id:ident : command =>
             | _ => `(tactic| (simp only [CdoM.irReads]; exact BitVec.isLt _))
           bndTacs := bndTacs.push (← `(tactic| by_cases $hId:ident : $predT:term))
           bndTacs := bndTacs.push (← `(tactic| rotate_left))
-          bndTacs := bndTacs.push (← `(tactic| rw [if_neg $hId:ident]))
+          bndTacs := bndTacs.push (← `(tactic| set_option linter.deprecated false in rw [if_neg $hId:ident]))
           bndTacs := bndTacs.push (← `(tactic| rotate_left))
-          bndTacs := bndTacs.push (← `(tactic| rw [if_pos $hId:ident, beq_iff_eq.mp $hId:ident, $wRfl:term]))
+          bndTacs := bndTacs.push (← `(tactic| set_option linter.deprecated false in rw [if_pos $hId:ident, beq_iff_eq.mp $hId:ident, $wRfl:term]))
           bndTacs := bndTacs.push closer
         bndTacs := bndTacs.push (← `(tactic| exact Nat.two_pow_pos _))
         elabSync (← `(theorem $dEnvStBndId $paramBinders* (t : Nat)
