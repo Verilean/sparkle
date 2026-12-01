@@ -110,12 +110,19 @@ def kernelVerdict (nm : Name) (stmt : Syntax) : TermElabM Bool := do
     let some (_, l, _) := body.eq? | throwError "not an equation"
     let pf ← mkEqRefl l
     mkLambdaFVars xs pf
-  -- the pure kernel entry point: a refusal is an `Except.error`, and the
-  -- returned environment is dropped, so nothing is left behind
-  match Lean.Environment.addDeclCore (← getEnv) 0
-      (.thmDecl { name := nm, levelParams := [], type := ty, value }) none with
-  | .ok _ => return true
-  | .error _ => return false
+  -- submit to the kernel through `addDecl` (whose signature is stable across
+  -- Lean versions, unlike `Environment.addDeclCore`); a refusal is an exception,
+  -- and the environment is restored either way, so nothing is left behind
+  let env ← getEnv
+  try
+    -- synchronous: with `Elab.async` a kernel refusal is reported by a later task instead of being thrown here
+    withOptions (·.setBool `Elab.async false) do
+      addDecl (.thmDecl { name := nm, levelParams := [], type := ty, value })
+    setEnv env
+    return true
+  catch _ =>
+    setEnv env
+    return false
 
 elab "#kernel_refuses " nm:ident ty:term : command => do
   liftTermElabM do

@@ -97,7 +97,7 @@ lean_lib «Tests.Ved.MyNewCheck» where
   roots := #[`Tests.Ved.MyNewCheck]
 ```
 
-and a step in `.github/workflows/ved.yml` (job `ved-pr` for a representative check, job
+and a step in `.github/workflows/ved-run.yml` (job `ved-pr` for a representative check, job
 `ved-full` for all): `run: lake build Tests.Ved.MyNewCheck`.
 
 Rules of the house: never raise a budget to make a case pass (options that change a limit are

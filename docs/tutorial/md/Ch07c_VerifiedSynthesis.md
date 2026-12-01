@@ -479,7 +479,7 @@ lake build Tests.Ved.U1EntryCheck      # #ved_u1 runs and mutation controls
 lake build Tests.Ved.U1DeepCheck       # #ved_u1_deep on accK9 / natInit5
 ```
 
-CI builds the same targets in `.github/workflows/ved.yml`.  The design
+CI builds the same targets in `.github/workflows/ved-run.yml`, on every supported Lean version.  The design
 notes are in [`docs/VED.md`](../../VED.md#single-module); the reproduction
 steps of the whole release are in
 [Appendix C](../../research/appendix/C-Reproduction.md).

@@ -539,27 +539,52 @@ def lgD {dom : DomainConfig} (start : Signal dom Bool) (writeEn : Signal dom Boo
 def lgE {dom : DomainConfig} (start : Signal dom Bool) (writeEn : Signal dom Bool)
     (writeAddr : Signal dom (BitVec 4)) (writeData : Signal dom (BitVec 16)) : Signal dom (BitVec 16) := lgA start writeEn writeAddr writeData
 
--- low loopGate (1): `[proof]` refusal naming the configured value and the tree size (1297 nodes)
-/-- error: VED U1 REFUSED Tests.Ved.VedMemCloseCheck.lgA [proof]: ved_loop_unfold_mem: the loop has 1297 tree nodes, more than the configured limit ved.mem.loopGate (1); raise it with `set_option ved.mem.loopGate N` or disable the gate with `set_option ved.mem.loopGate 0` -/
-#guard_msgs in
-set_option ved.mem.loopGate 1 in
-#ved_u1_mem lgA
+open Lean Elab Command in
+/-- run `cmd` with the message log emptied and return the messages it logged as strings (the log is restored) -/
+def msgsOf (cmd : CommandElabM Unit) : CommandElabM (List String) := do
+  let saved := (← get).messages
+  modify fun s => { s with messages := {} }
+  cmd
+  let ms := (← get).messages
+  modify fun s => { s with messages := saved }
+  ms.toList.mapM (·.toString)
 
--- boundary: limit = tree size - 1 (1296): refused, the value is named
-/-- error: VED U1 REFUSED Tests.Ved.VedMemCloseCheck.lgA [proof]: ved_loop_unfold_mem: the loop has 1297 tree nodes, more than the configured limit ved.mem.loopGate (1296); raise it with `set_option ved.mem.loopGate N` or disable the gate with `set_option ved.mem.loopGate 0` -/
-#guard_msgs in
-set_option ved.mem.loopGate 1296 in
-#ved_u1_mem lgA
+/-- the tree size the gate reports in a refusal text (`the loop has N tree nodes`) -/
+def treeOfRefusal (ms : List String) : Option Nat :=
+  ms.findSome? fun m =>
+    match m.splitOn "the loop has " with
+    | _ :: r :: _ => (r.takeWhile Char.isDigit).toNat?
+    | _ => none
 
--- boundary: limit = tree size (1297): accepted (the same module under another name has the same tree size: its refusal at 1296 is the same text)
-/-- error: VED U1 REFUSED Tests.Ved.VedMemCloseCheck.lgB [proof]: ved_loop_unfold_mem: the loop has 1297 tree nodes, more than the configured limit ved.mem.loopGate (1296); raise it with `set_option ved.mem.loopGate N` or disable the gate with `set_option ved.mem.loopGate 0` -/
-#guard_msgs in
-set_option ved.mem.loopGate 1296 in
-#ved_u1_mem lgB
+open Lean Elab Command in
+/-- The tree size of a loop is version-dependent (core's elaboration of the module changes the term), so it is read off the refusal at
+`loopGate 1` instead of being pinned: that refusal names the configured limit and the size; the limit `size - 1` refuses, naming itself;
+the limit `size` accepts (no message).  `run g` elaborates the entry command for the module under test with `loopGate g`. -/
+def gateBoundary (decl : Name) (accept : Bool) (run : Nat → CommandElabM Unit) : CommandElabM Nat := do
+  let ms1 ← msgsOf (run 1)
+  let some n := treeOfRefusal ms1 | throwError "{decl}: no tree size in the refusal at gate 1: {ms1}"
+  unless ms1.length == 1 && (ms1.head!.splitOn s!"VED U1 REFUSED {decl} [proof]: ved_loop_unfold_mem: the loop has {n} tree nodes, more than the configured limit ved.mem.loopGate (1); raise it with `set_option ved.mem.loopGate N` or disable the gate with `set_option ved.mem.loopGate 0`").length == 2 do
+    throwError "{decl}: unexpected refusal text at gate 1: {ms1}"
+  let ms2 ← msgsOf (run (n - 1))
+  unless ms2.length == 1 && (ms2.head!.splitOn s!"the loop has {n} tree nodes, more than the configured limit ved.mem.loopGate ({n - 1})").length == 2 do
+    throwError "{decl}: gate {n - 1} (size - 1) did not refuse with its value named: {ms2}"
+  -- (an accepted run stores the theorem under the declaration's name, so only one name per module takes the accepting run)
+  let ms3 ← if accept then msgsOf (run n) else pure []
+  unless ms3.all (fun m => (m.splitOn ": error: ").length == 1) do
+    throwError "{decl}: gate {n} (= size) did not accept: {ms3}"
+  return n
 
-#guard_msgs (drop info) in
-set_option ved.mem.loopGate 1297 in
-#ved_u1_mem lgB
+-- low loopGate (1): `[proof]` refusal naming the configured value and the tree size; boundary: limit = size - 1 refuses, the value is named;
+-- limit = size accepts (the same module under another name has the same tree size)
+open Lean Elab Command in
+run_cmd do
+  let nA ← gateBoundary ``lgA false fun g => do elabCommand (← `(set_option ved.mem.loopGate $(Lean.Syntax.mkNumLit (toString g)) in #ved_u1_mem lgA))
+  let nB ← gateBoundary ``lgB true fun g => do elabCommand (← `(set_option ved.mem.loopGate $(Lean.Syntax.mkNumLit (toString g)) in #ved_u1_mem lgB))
+  unless nA == nB do throwError "lgA and lgB have different tree sizes: {nA} {nB}"
+  -- a sufficient h0Budget with the tight gate (= size): accepted
+  let ms ← msgsOf (do elabCommand (← `(set_option ved.mem.h0Budget 5000000 in set_option ved.mem.loopGate $(Lean.Syntax.mkNumLit (toString nA)) in #ved_u1_mem lgC)))
+  unless ms.all (fun m => (m.splitOn " error: ").length == 1) do throwError "lgC: not accepted at gate {nA}: {ms}"
+
 
 -- low h0Budget (1): `[proof]` refusal with the neutral text (the local limit was the smaller one; ambient default 8M)
 /-- error: VED U1 REFUSED Tests.Ved.VedMemCloseCheck.lgA [proof]: ved_h0_budget: the base case (h0) did not finish within min(local ved.mem.h0Budget, remaining ambient budget) = 1 heartbeats (units of maxHeartbeats): the local limit ved.mem.h0Budget = 1 was the smaller one (the remaining ambient budget was not smaller); raise `maxHeartbeats` or `set_option ved.mem.h0Budget N`, or disable the local limit with `set_option ved.mem.h0Budget 0` -/
@@ -567,11 +592,7 @@ set_option ved.mem.loopGate 1297 in
 set_option ved.mem.h0Budget 1 in
 #ved_u1_mem lgA
 
--- sufficient values (a large h0Budget with the tight loopGate), 0 for both, and the defaults: accepted
-#guard_msgs (drop info) in
-set_option ved.mem.h0Budget 5000000 in
-set_option ved.mem.loopGate 1297 in
-#ved_u1_mem lgC
+-- sufficient values: 0 for both, and the defaults: accepted (the tight gate with a large h0Budget is in the boundary check above)
 
 #guard_msgs (drop info) in
 set_option ved.mem.loopGate 0 in
@@ -654,12 +675,13 @@ set_option ved.mem.loopGate 1 in
 run_cmd liftTermElabM <| storedOk ``lgF
 
 -- (b) option ON, gate 1, the walk refuses (causalDagBudget 1; since the inner-`Signal.loop` rule the walk closes lgH within its default budget): the loopGate text (tree 1677; the gate is reached only because the walk failed)
-/-- error: VED U1 REFUSED Tests.Ved.VedMemCloseCheck.lgH [proof]: ved_loop_unfold_mem: the loop has 1677 tree nodes, more than the configured limit ved.mem.loopGate (1); raise it with `set_option ved.mem.loopGate N` or disable the gate with `set_option ved.mem.loopGate 0` -/
-#guard_msgs in
-set_option ved.mem.causalDag true in
-set_option ved.mem.causalDagBudget 1 in
-set_option ved.mem.loopGate 1 in
-#ved_u1_mem lgH
+-- (the tree size in the text is version-dependent: it is read, not pinned; the text is otherwise the one of the gate refusal)
+open Lean Elab Command in
+run_cmd do
+  let ms ← msgsOf (do elabCommand (← `(set_option ved.mem.causalDag true in set_option ved.mem.causalDagBudget 1 in set_option ved.mem.loopGate 1 in #ved_u1_mem lgH)))
+  let some n := treeOfRefusal ms | throwError "lgH: no tree size in the refusal: {ms}"
+  unless ms.length == 1 && (ms.head!.splitOn s!"VED U1 REFUSED Tests.Ved.VedMemCloseCheck.lgH [proof]: ved_loop_unfold_mem: the loop has {n} tree nodes, more than the configured limit ved.mem.loopGate (1); raise it with `set_option ved.mem.loopGate N` or disable the gate with `set_option ved.mem.loopGate 0`").length == 2 do
+    throwError "lgH: unexpected refusal text: {ms}"
 
 -- (c) option ON, gate 0 / large gate: accepted through the fallback
 #guard_msgs (drop info) in

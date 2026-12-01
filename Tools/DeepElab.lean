@@ -73,7 +73,7 @@ inductive CExpr : List Nat → Nat → Type where
   | neg   {Γ w} (a : CExpr Γ w) : CExpr Γ w
 
 /-- Shallow denotation: BitVec values for the variables, BitVec out. -/
-def CEnv (Γ : List Nat) := ∀ i : Fin Γ.length, BitVec (Γ.get i)
+abbrev CEnv (Γ : List Nat) := ∀ i : Fin Γ.length, BitVec (Γ.get i)
 
 def CExpr.denote {Γ w} (ρ : CEnv Γ) : CExpr Γ w → BitVec w
   | .const _ v => BitVec.ofNat _ v
@@ -600,7 +600,8 @@ theorem Cdo.elab_general {Γr Γi wOut} (c : Cdo Γr Γi wOut)
       (fun j => (inpS j).val t))
     (fun j => weOfC_names names _ hinj j)
     (fun j => by
-      rw [envOfC_names names _ hinj j, ← natJoin_eq_join]
+      rw [envOfC_names names _ hinj j]
+      refine Eq.trans ?_ (natJoin_eq_join _ _ j)
       congr 1
       funext k
       exact c.irState_eq names hinj _ t k)]
@@ -630,7 +631,7 @@ only the state recurrence and the cone environment change. -/
 abbrev MemSig := Nat × Nat
 
 /-- Memory contents: one array per memory. -/
-def CMem (Γm : List MemSig) :=
+abbrev CMem (Γm : List MemSig) :=
   ∀ k : Fin Γm.length, BitVec (Γm.get k).1 → BitVec (Γm.get k).2
 
 instance {Γm : List MemSig} : Inhabited (CMem Γm) := ⟨fun _ _ => default⟩
@@ -965,7 +966,8 @@ theorem CMem.natView_latch {Γm : List MemSig} (μ : CMem Γm) (k : Fin Γm.leng
     mask dw (μ.natView k (mask aw av)) = (μ k (BitVec.ofNat _ av)).toNat := by
   subst haw; subst hdw
   simp only [CMem.natView, mask]
-  rw [if_pos (Nat.mod_lt _ (Nat.two_pow_pos _)), Nat.mod_eq_of_lt (BitVec.isLt _)]
+  erw [if_pos (Nat.mod_lt _ (Nat.two_pow_pos _))]
+  rw [Nat.mod_eq_of_lt (BitVec.isLt _)]
   congr 2
   apply BitVec.eq_of_toNat_eq
   simp only [BitVec.toNat_ofNat, Nat.mod_mod]
@@ -1253,7 +1255,7 @@ theorem CdoW.elab_general (c : CdoW Γr Γi Γw wOut)
       = fun m => (CEnv.join (c.stateAt (fun t j => (inpS j).val t) t)
           (fun j => (inpS j).val t) m).toNat := by
     funext m
-    rw [← natJoin_eq_join]
+    refine Eq.trans ?_ (natJoin_eq_join _ _ m)
     congr 1
     funext k
     exact c.irState_eq names hinj _ t k
@@ -1426,6 +1428,52 @@ open Lean Elab Tactic in
   unless (t.find? fun e => e.isAppOf ``Sparkle.Core.Signal.Signal.loop).isSome do
     throwError "ved_has_loop: no Signal.loop in the goal"
 
+open Lean Elab Tactic Meta in
+/-- `fix_ite_inst`: give every `ite`/`dite` of the goal the `Decidable` instance synthesized for ITS condition.  Since 4.3x
+`dsimp`-style rewriting of a condition no longer visits the instance argument, so after the stage-1 `simp` the condition
+mentions `(loop f).val t` while the instance still mentions the unreduced `mkRegList (loop f) ..`; `rw` then abstracts the
+loop term in the condition only and its motive is not type correct.  The new goal is definitionally the old one (the
+kernel checks it). -/
+elab "fix_ite_inst" : tactic => withMainContext do
+  let g ← getMainGoal
+  let tgt ← instantiateMVars (← g.getType)
+  let tgt' ← Meta.transform tgt (post := fun e => do
+    if (e.isAppOfArity ``ite 5 || e.isAppOfArity ``dite 5) then
+      let args := e.getAppArgs
+      let i? ← (try some <$> synthInstance (mkApp (mkConst ``Decidable) args[1]!) catch _ => pure none)
+      match i? with
+      | some i => if i == args[2]! then return .done e else return .done (mkAppN e.getAppFn (args.set! 2 i))
+      | none => return .done e
+    else return .done e)
+  if tgt' != tgt then replaceMainGoal [← g.replaceTargetDefEq tgt']
+
+open Lean Elab Tactic Meta in
+/-- `sparkle_clear_values`: `clear_value *` without the per-hypothesis `isTypeCorrect` of core's `MVarId.clearValue`.
+On Lean 4.36 that check (now at `implicit` transparency) exhausted the heartbeat budget on the first `let` of crc16's
+shared route (73 s; 5 ms without it, 4.32.1: within budget).  The kernel checks the final proof term, so a clearing that
+made the context ill-typed would be rejected there, not accepted. -/
+elab "sparkle_clear_values" : tactic => do
+  let mut g ← popMainGoal
+  let toClear ← g.withContext do pure <| (← getLocalHyps).map Expr.fvarId!
+  let mut succeeded := false
+  for fvarId in toClear.reverse do
+    unless ← g.withContext fvarId.isLetVar do continue
+    try
+      g.checkNotAssigned `clear_value
+      let tag ← g.getTag
+      let (_, g2) ← g.withRevertedFrom fvarId fun mvarId' fvars => mvarId'.withContext do
+        let tgt ← mvarId'.getType
+        unless tgt.isLet do throwError "Tactic `clear_value` failed, `{Expr.fvar fvarId}` is not a local definition."
+        let tgt' ← instantiateMVars (Expr.forallE tgt.letName! tgt.letType! tgt.letBody! .default)
+        let m ← mkFreshExprSyntheticOpaqueMVar tgt' tag
+        mvarId'.assign <| .app m tgt.letValue!
+        return ((), fvars.map .some, m.mvarId!)
+      g := g2
+      succeeded := true
+    catch _ => pure ()
+  unless succeeded do throwError "Tactic `clear_value` failed to clear any values."
+  pushGoal g
+
 /-- `signal_lets tv [extra,*]` — the DSL half of the linear (cone-sharing)
 trace recipe, generically.
 
@@ -1512,7 +1560,7 @@ elab_rules : tactic
     --    (measured on crc16).  `generalize … at *` was tried first and
     --    trivialised the equations of constant signals.
     checkPhase "equations"
-    evalTactic (← `(tactic| all_goals (try clear_value *)))
+    evalTactic (← `(tactic| all_goals (try sparkle_clear_values)))
     checkPhase "clear_value"
     -- 4. and the bindings' own types: `Signal dom (BitVec (8 + 8))` → literal width
     for wId in sigIds do
@@ -1909,6 +1957,24 @@ elab "gen_occ " e:term:51 " = " x:ident : tactic => do
     if e.hasMVar then
       throwError "gen_occ: pattern still has metavariables after matching"
     let (_, goal') ← goal.generalize #[{ expr := e, xName? := x.getId, hName? := none }]
+    Lean.Elab.Tactic.replaceMainGoal [goal']
+
+/-- `gen_loop h : e = x` — `generalize h : e = x`, matching the pattern at DEFAULT transparency.  Core `generalize`
+    matches at `instances` transparency; on Lean 4.36 a loop whose type lists are spelled `[a] ++ [b, c]` (the circuit
+    body's own) is then no instance of the pattern with `[a, b, c]` and the generalization is vacuous, which leaves the
+    pattern's `_` holes unassigned in the proof.  Fails when the pattern does not occur. -/
+elab "gen_loop " h:ident " : " e:term:51 " = " x:ident : tactic => do
+  let goal ← Lean.Elab.Tactic.getMainGoal
+  goal.withContext do
+    let e ← Lean.Elab.Tactic.elabTerm e none
+    let tgt ← Lean.instantiateMVars (← goal.getType)
+    let abst ← Lean.Meta.withTransparency .default (Lean.Meta.kabstract tgt e)
+    unless abst.hasLooseBVars do
+      throwError "gen_loop: pattern does not occur in the goal"
+    let e ← Lean.instantiateMVars e
+    if e.hasMVar then
+      throwError "gen_loop: pattern still has metavariables after matching"
+    let (_, goal') ← goal.generalize #[{ expr := e, xName? := x.getId, hName? := some h.getId }] .default
     Lean.Elab.Tactic.replaceMainGoal [goal']
 
 set_option maxHeartbeats 1000000 in
@@ -2834,8 +2900,8 @@ elab "#verify_elab_deep" id:ident : command =>
         let eqId : Ident := mkIdent (c ++ `eq_1)
         `(tactic| rw [$eqId:ident])
       let projRwS : Lean.TSyntax `tactic ← match proj? with
-        | some pj => `(tactic| rw [runCircuitH_proj_eq $pj])
-        | none => `(tactic| rw [runCircuitH_eq])
+        | some pj => `(tactic| erw [runCircuitH_proj_eq $pj])
+        | none => `(tactic| erw [runCircuitH_eq])
       let outUnfoldS : Array Term := match proj? with
         | some pj => #[(⟨pj.raw⟩ : Term)]
         | none => #[]
@@ -2934,7 +3000,7 @@ elab "#verify_elab_deep" id:ident : command =>
         refine congrArg BitVec.toNat ?_
         $[$headTacs:tactic]*
         simp -zeta only [outFOf, mkHolds, Signal.map, $[$outUnfoldS:term],*]
-        generalize $hLId : Signal.loop (loopFOf
+        gen_loop $hLId : Signal.loop (loopFOf
           (dom := Sparkle.Core.Domain.defaultDomain)
           (αs := [$topTys,*]) (ρ := $retTyS) _ _) = $LId
         have $hLtId : ∀ ($uId : Nat), ($LId).val $uId = $packU := by
@@ -3109,7 +3175,7 @@ elab "#verify_elab_deep" id:ident : command =>
             $ρnId $appArgs* t = fun m => (CEnv.join (CdoW.stateAt $sdeepId ($inpFId $appArgs*) t) ($inpFId $appArgs* t) m).toNat := by
           funext m
           unfold $ρnId
-          rw [← natJoin_eq_join]
+          refine Eq.trans ?_ (natJoin_eq_join _ _ m)
           congr 1
           funext k
           exact CdoW.irState_eq $sdeepId $snmId $hinjId ($inpFId $appArgs*) t k))
@@ -3197,7 +3263,7 @@ elab "#verify_elab_deep" id:ident : command =>
               ((fun j => match j with $bvArms:matchAlt*) : CEnv $ΓrT) ($inpFId $appArgs* t) m).toNat := by
           funext m
           unfold $ρnSId
-          rw [← natJoin_eq_join]
+          refine Eq.trans ?_ (natJoin_eq_join _ _ m)
           congr 1
           funext k
           rcases k with ⟨$kvId:ident, $hkId:ident⟩
@@ -3220,7 +3286,7 @@ elab "#verify_elab_deep" id:ident : command =>
         let hstvCases ← (List.range nR).toArray.mapM fun i => do
           let (rn, _, _) := regs[i]!
           let hId := mkBinder s!"hst{i}"
-          `(tactic| (show st $(quote rn) % 2 ^ $(quote regWs[i]!) = _; rw [$hId:ident]; exact Nat.mod_eq_of_lt (by rw [CdoW.irState_eq $sdeepId $snmId $hinjId]; exact BitVec.isLt _)))
+          `(tactic| (show st $(quote rn) % 2 ^ $(quote regWs[i]!) = _; rw [$hId:ident]; exact Nat.mod_eq_of_lt (Eq.mpr (congrArg (· < 2 ^ _) (CdoW.irState_eq $sdeepId $snmId $hinjId _ _ _)) (BitVec.isLt _))))
         let hstvSeq ← natSeq hstvCases jvId
         elabSyncS (← `(theorem $henvId $paramBinders* (t : Nat) (st : String → Nat) $hstBinders* :
             $envStId $appArgs* t st = $envAtId $appArgs* t := by
@@ -3848,7 +3914,7 @@ elab "#verify_elab_deep" id:ident : command =>
       let (sigRunId, extras) ← sharedReplay ()
       -- audit: exists, no sorryAx, only decision-procedure auxiliaries beyond
       -- the standard axioms — for the replay AND every bridge theorem
-      let isAux (a : Name) : Bool := a == ``Lean.ofReduceBool ||
+      let isAux (a : Name) : Bool := a == `Lean.ofReduceBool ||
         (match a with
          | .str (.str (.str _ "_native") "native_decide") ax => ax.startsWith "ax_"
          | .str (.str (.str _ "_native") "bv_decide") ax => ax.startsWith "ax_"
@@ -4597,7 +4663,8 @@ elab "#verify_elab_deep" id:ident : command =>
                 innerBlock (← `((($qId).val $iId = $packI) ∧ $gBody))
                   (← `((fun $iId $hiId => ⟨$hqId $iId (by omega), $hgId $iId (by omega)⟩))) d (lvl + 1)
             alts := alts.push (← `(tactic| (
-              rw [loop_trace_guardedP_at _ (fun $sId => $packS) (fun $iId => $gBody) ?$hsId _ $guard]
+              fix_ite_inst
+              erw [loop_trace_guardedP_at _ (fun $sId => $packS) (fun $iId => $gBody) ?$hsId _ $guard]
               case $hsId:ident =>
                 intro $uId:ident $qId:ident $hqId:ident $hgId:ident
                 cases $uId:ident with
@@ -4642,7 +4709,8 @@ elab "#verify_elab_deep" id:ident : command =>
                 `(tactic| all_goals (try funext $addrId:ident))
               else `(tactic| skip)
             alts := alts.push (← `(tactic| (
-              rw [loop_trace_guardedP_at _ (fun $sId => $packS) (fun $iId => $gBody) ?$hsId _ $guard]
+              fix_ite_inst
+              erw [loop_trace_guardedP_at _ (fun $sId => $packS) (fun $iId => $gBody) ?$hsId _ $guard]
               case $hsId:ident =>
                 intro $uId:ident $qId:ident $hqId:ident $hgId:ident
                 cases $uId:ident with
@@ -4717,8 +4785,8 @@ elab "#verify_elab_deep" id:ident : command =>
         let eqId : Ident := mkIdent (c ++ `eq_1)
         `(tactic| rw [$eqId:ident])
       let projRw : Lean.TSyntax `tactic ← match proj? with
-        | some pj => `(tactic| rw [runCircuitH_proj_eq $pj])
-        | none => `(tactic| rw [runCircuitH_eq])
+        | some pj => `(tactic| erw [runCircuitH_proj_eq $pj])
+        | none => `(tactic| erw [runCircuitH_eq])
       let outUnfoldIds : Array Ident := match proj? with
         | some pj => helperIds.push pj
         | none => helperIds
@@ -4798,7 +4866,7 @@ elab "#verify_elab_deep" id:ident : command =>
         let tO4 ← tk "out: genLines (gen_occ)"
         let tO5 ← tk "out: closers"
         let exportTac ← `(tactic| (
-          generalize $hLId : Signal.loop (loopFOf
+          gen_loop $hLId : Signal.loop (loopFOf
             (dom := Sparkle.Core.Domain.defaultDomain)
             (αs := [$topTys,*]) (ρ := $retTyStx) _ _) = $LId
           ($[$tG:tactic]*)
@@ -5149,8 +5217,8 @@ elab "#verify_elab_deep" id:ident : command =>
             exact BitVec.isLt _)
         else
           `(tactic| have $hbndId:ident : $irTi ⟨$(quote i), by decide⟩ < 2 ^ $(quote regWs[i]!) := by
-            rw [Cdo.irState_eq _ _ (by decide)]
-            exact BitVec.isLt _)
+            exact Eq.mpr (congrArg (· < 2 ^ _)
+              (Cdo.irState_eq _ _ (by decide) _ _ _)) (BitVec.isLt _))
       let noReplay := sparkle.deepNoReplay.get (← getOptions)
       let bridgeOk := !noReplay && nR > 0 && refWiresD?.isSome && regRstsD.length == nReg
         && memPortWires?.isSome && stateOrder.length == nR && comboRaWires?.isSome
@@ -5270,7 +5338,8 @@ elab "#verify_elab_deep" id:ident : command =>
             have hag : ∀ i : Fin ($ΓAllT).length,
                 $weMId ($nmId i) = ($ΓAllT).get i := by
               native_decide
-            rw [hag i, CdoM.irEnv_eq]
+            rw [hag i]
+            erw [CdoM.irEnv_eq]
             exact BitVec.isLt _))
         else
           elabSync (← `(theorem $irFunextId $paramBinders* (t : Nat) :
@@ -5456,8 +5525,9 @@ elab "#verify_elab_deep" id:ident : command =>
                 rfl))
               pre := pre.push (← `(tactic| have $hbndId:ident :
                   env1 $(quote w) < 2 ^ $(quote regWs[i]!) := by
-                rw [← $hnextId:ident, Cdo.irState_eq _ _ (by decide)]
-                exact BitVec.isLt _))
+                rw [← $hnextId:ident]
+                exact Eq.mpr (congrArg (· < 2 ^ _)
+                  (Cdo.irState_eq _ _ (by decide) _ _ _)) (BitVec.isLt _)))
             finalArgs := finalArgs.push (← `(Nat.mod_eq_of_lt $hbndId:ident))
             finalArgs := finalArgs.push (← `($hrstId:ident))
             finalArgs := finalArgs.push (← `($hnextId:ident))
@@ -5637,9 +5707,9 @@ elab "#verify_elab_deep" id:ident : command =>
             | _ => `(tactic| (simp only [CdoM.irReads]; exact BitVec.isLt _))
           bndTacs := bndTacs.push (← `(tactic| by_cases $hId:ident : $predT:term))
           bndTacs := bndTacs.push (← `(tactic| rotate_left))
-          bndTacs := bndTacs.push (← `(tactic| rw [if_neg $hId:ident]))
+          bndTacs := bndTacs.push (← `(tactic| set_option linter.deprecated false in rw [if_neg $hId:ident]))
           bndTacs := bndTacs.push (← `(tactic| rotate_left))
-          bndTacs := bndTacs.push (← `(tactic| rw [if_pos $hId:ident, beq_iff_eq.mp $hId:ident, $wRfl:term]))
+          bndTacs := bndTacs.push (← `(tactic| set_option linter.deprecated false in rw [if_pos $hId:ident, beq_iff_eq.mp $hId:ident, $wRfl:term]))
           bndTacs := bndTacs.push closer
         bndTacs := bndTacs.push (← `(tactic| exact Nat.two_pow_pos _))
         elabSync (← `(theorem $dEnvStBndId $paramBinders* (t : Nat)

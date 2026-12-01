@@ -95,7 +95,7 @@ def stateFacts (sp : Sp) (di : DeepInfo) : Array String × List String × List S
   for slot in rdSlots do
     X := X.push s!"  have hRd{slot} : ({sp.rd slot} {sp.sigsAll} t).toNat = {sp.irS} ins t ({slot} : Fin {di.regWs.length}) := by"
     X := X.push s!"    unfold {sp.irS} {sp.inpU}"
-    X := X.push s!"    rw [Cdo.irState_eq {sp.deep} {sp.nm} hinj]"
+    X := X.push s!"    refine Eq.trans ?_ (Cdo.irState_eq {sp.deep} {sp.nm} hinj _ _ _).symm"
     X := X.push s!"    rfl"
     if di.block.contains slot || nestedSlots.contains slot then stFacts := stFacts ++ [s!"hRd{slot}"]
   -- H2e: the loops as values.  A state theorem reads the registers through `rd<slot> <sigsAll> t`, whose arguments
@@ -138,7 +138,8 @@ def slotLines (sp : Sp) (di : DeepInfo) (bn ad : String) (slot : Nat) : Array St
   X := X.push s!"    have hst := {if stName == sp.state then topState sp else s!"{stName} {sp.sigsAll} t"}"
   X := X.push s!"    have h1 : ({ad} ins).val t = {sp.rd slot} {sp.sigsAll} t := by {dupRw}ved_kernel_exact (congrArg (fun x => {sel}) hst)"
   X := X.push s!"    unfold {sp.irS} {sp.inpU}"
-  X := X.push s!"    rw [Cdo.irState_eq {sp.deep} {sp.nm} hinj, h1]"
+  X := X.push s!"    refine Eq.trans ?_ (Cdo.irState_eq {sp.deep} {sp.nm} hinj _ _ _).symm"
+  X := X.push s!"    rw [h1]"
   X := X.push s!"    rfl"
   return X
 

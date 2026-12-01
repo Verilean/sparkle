@@ -121,11 +121,13 @@ expression it has `T(k) = 3 T(k-1) + 2` nodes (checked by the file: `T(10) = 118
 | 12, the same option raised to 20 000 000 | accepted | 101 s, 3.9 GB |
 | 13, the same | accepted | 234 s, 8.6 GB |
 
+(Measured on Lean 4.32.1. On Lean 4.36 depth 11 is accepted at the default budgets; depth 12 is refused there with the same message start and accepted once `synthInstance.maxHeartbeats` is raised, so `Ex9_CryptoRefusals.lean` uses depth 12, the depth that is refused on both versions.)
+
 (The process start costs about 20 s of every figure. Depth 16 with the default
 `ved.u1.proofHeartbeats` was stopped by the 8 000 000-thousand-heartbeat limit after 214 s
 in an earlier run; that figure was measured while another job ran.)
 
-The depth-11 message starts `VED U1 REFUSED sq11 [proof]: errors were logged while elaborating
+The depth-11 message (depth 12 on Lean 4.36) starts `VED U1 REFUSED sq11 [proof]: errors were logged while elaborating
 the proof; first: failed to synthesize Decidable (∀ …`, and then prints the unfolded expression.
 That is the instance-search heartbeat limit (default 20 000): raising it alone makes the same
 circuit pass (**checked**). It is **not** the `simp` step limit of the real row, so this is not a

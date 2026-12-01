@@ -496,8 +496,7 @@ def scriptTextR (nm : HNames) (F : Name) (nDom : Nat) (tbl : DeclTable) (opn : O
   L := L.push s!"  have hltS : ∀ (ins : Nat → String → Nat) (t : Nat), ∀ i : Fin {kF}, {irS} ins t i < 2 ^ ([{", ".intercalate (di.regWs.map toString)}].get ⟨i.val, by simp⟩) := by"
   L := L.push s!"    intro ins t i"
   L := L.push s!"    unfold {irS}"
-  L := L.push s!"    rw [Cdo.irState_eq {ODeep} {ONm} hinj]"
-  L := L.push s!"    exact BitVec.isLt _"
+  L := L.push s!"    exact Eq.mpr (congrArg (· < 2 ^ _) (Cdo.irState_eq {ODeep} {ONm} hinj _ _ _)) (BitVec.isLt _)"
   let st := insts.any (·.stateArg)
   if st then
     -- H2c-state: the instance fact is asked at cycle t under the invariant (goals: h0, hkid, hstep)
@@ -969,7 +968,7 @@ def scriptTextR (nm : HNames) (F : Name) (nDom : Nat) (tbl : DeclTable) (opn : O
       L := L.push s!"      subst ho"
       L := L.push s!"      show E {sq "out"} = _"
       L := L.push s!"      rw [{(rootFact "out").getD "?"}]"
-      L := L.push s!"      try rw [if_pos rfl]"
+      L := L.push s!"      try set_option linter.deprecated false in rw [if_pos rfl]"
       L := L.push s!"      ved_clear_env"
       L := L.push s!"      all_goals simp {outCfg}[Tools.VedU1Contract.srcOf, Tools.VedU1Contract.contractOf, Tools.VedU1Contract.applyIns, {P.contract}, Tools.VedU1Contract.OTy.obs, Tools.VedU1Contract.PTy.obs, {OE}, Tools.VedU1Contract.PTy.sig]"
       L := L.push s!"      all_goals rw [{OTrace}]"
@@ -1003,10 +1002,10 @@ def scriptTextR (nm : HNames) (F : Name) (nDom : Nat) (tbl : DeclTable) (opn : O
         L := L.push s!"        all_goals (try simp only [{hModsN}])"
         L := L.push s!"        all_goals ved_hier_close"
       return "\n".intercalate L.toList
-  L := L.push s!"    simp (config := \{ maxSteps := 4000000 }) [hout, {P.outs}, Tools.VedU1Hier.evalAssignsI, Tools.VedU1Hier.cellVals, {T2}.oracleIE, {hOl}, {P.body}, Sparkle.IR.Semantics.regNexts, {T2}.regOuts, Tools.VedU1Contract.regsOf, {T2}.restrictTo, Tools.VedU1Contract.seedIn, {P.mod}, Tools.VedU1Contract.declWidth, Sparkle.IR.Semantics.evalExpr, Sparkle.IR.Semantics.evalExpr.go, Sparkle.IR.Semantics.evalList, Sparkle.IR.Semantics.evalOp, Sparkle.IR.Semantics.widthOf, Sparkle.IR.Semantics.widthOf.go, Tools.VedU1Hier.upd, Sparkle.IR.Semantics.mask, Sparkle.IR.Semantics.applyNexts, Tools.VedU1Entry.or_mod _ _ _ _ rfl, Nat.shiftRight_eq_div_pow, hrst]"
+  L := L.push s!"    simp (config := \{ maxSteps := 4000000, implicitDefEqProofs := false }) [hout, {P.outs}, Tools.VedU1Hier.evalAssignsI, Tools.VedU1Hier.cellVals, {T2}.oracleIE, {hOl}, {P.body}, Sparkle.IR.Semantics.regNexts, {T2}.regOuts, Tools.VedU1Contract.regsOf, {T2}.restrictTo, Tools.VedU1Contract.seedIn, {P.mod}, Tools.VedU1Contract.declWidth, Sparkle.IR.Semantics.evalExpr, Sparkle.IR.Semantics.evalExpr.go, Sparkle.IR.Semantics.evalList, Sparkle.IR.Semantics.evalOp, Sparkle.IR.Semantics.widthOf, Sparkle.IR.Semantics.widthOf.go, Tools.VedU1Hier.upd, Sparkle.IR.Semantics.mask, Sparkle.IR.Semantics.applyNexts, Tools.VedU1Entry.or_mod _ _ _ _ rfl, Nat.shiftRight_eq_div_pow, hrst]"
   L := L.push s!"    constructor"
   -- the output
-  L := L.push s!"    · try rw [if_pos rfl]"
+  L := L.push s!"    · try set_option linter.deprecated false in rw [if_pos rfl]"
   if st && opn.knot.isNone then
     -- H2c-state: the declaration IS the call on its closed argument; the output is the oracle value
     -- (`{CEq}` is the kernel equation `decl xs = g a`; the conversion itself is left to the kernel)
@@ -1558,7 +1557,7 @@ def phase2 (decl : Name) (stmt : Lean.Expr) (nDom : Nat) (m : Sparkle.IR.AST.Mod
   let prof := (← IO.getEnv "VED_HIER_PROFILE").isSome
   let pf ← try
       withOptions (fun o => (((o.setBool `linter.unusedSimpArgs false).setBool
-          `linter.unusedTactic false).setBool `linter.unreachableTactic false).setBool `profiler prof |>.insert `profiler.threshold (Lean.DataValue.ofNat 500)) <| withoutErrToSorry <| withEnableInfoTree false do
+          `linter.unusedTactic false).setBool `linter.unreachableTactic false).setBool `linter.deprecated false |>.setBool `profiler prof |>.insert `profiler.threshold (Lean.DataValue.ofNat 500)) <| withoutErrToSorry <| withEnableInfoTree false do
         let e ← elabTermEnsuringType stx expected
         synthesizeSyntheticMVarsNoPostponing
         instantiateMVars e

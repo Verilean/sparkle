@@ -279,7 +279,7 @@ What triggers each workflow:
 |---|---|---|
 | `build.yml` (build, tutorial, pages) | push to main, every pull request, dispatch | **none** |
 | `downstream-smoke.yml` | push to main, every pull request, dispatch | **none** |
-| `ved.yml` | pull request: `ved-pr`; weekly schedule and dispatch: `ved-full` | yes: `Sparkle/**`, the VED tools and checks, `lakefile.lean`, toolchain |
+| `ved.yml` (jobs in `ved-run.yml`, once per supported Lean version) | pull request: `ved-pr`; weekly schedule and dispatch: `ved-full` | yes: `Sparkle/**`, the VED tools and checks, `lakefile.lean`, toolchain |
 | `ip-tests.yml` | push, pull request, dispatch | yes: `IP/**`, `Sparkle/**`, `Tests/**`, `Examples/**`, lakefile, toolchain |
 | `research-ux.yml` | dispatch, push to `research/ux-*` only | never on main or pull requests |
 
@@ -391,3 +391,23 @@ Slow targets, the choice made for each, and why:
 | `ved-pr` / `ved-full` | 5851 / 6761 s | try a matrix with the same checks, after splitting the longest step and sharing built dependencies | the steps are independent targets, but each runner may rebuild dependencies; the gain is measured only by a trial |
 | API docs and tutorial image | 475 + 176 s at `main` | docs-path trigger, plus the weekly run | unrelated to whether the code is correct |
 | `lake test` | 243 s | required on a code PR | the regression suite for code changes |
+
+## Changing the supported Lean versions
+
+The list of supported versions is in four places, kept equal by hand:
+`README.md` ("Supported Lean versions"), the matrix of `.github/workflows/ved.yml`,
+the matrix of `.github/workflows/lean-versions.yml`, and `lean-toolchain` (the pin, which
+`Tests/Downstream/ProofConsumer/lean-toolchain` follows).
+
+- **Moving the pin to a new version.**  First run `lean-compat.yml` (dispatch) to see what
+  breaks.  Fix the breaks so that the code still builds on every version that stays supported:
+  prefer forms that exist on all of them (for example `Eq.mpr` / `Eq.trans` instead of `rw`
+  inside generated proofs, lemma names present on every version).  Then change
+  `lean-toolchain`, add the old pin to the two matrices, and dispatch `ved.yml` with
+  `set=full`: every supported version must pass the full set before the pull request is
+  reviewed.
+- **Dropping an old version.**  Remove it from the two matrices and the README table; code
+  that existed only for that version can then be simplified in a separate pull request.
+- **Version-dependent behaviour** (a constant that exists only on some versions, a message
+  that differs) is handled where it is used, by checking for the constant or the behaviour at
+  elaboration time, not by a version-number macro; see `Tests/Ved/StrictAuditCheck.lean`.

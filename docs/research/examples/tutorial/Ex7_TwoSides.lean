@@ -311,17 +311,15 @@ example : irOut add8.ved_contract add8.ved_mod add8.ved_mod.body insA 5
 
 /-! ## Axioms of the theorems added in this file -/
 
-/-- info: 'ok5' depends on axioms: [propext] -/
-#guard_msgs in
-#print axioms ok5
-
-/-- info: 'insBig_not_ok' depends on axioms: [propext] -/
-#guard_msgs in
-#print axioms insBig_not_ok
-
-/-- info: 'insRst_not_ok' depends on axioms: [propext] -/
-#guard_msgs in
-#print axioms insRst_not_ok
+/- Which of the standard axioms a proof uses depends on the Lean version (`propext` alone on 4.32,
+all three on 4.36), so the check is the policy itself: only `propext`, `Classical.choice`,
+`Quot.sound`. -/
+open Lean Elab Command in
+run_cmd do
+  for n in [``ok5, ``insBig_not_ok, ``insRst_not_ok] do
+    let axs ← liftCoreM (collectAxioms n)
+    unless axs.all ([``propext, ``Classical.choice, ``Quot.sound].contains ·) do
+      throwError "{n}: axioms outside the standard three: {axs}"
 
 def insA300 : Nat → String → Nat :=
   mkIns [("_gen_a", [100, 300, 250, 255, 1]), ("_gen_b", [50, 1, 5, 1, 255])]

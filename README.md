@@ -262,6 +262,21 @@ both out of the box:
   with your Lean code. When the DRC flags a timing issue you can actually
   read the generated SV to fix it.
 
+## Supported Lean versions
+
+| Lean | Status | Checked by |
+|---|---|---|
+| `v4.36.0` | **pinned** (`lean-toolchain`); use this one | every workflow (Build, VED, IP Tests, Downstream, Docs) |
+| `v4.35.0` | supported | `ved.yml` (the same VED check set as the pin: `ved-pr` on pull requests, `ved-full` weekly and on demand) and `lean-versions.yml` (default targets, every pull request and push to main) |
+| `v4.32.1` | supported | the same two workflows.  The `proofs/` (Mathlib) and `docbuild/` (doc-gen4) sub-packages stay on v4.32.1 and use Sparkle through a path dependency |
+| newer (`stable`) | not supported yet | `lean-compat.yml`, informational (weekly and on demand) |
+
+A project that depends on Sparkle uses the toolchain of the Sparkle commit it
+pins (see [How_To_Use.md](docs/reference/How_To_Use.md)).  "Supported" means
+the library and the whole VED check set (the per-circuit proofs and the strict
+axiom audit) pass on that version; a change that breaks one supported version
+fails CI.  IP Tests, Downstream and the tutorial run on the pinned version.
+
 ## Quick Start
 
 **Prerequisites:** a **glibc ≥ 2.34** Linux (Ubuntu 22.04+,

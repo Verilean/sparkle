@@ -220,7 +220,7 @@ def proveByScript (decl : Name) (n : Name) (ty : Lean.Expr) (text : String) : Te
   let errsBefore := (← Core.getMessageLog).toList.filter (·.severity == .error) |>.length
   let pf ← try
       withOptions (fun o => ((o.setBool `linter.unusedSimpArgs false).setBool `linter.unusedTactic false).setBool
-          `linter.unreachableTactic false) <| withoutErrToSorry <| withEnableInfoTree false do
+          `linter.unreachableTactic false |>.setBool `linter.deprecated false) <| withoutErrToSorry <| withEnableInfoTree false do
         let e ← elabTermEnsuringType stx ty
         synthesizeSyntheticMVarsNoPostponing
         instantiateMVars e
@@ -400,7 +400,7 @@ def fuseOne (decl : Name) (kids : Array Kid) (pw : Bool) (xs : Array Lean.Expr) 
   let pwPart := if pwNames.isEmpty then "" else ", ".intercalate (pwNames.toList.map fun n => toString (userName n)) ++ ", "
   proveByScript decl hWAn hWAty s!"by
   intro {intros} t x y h
-  {OPEN} first | (simp only [{toString (userName waName)}, Tools.VedComposeMultiCircuit.sat, {plumbingL}, {sigvalL}, h]; done) | (simp only [{toString (userName waName)}, Tools.VedComposeMultiCircuit.sat, {pwPart}{plumbingL}, {sigvalL}, h]; done) | (simp only [{toString (userName waName)}, Tools.VedComposeMultiCircuit.sat, {reachPart}{plumbingL}, {sigvalL}, h])"
+  {OPEN} first | (simp only [{toString (userName waName)}, Tools.VedComposeMultiCircuit.sat, {plumbingL}, {sigvalL}, h] <;> (try rfl); done) | (simp only [{toString (userName waName)}, Tools.VedComposeMultiCircuit.sat, {pwPart}{plumbingL}, {sigvalL}, h] <;> try rfl; done) | (simp only [{toString (userName waName)}, Tools.VedComposeMultiCircuit.sat, {reachPart}{plumbingL}, {sigvalL}, h] <;> try rfl)"
   let hWBty ← mkForallFVars xs (← withLocalDeclD `t natTy fun t => withLocalDeclD `x liveATy fun xv => withLocalDeclD `x' liveATy fun xv' =>
       withLocalDeclD `y liveBTy fun yv => withLocalDeclD `y' liveBTy fun yv' => do
     let hx ← mkEq (← valAt xv t) (← valAt xv' t)
@@ -410,7 +410,7 @@ def fuseOne (decl : Name) (kids : Array Kid) (pw : Bool) (xs : Array Lean.Expr) 
   let hWBn := base ++ Name.mkSimple (sfx ++ "_hWB")
   proveByScript decl hWBn hWBty s!"by
   intro {intros} t x x' y y' hx hy
-  {OPEN} first | (simp only [{toString (userName wbName)}, Tools.VedComposeMultiCircuit.sat, {pwPart}{plumbingL}, {sigvalL}, hx, hy]; done) | (simp only [{toString (userName wbName)}, Tools.VedComposeMultiCircuit.sat, {reachPart}{plumbingL}, {sigvalL}, hx, hy])"
+  {OPEN} first | (simp only [{toString (userName wbName)}, Tools.VedComposeMultiCircuit.sat, {pwPart}{plumbingL}, {sigvalL}, hx, hy] <;> (try rfl); done) | (simp only [{toString (userName wbName)}, Tools.VedComposeMultiCircuit.sat, {reachPart}{plumbingL}, {sigvalL}, hx, hy] <;> try rfl)"
   -- the fused run and the equation
   let some (.defnInfo _) := (← getEnv).find? ``Sparkle.Core.runCircuitH | refuse decl "open" m!"no runCircuitH"
   let instF1 ← mkAppOptM ``Sparkle.Core.HListWireable #[some αF] >>= fun t => synthInstance t
@@ -944,10 +944,10 @@ def genOpenMulti (decl : Name) (stmt : Lean.Expr) (nDom : Nat) (tbl : DeclTable)
   intro {intros} o t x y h
   cases t with
   | zero =>
-    {OPEN} simp only [{fU}, {plumbingL}]
+    {OPEN} simp only [{fU}, {plumbingL}] <;> try rfl
   | succ s =>
     have hs := h s (Nat.lt_succ_self s)
-    {OPEN} simp only [{fU}, {plumbingL}, {sigvalL}, hs]"
+    {OPEN} simp only [{fU}, {plumbingL}, {sigvalL}, hs] <;> try rfl"
           Tools.VedU2HierDbg.openTick "hcF end"
           -- hcO
           let hcOName := base ++ Name.mkSimple (openSuf ++ "_hcO")
@@ -963,11 +963,11 @@ def genOpenMulti (decl : Name) (stmt : Lean.Expr) (nDom : Nat) (tbl : DeclTable)
   intro {intros} o o' x t h
   cases t with
   | zero =>
-    {OPEN} simp only [{fU}, {plumbingL}]
+    {OPEN} simp only [{fU}, {plumbingL}] <;> try rfl
   | succ s =>
     have hs := h s (Nat.lt_succ_self s)
     obtain ⟨{pat}⟩ := hs
-    {OPEN} simp only [{fU}, {plumbingL}, {sigvalL}, {", ".intercalate hn}]"
+    {OPEN} simp only [{fU}, {plumbingL}, {sigvalL}, {", ".intercalate hn}] <;> try rfl"
           Tools.VedU2HierDbg.openTick "hcO end"
           -- the children's pointwise lemmas (option `pw`; none when a child is not pointwise or not a function of signals)
           let mut pwNames : Array Name := #[]
@@ -988,9 +988,9 @@ def genOpenMulti (decl : Name) (stmt : Lean.Expr) (nDom : Nat) (tbl : DeclTable)
             let hyp ← agreeBelow x y t
             let c := mkAppN eConst #[mkAppN osConst (xs ++ #[x]), mkAppN osConst (xs ++ #[y]), t]
             mkForallFVars #[t, x, y] (← mkArrow hyp c))
-          let hOsOld := s!"simp only [{osU}, {reachOs}{plumbingL}, {sigvalL}, hx, and_self, and_true]"
+          let hOsOld := s!"simp only [{osU}, {reachOs}{plumbingL}, {sigvalL}, hx, and_self, and_true] <;> try rfl"
           let hOsClose := if pwNames.isEmpty then hOsOld else
-            s!"first | (simp only [{osU}, {", ".intercalate (pwNames.toList.map fun n => toString (userName n))}, {plumbingL}, {sigvalL}, hx, and_self, and_true]; done) | ({hOsOld})"
+            s!"first | (simp only [{osU}, {", ".intercalate (pwNames.toList.map fun n => toString (userName n))}, {plumbingL}, {sigvalL}, hx, and_self, and_true] <;> (try rfl); done) | ({hOsOld})"
           -- option `ved.compose.multiOut`: the leaves of a call of a SEQUENTIAL struct-valued child (it has registers): its output at
           -- cycle `i` reads the arguments at every cycle `≤ i`, so the leaf is proved from the child's own theorem
           -- (`Tools.VedU2Hier.bundle_causal`, the argument observations agreeing at every `k ≤ i`), never by unfolding the child
@@ -1020,8 +1020,8 @@ def genOpenMulti (decl : Name) (stmt : Lean.Expr) (nDom : Nat) (tbl : DeclTable)
               s!"  have hp{n} := {ln} {intros} t x y h k (by omega)")
             let prodNames := String.intercalate " | " (prodL.map fun (n, _) => s!"exact hp{n}")
             let nPorts := kid.tbl.ins.length
-            let closeAll := if prodNames.isEmpty then s!"{OPEN} simp only [{reachL}, {plumbingL}, {sigvalL}, hxk]"
-              else s!"first | {prodNames} | ({OPEN} simp only [{reachL}, {plumbingL}, {sigvalL}, hxk])"
+            let closeAll := if prodNames.isEmpty then s!"{OPEN} simp only [{reachL}, {plumbingL}, {sigvalL}, hxk] <;> try rfl"
+              else s!"first | {prodNames} | ({OPEN} simp only [{reachL}, {plumbingL}, {sigvalL}, hxk] <;> try rfl)"
             proveByScript decl hobsName hobsTy s!"by
   intro {intros} t x y h i hi k hk
   have hxk := h k (by omega)

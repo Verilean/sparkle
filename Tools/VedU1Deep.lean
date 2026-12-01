@@ -222,8 +222,7 @@ def buildDeepWith (stmtDecl decl : Name) (tbl : DeclTable) (nm : Names) (m : Spa
     `(tactic| have $h:ident : ∀ ins t, $irS ins t ⟨$(quote i), by decide⟩ < 2 ^ $wS := by
         intro ins t
         unfold $irS:ident
-        rw [Cdo.irState_eq $deep $nmC hinj]
-        exact BitVec.isLt _)
+        exact Eq.mpr (congrArg (· < 2 ^ _) (Cdo.irState_eq $deep $nmC hinj _ _ _)) (BitVec.isLt _))
   let hlIds ← (List.range k).toArray.mapM fun i => freshId s!"hl{i}"
   let hlTacs ← (List.range k).toArray.mapM fun i => do
     let h : Ident := hltIds[i]!

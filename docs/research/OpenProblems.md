@@ -100,7 +100,7 @@ changed code, and a mutant (one changed constant, one swapped operand) is refuse
 
 *Where.* Lemmas next to `Tools/VedU1WireShare.lean` and `Tools/VedU1Wire.lean`; script changes in
 `Tools/VedU1Entry.lean`. *Check to add.* `Tests/Ved/<Name>Check.lean` with the accept case and
-the controls, a `lean_lib` entry in `lakefile.lean` and a step in `.github/workflows/ved.yml`.
+the controls, a `lean_lib` entry in `lakefile.lean` and a step in `.github/workflows/ved-run.yml`.
 
 ## 2. Memories inside sub-modules
 
