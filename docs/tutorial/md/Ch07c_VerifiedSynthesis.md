@@ -58,7 +58,9 @@ flowchart TD
   M["IR module delay8.ved_mod<br/>from synthesizeCombinational"]
   O["optimised IR<br/>optimizeModule"]
   T["SystemVerilog text<br/>shipping printer (partial def)"]
-  P["IR read back<br/>parser"]
+  P["tree parsed back<br/>shipping parser"]
+  A["SV syntax tree<br/>emitAstExpr (total copy)"]
+  L["IR expression again<br/>lowerT (total copy)"]
   S["SystemVerilog model<br/>runModuleSV (SVSemantics)"]
   H["yosys, FPGA, C simulator"]
   F -->|synthesise| M
@@ -66,20 +68,22 @@ flowchart TD
   O -->|print| T
   T -->|parse back| P
   T -->|consumed by| H
+  M -->|"one expression"| A
+  A -->|lower| L
   F <-.->|"① delay8.ved_u1: PROVED<br/>same outputs at every cycle"| M
-  M <-.->|"② delay8_certified: PROVED<br/>IR run = SV model run"| S
-  M <-.->|"③ roundtrip_sem: PROVED for SFrag expressions<br/>emit then lower back keeps width and value"| P
+  M <-.->|"② delay8_certified: PROVED for the fixed seed seed8<br/>IR run = SV model run"| S
+  M <-.->|"③ roundtrip_sem: PROVED for SFrag expressions<br/>width and value kept"| L
   classDef proved fill:#e6f4ea,stroke:#1e7e34
   classDef open fill:#fdecea,stroke:#b3261e
-  class F,M,S proved
+  class F,M,S,A,L proved
   class O,T,P,H open
 ```
 
 | | Between | Theorem | What it gives | Section |
 |---|---|---|---|---|
 | ① | the declaration and the IR module | `delay8.ved_u1` | the same outputs at every cycle, for every input stream that fits the widths, with reset held at 0 | §7c.1–§7c.6 |
-| ② | the IR module and the SystemVerilog model | `delay8_certified` | the run of the IR equals the run of the SystemVerilog model, for every cycle count and every state | §7c.10 |
-| ③ | an IR expression and the expression read back from its text | `roundtrip_sem` | the width and the value are kept, for expressions in the fragment `SFrag` | §7c.10 |
+| ② | the IR module and the SystemVerilog model | `delay8_certified` | for the example's fixed seed `seed8` (the stream 5, 9, 9, 3, 7, clipped to the widths): the run of the IR equals the run of the SystemVerilog model, for every cycle count and every state | §7c.10 |
+| ③ | an IR expression and `(emitAstExpr wof e).bind lowerT` | `roundtrip_sem` | the syntax tree, lowered back, keeps the width and the value, for expressions in the fragment `SFrag`.  It is about the tree, not the printed text | §7c.10 |
 
 What the figure does not connect (red boxes):
 
@@ -89,10 +93,13 @@ What the figure does not connect (red boxes):
 - **The optimiser.** `optimizeModule` has no theorem.  ① and ② are about
   the module before it.
 - **The printed text.** ② and ③ are about total copies of the printer
-  and the parser (`emitAssigns`/`emitRegs`, `emitAstExpr`, `lowerT`).
-  The shipping printer is a `partial def`, so no proof can compute with
-  it.  `#guard` checks tie it to the copies on listed inputs only.
-- **Parsing back loses facts.** For example, an asynchronous and a
+  (`emitAssigns`/`emitRegs`, `emitAstExpr`) and of the lowering
+  (`lowerT`), not about the text.  The shipping printer is a
+  `partial def`, so no proof can compute with it.  `#guard` checks tie
+  it to the copies on listed inputs only.
+- **Text to tree.** Printing the text and parsing it back with the
+  shipping parser has no theorem: it is checked on listed inputs only
+  (§7c.10, "Text to tree").  It also loses facts: an asynchronous and a
   synchronous reset print differently, but parse to the same tree.
 - **The tools.** yosys, the FPGA flow and the C simulator have no
   theorem; co-simulation tests only.
