@@ -1429,6 +1429,25 @@ open Lean Elab Tactic in
     throwError "ved_has_loop: no Signal.loop in the goal"
 
 open Lean Elab Tactic Meta in
+/-- `fix_ite_inst`: give every `ite`/`dite` of the goal the `Decidable` instance synthesized for ITS condition.  Since 4.3x
+`dsimp`-style rewriting of a condition no longer visits the instance argument, so after the stage-1 `simp` the condition
+mentions `(loop f).val t` while the instance still mentions the unreduced `mkRegList (loop f) ..`; `rw` then abstracts the
+loop term in the condition only and its motive is not type correct.  The new goal is definitionally the old one (the
+kernel checks it). -/
+elab "fix_ite_inst" : tactic => withMainContext do
+  let g ← getMainGoal
+  let tgt ← instantiateMVars (← g.getType)
+  let tgt' ← Meta.transform tgt (post := fun e => do
+    if (e.isAppOfArity ``ite 5 || e.isAppOfArity ``dite 5) then
+      let args := e.getAppArgs
+      let i? ← (try some <$> synthInstance (mkApp (mkConst ``Decidable) args[1]!) catch _ => pure none)
+      match i? with
+      | some i => if i == args[2]! then return .done e else return .done (mkAppN e.getAppFn (args.set! 2 i))
+      | none => return .done e
+    else return .done e)
+  if tgt' != tgt then replaceMainGoal [← g.replaceTargetDefEq tgt']
+
+open Lean Elab Tactic Meta in
 /-- `sparkle_clear_values`: `clear_value *` without the per-hypothesis `isTypeCorrect` of core's `MVarId.clearValue`.
 On Lean 4.36 that check (now at `implicit` transparency) exhausted the heartbeat budget on the first `let` of crc16's
 shared route (73 s; 5 ms without it, 4.32.1: within budget).  The kernel checks the final proof term, so a clearing that
@@ -4644,6 +4663,7 @@ elab "#verify_elab_deep" id:ident : command =>
                 innerBlock (← `((($qId).val $iId = $packI) ∧ $gBody))
                   (← `((fun $iId $hiId => ⟨$hqId $iId (by omega), $hgId $iId (by omega)⟩))) d (lvl + 1)
             alts := alts.push (← `(tactic| (
+              fix_ite_inst
               erw [loop_trace_guardedP_at _ (fun $sId => $packS) (fun $iId => $gBody) ?$hsId _ $guard]
               case $hsId:ident =>
                 intro $uId:ident $qId:ident $hqId:ident $hgId:ident
@@ -4689,6 +4709,7 @@ elab "#verify_elab_deep" id:ident : command =>
                 `(tactic| all_goals (try funext $addrId:ident))
               else `(tactic| skip)
             alts := alts.push (← `(tactic| (
+              fix_ite_inst
               erw [loop_trace_guardedP_at _ (fun $sId => $packS) (fun $iId => $gBody) ?$hsId _ $guard]
               case $hsId:ident =>
                 intro $uId:ident $qId:ident $hqId:ident $hgId:ident
