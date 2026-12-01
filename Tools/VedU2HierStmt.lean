@@ -253,7 +253,7 @@ theorem open_eq_evalAssigns (d : Design) (we : WEnv) (mems : MEnv) (O : String �
         funext n
         by_cases hn : n = l
         · subst hn; simp [oracleSeed, instOutsOf, hlr, upd]
-        · simp [oracleSeed, instOutsOf, hn, Ne.symm hn, upd]
+        · simp [oracleSeed, instOutsOf, hn, Ne.symm hn, upd] <;> congr
     | register o c r e i =>
       have hcell : cellVals we (oracleIE d O) (Stmt.register o c r e i) env0 = some [] := rfl
       rw [evalAssignsI_cons_some we _ _ _ _ _ hcell]
