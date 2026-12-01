@@ -577,11 +577,11 @@ def gateBoundary (decl : Name) (run : Nat → CommandElabM Unit) : CommandElabM 
 -- limit = size accepts (the same module under another name has the same tree size)
 open Lean Elab Command in
 run_cmd do
-  let nA ← gateBoundary ``lgA fun g => do elabCommand (← `(set_option ved.mem.loopGate $(quote g) in #ved_u1_mem lgA))
-  let nB ← gateBoundary ``lgB fun g => do elabCommand (← `(set_option ved.mem.loopGate $(quote g) in #ved_u1_mem lgB))
+  let nA ← gateBoundary ``lgA fun g => do elabCommand (← `(set_option ved.mem.loopGate $(Lean.Syntax.mkNumLit (toString g)) in #ved_u1_mem lgA))
+  let nB ← gateBoundary ``lgB fun g => do elabCommand (← `(set_option ved.mem.loopGate $(Lean.Syntax.mkNumLit (toString g)) in #ved_u1_mem lgB))
   unless nA == nB do throwError "lgA and lgB have different tree sizes: {nA} {nB}"
   -- a sufficient h0Budget with the tight gate (= size): accepted
-  let ms ← msgsOf (do elabCommand (← `(set_option ved.mem.h0Budget 5000000 in set_option ved.mem.loopGate $(quote nA) in #ved_u1_mem lgC)))
+  let ms ← msgsOf (do elabCommand (← `(set_option ved.mem.h0Budget 5000000 in set_option ved.mem.loopGate $(Lean.Syntax.mkNumLit (toString nA)) in #ved_u1_mem lgC)))
   unless ms.all (fun m => (m.splitOn " error: ").length == 1) do throwError "lgC: not accepted at gate {nA}: {ms}"
 
 
