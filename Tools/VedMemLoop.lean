@@ -1181,7 +1181,7 @@ elab "ved_mem_addr" : tactic => withMainContext do
   for pass in [0:2] do
     if !remaining then break
     if pass == 1 then
-      try evalTactic (← `(tactic| simp (config := {contextual := true}) only [↓reduceIte, ite_true, ite_false, if_true, if_false])) catch _ => pure ()
+      try evalTactic (← `(tactic| simp (config := {contextual := true}) only [↓reduceIte, ite_true, ite_false, ite_true, ite_false])) catch _ => pure ()
       dbgT "addr: contextual simp done"
     for _ in [0:8] do
       let tgt ← instantiateMVars (← getMainTarget)
