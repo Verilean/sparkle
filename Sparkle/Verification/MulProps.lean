@@ -10,8 +10,6 @@
   After processing all bits of the multiplier, rd + rdx = rs1 * rs2.
 -/
 
-import Std.Tactic.BVDecide
-
 namespace Sparkle.Verification.MulProps
 
 /-! ## Carry-Save Step Definition -/
@@ -43,15 +41,76 @@ def carrySaveN : Nat → BitVec 64 → BitVec 64 → BitVec 64 → BitVec 64 →
   by 1 propagates it to the next bit position.
 -/
 
+/-- Nat form of the carry-save identity: XOR is the sum bit, majority the carry bit. -/
+private theorem nat_mod2_tb (n : Nat) : n % 2 = if n.testBit 0 then 1 else 0 := by
+  rw [Nat.testBit_zero]; rcases Nat.mod_two_eq_zero_or_one n with h | h <;> simp [h]
+
+private theorem nat_cs_aux (k : Nat) : ∀ x y z : Nat, x + y + z ≤ k →
+    (x ^^^ y ^^^ z) + 2 * ((x &&& y) ||| (x &&& z) ||| (y &&& z)) = x + y + z := by
+  induction k with
+  | zero => intro x y z h; have : x = 0 := by omega
+            have : y = 0 := by omega
+            have : z = 0 := by omega
+            subst_vars; simp
+  | succ k ih =>
+    intro x y z hk
+    by_cases h0 : x + y + z = 0
+    · have : x = 0 := by omega
+      have : y = 0 := by omega
+      have : z = 0 := by omega
+      subst_vars; simp
+    have ih' := ih (x / 2) (y / 2) (z / 2) (by omega)
+    have dX : (x ^^^ y ^^^ z) / 2 = x / 2 ^^^ y / 2 ^^^ z / 2 := by
+      apply Nat.eq_of_testBit_eq; intro i
+      simp [Nat.testBit_xor, Nat.testBit_div_two]
+    have dM : ((x &&& y) ||| (x &&& z) ||| (y &&& z)) / 2
+        = (x / 2 &&& y / 2) ||| (x / 2 &&& z / 2) ||| (y / 2 &&& z / 2) := by
+      apply Nat.eq_of_testBit_eq; intro i
+      simp [Nat.testBit_or, Nat.testBit_and, Nat.testBit_div_two]
+    have mX := Nat.div_add_mod (x ^^^ y ^^^ z) 2
+    have mM := Nat.div_add_mod (((x &&& y) ||| (x &&& z) ||| (y &&& z))) 2
+    have rX := nat_mod2_tb (x ^^^ y ^^^ z)
+    have rM := nat_mod2_tb (((x &&& y) ||| (x &&& z) ||| (y &&& z)))
+    have rx := nat_mod2_tb x
+    have ry := nat_mod2_tb y
+    have rz := nat_mod2_tb z
+    simp only [Nat.testBit_xor, Nat.testBit_or, Nat.testBit_and] at rX rM
+    have ex := Nat.div_add_mod x 2
+    have ey := Nat.div_add_mod y 2
+    have ez := Nat.div_add_mod z 2
+    rw [← dX, ← dM] at ih'
+    have tx : x.testBit 0 = decide (x % 2 = 1) := Nat.testBit_zero x
+    have ty : y.testBit 0 = decide (y % 2 = 1) := Nat.testBit_zero y
+    have tz : z.testBit 0 = decide (z % 2 = 1) := Nat.testBit_zero z
+    rw [tx, ty, tz] at rX rM
+    rcases Nat.mod_two_eq_zero_or_one x with hx | hx <;>
+    rcases Nat.mod_two_eq_zero_or_one y with hy | hy <;>
+    rcases Nat.mod_two_eq_zero_or_one z with hz | hz <;>
+    simp (config := {decide := true}) only [hx, hy, hz, ite_true, ite_false] at rX rM <;> omega
+
+private theorem nat_cs (x y z : Nat) :
+    (x ^^^ y ^^^ z) + 2 * ((x &&& y) ||| (x &&& z) ||| (y &&& z)) = x + y + z :=
+  nat_cs_aux (x + y + z) x y z (Nat.le_refl _)
+
+theorem carrySave_add_eq (n : Nat) (a b c : BitVec n) :
+    (a ^^^ b ^^^ c) + (((a &&& b) ||| (a &&& c) ||| (b &&& c)) <<< 1)
+    = a + b + c := by
+  apply BitVec.eq_of_toNat_eq
+  have h := nat_cs a.toNat b.toNat c.toNat
+  simp only [BitVec.toNat_add, BitVec.toNat_xor, BitVec.toNat_and, BitVec.toNat_or,
+    BitVec.toNat_shiftLeft, Nat.shiftLeft_eq, Nat.pow_one]
+  rw [Nat.add_mod_mod, Nat.mod_add_mod]
+  rw [Nat.mul_comm, h]
+
 /-- Carry-save addition identity for 4-bit vectors. -/
 theorem carrySave_add_eq_4 (a b c : BitVec 4) :
     (a ^^^ b ^^^ c) + (((a &&& b) ||| (a &&& c) ||| (b &&& c)) <<< 1)
-    = a + b + c := by bv_decide
+    = a + b + c := carrySave_add_eq _ a b c
 
 /-- Carry-save addition identity for 8-bit vectors. -/
 theorem carrySave_add_eq_8 (a b c : BitVec 8) :
     (a ^^^ b ^^^ c) + (((a &&& b) ||| (a &&& c) ||| (b &&& c)) <<< 1)
-    = a + b + c := by bv_decide
+    = a + b + c := carrySave_add_eq _ a b c
 
 /-! ## Concrete Correctness Verification
 
@@ -144,10 +203,10 @@ theorem full_adder_bit (a b c : Bool) :
 -/
 
 /-- Carry-save addition identity for 64-bit vectors.
-    Proved by bv_decide (SAT-based bitvector decision procedure). -/
+    Instance of the general `carrySave_add_eq`. -/
 theorem carrySave_add_eq_64 (a b c : BitVec 64) :
     (a ^^^ b ^^^ c) + (((a &&& b) ||| (a &&& c) ||| (b &&& c)) <<< 1)
-    = a + b + c := by bv_decide
+    = a + b + c := carrySave_add_eq _ a b c
 
 /-- After one step: rd' + rdx' = rd + rdx + partial_product.
     This holds because carry-save addition preserves the sum. -/
@@ -167,7 +226,7 @@ theorem step_shifts (rd rdx rs1 rs2 : BitVec 64) :
   simp [carrySaveStep]
 
 /-- Small-width carry-save equals multiplication (4-bit, 2 steps).
-    Proves the full equivalence for small inputs via bv_decide. -/
+    Proves the full equivalence for small inputs exhaustively. -/
 def carrySaveStep4 (rd rdx rs1 rs2 : BitVec 4) :
     BitVec 4 × BitVec 4 × BitVec 4 × BitVec 4 :=
   let pp := if rs1.getLsbD 0 then rs2 else 0#4
@@ -183,12 +242,12 @@ def carrySaveN4 : Nat → BitVec 4 → BitVec 4 → BitVec 4 → BitVec 4 →
     carrySaveN4 n rd' rdx' rs1' rs2'
 
 /-- 4-bit carry-save multiplication: 4 steps of shift-and-add = multiply.
-    Proved by bv_decide (exhaustive SAT over all 4-bit inputs). -/
+    Checked exhaustively over all 4-bit inputs by the kernel. -/
 theorem carrySave_eq_mul_4 (a b : BitVec 4) :
     let (rd, rdx, _, _) := carrySaveN4 4 0 0 a b
     rd ^^^ rdx = a * b := by
-  simp only [carrySaveN4, carrySaveStep4]
-  bv_decide
+  revert a b
+  decide +kernel
 
 /-- Oracle correctness: for 32-bit unsigned multiply,
     carrySaveN 32 matches direct multiplication.
