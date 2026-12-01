@@ -560,7 +560,7 @@ open Lean Elab Command in
 /-- The tree size of a loop is version-dependent (core's elaboration of the module changes the term), so it is read off the refusal at
 `loopGate 1` instead of being pinned: that refusal names the configured limit and the size; the limit `size - 1` refuses, naming itself;
 the limit `size` accepts (no message).  `run g` elaborates the entry command for the module under test with `loopGate g`. -/
-def gateBoundary (decl : Name) (run : Nat → CommandElabM Unit) : CommandElabM Nat := do
+def gateBoundary (decl : Name) (accept : Bool) (run : Nat → CommandElabM Unit) : CommandElabM Nat := do
   let ms1 ← msgsOf (run 1)
   let some n := treeOfRefusal ms1 | throwError "{decl}: no tree size in the refusal at gate 1: {ms1}"
   unless ms1.length == 1 && (ms1.head!.splitOn s!"VED U1 REFUSED {decl} [proof]: ved_loop_unfold_mem: the loop has {n} tree nodes, more than the configured limit ved.mem.loopGate (1); raise it with `set_option ved.mem.loopGate N` or disable the gate with `set_option ved.mem.loopGate 0`").length == 2 do
@@ -568,7 +568,8 @@ def gateBoundary (decl : Name) (run : Nat → CommandElabM Unit) : CommandElabM 
   let ms2 ← msgsOf (run (n - 1))
   unless ms2.length == 1 && (ms2.head!.splitOn s!"the loop has {n} tree nodes, more than the configured limit ved.mem.loopGate ({n - 1})").length == 2 do
     throwError "{decl}: gate {n - 1} (size - 1) did not refuse with its value named: {ms2}"
-  let ms3 ← msgsOf (run n)
+  -- (an accepted run stores the theorem under the declaration's name, so only one name per module takes the accepting run)
+  let ms3 ← if accept then msgsOf (run n) else pure []
   unless ms3.all (fun m => (m.splitOn ": error: ").length == 1) do
     throwError "{decl}: gate {n} (= size) did not accept: {ms3}"
   return n
@@ -577,8 +578,8 @@ def gateBoundary (decl : Name) (run : Nat → CommandElabM Unit) : CommandElabM 
 -- limit = size accepts (the same module under another name has the same tree size)
 open Lean Elab Command in
 run_cmd do
-  let nA ← gateBoundary ``lgA fun g => do elabCommand (← `(set_option ved.mem.loopGate $(Lean.Syntax.mkNumLit (toString g)) in #ved_u1_mem lgA))
-  let nB ← gateBoundary ``lgB fun g => do elabCommand (← `(set_option ved.mem.loopGate $(Lean.Syntax.mkNumLit (toString g)) in #ved_u1_mem lgB))
+  let nA ← gateBoundary ``lgA false fun g => do elabCommand (← `(set_option ved.mem.loopGate $(Lean.Syntax.mkNumLit (toString g)) in #ved_u1_mem lgA))
+  let nB ← gateBoundary ``lgB true fun g => do elabCommand (← `(set_option ved.mem.loopGate $(Lean.Syntax.mkNumLit (toString g)) in #ved_u1_mem lgB))
   unless nA == nB do throwError "lgA and lgB have different tree sizes: {nA} {nB}"
   -- a sufficient h0Budget with the tight gate (= size): accepted
   let ms ← msgsOf (do elabCommand (← `(set_option ved.mem.h0Budget 5000000 in set_option ved.mem.loopGate $(Lean.Syntax.mkNumLit (toString nA)) in #ved_u1_mem lgC)))
