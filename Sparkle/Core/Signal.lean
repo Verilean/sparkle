@@ -468,11 +468,9 @@ private unsafe def memoryImpl {addrWidth dataWidth : Nat}
         let mut step ← stepRef.get
         while step + 1 < t do
           -- Evaluate signals BEFORE touching the array ref
-          -- through the IO barrier, so the compiler cannot move an evaluation past
-          -- the `take` below (Lean 4.36 sank the pure `let`s into the branch)
-          let we ← evalSignalAt writeEnable.val step
-          let waddr := (← evalSignalAt writeAddr.val step).toNat
-          let wdata ← evalSignalAt writeData.val step
+          let we := writeEnable.val step
+          let waddr := (writeAddr.val step).toNat
+          let wdata := writeData.val step
           if we && waddr < size then
             -- Briefly take, mutate in-place (rc=1), set back
             let arr ← arrRef.take
@@ -480,8 +478,7 @@ private unsafe def memoryImpl {addrWidth dataWidth : Nat}
           step := step + 1
         stepRef.set step
         -- Evaluate read address first
-        let raddrV ← evalSignalAt readAddr.val (t - 1)
-        let raddr := raddrV.toNat
+        let raddr := (readAddr.val (t - 1)).toNat
         -- Briefly take to read
         let arr ← arrRef.take
         let result := if raddr < arr.size then arr[raddr]! else 0#dataWidth
@@ -623,11 +620,9 @@ private unsafe def memoryComboReadImpl {addrWidth dataWidth : Nat}
         -- Process writes from step 0..t-1
         while step < t do
           -- Evaluate signals BEFORE touching the array ref
-          -- through the IO barrier, so the compiler cannot move an evaluation past
-          -- the `take` below (Lean 4.36 sank the pure `let`s into the branch)
-          let we ← evalSignalAt writeEnable.val step
-          let waddr := (← evalSignalAt writeAddr.val step).toNat
-          let wdata ← evalSignalAt writeData.val step
+          let we := writeEnable.val step
+          let waddr := (writeAddr.val step).toNat
+          let wdata := writeData.val step
           if we && waddr < size then
             -- Briefly take, mutate in-place (rc=1), set back
             let arr ← arrRef.take
@@ -635,7 +630,7 @@ private unsafe def memoryComboReadImpl {addrWidth dataWidth : Nat}
           step := step + 1
         stepRef.set step
         -- Evaluate read address BEFORE taking array
-        let raddr := (← evalSignalAt readAddr.val t).toNat
+        let raddr := (readAddr.val t).toNat
         -- Briefly take to read
         let arr ← arrRef.take
         let result := if raddr < arr.size then arr[raddr]! else 0#dataWidth
@@ -725,11 +720,9 @@ private unsafe def memoryWithInitImpl {addrWidth dataWidth : Nat}
         let mut step ← stepRef.get
         while step + 1 < t do
           -- Evaluate signals BEFORE touching the array ref
-          -- through the IO barrier, so the compiler cannot move an evaluation past
-          -- the `take` below (Lean 4.36 sank the pure `let`s into the branch)
-          let we ← evalSignalAt writeEnable.val step
-          let waddr := (← evalSignalAt writeAddr.val step).toNat
-          let wdata ← evalSignalAt writeData.val step
+          let we := writeEnable.val step
+          let waddr := (writeAddr.val step).toNat
+          let wdata := writeData.val step
           if we && waddr < size then
             -- Briefly take, mutate in-place (rc=1), set back
             let arr ← arrRef.take
@@ -737,11 +730,10 @@ private unsafe def memoryWithInitImpl {addrWidth dataWidth : Nat}
           step := step + 1
         stepRef.set step
         -- Evaluate read address first
-        let raddrV ← evalSignalAt readAddr.val (t - 1)
-        let raddr := raddrV.toNat
+        let raddr := (readAddr.val (t - 1)).toNat
         -- Briefly take to read
         let arr ← arrRef.take
-        let result := if raddr < arr.size then arr[raddr]! else initData raddrV
+        let result := if raddr < arr.size then arr[raddr]! else initData (readAddr.val (t - 1))
         arrRef.set arr
         return result
       return (⟨fun t =>
