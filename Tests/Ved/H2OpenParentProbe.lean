@@ -115,7 +115,9 @@ def kernelVerdict (nm : Name) (stmt : Syntax) : TermElabM Bool := do
   -- and the environment is restored either way, so nothing is left behind
   let env ← getEnv
   try
-    addDecl (.thmDecl { name := nm, levelParams := [], type := ty, value })
+    -- synchronous: with `Elab.async` a kernel refusal is reported by a later task instead of being thrown here
+    withOptions (·.setBool `Elab.async false) do
+      addDecl (.thmDecl { name := nm, levelParams := [], type := ty, value })
     setEnv env
     return true
   catch _ =>
