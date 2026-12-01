@@ -959,7 +959,8 @@ def withProofBudget {α} (k : TermElabM α) : TermElabM α := do
   let heartbeats := max c.maxHeartbeats (ved.u1.proofHeartbeats.get c.options * 1000)
   -- 384-bit registers (`2 ^ 384`) are evaluated, not left symbolic.  `withOptions` (not
   -- `{ c with options := … }`) keeps Lean 4.36's `Core.Context.optionFlags` in step.
-  withOptions (fun o => o.insert `exponentiation.threshold (.ofNat 4096)) <|
+  -- (`linter.deprecated` off: the generated scripts use lemma names that are deprecated on some Lean versions only)
+  withOptions (fun o => (o.insert `exponentiation.threshold (.ofNat 4096)).setBool `linter.deprecated false) <|
   withTheReader Core.Context
     (fun c => { c with maxRecDepth := recDepth, maxHeartbeats := heartbeats }) k
 

@@ -599,7 +599,7 @@ def checkU2H (decl : Name) (stmt : Lean.Expr) (nDom : Nat) (m : Sparkle.IR.AST.M
     let pf ← tryCatchRuntimeEx
         (withProofBudget <|
         withOptions (fun o => ((o.setBool `linter.unusedSimpArgs false).setBool
-            `linter.unusedTactic false).setBool `linter.unreachableTactic false) <| withoutErrToSorry do
+            `linter.unusedTactic false).setBool `linter.unreachableTactic false |>.setBool `linter.deprecated false) <| withoutErrToSorry do
           let e ← elabTermEnsuringType stx expected
           synthesizeSyntheticMVarsNoPostponing
           instantiateMVars e)

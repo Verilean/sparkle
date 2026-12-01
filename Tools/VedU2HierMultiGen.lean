@@ -220,7 +220,7 @@ def proveByScript (decl : Name) (n : Name) (ty : Lean.Expr) (text : String) : Te
   let errsBefore := (← Core.getMessageLog).toList.filter (·.severity == .error) |>.length
   let pf ← try
       withOptions (fun o => ((o.setBool `linter.unusedSimpArgs false).setBool `linter.unusedTactic false).setBool
-          `linter.unreachableTactic false) <| withoutErrToSorry <| withEnableInfoTree false do
+          `linter.unreachableTactic false |>.setBool `linter.deprecated false) <| withoutErrToSorry <| withEnableInfoTree false do
         let e ← elabTermEnsuringType stx ty
         synthesizeSyntheticMVarsNoPostponing
         instantiateMVars e
