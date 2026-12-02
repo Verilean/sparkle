@@ -205,7 +205,7 @@ open Lean Meta in
   4.32.1 and 4.36); the caller's context value is put back, so a depth raised in the context alone is
   kept. -/
 def withAuxKernelBudget (x : MetaM α) : MetaM α := do
-  let depth ← getMaxRecDepth
+  let depth := (← readThe Core.Context).maxRecDepth
   let caller := maxHeartbeats.get (← getOptions)
   withOptions (fun o => (o.setBool `Elab.async false).set `maxHeartbeats (auxKernelBudget caller)) do
     withTheReader Core.Context (fun ctx => { ctx with maxRecDepth := depth }) x

@@ -26,7 +26,7 @@ open Lean Meta Tools.VedU1ScriptSeq
 /-- what an auxiliary theorem's check runs under: (maxHeartbeats option, Elab.async, maxRecDepth) -/
 def probe : MetaM (Nat × Bool × Nat) := withAuxKernelBudget do
   let o ← getOptions
-  return (maxHeartbeats.get o, o.getBool `Elab.async true, ← getMaxRecDepth)
+  return (maxHeartbeats.get o, o.getBool `Elab.async true, (← readThe Core.Context).maxRecDepth)
 
 /-- info: (50, false, 512) -/
 #guard_msgs in
