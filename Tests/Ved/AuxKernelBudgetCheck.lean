@@ -23,54 +23,54 @@ open Lean Meta Tools.VedU1ScriptSeq
 #guard auxKernelBudget 200000 == auxKernelCap
 #guard auxKernelBudget auxKernelCap == auxKernelCap
 
-/-- what an auxiliary theorem's check runs under: (maxHeartbeats option, Elab.async, maxRecDepth) -/
-def probe : MetaM (Nat × Bool × Nat) := withAuxKernelBudget do
+/-- what an auxiliary theorem's check runs under: maxHeartbeats option, Elab.async, context maxRecDepth -/
+def probe : MetaM String := withAuxKernelBudget do
   let o ← getOptions
-  return (maxHeartbeats.get o, o.getBool `Elab.async true, (← readThe Core.Context).maxRecDepth)
+  return s!"maxHeartbeats {maxHeartbeats.get o}, async {o.getBool `Elab.async true}, \
+    maxRecDepth {(← readThe Core.Context).maxRecDepth}"
 
-/-- info: (50, false, 512) -/
-#guard_msgs in
-set_option maxHeartbeats 50 in
-run_meta logInfo m!"{← probe}"
+/-- run `x` with the caller's `maxHeartbeats` OPTION set to `n` (the elaborator's own budget,
+`Core.Context.maxHeartbeats`, is left as it is: a low caller limit is a limit on the kernel) -/
+def callerLimit (n : Nat) (x : MetaM α) : MetaM α := withOptions (·.set `maxHeartbeats n) x
 
-/-- info: (20000, false, 512) -/
+/-- info: maxHeartbeats 50, async false, maxRecDepth 512 -/
 #guard_msgs in
-run_meta logInfo m!"{← probe}"
+run_meta logInfo (← callerLimit 50 probe)
 
-/-- info: (20000, false, 512) -/
+/-- info: maxHeartbeats 20000, async false, maxRecDepth 512 -/
 #guard_msgs in
-set_option maxHeartbeats 0 in
-run_meta logInfo m!"{← probe}"
+run_meta logInfo (← probe)
 
-/-- info: (20000, false, 4321) -/
+/-- info: maxHeartbeats 20000, async false, maxRecDepth 512 -/
 #guard_msgs in
-run_meta do
-  let r ← withTheReader Core.Context (fun ctx => { ctx with maxRecDepth := 4321 }) probe
-  logInfo m!"{r}"
+run_meta logInfo (← callerLimit 0 probe)
+
+/-- info: maxHeartbeats 20000, async false, maxRecDepth 4321 -/
+#guard_msgs in
+run_meta logInfo (← withTheReader Core.Context (fun ctx => { ctx with maxRecDepth := 4321 }) probe)
 
 /-- a value the kernel must compute to check `heavy = 1999000` -/
 def heavy : Nat := (List.range 2000).foldl (· + ·) 0
 
-/-- add `heavy = 1999000` as an auxiliary theorem (proof `rfl`, checked by the kernel only);
-on an error, fall back -/
+/-- add `heavy = 1999000` as an auxiliary theorem (proof `rfl`: only the kernel computes `heavy`);
+on an error, fall back and say which error it was -/
 def attempt : MetaM String := do
   let T ← mkEq (mkConst ``heavy) (mkNatLit 1999000)
   let v ← mkEqRefl (mkConst ``heavy)
   try
     discard <| withAuxKernelBudget (mkAuxTheorem T v)
-    return "aux"
+    return "aux theorem added"
   catch e =>
-    return s!"fallback: {← e.toMessageData.toString}"
+    let s ← e.toMessageData.toString
+    return if (s.splitOn "deterministic timeout").length > 1 then "fallback after a kernel timeout"
+      else s!"fallback after another error: {s}"
 
-/-- info: aux -/
+/-- info: aux theorem added -/
 #guard_msgs in
-run_meta logInfo m!"{← attempt}"
+run_meta logInfo (← attempt)
 
-/--
-info: fallback: (kernel) deterministic timeout
--/
+/-- info: fallback after a kernel timeout -/
 #guard_msgs in
-set_option maxHeartbeats 50 in
-run_meta logInfo m!"{← attempt}"
+run_meta logInfo (← callerLimit 50 attempt)
 
 end Tests.Ved.AuxKernelBudgetCheck
