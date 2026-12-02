@@ -53,12 +53,13 @@ run_meta logInfo (← withTheReader Core.Context (fun ctx => { ctx with maxRecDe
 def heavy : Nat := (List.range 2000).foldl (· + ·) 0
 
 /-- add `heavy = 1999000` as an auxiliary theorem (proof `rfl`: only the kernel computes `heavy`);
-on an error, fall back and say which error it was -/
+on an error, fall back and say which error it was.  `cache := false`: each call runs the kernel (the cache would
+return the theorem added by an earlier call) -/
 def attempt : MetaM String := do
   let T ← mkEq (mkConst ``heavy) (mkNatLit 1999000)
   let v ← mkEqRefl (mkConst ``heavy)
   try
-    discard <| withAuxKernelBudget (mkAuxTheorem T v)
+    discard <| withAuxKernelBudget (mkAuxTheorem T v (cache := false))
     return "aux theorem added"
   catch e =>
     let s ← e.toMessageData.toString
