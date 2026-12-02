@@ -661,16 +661,25 @@ Apache License 2.0 — see [LICENSE](LICENSE).
   firtool-generated RTL is our production-scale validation corpus; the
   SystemVerilog front-end owes its current robustness to round-tripping
   all 2,048 files of the Kunminghu core.
-- Community contributors — among them
-  [Jing Xiong](https://github.com/menik1126) (parameterised /
-  retained-dimension width support across all backends, #124/#130),
-  [xiangze](https://github.com/xiangze) (the CUDA batch-simulation
-  backend that seeded the GPU work), and
-  [Mark Christiaens](https://github.com/mark-christiaens) (the verified
-  RV32 divider proof, the sub-module instance-duplication fix, and CI
-  robustness work).  Per-phase credits live in
-  [docs/CHANGELOG.md](docs/CHANGELOG.md); the full picture is the
-  [contributor graph](https://github.com/Verilean/sparkle/graphs/contributors).
+- Community contributors (pull requests):
+  - [xiangze](https://github.com/xiangze): the CUDA batch-simulation backend that seeded the GPU work, the FPU with proofs (#31), the bit-slice operator `v[hi,lo]` and its proofs (#27), the guide to using Sparkle from an external project (#26), and the first `sorry` fix (#3);
+  - [Jing Xiong](https://github.com/menik1126): native symbolic widths for combinational RTL (#124) and retained parameters across all backends (#130);
+  - [Mark Christiaens](https://github.com/mark-christiaens): the verified RV32 divider proof (#65), the sub-module instance-duplication fix (reported in #107), and CI robustness work;
+  - [Felix Arnold](https://github.com/plex1): the `registerWithEnable` hold-semantics fix across disabled cycles (#135);
+  - [Kansuke Habano](https://github.com/habakan): the elaborator fix that routes a raw projection of a `hardware_module` result through its port map (#164);
+  - [Willem Vanhulle](https://github.com/wvhulle): exported FFI symbols so clean `precompileModules` builds succeed (#55);
+  - [Trevor Morris](https://github.com/gotrevor): doc-gen4 moved into its own `docbuild/` sub-project (#76).
+- Bug reports and requests that led to fixes:
+  - [thomasnormal](https://github.com/thomasnormal): five SystemVerilog transpiler bugs (#41 to #45: reduction-AND width, dropped chained instances, operand signedness, parameter default widths, `casez` wildcards);
+  - [gleachkr](https://github.com/gleachkr): the tutorial failing to verify (#24);
+  - [ymherklotz](https://github.com/ymherklotz): the out-of-date `lake-manifest.json` (#1);
+  - [sparkwenc](https://github.com/sparkwenc): the request to keep up with the latest stable Lean (#166), which led to the Lean 4.36 pin and the multi-version CI.
+
+  Per-phase credits live in [docs/CHANGELOG.md](docs/CHANGELOG.md); the full picture is the [contributor graph](https://github.com/Verilean/sparkle/graphs/contributors).
+- Related verification work whose ideas shaped the per-circuit proofs (VED), compared in [docs/research/RelatedWork.md](docs/research/RelatedWork.md):
+  - [Kami](https://github.com/mit-plv/kami), whose modular refinement guided the composition theorems, and [Kôika](https://github.com/mit-plv/koika);
+  - the ACL2 hardware libraries SV, [SVL](https://pmc.ncbi.nlm.nih.gov/articles/PMC7363191/) and [SVEXL](https://github.com/acl2/acl2/tree/master/books/centaur/svl/svexl), for hierarchical evaluation and node tables with a soundness lemma per node;
+  - [RP-Rewriter](https://arxiv.org/abs/2009.13765), for rewriting that does not re-rewrite terms it has already simplified.
 - Built with [Lean 4](https://lean-lang.org/)
 - Golden-reference cycle-accurate simulation via
   [Verilator](https://www.veripool.org/verilator/) — used both
