@@ -178,6 +178,38 @@ open Lean Meta Elab Tactic in
     | some h => evalTactic (← `(tactic| simp only [$ids,*, -Nat.reduceAdd] at $h:ident))
     | none => evalTactic (← `(tactic| simp only [$ids,*, -Nat.reduceAdd]))
 
+/-- The kernel heartbeat cap (in thousands, like `maxHeartbeats`) for the check of one auxiliary
+theorem of `ved_seq_aux`: 7 times the largest one of the 2 500 auxiliary theorems of the VED checks
+(2 878 thousand).  On the 384-bit rows (`synth_fp2MulC0`) the proof of the `hv` step leaves the
+unfolding of `BitVec.extractLsb'` / `BitVec.ule` on a symbolic 385-bit value to the kernel (`simp`
+skips definitional steps, `implicitDefEqProofs`), which ran 160 s and 24 GiB on Lean 4.36 before
+"deep recursion" (Lean 4.32.1 stops this attempt earlier, in the `simp`).  Under the cap the attempt
+fails at about 4 GiB and the fallback script runs as before. -/
+def auxKernelCap : Nat := 20000
+
+/-- The kernel budget of an auxiliary theorem's check, from the caller's `maxHeartbeats`: the caller's
+limit, but at most `auxKernelCap`.  `0` means "no limit" in `maxHeartbeats`, so a caller without a
+limit gets the cap; a smaller caller limit is kept as it is (never raised). -/
+def auxKernelBudget (caller : Nat) : Nat :=
+  if caller == 0 then auxKernelCap else min caller auxKernelCap
+
+open Lean Meta in
+/-- Run `x` (which adds auxiliary theorems) with a bounded, synchronous kernel check:
+* `maxHeartbeats` becomes `auxKernelBudget` of the caller's.  The kernel reads its budget from the
+  options at each `addDecl` (`Lean/AddDecl.lean`), as a budget of its own, so this is the only budget
+  it has; the elaborator's budget (`Core.Context.maxHeartbeats` / `initHeartbeats`) is not changed by
+  `withOptions` and stays the caller's.
+* `Elab.async` is off, so a kernel refusal is thrown here, where the calling script can fall back,
+  instead of being reported when the task is awaited much later.
+* `withOptions` also resets the context's `maxRecDepth` to the option's value (`Core.withOptions`,
+  4.32.1 and 4.36); the caller's context value is put back, so a depth raised in the context alone is
+  kept. -/
+def withAuxKernelBudget (x : MetaM α) : MetaM α := do
+  let depth ← getMaxRecDepth
+  let caller := maxHeartbeats.get (← getOptions)
+  withOptions (fun o => (o.setBool `Elab.async false).set `maxHeartbeats (auxKernelBudget caller)) do
+    withTheReader Core.Context (fun ctx => { ctx with maxRecDepth := depth }) x
+
 open Lean Meta Elab Tactic in
 /-- `ved_seq_next s [ex]`: for every loop in the context, read its state at `s + 1` off the body
 ONCE (`ved_hUj : (loop F).val (s+1) = …` in the variables of `ved_seq_gen`), so that no goal has
@@ -208,14 +240,8 @@ open Lean Meta Elab Tactic in
     setGoals saved
     let val ← instantiateMVars mv
     let T1 ← instantiateMVars ty
-    -- The kernel check of the auxiliary theorem is bounded: it runs here (not as an asynchronous task that is awaited
-    -- much later) under a kernel heartbeat limit of 20 000 thousand, 7 times the largest one of the 2 500 auxiliary theorems of
-    -- the VED checks (2 878 thousand).  On the 384-bit rows (`synth_fp2MulC0`) the proof of the `hv` step leaves the
-    -- unfolding of `BitVec.extractLsb'` / `BitVec.ule` on a symbolic 385-bit value to the kernel (`simp` skips
-    -- definitional steps, `implicitDefEqProofs`), which ran 160 s and 24 GiB on Lean 4.36 before "deep recursion" (Lean 4.32.1
-    -- stops this attempt earlier, in the `simp`).  The attempt then fails as before and the fallback script runs.
-    withOptions (fun o => (o.setBool `Elab.async false).set `maxHeartbeats (20000 : Nat)) do
-      mkAuxTheorem T1 val (zetaDelta := true)
+    -- Bounded, synchronous kernel check: see `withAuxKernelBudget`.
+    withAuxKernelBudget (mkAuxTheorem T1 val (zetaDelta := true))
   let auxS ← Term.exprToSyntax aux
   evalTactic (← `(tactic| have $h:ident := $auxS))
 
