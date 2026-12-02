@@ -182,7 +182,7 @@ jobs:
             builds: |
               Tests.Ved.VedMemCheck Tests.Ved.VedMemWriteCheck Tests.Ved.VedMemShapeCheck Tests.Ved.VedMemOrderCheck Tests.Ved.VedMemWidthCheck
               Tests.Ved.StrictAuditCheck
-              Tests.Ved.VedGetDKernelCheck
+              Tests.Ved.VedGetDKernelCheck Tests.Ved.AuxKernelBudgetCheck
               Tests.Ved.VedOmegaCCheck
               Tests.Ved.VedOmegaCacheCheck Tests.Ved.VedSeqBoolsCheck
               Tests.Ved.RegDedupWidthCheck Tests.Ved.NestedCacheCheck
@@ -363,7 +363,7 @@ jobs:
             builds: |
               Tests.Ved.VedMemCheck Tests.Ved.VedMemWriteCheck Tests.Ved.VedMemShapeCheck Tests.Ved.VedMemOrderCheck Tests.Ved.VedMemWidthCheck
               Tests.Ved.StrictAuditCheck
-              Tests.Ved.VedGetDKernelCheck
+              Tests.Ved.VedGetDKernelCheck Tests.Ved.AuxKernelBudgetCheck
               Tests.Ved.VedOmegaCCheck
               Tests.Ved.VedOmegaCacheCheck Tests.Ved.VedSeqBoolsCheck
               Tests.Ved.RegDedupWidthCheck Tests.Ved.NestedCacheCheck

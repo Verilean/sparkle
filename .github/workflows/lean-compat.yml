@@ -2,8 +2,7 @@ name: Lean compatibility (informational)
 
 # Builds the default targets with newer Lean toolchains than the pinned one
 # (the supported older versions are built on every PR by lean-versions.yml),
-# and on toolchains that have it (v4.35.0+) runs `lake check` and
-# `lake check --paranoid`:
+# and on toolchains that have it (v4.35.0+) runs `lake check`:
 #
 # * `lake check` re-checks the exported default targets in the kernel and
 #   fails on any axiom outside {propext, Classical.choice, Quot.sound}.
@@ -12,14 +11,17 @@ name: Lean compatibility (informational)
 #   `lake check` is expected to pass; a failure is a new violation.  It checks
 #   the default targets only: it is not a re-check of the VED checks or of the
 #   327-row coverage.
-# * `--paranoid` also runs the bundled external checkers.  It runs only on
-#   schedule / dispatch, with a time limit (it can exhaust a hosted runner).
+# * `lake check --paranoid` (the bundled external checkers) is not run here:
+#   on a hosted runner it exhausted the machine and the runner was shut down,
+#   taking the whole row with it (exit 143; runs 46571285286, 46766627148),
+#   which no step time limit or continue-on-error prevents.  Run it on a
+#   larger machine instead (docs/research/BuildAndCI.md).
 #
-# Informational: the build, check and paranoid steps are continue-on-error,
+# Informational: the build and check steps are continue-on-error,
 # so their failures are recorded (outcome, failing declarations and axioms)
 # before anything stops.  A failed build then fails the job in the last
 # step, so a toolchain that cannot build Sparkle does not show as a green
-# row; `lake check` / `--paranoid` failures do not fail the job.  Infrastructure steps: a row whose elan
+# row; `lake check` failures do not fail the job.  Infrastructure steps: a row whose elan
 # install or toolchain download fails, or whose log upload fails, fails the
 # job, so such errors stay visible instead of being reported as results.
 # Do not make this a required check.  Per toolchain, the outcomes and the
@@ -95,18 +97,6 @@ jobs:
         fi
         exit $rc
 
-    - name: lake check --paranoid
-      id: paranoid
-      # Not on pull requests: its external checkers (lean4lean, nanoda over ~170k
-      # declarations) ran past the runner's limits (exit 143 / "runner lost
-      # communication", run 46571285286).  Bounded so it cannot take the row down.
-      if: steps.check.outputs.skipped != 'true' && github.event_name != 'pull_request'
-      timeout-minutes: 25
-      continue-on-error: true
-      run: |
-        set -o pipefail
-        lake check --paranoid 2>&1 | tee paranoid.log
-
     - name: Summary
       if: always()
       run: |
@@ -125,7 +115,6 @@ jobs:
             echo "| lake check | not available |"
           else
             echo "| lake check | ${{ steps.check.outcome }} |"
-            echo "| lake check --paranoid | ${{ steps.paranoid.outcome }} |"
           fi
           # Diagnostics.  `lake check` (Lake/CLI/Check.lean, checkUsedAxioms)
           # prints "Uses axioms: ..." and then one "Axiom 'A' is not permitted;
@@ -133,7 +122,7 @@ jobs:
           # "error: " only before the first; those lines are kept, as are the
           # kernel verdicts.
           diag='^error|^Uses (no )?axioms|^(error: )?Axiom .* is not permitted|kernel (rejected|accepts)|^Error while interacting'
-          for f in build check paranoid; do
+          for f in build check; do
             [ -f "$f.log" ] || continue
             n=$(grep -cE '^error' "$f.log")
             v=$(grep -cE '^(error: )?Axiom .* is not permitted' "$f.log")

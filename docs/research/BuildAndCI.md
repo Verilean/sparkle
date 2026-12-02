@@ -411,3 +411,19 @@ the matrix of `.github/workflows/lean-versions.yml`, and `lean-toolchain` (the p
 - **Version-dependent behaviour** (a constant that exists only on some versions, a message
   that differs) is handled where it is used, by checking for the constant or the behaviour at
   elaboration time, not by a version-number macro; see `Tests/Ved/StrictAuditCheck.lean`.
+
+### `lake check --paranoid`
+
+`lake check --paranoid` (Lean 4.35+, the kernel re-check plus the bundled external checkers
+over the default targets, about 170 000 declarations) does not fit a GitHub-hosted runner: the
+runner was shut down mid-run (exit 143), so it is not in any workflow.  Run it by hand on a
+machine with at least 32 GB of memory, after `lake build`:
+
+```
+lake check            # kernel re-check; fails on an axiom outside propext / Classical.choice / Quot.sound
+lake check --paranoid # also the external checkers
+```
+
+Run it before a release and after moving the pin.  On Linux it needs a writable `$XDG_RUNTIME_DIR`
+(it sandboxes the checkers with bubblewrap).
+

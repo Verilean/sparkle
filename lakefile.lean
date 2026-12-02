@@ -406,6 +406,10 @@ lean_lib «Tests.Ved.StrictAuditCheck» where
 lean_lib «Tests.Ved.VedGetDKernelCheck» where
   roots := #[`Tests.Ved.VedGetDKernelCheck]
 
+-- the kernel budget of ved_seq_aux auxiliary theorems (capped caller limit, kept recDepth, sync refusal)
+lean_lib «Tests.Ved.AuxKernelBudgetCheck» where
+  roots := #[`Tests.Ved.AuxKernelBudgetCheck]
+
 lean_lib «Tests.Ved.VedOmegaCCheck» where
   roots := #[`Tests.Ved.VedOmegaCCheck]
 
