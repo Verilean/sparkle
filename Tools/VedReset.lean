@@ -267,4 +267,152 @@ theorem stepModule_isSome_env (we : WEnv) (body : List Stmt) (hp : ∀ s ∈ bod
     (regNexts_isSome_env we M body hp envF envF' (by rw [hR]; rfl))
   simp [stepModule, hA', hR', memNexts_plain we body hp M envF']
 
+
+/-! ## Lemma 1: prefix runs
+
+Evaluation success does not depend on values (`regNexts` evaluates every register input before it
+looks at the reset), so one successful cycle makes every run succeed, whatever the seed and
+whatever the state (arbitrary non-register names, free clock). -/
+
+theorem runSt_isSome (we : WEnv) (body : List Stmt) (hp : ∀ s ∈ body, IsPlain s) (M : MEnv)
+    (hstep : ∃ env0, (stepModule we body env0 M).isSome)
+    (seed : Nat → (String → Nat) → Env) :
+    ∀ (k : Nat) (st : String → Nat), (runSt we body seed M k st).isSome
+  | 0, st => rfl
+  | k + 1, st => by
+    obtain ⟨env0, h0⟩ := hstep
+    obtain ⟨⟨envF, nexts, M'⟩, hs⟩ := Option.isSome_iff_exists.mp
+      (stepModule_isSome_env we body hp M (env0' := seed k st) h0)
+    have ih := runSt_isSome we body hp M ⟨env0, h0⟩ seed k (applyNexts st nexts)
+    obtain ⟨⟨rest, st'⟩, hr⟩ := Option.isSome_iff_exists.mp ih
+    have hM := stepModule_mems_plain hp hs
+    subst hM
+    simp [runSt, hs, hr]
+
+/-- One successful cycle exists when a run of positive length succeeds. -/
+theorem step_of_runModule {we : WEnv} {body : List Stmt}
+    {seed : Nat → (String → Nat) → Env} {k : Nat} {st : String → Nat} {M : MEnv}
+    {es : List Env} (h : runModule we body seed (k + 1) st M = some es) :
+    ∃ env0, (stepModule we body env0 M).isSome := by
+  rw [runModule_first] at h
+  cases hs : stepModule we body (seed k st) M with
+  | none => rw [hs] at h; exact absurd h (by simp)
+  | some p => exact ⟨seed k st, by rw [hs]; rfl⟩
+
+/-! ## Lemma 4: run split (oldest-first) -/
+
+/-- A `(k + a)`-cycle run is the first `a` cycles (seeded with the later indices) followed by
+the remaining `k` cycles from the state they leave. -/
+theorem runSt_split_some (we : WEnv) (body : List Stmt) (seed : Nat → (String → Nat) → Env)
+    (M : MEnv) (k : Nat) :
+    ∀ (a : Nat) (st st1 st2 : String → Nat) (e1 e2 : List Env),
+      runSt we body (fun j => seed (j + k)) M a st = some (e1, st1) →
+      runSt we body seed M k st1 = some (e2, st2) →
+      runSt we body seed M (k + a) st = some (e1 ++ e2, st2)
+  | 0, st, st1, st2, e1, e2, h1, h2 => by
+    simp only [runSt, Option.some.injEq, Prod.mk.injEq] at h1
+    obtain ⟨rfl, rfl⟩ := h1
+    simpa using h2
+  | a + 1, st, st1, st2, e1, e2, h1, h2 => by
+    simp only [runSt, Option.bind_eq_bind] at h1
+    cases hs : stepModule we body (seed (a + k) st) M with
+    | none => rw [hs] at h1; exact absurd h1 (by simp)
+    | some p =>
+      obtain ⟨envF, nexts, M'⟩ := p
+      rw [hs] at h1
+      simp only [Option.bind_some] at h1
+      cases hr : runSt we body (fun j => seed (j + k)) M a (applyNexts st nexts) with
+      | none => rw [hr] at h1; exact absurd h1 (by simp)
+      | some q =>
+        obtain ⟨rest, st'⟩ := q
+        rw [hr] at h1
+        simp only [Option.bind_some, Option.some.injEq, Prod.mk.injEq] at h1
+        obtain ⟨rfl, rfl⟩ := h1
+        have ih := runSt_split_some we body seed M k a _ _ _ _ _ hr h2
+        have hk : k + (a + 1) = (k + a) + 1 := rfl
+        rw [hk]
+        simp only [runSt, Option.bind_eq_bind]
+        have hka : seed (k + a) st = seed (a + k) st := by rw [Nat.add_comm k a]
+        rw [hka, hs]
+        simp only [Option.bind_some]
+        rw [ih]
+        rfl
+
+/-! ## Lemma 5 (shift): the seed only matters below the run length -/
+
+theorem runSt_congr_seed (we : WEnv) (body : List Stmt) (M : MEnv)
+    (seed seed' : Nat → (String → Nat) → Env) :
+    ∀ (k : Nat), (∀ j, j < k → ∀ st, seed j st = seed' j st) →
+    ∀ (st : String → Nat), runSt we body seed M k st = runSt we body seed' M k st
+  | 0, _, st => rfl
+  | k + 1, h, st => by
+    simp only [runSt]
+    rw [h k (Nat.lt_succ_self k) st]
+    have ih := runSt_congr_seed we body M seed seed' k (fun j hj => h j (Nat.lt_succ_of_lt hj))
+    simp only [ih]
+
+/-! ## Lemma 2: the reset step -/
+
+theorem regNexts_reset (we : WEnv) (mems : MEnv) :
+    ∀ (b : List Stmt), (∀ s ∈ b, IsPlain s) → ∀ (env : Env) (l : List (String × Nat)),
+    regNexts we mems b env = some l →
+    (∀ o c rn k e i, Stmt.register o c (rn, k) e i ∈ b → env rn ≠ 0) →
+    l = (regsOf b).map (fun q => (q.1, encodeInit q.2.2.2 (we q.1)))
+  | [], _, env, l, h, _ => by
+    simp only [regNexts, Option.some.injEq] at h; subst h; rfl
+  | s :: rest, hp, env, l, h, hrst => by
+    have hs := hp s (List.mem_cons_self ..)
+    have hrest := fun x hx => hp x (List.mem_cons_of_mem _ hx)
+    cases s with
+    | assign x r =>
+      simp only [regNexts] at h
+      simpa [regsOf] using regNexts_reset we mems rest hrest env l h
+        (fun o c rn k e i hm => hrst o c rn k e i (List.mem_cons_of_mem _ hm))
+    | register o c rk e i =>
+      obtain ⟨rn, kd⟩ := rk
+      have hne := hrst o c rn kd e i (List.mem_cons_self ..)
+      simp only [regNexts, Option.bind_eq_bind] at h
+      cases hv : evalExpr we env e with
+      | none => rw [hv] at h; exact absurd h (by simp)
+      | some vin =>
+        rw [hv] at h
+        simp only [Option.bind_some] at h
+        cases hr : regNexts we mems rest env with
+        | none => rw [hr] at h; exact absurd h (by simp)
+        | some nexts =>
+          rw [hr] at h
+          simp only [Option.bind_some, Option.some.injEq] at h
+          subst h
+          have := regNexts_reset we mems rest hrest env nexts hr
+            (fun o c rn k e i hm => hrst o c rn k e i (List.mem_cons_of_mem _ hm))
+          simp [regsOf, hne, this]
+    | memory _ _ _ _ _ _ _ _ _ _ _ _ => exact absurd hs (by simp [IsPlain])
+    | inst _ _ _ => exact absurd hs (by simp [IsPlain])
+
+theorem applyNexts_cons (st : String → Nat) (k' : String) (v' : Nat)
+    (rest : List (String × Nat)) (n : String) :
+    applyNexts st ((k', v') :: rest) n = if k' = n then v' else applyNexts st rest n := by
+  unfold applyNexts
+  by_cases h : k' = n
+  · simp [h]
+  · simp [h]
+
+theorem applyNexts_of_mem (st : String → Nat) :
+    ∀ (P : List (String × Nat)), (P.map Prod.fst).Nodup →
+    ∀ (k : String) (v : Nat), (k, v) ∈ P → applyNexts st P k = v
+  | [], _, k, v, h => by simp at h
+  | (k', v') :: rest, hn, k, v, h => by
+    rw [applyNexts_cons]
+    simp only [List.map_cons, List.nodup_cons, List.mem_map] at hn
+    by_cases hk : k' = k
+    · subst hk
+      simp only [if_true]
+      rcases List.mem_cons.mp h with he | he
+      · exact (Prod.mk.inj he).2.symm
+      · exact absurd ⟨(k', v), he, rfl⟩ hn.1
+    · rw [if_neg hk]
+      rcases List.mem_cons.mp h with he | he
+      · exact absurd (Prod.mk.inj he).1.symm hk
+      · exact applyNexts_of_mem st rest hn.2 k v he
+
 end Tools.VedReset
