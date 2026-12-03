@@ -1,6 +1,6 @@
 # VED with reset: draft statement (Issue sparkle-ved-reset)
 
-Status: draft for review.  Nothing here is implemented yet.
+Status: draft for review, revision 2 (after the review of 21549ba7).  Nothing is implemented yet.
 
 ## Why
 
@@ -22,36 +22,66 @@ this out to keep the first proofs simple.  This unit adds it.
 
 ## Draft statement (synchronous reset, unit 1)
 
-For a module with registers and no memories (memories: see Scope), with contract `c` and
-declaration `f`:
+Scope of unit 1: modules with registers and **no memories and no instances** (both are later
+units).  The contract binds the reset: `c.clkRst = some (clk, rst)`.
+
+The statement mirrors `OutputsOn` / `OutputsStmt` (`Tools/VedU1Contract.lean:409`, `:470`):
+the same seeding (`seedFwd`), the same quantification over every well-ordered arrangement of
+the body, every output, every cycle.  Only the start state, the reset pattern and the time
+shift differ.
 
 ```
-ResetStmt c m f :=
-  ∀ (s0 : String → Nat), StateOk m s0 →          -- any power-up state, each register in its width
-  ∀ (r : Nat) (ins : Nat → String → Nat),
-    DataOk c m ins →                             -- data inputs fit their widths (as in InputsOk)
-    (∀ t ≤ r, ins t rst ≠ 0) →                   -- reset held for cycles 0..r
-    (∀ t > r, ins t rst = 0) →                   -- then released
-  ∀ K, ∃ envs, runModule … (seed from ins) K s0 … = some envs ∧
-    ∀ t, r < t → t < K → each output at cycle t
-         = the projection of f (fun u => ins (u + r + 1)) at cycle t - r - 1
+/-- data inputs fit their widths (the first clause of InputsOk); the reset is free -/
+def DataOk (c : Contract) (m : Module) (ins : Nat → String → Nat) : Prop :=
+  ∀ t, ∀ p ∈ c.dataInputs, ins t p.name < 2 ^ declWidth m p.name
+
+/-- reset held for cycles 0..r, released after -/
+def ResetPrefix (c : Contract) (r : Nat) (ins : Nat → String → Nat) : Prop :=
+  ∀ kr, c.clkRst = some kr → (∀ t ≤ r, ins t kr.2 ≠ 0) ∧ (∀ t, r < t → ins t kr.2 = 0)
+
+/-- any power-up state: each register within its width; every other name arbitrary -/
+def StateOk (m : Module) (s0 : String → Nat) : Prop :=
+  ∀ q ∈ regsOf m.body, s0 q.1 < 2 ^ declWidth m q.1
+
+def ResetOn (c : Contract) (m : Module) (b : List Stmt) (f : c.table.Ty) : Prop :=
+  ∀ s0, StateOk m s0 → ∀ r ins, DataOk c m ins → ResetPrefix c r ins → ∀ K, ∃ envs,
+    runModule (declWidth m) b (seedFwd m K ins) K s0 (fun _ _ => 0) = some envs ∧
+    ∀ t, r < t → t < K → ∀ o ∈ c.outputs, ∃ env, envs[t]? = some env ∧
+      env o.name = srcOf c f (fun u => ins (u + r + 1)) o.name (t - r - 1)
+
+def ResetStmt (c : Contract) (m : Module) (f : c.table.Ty) : Prop :=
+  ∀ b, b.Perm m.body → Sparkle.IR.Reorder.WO [] b → ResetOn c m b f
 ```
 
-Outputs during the reset cycles (`t ≤ r`) are not specified: they depend on the unknown state.
+The trace is **oldest-first**: with `seedFwd`, `envs[t]` is cycle `t` (`seedFwd_time`,
+`runModule_first`).  The shifted stream `fun u => ins (u + r + 1)` keeps the reset at 0 and
+the data inputs in range, so it satisfies `InputsOk`.  Outputs during the reset cycles
+(`t ≤ r`) are not specified: they depend on the unknown state.
 
 **Plan for the proof: one general theorem, not a per-circuit one.**
 
 ```
-theorem resetStmt_of_u1 : U1Stmt c m f → NoMemories m → ResetStmt c m f
+theorem resetStmt_of_u1 : U1Stmt c m f → NoMemories m → NoInstances m → ResetStmt c m f
 ```
 
-1. *Reset step.*  In a cycle with the reset non-zero, `regNexts` returns `init` for every
-   register, whatever the state.  So after cycle `r` the state is `st0`.
-2. *Run split.*  A run of `K` cycles is the run of the first `r+1` cycles, followed by a run
-   of `K-r-1` cycles from the state the first part leaves.  This needs a `runModule` append
-   lemma (the trace is built newest-first, see `seedFwd_time`).
-3. *Shift.*  The second part starts in `st0` with reset 0 and the shifted input stream.  That
-   is exactly what `OutputsStmt` covers, so the existing `f.ved_u1` gives the outputs.
+Lemmas, each proved once:
+
+1. **Reset prefix runs.**  `runModule` over cycles `0..r` returns `some`.  Evaluation success
+   does not depend on values: `regNexts` evaluates every register input *before* it looks at
+   the reset, so the prefix needs the same evaluation success as an ordinary run.  The lemma
+   transfers success from the run that `OutputsOn` gives, under width-bounded environments.
+2. **Reset step.**  In a cycle whose reset wire is non-zero, `regNexts` returns `encodeInit`
+   for every register.  After cycle `r`, the state agrees with `st0` **on the registers
+   only**; every other name keeps what `s0` and the prefix left.
+3. **Non-register values are not observed.**  For a well-ordered body, the outputs and the
+   register updates of a run depend on the state only through the registers.  Inputs are
+   overlaid by `seedIn`, and every wire is assigned before it is read (`WO`).  So a run from
+   the post-reset state equals a run from `st0`, cycle by cycle.
+4. **Run split.**  A `K`-cycle run is the first `r+1` cycles followed by a `(K-r-1)`-cycle run
+   from the state they leave, with the stream shifted by `r+1` (an append lemma for
+   `runModule` with `seedFwd`, oldest-first).
+5. **Shift.**  The second part, from `st0` (by lemma 3) with the shifted stream, is what
+   `OutputsOn c m b f` covers (from `U1Stmt` for the same arrangement `b`).
 
 Every accepted `#ved_u1` entry then gets the reset statement without a new per-circuit proof.
 
@@ -70,15 +100,17 @@ Every accepted `#ved_u1` entry then gets the reset statement without a new per-c
    state only the start case and add the corollary if wanted.
 3. **Hierarchies (U2 entries).**  Children get the parent's reset through the port map.  This
    is a separate unit, after unit 1.
-4. **Asynchronous reset (unit 2).**  In hardware, an async register outputs `init` as soon as
-   the reset asserts, not at the next edge.  The IR semantics cannot express this today.
-   Proposal:
-   - add, for async registers only, "a register read in a cycle with the reset non-zero gives
-     `init`";
-   - prove that this agrees with the synchronous semantics at every cycle after the release.
+4. **Asynchronous reset (unit 2, its own review).**  In hardware, an async register
+   outputs `init` as soon as the reset asserts, not at the next edge.  The IR semantics cannot
+   express this today.  Proposal:
+   - a separate semantics for async registers: a register read in a cycle whose reset is
+     non-zero gives `init`;
+   - a bridge theorem to the synchronous result.
 
-   The statement above then holds unchanged for async modules, and the reset cycles get a
-   defined value.
+   The guarantee is limited to schedules where the reset is **observed at clock edges**: it
+   is held for whole cycles in this cycle-level model.  It is not a real-time guarantee.  A
+   reset pulse between two edges, recovery/removal timing and metastability are outside it.
+   The new semantics and the bridge get their own review.
 5. **SystemVerilog round trip (unit 3).**  The parser keeps only the first `posedge` of a
    sensitivity list, so async and sync registers parse to the same tree
    (`Tools/SVParser/EmitAst.lean:410`).  Proposal: read the whole sensitivity list.  This is a
@@ -88,9 +120,12 @@ Every accepted `#ved_u1` entry then gets the reset statement without a new per-c
 
 - **Positive:** a delay and a counter.  Starting from a non-`st0` state, with reset for 1 and
   for 3 cycles, the outputs after the release match `f`.
+- **Boundary:** reset for exactly one cycle (`r = 0`), and a start state that differs from `st0`
+  in a non-register name (to exercise lemma 3).
 - **Negative:** a module whose register reset is not the contract's reset input (for example
   a wire tied to 0).  The statement must not be derivable for it; `ShapeStmt` already ties each
   register to the contract's clock and reset, so this checks that the general theorem uses that
-  clause.
+  clause.  A negative control must fail for that reason, not for an unrelated one (a parse error,
+  a missing name); the test checks the refusal message.
 - **Witness:** at least one output during the reset cycles that differs from `f`.  This shows
   those cycles really are unconstrained.
