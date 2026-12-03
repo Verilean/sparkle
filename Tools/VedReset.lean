@@ -197,4 +197,74 @@ theorem regNexts_isSome_env (we : WEnv) (mems : MEnv) :
     | memory _ _ _ _ _ _ _ _ _ _ _ _ => exact absurd hs (by simp [IsPlain])
     | inst _ _ _ => exact absurd hs (by simp [IsPlain])
 
+
+/-! ## Runs that also return the final state -/
+
+/-- `runModule` with the memory state fixed to `M` (a module without memories never changes it)
+and the final register state returned. -/
+def runSt (we : WEnv) (body : List Stmt) (seed : Nat → (String → Nat) → Env) (M : MEnv) :
+    Nat → (String → Nat) → Option (List Env × (String → Nat))
+  | 0, st => some ([], st)
+  | k + 1, st => do
+    let (envF, nexts, _) ← stepModule we body (seed k st) M
+    let (rest, st') ← runSt we body seed M k (applyNexts st nexts)
+    some (envF :: rest, st')
+
+theorem stepModule_mems_plain {we : WEnv} {body : List Stmt} (hp : ∀ s ∈ body, IsPlain s)
+    {env0 : Env} {M : MEnv} {envF : Env} {n : List (String × Nat)} {M' : MEnv}
+    (h : stepModule we body env0 M = some (envF, n, M')) : M' = M := by
+  have := (stepModule_inv h).2.2
+  rw [memNexts_plain we body hp M envF] at this
+  exact (Option.some.inj this).symm
+
+theorem runModule_eq_runSt (we : WEnv) (body : List Stmt) (hp : ∀ s ∈ body, IsPlain s)
+    (seed : Nat → (String → Nat) → Env) (M : MEnv) :
+    ∀ (k : Nat) (st : String → Nat),
+      runModule we body seed k st M = (runSt we body seed M k st).map Prod.fst
+  | 0, st => rfl
+  | k + 1, st => by
+    simp only [runModule, runSt, Option.bind_eq_bind]
+    cases hs : stepModule we body (seed k st) M with
+    | none => rfl
+    | some p =>
+      obtain ⟨envF, nexts, M'⟩ := p
+      have hM := stepModule_mems_plain hp hs
+      subst hM
+      simp only [Option.bind_some]
+      rw [runModule_eq_runSt we body hp seed M' k]
+      cases runSt we body seed M' k (applyNexts st nexts) <;> rfl
+
+theorem runSt_length (we : WEnv) (body : List Stmt) (seed : Nat → (String → Nat) → Env)
+    (M : MEnv) : ∀ (k : Nat) (st : String → Nat) (es : List Env) (sf : String → Nat),
+    runSt we body seed M k st = some (es, sf) → es.length = k
+  | 0, st, es, sf, h => by simp only [runSt, Option.some.injEq, Prod.mk.injEq] at h; rw [← h.1]; rfl
+  | k + 1, st, es, sf, h => by
+    simp only [runSt, Option.bind_eq_bind] at h
+    cases hs : stepModule we body (seed k st) M with
+    | none => rw [hs] at h; exact absurd h (by simp)
+    | some p =>
+      obtain ⟨envF, nexts, M'⟩ := p
+      rw [hs] at h
+      simp only [Option.bind_some] at h
+      cases hr : runSt we body seed M k (applyNexts st nexts) with
+      | none => rw [hr] at h; exact absurd h (by simp)
+      | some q =>
+        obtain ⟨rest, st'⟩ := q
+        rw [hr] at h
+        simp only [Option.bind_some, Option.some.injEq, Prod.mk.injEq] at h
+        rw [← h.1]
+        simp [runSt_length we body seed M k _ rest st' hr]
+
+/-- One cycle succeeds for one seed iff it succeeds for every seed (no memories). -/
+theorem stepModule_isSome_env (we : WEnv) (body : List Stmt) (hp : ∀ s ∈ body, IsPlain s)
+    (M : MEnv) {env0 env0' : Env} (h : (stepModule we body env0 M).isSome) :
+    (stepModule we body env0' M).isSome := by
+  obtain ⟨⟨envF, n, M'⟩, hs⟩ := Option.isSome_iff_exists.mp h
+  obtain ⟨hA, hR, _⟩ := stepModule_inv hs
+  obtain ⟨envF', hA'⟩ := Option.isSome_iff_exists.mp
+    (evalAssigns_isSome_env we M body hp env0 env0' (by rw [hA]; rfl))
+  obtain ⟨n', hR'⟩ := Option.isSome_iff_exists.mp
+    (regNexts_isSome_env we M body hp envF envF' (by rw [hR]; rfl))
+  simp [stepModule, hA', hR', memNexts_plain we body hp M envF']
+
 end Tools.VedReset
