@@ -741,4 +741,64 @@ theorem runSt_reset_state (we : WEnv) (body : List Stmt) (hp : ∀ s ∈ body, I
         rw [← h.2]
         exact runSt_reset_state we body hp hkeys M seed hrst a _ rest st' hr
 
+
+theorem lookup_of_mem : ∀ (l : List (String × Int)), (l.map Prod.fst).Nodup →
+    ∀ (k : String) (v : Int), (k, v) ∈ l → l.lookup k = some v
+  | [], _, k, v, h => by simp at h
+  | (k', v') :: rest, hn, k, v, h => by
+    simp only [List.map_cons, List.nodup_cons, List.mem_map] at hn
+    rcases List.mem_cons.mp h with he | he
+    · obtain ⟨rfl, rfl⟩ := Prod.mk.inj he
+      simp [List.lookup]
+    · have hne : k' ≠ k := fun hk => hn.1 ⟨(k, v), he, hk.symm⟩
+      have hb : (k == k') = false := by simp [Ne.symm hne]
+      have := lookup_of_mem rest hn.2 k v he
+      simp [List.lookup, hb, this]
+
+theorem contains_iff_mem (l : List String) (x : String) : l.contains x = true ↔ x ∈ l := by
+  simp
+
+theorem not_contains_iff (l : List String) (x : String) : (!l.contains x) = true ↔ x ∉ l := by
+  simp
+
+theorem good_of_order {c : Contract} {m : Module} {b : List Stmt} (hsh : ShapeCore c m)
+    (hmf : memInstFree m.body = true) (h : OrderOk m b = true) : Good c m b := by
+  simp only [OrderOk, Bool.and_eq_true, decide_eq_true_eq] at h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨hp, hwo⟩, hk⟩, hmem⟩, hself⟩, hreads⟩, hout⟩, hwin⟩, hrin⟩ := h
+  simp only [List.all_eq_true, Bool.or_eq_true, Bool.and_eq_true, contains_iff_mem,
+    not_contains_iff] at hself hreads hout hwin hrin
+  obtain ⟨_, _, _, _, hins, houts, _, hinits, hclk⟩ := hsh
+  have hperm : b.Perm m.body := isPermOf_sound hp
+  have hplain : ∀ s ∈ b, IsPlain s := (memInstFree_iff b).mp (memInstFree_perm hperm.symm hmf)
+  have hregm : ∀ q, q ∈ regsOf b → q ∈ regsOf m.body :=
+    fun q hq => (regsOf_perm hperm).mem_iff.mp hq
+  have hclk' : ∀ q ∈ regsOf b, c.clkRst = some (q.2.1, q.2.2.1) :=
+    fun q hq => hclk q (hregm q hq)
+  have hkeys : ((regsOf b).map (·.1)).Nodup := by
+    rw [← nextKeys_plain b hplain]; exact hk
+  refine ⟨hplain, woCheck_sound _ _ hwo, hself, ?_, ?_, ?_, hkeys, ?_, hclk', ?_⟩
+  · intro s hs n hn
+    rcases hreads s hs n hn with (h1 | h1) | h1
+    · exact Or.inl h1
+    · exact Or.inr (Or.inl h1)
+    · exact Or.inr (Or.inr h1)
+  · intro p hp'
+    rw [← houts] at hp'
+    exact hout p hp'
+  · intro n hn
+    exact (hwin n hn).1
+  · intro q hq
+    have := hclk' q hq
+    rw [hins]
+    simp [clkRstPorts, this]
+  · intro q hq
+    have hmem : (q.1, q.2.2.2) ∈ c.inits := by
+      rw [← hinits]; exact List.mem_map.mpr ⟨q, hregm q hq, rfl⟩
+    have hnd : (c.inits.map Prod.fst).Nodup := by
+      rw [← hinits]
+      have hpm := (regsOf_perm hperm).symm.map (fun q => q.1)
+      simp only [List.map_map, Function.comp_def] at hpm ⊢
+      exact hpm.nodup_iff.mpr (by simpa [List.map_map, Function.comp_def] using hkeys)
+    simp [st0, lookup_of_mem c.inits hnd q.1 q.2.2.2 hmem]
+
 end Tools.VedReset
