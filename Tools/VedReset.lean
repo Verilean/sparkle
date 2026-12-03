@@ -801,4 +801,117 @@ theorem good_of_order {c : Contract} {m : Module} {b : List Stmt} (hsh : ShapeCo
       exact hpm.nodup_iff.mpr (by simpa [List.map_map, Function.comp_def] using hkeys)
     simp [st0, lookup_of_mem c.inits hnd q.1 q.2.2.2 hmem]
 
+
+theorem seedFwd_input {m : Module} {K : Nat} {ins : Nat → String → Nat} {j : Nat}
+    {st : String → Nat} {n : String} (h : (m.inputs.map (·.name)).contains n = true) :
+    seedFwd m K ins j st n = ins (K - 1 - j) n := by
+  simp only [seedFwd, h, ↓reduceIte]
+
+theorem seedFwd_state {m : Module} {K : Nat} {ins : Nat → String → Nat} {j : Nat}
+    {st : String → Nat} {n : String} (h : ¬ (m.inputs.map (·.name)).contains n = true) :
+    seedFwd m K ins j st n = st n := by
+  simp only [seedFwd]
+  split
+  next hh => exact absurd hh h
+  next => rfl
+
+/-! ## The theorem for one well-ordered arrangement -/
+
+theorem resetOn_of_good {c : Contract} {m : Module} {b : List Stmt} {f : c.table.Ty}
+    (G : Good c m b) (hout : OutputsOn c m b f) : ResetOn c m b f := by
+  intro s0 _hs0 r ins hD hR K
+  have hp := G.plain
+  -- one successful cycle exists (the run of `OutputsOn` with the all-0 stream)
+  have hstep : ∃ env0, (stepModule (declWidth m) b env0 (fun _ _ => 0)).isSome := by
+    obtain ⟨envs, hrun, _⟩ := hout (fun _ _ => 0)
+      ⟨fun t p _ => Nat.two_pow_pos _, fun _ _ _ => rfl⟩ 1
+    exact step_of_runModule (k := 0) hrun
+  by_cases hK : K ≤ r
+  · -- short case: only the prefix, nothing to prove about the outputs
+    obtain ⟨⟨es, sf⟩, hrs⟩ := Option.isSome_iff_exists.mp
+      (runSt_isSome (declWidth m) b hp (fun _ _ => 0) hstep (seedFwd m K ins) K s0)
+    refine ⟨es, ?_, fun t h1 h2 => absurd h2 (by omega)⟩
+    rw [runModule_eq_runSt _ b hp _ _ K s0, hrs]; rfl
+  · obtain ⟨k, rfl⟩ : ∃ k, K = k + (r + 1) := ⟨K - (r + 1), by omega⟩
+    -- the prefix: cycles 0..r, seeded with the later indices
+    obtain ⟨⟨e1, s1⟩, hpre⟩ := Option.isSome_iff_exists.mp
+      (runSt_isSome (declWidth m) b hp (fun _ _ => 0) hstep
+        (fun j => seedFwd m (k + (r + 1)) ins (j + k)) (r + 1) s0)
+    have hlen := runSt_length _ _ _ _ _ _ _ _ hpre
+    -- lemma 2: after the last reset cycle the registers hold their init
+    have hreset := runSt_reset_state (declWidth m) b hp G.keys (fun _ _ => 0)
+      (fun j => seedFwd m (k + (r + 1)) ins (j + k)) (by
+        intro st' o c' rn kd e i hm
+        have hq := mem_regsOf hm
+        have hin : rn ∈ m.inputs.map (·.name) := G.rstIn _ hq
+        refine ⟨?_, fun hw => G.wIn rn hw hin⟩
+        have hnz := (hR _ (G.clk _ hq)).1 r (Nat.le_refl r)
+        have hidx : k + (r + 1) - 1 - (0 + k) = r := by omega
+        have hc : (m.inputs.map (·.name)).contains rn = true := (contains_iff_mem _ _).mpr hin
+        rw [seedFwd_input hc, hidx]
+        exact hnz) r s0 e1 s1 hpre
+    have hag : ∀ n ∈ (regsOf b).map (·.1), st0 c m n = s1 n := by
+      intro n hn
+      obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hn
+      rw [G.init q hq, hreset q hq]
+    -- the suffix: what `OutputsOn` covers, with the shifted stream
+    have hI : InputsOk c m (fun u => ins (u + r + 1)) :=
+      ⟨fun t p hp' => hD _ p hp', fun t kr hkr => (hR kr hkr).2 _ (by omega)⟩
+    obtain ⟨envs', hrun', hall⟩ := hout _ hI k
+    rw [runModule_eq_runSt _ b hp _ _ k] at hrun'
+    obtain ⟨⟨envs0, sf0⟩, hrs0⟩ := Option.isSome_iff_exists.mp (by
+      cases h : runSt (declWidth m) b (seedFwd m k (fun u => ins (u + r + 1))) (fun _ _ => 0) k
+          (st0 c m) with
+      | none => rw [h] at hrun'; exact absurd hrun' (by simp)
+      | some q => rfl : (runSt (declWidth m) b (seedFwd m k (fun u => ins (u + r + 1)))
+          (fun _ _ => 0) k (st0 c m)).isSome)
+    have hrs0' := hrs0
+    rw [hrs0] at hrun'
+    simp only [Option.map_some, Option.some.injEq] at hrun'
+    subst hrun'
+    -- lemma 3: from st0 to the post-reset state (registers agree, other names do not)
+    have hseedF : ∀ j s s', (∀ n ∈ (regsOf b).map (·.1), s n = s' n) →
+        ∀ n, Seen m b n → seedFwd m k (fun u => ins (u + r + 1)) j s n =
+          seedFwd m k (fun u => ins (u + r + 1)) j s' n := by
+      intro j s s' hss n hn
+      by_cases hc : (m.inputs.map (·.name)).contains n = true
+      · rw [seedFwd_input hc, seedFwd_input hc]
+      · have hr' : n ∈ (regsOf b).map (·.1) := by
+          rcases hn with hn | hn
+          · exact absurd ((contains_iff_mem _ _).mpr hn) hc
+          · exact hn
+        rw [seedFwd_state hc, seedFwd_state hc, hss n hr']
+    obtain ⟨es2, sf2, hr2, hrel, _⟩ := runSt_agree G (fun _ _ => 0)
+      (seedFwd m k (fun u => ins (u + r + 1))) hseedF k (st0 c m) s1 _ sf0 hag hrs0'
+    -- lemma 5: the seeds agree below the run length
+    have hcong := runSt_congr_seed (declWidth m) b (fun _ _ => 0)
+      (seedFwd m (k + (r + 1)) ins) (seedFwd m k (fun u => ins (u + r + 1))) k (by
+        intro j hj st
+        funext n
+        have hidx : k + (r + 1) - 1 - j = k - 1 - j + r + 1 := by omega
+        by_cases hc : (m.inputs.map (·.name)).contains n = true
+        · rw [seedFwd_input hc, seedFwd_input hc, hidx]
+        · rw [seedFwd_state hc, seedFwd_state hc]) s1
+    have hr2' : runSt (declWidth m) b (seedFwd m (k + (r + 1)) ins) (fun _ _ => 0) k s1 =
+        some (es2, sf2) := by rw [hcong]; exact hr2
+    -- lemma 4: put the two parts together
+    have hall' := runSt_split_some (declWidth m) b (seedFwd m (k + (r + 1)) ins) (fun _ _ => 0) k
+      (r + 1) s0 s1 sf2 e1 es2 hpre hr2'
+    refine ⟨e1 ++ es2, ?_, ?_⟩
+    · rw [runModule_eq_runSt _ b hp _ _ _ s0, hall']; rfl
+    · intro t ht1 ht2 o ho
+      have h1 : e1.length ≤ t := by omega
+      rw [List.getElem?_append_right h1, hlen]
+      obtain ⟨env', hget, heq⟩ := hall (t - r - 1) (by omega) o ho
+      obtain ⟨env'', hget'', hobs⟩ := forall₂_getElem? hrel _ _ hget
+      refine ⟨env'', ?_, ?_⟩
+      · have : t - (r + 1) = t - r - 1 := by omega
+        rw [this]; exact hget''
+      · rw [← heq]
+        symm
+        apply hobs
+        rcases G.outs o ho with h2 | h2
+        · exact Or.inl (Or.inr h2)
+        · exact Or.inr h2
+
 end Tools.VedReset
