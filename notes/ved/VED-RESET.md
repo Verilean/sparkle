@@ -88,7 +88,9 @@ Every accepted `#ved_u1` entry then gets the reset statement without a new per-c
 
 - **Positive:** a delay and a counter.  Starting from a non-`st0` state, with reset for 1 and
   for 3 cycles, the outputs after the release match `f`.
-- **Negative:** a module with a register whose reset arm is missing (its next value ignores
-  the reset).  `resetStmt_of_u1` must not apply, or the shape check must refuse it.
+- **Negative:** a module whose register reset is not the contract's reset input (for example
+  a wire tied to 0).  The statement must not be derivable for it; `ShapeStmt` already ties each
+  register to the contract's clock and reset, so this checks that the general theorem uses that
+  clause.
 - **Witness:** at least one output during the reset cycles that differs from `f`.  This shows
   those cycles really are unconstrained.
