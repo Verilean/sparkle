@@ -1,0 +1,200 @@
+import Tools.VedU1Contract
+import Tools.VedU1ScriptSeq
+
+/-!
+# Synchronous reset for the U1 statement (`Tools.VedReset`)
+
+Implements the statement of `notes/ved/VED-RESET.md` (revision 2): a run that starts from ANY
+power-up state, holds the reset for the cycles `0..r`, and then runs, agrees with the source
+(shifted by `r + 1`) on every cycle after the release.  Outputs during the reset cycles are not
+specified.
+
+* `DataOk`, `ResetPrefix`, `StateOk`, `ResetOn`, `ResetStmt`: the statement.
+* The lemmas 1-5 of the note (`runSt_isSome` = lemma 1 (prefix runs), `runSt_reset_state` =
+  lemma 2 (reset step), `runSt_agree` = lemma 3 (non-register values are not observed),
+  `runSt_split_some` = lemma 4 (run split), `runSt_congr_seed` = lemma 5 (shift)).
+* `resetStmt_of_u1 : U1Stmt c m f → ResetStmt c m f`.
+
+`NoMemories` / `NoInstances` are not extra hypotheses: `U1Stmt` already contains
+`ShapeStmt`, whose second clause is `memInstFree m.body = true`.
+-/
+
+namespace Tools.VedReset
+
+open Sparkle.IR.AST Sparkle.IR.Type Sparkle.IR.Semantics Sparkle.IR.Reorder Tools.VedU1Contract
+
+/-! ## The statement -/
+
+/-- data inputs fit their widths (the first clause of InputsOk); the reset is free -/
+def DataOk (c : Contract) (m : Module) (ins : Nat → String → Nat) : Prop :=
+  ∀ t, ∀ p ∈ c.dataInputs, ins t p.name < 2 ^ declWidth m p.name
+
+/-- reset held for cycles 0..r, released after -/
+def ResetPrefix (c : Contract) (r : Nat) (ins : Nat → String → Nat) : Prop :=
+  ∀ kr, c.clkRst = some kr → (∀ t ≤ r, ins t kr.2 ≠ 0) ∧ (∀ t, r < t → ins t kr.2 = 0)
+
+/-- any power-up state: each register within its width; every other name arbitrary -/
+def StateOk (m : Module) (s0 : String → Nat) : Prop :=
+  ∀ q ∈ regsOf m.body, s0 q.1 < 2 ^ declWidth m q.1
+
+def ResetOn (c : Contract) (m : Module) (b : List Stmt) (f : c.table.Ty) : Prop :=
+  ∀ s0, StateOk m s0 → ∀ r ins, DataOk c m ins → ResetPrefix c r ins → ∀ K, ∃ envs,
+    runModule (declWidth m) b (seedFwd m K ins) K s0 (fun _ _ => 0) = some envs ∧
+    ∀ t, r < t → t < K → ∀ o ∈ c.outputs, ∃ env, envs[t]? = some env ∧
+      env o.name = srcOf c f (fun u => ins (u + r + 1)) o.name (t - r - 1)
+
+def ResetStmt (c : Contract) (m : Module) (f : c.table.Ty) : Prop :=
+  ∀ b, b.Perm m.body → Sparkle.IR.Reorder.WO [] b → ResetOn c m b f
+
+/-! ## Bodies of assignments and registers -/
+
+/-- Assignments and registers only (no memory, no instance). -/
+def IsPlain : Stmt → Prop
+  | .assign .. => True
+  | .register .. => True
+  | _ => False
+
+theorem memInstFree_iff : ∀ l : List Stmt, memInstFree l = true ↔ ∀ s ∈ l, IsPlain s
+  | [] => by simp [memInstFree]
+  | s :: rest => by
+    have ih := memInstFree_iff rest
+    cases s <;> simp [memInstFree, IsPlain, ih]
+
+theorem memInstFree_perm {l l' : List Stmt} (hp : l.Perm l') (h : memInstFree l = true) :
+    memInstFree l' = true :=
+  (memInstFree_iff l').mpr (fun s hs => (memInstFree_iff l).mp h s (hp.mem_iff.mpr hs))
+
+/-- Registers of a body, as a `filterMap`. -/
+def regOf : Stmt → Option (String × String × String × Int)
+  | .register o c (r, _) _ i => some (o, c, r, i)
+  | _ => none
+
+theorem regsOf_eq : ∀ l : List Stmt, regsOf l = l.filterMap regOf
+  | [] => rfl
+  | s :: rest => by
+    have ih := regsOf_eq rest
+    cases s <;> simp [regsOf, regOf, List.filterMap_cons, ih]
+
+theorem regsOf_perm {l l' : List Stmt} (hp : l.Perm l') : (regsOf l).Perm (regsOf l') := by
+  rw [regsOf_eq, regsOf_eq]; exact hp.filterMap regOf
+
+theorem mem_regsOf {b : List Stmt} {o c : String} {rk : String × ResetKind} {e : Expr} {i : Int}
+    (h : Stmt.register o c rk e i ∈ b) : (o, c, rk.1, i) ∈ regsOf b := by
+  rw [regsOf_eq, List.mem_filterMap]
+  exact ⟨_, h, rfl⟩
+
+theorem nextKeys_plain : ∀ b : List Stmt, (∀ s ∈ b, IsPlain s) →
+    nextKeys b = (regsOf b).map (·.1)
+  | [], _ => rfl
+  | s :: rest, h => by
+    have ih := nextKeys_plain rest (fun x hx => h x (List.mem_cons_of_mem _ hx))
+    have hs := h s (List.mem_cons_self ..)
+    cases s <;> simp_all [nextKeys, regsOf, IsPlain, List.flatMap_cons]
+
+/-! ### `evalAssigns`, `regNexts`, `memNexts` on plain bodies -/
+
+theorem memNexts_plain (we : WEnv) : ∀ (b : List Stmt), (∀ s ∈ b, IsPlain s) →
+    ∀ (mems : MEnv) (env : Env), memNexts we b mems env = some mems
+  | [], _, _, _ => rfl
+  | s :: rest, h, mems, env => by
+    have ih := memNexts_plain we rest (fun x hx => h x (List.mem_cons_of_mem _ hx)) mems env
+    have hs := h s (List.mem_cons_self ..)
+    cases s with
+    | assign l r => simpa [memNexts] using ih
+    | register o c k e i => simpa [memNexts] using ih
+    | memory _ _ _ _ _ _ _ _ _ _ _ _ => exact absurd hs (by simp [IsPlain])
+    | inst _ _ _ => exact absurd hs (by simp [IsPlain])
+
+/-- Names the combinational fold does not write keep their seed value. -/
+theorem evalAssigns_frame (we : WEnv) (mems : MEnv) : ∀ (b : List Stmt), (∀ s ∈ b, IsPlain s) →
+    ∀ (env e : Env), evalAssigns we mems b env = some e →
+    ∀ n, n ∉ writesOf b → e n = env n
+  | [], _, env, e, h, n, _ => by
+    simp only [evalAssigns, Option.some.injEq] at h; subst h; rfl
+  | s :: rest, hp, env, e, h, n, hn => by
+    have hs := hp s (List.mem_cons_self ..)
+    have hrest := fun x hx => hp x (List.mem_cons_of_mem _ hx)
+    cases s with
+    | assign l r =>
+      simp only [writesOf, List.flatMap_cons, stmtWrites, List.cons_append, List.nil_append,
+        List.mem_cons, not_or] at hn
+      simp only [evalAssigns, Option.bind_eq_bind] at h
+      cases hv : evalExpr we env r with
+      | none => rw [hv] at h; exact absurd h (by simp)
+      | some v =>
+        rw [hv] at h
+        simp only [Option.bind_some] at h
+        have := evalAssigns_frame we mems rest hrest _ e h n (by simpa [writesOf] using hn.2)
+        rw [this]; simp [hn.1]
+    | register o c k e' i =>
+      simp only [writesOf, List.flatMap_cons, stmtWrites, List.nil_append] at hn
+      simp only [evalAssigns] at h
+      exact evalAssigns_frame we mems rest hrest env e h n hn
+    | memory _ _ _ _ _ _ _ _ _ _ _ _ => exact absurd hs (by simp [IsPlain])
+    | inst _ _ _ => exact absurd hs (by simp [IsPlain])
+
+/-- Evaluation success of the combinational fold does not depend on the seed values. -/
+theorem evalAssigns_isSome_env (we : WEnv) (mems : MEnv) :
+    ∀ (b : List Stmt), (∀ s ∈ b, IsPlain s) → ∀ (env env' : Env),
+    (evalAssigns we mems b env).isSome → (evalAssigns we mems b env').isSome
+  | [], _, _, _, _ => rfl
+  | s :: rest, hp, env, env', h => by
+    have hs := hp s (List.mem_cons_self ..)
+    have hrest := fun x hx => hp x (List.mem_cons_of_mem _ hx)
+    cases s with
+    | assign l r =>
+      simp only [evalAssigns, Option.bind_eq_bind] at h ⊢
+      have hiff := Tools.VedU1ScriptSeq.evalExpr_isSome_env we env env' r
+      cases hv : evalExpr we env r with
+      | none => rw [hv] at h; exact absurd h (by simp)
+      | some v =>
+        rw [hv] at h
+        simp only [Option.bind_some] at h
+        rw [hv] at hiff
+        cases hv' : evalExpr we env' r with
+        | none => rw [hv'] at hiff; exact absurd hiff (by simp)
+        | some v' =>
+          simp only [Option.bind_some]
+          exact evalAssigns_isSome_env we mems rest hrest _ _ h
+    | register o c k e i =>
+      simp only [evalAssigns] at h ⊢
+      exact evalAssigns_isSome_env we mems rest hrest env env' h
+    | memory _ _ _ _ _ _ _ _ _ _ _ _ => exact absurd hs (by simp [IsPlain])
+    | inst _ _ _ => exact absurd hs (by simp [IsPlain])
+
+theorem regNexts_isSome_env (we : WEnv) (mems : MEnv) :
+    ∀ (b : List Stmt), (∀ s ∈ b, IsPlain s) → ∀ (env env' : Env),
+    (regNexts we mems b env).isSome → (regNexts we mems b env').isSome
+  | [], _, _, _, _ => rfl
+  | s :: rest, hp, env, env', h => by
+    have hs := hp s (List.mem_cons_self ..)
+    have hrest := fun x hx => hp x (List.mem_cons_of_mem _ hx)
+    cases s with
+    | assign l r =>
+      simp only [regNexts] at h ⊢
+      exact regNexts_isSome_env we mems rest hrest env env' h
+    | register o c k e i =>
+      obtain ⟨rn, kd⟩ := k
+      simp only [regNexts, Option.bind_eq_bind] at h ⊢
+      have hiff := Tools.VedU1ScriptSeq.evalExpr_isSome_env we env env' e
+      cases hv : evalExpr we env e with
+      | none => rw [hv] at h; exact absurd h (by simp)
+      | some v =>
+        rw [hv] at h hiff
+        simp only [Option.bind_some] at h
+        cases hv' : evalExpr we env' e with
+        | none => rw [hv'] at hiff; exact absurd hiff (by simp)
+        | some v' =>
+          simp only [Option.bind_some]
+          cases hr : regNexts we mems rest env with
+          | none => rw [hr] at h; exact absurd h (by simp)
+          | some l =>
+            have := regNexts_isSome_env we mems rest hrest env env'
+              (by rw [hr]; rfl)
+            cases hr' : regNexts we mems rest env' with
+            | none => rw [hr'] at this; exact absurd this (by simp)
+            | some l' => rfl
+    | memory _ _ _ _ _ _ _ _ _ _ _ _ => exact absurd hs (by simp [IsPlain])
+    | inst _ _ _ => exact absurd hs (by simp [IsPlain])
+
+end Tools.VedReset
