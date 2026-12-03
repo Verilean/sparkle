@@ -122,4 +122,128 @@ theorem delay8_witness : ∃ v, outAt delay8.ved_mod delay8.ved_body (s0Of delay
     "out" 0 = some v ∧ v ≠ srcOf delay8.ved_contract delay8 (mkIns 2) "out" 0 :=
   ⟨77, delay8_witness_hw, by rw [delay8_witness_src]; decide⟩
 
+/-! ## 4. Negative: a register not reset by the contract's reset input -/
+
+/-- The delay with an extra register, `_gen_aux` (reset by `rst`: the contract's reset, since the
+entry takes it from the first register), and the OBSERVED register `_gen_out`, reset by `zero`, a
+wire tied to 0. -/
+def badMod : Sparkle.IR.AST.Module :=
+  { name := "badReset", parameters := [],
+    inputs := [⟨"_gen_x", .bitVector 8⟩, ⟨"clk", .bit⟩, ⟨"rst", .bit⟩],
+    outputs := [⟨"out", .bitVector 8⟩],
+    wires := [⟨"_gen_x", .bitVector 8⟩, ⟨"_gen_aux", .bitVector 8⟩, ⟨"_gen_out", .bitVector 8⟩,
+      ⟨"zero", .bit⟩],
+    body := [ .register "_gen_aux" "clk" ("rst", .synchronous) (.const 0 8) 0,
+              .register "_gen_out" "clk" ("zero", .synchronous) (.ref "_gen_x") 0,
+              .assign "zero" (.const 0 1),
+              .assign "out" (.ref "_gen_out") ],
+    assertions := [], isPrimitive := false }
+
+/-- the contract the checker computes for `badMod` (the clock/reset come from the first register) -/
+def badContract : Contract := contractOf (ved_table% delay8) ["out"] (clkRstOf badMod) badMod
+
+theorem bad_clkRst : badContract.clkRst = some ("clk", "rst") := by decide +kernel
+
+/-! ### The refusal is about the reset wire
+
+`checkU1` refuses at `[proof]` because `ShapeStmt` is false; the kernel facts below pin the cause:
+every clause of `ShapeCore` holds except the last one, which ties each register to the contract's
+reset, and the register that breaks it is `_gen_out`, whose reset is `zero`, not `rst`. -/
+
+theorem bad_shape_other : badMod.name = badContract.modName ∧ badMod.parameters = [] ∧
+    badMod.assertions = [] ∧ badMod.isPrimitive = false ∧
+    badMod.inputs = badContract.dataInputs ++ clkRstPorts badContract ∧
+    badMod.outputs = badContract.outputs ∧ badMod.wires = badContract.wires ∧
+    (regsOf badMod.body).map (fun r => (r.1, r.2.2.2)) = badContract.inits ∧
+    memInstFree badMod.body = true := by decide +kernel
+
+theorem bad_shape_reset : ¬ (∀ r ∈ regsOf badMod.body,
+    badContract.clkRst = some (r.2.1, r.2.2.1)) := by decide +kernel
+
+theorem bad_reset_wire : ∃ q ∈ regsOf badMod.body,
+    q.2.2.1 = "zero" ∧ badContract.clkRst ≠ some (q.2.1, q.2.2.1) :=
+  ⟨("_gen_out", "clk", "zero", 0), by decide +kernel, rfl, by decide +kernel⟩
+
+theorem bad_not_shape : ¬ ShapeStmt badContract badMod := fun h =>
+  bad_shape_reset h.1.2.2.2.2.2.2.2.2
+
+/-- the refusal: stage `[proof]`, the shape statement is false, nothing left behind -/
+def expectRefusedShape (absent : List Name) (act : TermElabM Unit) : CommandElabM Unit :=
+  liftTermElabM do
+    let accepted ← try act; pure true catch e =>
+      let s ← e.toMessageData.toString
+      unless s.startsWith "VED U1 REFUSED" && (s.splitOn "[proof]").length > 1 &&
+          (s.splitOn "ShapeStmt").length > 1 && (s.splitOn "is false").length > 1 do throw e
+      pure false
+    if accepted then throwError "control ACCEPTED (expected a refusal at [proof])"
+    let env ← getEnv
+    for n in absent do
+      if env.contains n then throwError "left behind: {n}"
+    logInfo m!"refused [proof] (ShapeStmt is false), clean"
+
+/-- info: refused [proof] (ShapeStmt is false), clean -/
+#guard_msgs in
+run_cmd expectRefusedShape ([`ved_mod, `ved_contract, `ved_outs, `ved_body, `ved_u1].map (`ctlBadReset ++ ·)) (do
+  discard <| checkU1 ``delay8 `ctlBadReset ``delay8 badMod .generated)
+
+/-! ### `ResetStmt` does not hold: a concrete counterexample run
+
+Reset for one cycle (`r = 0`) with a data input of 5 at cycle 0.  The observed register is not
+reset (its reset wire is 0), so after the release the output is 5, while the source is 0. -/
+
+theorem bad_check_false : resetCheck badContract badMod badMod.body delay8
+    (s0Of badMod) 0 2 (mkIns 0) = false := by decide +kernel
+
+theorem bad_hw : outAt badMod badMod.body (s0Of badMod) 2 (mkIns 0) "out" 1 = some 5 := by
+  decide +kernel
+
+theorem bad_src : srcOf badContract delay8 (fun u => mkIns 0 (u + 0 + 1)) "out" (1 - 0 - 1) = 0 := by
+  decide +kernel
+
+theorem bad_not_reset : ¬ ResetStmt badContract badMod delay8 := by
+  intro h
+  have hwo : Sparkle.IR.Reorder.WO [] badMod.body :=
+    Sparkle.IR.Reorder.woCheck_sound [] _ (by decide +kernel)
+  have hS : StateOk badMod (s0Of badMod) := by unfold StateOk; decide +kernel
+  have hD : DataOk badContract badMod (mkIns 0) := by
+    have hl : badContract.dataInputs = [⟨"_gen_x", .bitVector 8⟩] := by decide +kernel
+    intro t p hp
+    rw [hl] at hp
+    obtain rfl := List.mem_singleton.mp hp
+    have e1 : declWidth badMod "_gen_x" = 8 := by decide +kernel
+    have e2 : mkIns 0 t "_gen_x" = (3 * t + 5) % 256 := by simp [mkIns]
+    show mkIns 0 t "_gen_x" < 2 ^ declWidth badMod "_gen_x"
+    rw [e1, e2]
+    omega
+  have hP : ResetPrefix badContract 0 (mkIns 0) := by
+    intro kr hkr
+    rw [bad_clkRst] at hkr
+    obtain rfl := Option.some.inj hkr.symm
+    refine ⟨fun t ht => ?_, fun t ht => ?_⟩
+    · have : t = 0 := by omega
+      subst this
+      simp [mkIns]
+    · simp [mkIns]
+      omega
+  obtain ⟨envs, hrun, hall⟩ := h badMod.body (List.Perm.refl _) hwo (s0Of badMod) hS 0 (mkIns 0) hD hP 2
+  have hout : badContract.outputs = [⟨"out", .bitVector 8⟩] := by decide +kernel
+  obtain ⟨env, henv, hval⟩ := hall 1 (by omega) (by omega) ⟨"out", .bitVector 8⟩
+    (by rw [hout]; exact List.mem_singleton.mpr rfl)
+  have key := bad_hw
+  simp only [outAt, hrun, henv, Option.map_some, Option.some.injEq] at key
+  have hv : env "out" = 5 := key
+  rw [hv] at hval
+  have := bad_src
+  simp only [Nat.add_zero] at this hval
+  rw [this] at hval
+  exact absurd hval (by decide)
+
+/-- info: 'Tests.Ved.VedResetCheck.bad_not_reset' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms bad_not_reset
+
+/-- info: 'Tests.Ved.VedResetCheck.cnt_r2' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms cnt_r2
+
 end Tests.Ved.VedResetCheck
