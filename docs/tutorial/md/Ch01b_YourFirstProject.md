@@ -10,7 +10,7 @@ reference is [How_To_Use.md](../../reference/How_To_Use.md); this is the
 tutorial-friendly version.  **Which Sparkle version to pin, which Lean
 toolchain it needs, the C compiler requirement and the supported
 platforms are stated only there**; this chapter does not repeat them.
-`<PIN>` below is the pin from that page (`v0.2.1` once tagged, until
+`<PIN>` below is the pin from that page (`v0.2.2` once tagged, until
 then the candidate commit SHA).
 
 ## Project tree
@@ -222,7 +222,7 @@ running.)
 
 Projects pin Sparkle to a specific commit or release tag so the
 build is reproducible; this is the `<PIN>` of the steps above (the
-full SHA, or `v0.2.1` once that tag exists):
+full SHA, or `v0.2.2` once that tag exists):
 
 ```toml
 [[require]]

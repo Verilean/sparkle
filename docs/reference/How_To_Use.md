@@ -16,7 +16,7 @@ Which circuit shapes are supported: [../VED.md](../VED.md).
 
 | | |
 |---|---|
-| **Sparkle version** | **v0.2.1 (once tagged)**. Until that tag exists, use the full 40-hex commit SHA named in the release notes of the candidate. `v0.2.0` is tagged but does **not** contain `SparkleProof`; do not pin it for this page. A branch name such as `main` moves; use it only to try things out, never in a project you want to rebuild later. |
+| **Sparkle version** | **v0.2.2 (once tagged)**; `v0.2.1` is tagged and works with Lean 4.32.1. Until that tag exists, use the full 40-hex commit SHA named in the release notes of the candidate. `v0.2.0` is tagged but does **not** contain `SparkleProof`; do not pin it for this page. A branch name such as `main` moves; use it only to try things out, never in a project you want to rebuild later. |
 | **Lean toolchain** | The content of `lean-toolchain` **at the pinned Sparkle commit**; at the time of writing `leanprover/lean4:v4.36.0`. Your project must use the same one. (Sparkle itself also builds on the older versions listed under "Supported Lean versions" in the [README](../../README.md#supported-lean-versions); this page and its fixture use the pin.) Take it from the pin, not from `main` (see Step 1). |
 | **Lake** | The one that comes with that toolchain (install `elan`; it selects the toolchain from `lean-toolchain`). |
 | **C compiler** | **Required.** Sparkle's library links C code (`c_src`: the barrier and JIT libraries) into its precompiled library, so every Sparkle target needs a working `cc` / `clang` and `git`. On macOS install the Xcode command line tools. |
@@ -29,7 +29,7 @@ The fixture is a complete Lake project. Take it from the commit you pin, so that
 toolchain and library are one and the same version:
 
 ```bash
-PIN=<the pinned commit SHA, or the tag v0.2.1 once it exists>
+PIN=<the pinned commit SHA, or the tag v0.2.2 once it exists>
 git clone https://github.com/Verilean/sparkle.git sparkle-src
 git -C sparkle-src checkout "$PIN"
 
@@ -77,7 +77,7 @@ name = "ProofConsumer"
 ```
 
 Replace them: `@SPARKLE_URL@` with `https://github.com/Verilean/sparkle.git` and `@SPARKLE_REV@`
-with the pin (a full SHA, or the tag `v0.2.1` once it exists):
+with the pin (a full SHA, or the tag `v0.2.2` once it exists):
 
 ```bash
 # portable (GNU and BSD/macOS sed): write a new file, then move it over
