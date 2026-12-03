@@ -406,13 +406,210 @@ theorem applyNexts_of_mem (st : String → Nat) :
     simp only [List.map_cons, List.nodup_cons, List.mem_map] at hn
     by_cases hk : k' = k
     · subst hk
-      simp only [if_true]
+      simp only [↓reduceIte]
       rcases List.mem_cons.mp h with he | he
       · exact (Prod.mk.inj he).2.symm
       · exact absurd ⟨(k', v), he, rfl⟩ hn.1
-    · rw [if_neg hk]
+    · simp only [hk, ↓reduceIte]
       rcases List.mem_cons.mp h with he | he
       · exact absurd (Prod.mk.inj he).1.symm hk
       · exact applyNexts_of_mem st rest hn.2 k v he
+
+
+theorem writesOf_assign (l : String) (r : Expr) (rest : List Stmt) :
+    writesOf (Stmt.assign l r :: rest) = l :: writesOf rest := by
+  simp [writesOf, stmtWrites]
+
+theorem writesOf_register (o c : String) (rk : String × ResetKind) (e : Expr) (i : Int)
+    (rest : List Stmt) : writesOf (Stmt.register o c rk e i :: rest) = writesOf rest := by
+  simp [writesOf, stmtWrites]
+
+/-- The facts about one well-ordered arrangement `b` of the module's statements that the reset
+proof uses; all come from `U1Stmt` (`good_of_order`). -/
+structure Good (c : Contract) (m : Module) (b : List Stmt) : Prop where
+  plain : ∀ s ∈ b, IsPlain s
+  wo : WO [] b
+  self : ∀ s ∈ b, ∀ n ∈ stmtReads s, n ∉ stmtWrites s
+  reads : ∀ s ∈ b, ∀ n ∈ allReads s,
+    n ∈ m.inputs.map (·.name) ∨ n ∈ (regsOf b).map (·.1) ∨ n ∈ writesOf b
+  outs : ∀ p ∈ c.outputs, p.name ∈ (regsOf b).map (·.1) ∨ p.name ∈ writesOf b
+  wIn : ∀ n ∈ writesOf b, n ∉ m.inputs.map (·.name)
+  keys : ((regsOf b).map (·.1)).Nodup
+  rstIn : ∀ q ∈ regsOf b, q.2.2.1 ∈ m.inputs.map (·.name)
+  clk : ∀ q ∈ regsOf b, c.clkRst = some (q.2.1, q.2.2.1)
+  init : ∀ q ∈ regsOf b, st0 c m q.1 = encodeInit q.2.2.2 (declWidth m q.1)
+
+/-- Names whose value a cycle can depend on: inputs and register outputs. -/
+def Seen (m : Module) (b : List Stmt) (n : String) : Prop :=
+  n ∈ m.inputs.map (·.name) ∨ n ∈ (regsOf b).map (·.1)
+
+/-- Names the trace observes: the seen ones and the assigned wires. -/
+def Obs (m : Module) (b : List Stmt) (n : String) : Prop :=
+  Seen m b n ∨ n ∈ writesOf b
+
+/-- Observational agreement of two cycle environments. -/
+def ObsAgree (m : Module) (b : List Stmt) (e e' : Env) : Prop := ∀ n, Obs m b n → e n = e' n
+
+theorem stmtReads_sub_allReads {s : Stmt} (hs : IsPlain s) {n : String}
+    (h : n ∈ stmtReads s) : n ∈ allReads s := by
+  cases s with
+  | assign l r => simpa [allReads] using h
+  | register o c k e i => simp [stmtReads] at h
+  | memory _ _ _ _ _ _ _ _ _ _ _ _ => exact absurd hs (by simp [IsPlain])
+  | inst _ _ _ => exact absurd hs (by simp [IsPlain])
+
+theorem evalAssigns_agree (we : WEnv) (mems : MEnv) (S : String → Prop) :
+    ∀ (done : List String) (b : List Stmt), WO done b → (∀ s ∈ b, IsPlain s) →
+    (∀ s ∈ b, ∀ n ∈ stmtReads s, n ∉ stmtWrites s) →
+    (∀ s ∈ b, ∀ n ∈ stmtReads s, S n ∨ n ∈ done ∨ n ∈ writesOf b) →
+    ∀ (env env' e : Env), (∀ n, S n ∨ n ∈ done → env n = env' n) →
+    evalAssigns we mems b env = some e →
+    ∃ e', evalAssigns we mems b env' = some e' ∧
+      ∀ n, S n ∨ n ∈ done ∨ n ∈ writesOf b → e n = e' n := by
+  intro done b hwo
+  induction hwo with
+  | nil =>
+    intro _ _ _ env env' e hag h
+    simp only [evalAssigns, Option.some.injEq] at h
+    subst h
+    exact ⟨env', rfl, fun n hn => by
+      rcases hn with hn | hn | hn
+      · exact hag n (Or.inl hn)
+      · exact hag n (Or.inr hn)
+      · simp [writesOf] at hn⟩
+  | @cons done s rest hok hreads hw hrest ih =>
+    intro hplain hself hread env env' e hag h
+    have hs := hplain s (List.mem_cons_self ..)
+    have hplain' : ∀ x ∈ rest, IsPlain x := fun x hx => hplain x (List.mem_cons_of_mem _ hx)
+    have hself' : ∀ x ∈ rest, ∀ n ∈ stmtReads x, n ∉ stmtWrites x :=
+      fun x hx => hself x (List.mem_cons_of_mem _ hx)
+    cases s with
+    | assign l r =>
+      have hw1 := writesOf_assign l r rest
+      have hrefs : ∀ n ∈ refsOf r, env n = env' n := by
+        intro n hn
+        have hn' : n ∈ stmtReads (Stmt.assign l r) := hn
+        have h1 := hread _ (List.mem_cons_self ..) n hn'
+        have h2 := hself _ (List.mem_cons_self ..) n hn'
+        have h3 := hreads n hn'
+        rw [hw1] at h1
+        simp only [stmtWrites, List.mem_singleton] at h2
+        rcases h1 with h1 | h1 | h1
+        · exact hag n (Or.inl h1)
+        · exact hag n (Or.inr h1)
+        · rcases List.mem_cons.mp h1 with h1 | h1
+          · exact absurd h1 h2
+          · exact absurd h1 h3
+      simp only [evalAssigns, Option.bind_eq_bind] at h
+      cases hv : evalExpr we env r with
+      | none => rw [hv] at h; exact absurd h (by simp)
+      | some v =>
+        rw [hv] at h
+        simp only [Option.bind_some] at h
+        have hv' : evalExpr we env' r = some v := by
+          rw [← evalExpr_congr we env env' r hrefs]; exact hv
+        have hag' : ∀ n, S n ∨ n ∈ done ++ stmtWrites (Stmt.assign l r) →
+            (fun n => if n = l then v else env n) n = (fun n => if n = l then v else env' n) n := by
+          intro n hn
+          by_cases hnl : n = l
+          · simp [hnl]
+          · simp only [hnl, if_false]
+            apply hag
+            rcases hn with hn | hn
+            · exact Or.inl hn
+            · rcases List.mem_append.mp hn with hn | hn
+              · exact Or.inr hn
+              · simp only [stmtWrites, List.mem_singleton] at hn; exact absurd hn hnl
+        have hread' : ∀ x ∈ rest, ∀ n ∈ stmtReads x,
+            S n ∨ n ∈ done ++ stmtWrites (Stmt.assign l r) ∨ n ∈ writesOf rest := by
+          intro x hx n hn
+          have h1 := hread x (List.mem_cons_of_mem _ hx) n hn
+          rw [hw1] at h1
+          rcases h1 with h1 | h1 | h1
+          · exact Or.inl h1
+          · exact Or.inr (Or.inl (List.mem_append_left _ h1))
+          · rcases List.mem_cons.mp h1 with h1 | h1
+            · exact Or.inr (Or.inl (List.mem_append_right _ (by simp [stmtWrites, h1])))
+            · exact Or.inr (Or.inr h1)
+        obtain ⟨e', he', hagree⟩ := ih hplain' hself' hread' _ _ e hag' h
+        refine ⟨e', ?_, ?_⟩
+        · simp only [evalAssigns, Option.bind_eq_bind, hv', Option.bind_some]; exact he'
+        · intro n hn
+          apply hagree
+          rw [hw1] at hn
+          rcases hn with hn | hn | hn
+          · exact Or.inl hn
+          · exact Or.inr (Or.inl (List.mem_append_left _ hn))
+          · rcases List.mem_cons.mp hn with hn | hn
+            · exact Or.inr (Or.inl (List.mem_append_right _ (by simp [stmtWrites, hn])))
+            · exact Or.inr (Or.inr hn)
+    | register o c rk e0 i =>
+      have hw1 := writesOf_register o c rk e0 i rest
+      simp only [evalAssigns] at h
+      have hag' : ∀ n, S n ∨ n ∈ done ++ stmtWrites (Stmt.register o c rk e0 i) →
+          env n = env' n := by
+        intro n hn
+        apply hag
+        simpa [stmtWrites] using hn
+      have hread' : ∀ x ∈ rest, ∀ n ∈ stmtReads x,
+          S n ∨ n ∈ done ++ stmtWrites (Stmt.register o c rk e0 i) ∨ n ∈ writesOf rest := by
+        intro x hx n hn
+        have h1 := hread x (List.mem_cons_of_mem _ hx) n hn
+        rw [hw1] at h1
+        simpa [stmtWrites] using h1
+      obtain ⟨e', he', hagree⟩ := ih hplain' hself' hread' env env' e hag' h
+      refine ⟨e', ?_, ?_⟩
+      · simp only [evalAssigns]; exact he'
+      · intro n hn
+        apply hagree
+        rw [hw1] at hn
+        simpa [stmtWrites] using hn
+    | memory _ _ _ _ _ _ _ _ _ _ _ _ => exact absurd hs (by simp [IsPlain])
+    | inst _ _ _ => exact absurd hs (by simp [IsPlain])
+
+theorem regNexts_congr (we : WEnv) (mems : MEnv) :
+    ∀ (b : List Stmt), (∀ s ∈ b, IsPlain s) → ∀ (env env' : Env),
+    (∀ o c rn k e i, Stmt.register o c (rn, k) e i ∈ b →
+      env rn = env' rn ∧ ∀ n ∈ refsOf e, env n = env' n) →
+    regNexts we mems b env = regNexts we mems b env'
+  | [], _, _, _, _ => rfl
+  | s :: rest, hp, env, env', h => by
+    have hs := hp s (List.mem_cons_self ..)
+    have hrest := fun x hx => hp x (List.mem_cons_of_mem _ hx)
+    have ih := regNexts_congr we mems rest hrest env env'
+      (fun o c rn k e i hm => h o c rn k e i (List.mem_cons_of_mem _ hm))
+    cases s with
+    | assign l r => simpa [regNexts] using ih
+    | register o c rk e i =>
+      obtain ⟨rn, kd⟩ := rk
+      obtain ⟨h1, h2⟩ := h o c rn kd e i (List.mem_cons_self ..)
+      simp only [regNexts, Option.bind_eq_bind]
+      rw [evalExpr_congr we env env' e h2, h1, ih]
+    | memory _ _ _ _ _ _ _ _ _ _ _ _ => exact absurd hs (by simp [IsPlain])
+    | inst _ _ _ => exact absurd hs (by simp [IsPlain])
+
+theorem applyNexts_agree (R : String → Prop) (s s' : String → Nat) (nx : List (String × Nat))
+    (h : ∀ n, R n → s n = s' n) : ∀ n, R n → applyNexts s nx n = applyNexts s' nx n := by
+  intro n hn
+  unfold applyNexts
+  cases nx.find? (fun p => p.1 == n) with
+  | none => simpa using h n hn
+  | some p => rfl
+
+/-- Pointwise relation between two lists of the same length. -/
+inductive Rel2 {α β : Type} (R : α → β → Prop) : List α → List β → Prop
+  | nil : Rel2 R [] []
+  | cons {a b l l'} : R a b → Rel2 R l l' → Rel2 R (a :: l) (b :: l')
+
+theorem forall₂_getElem? {α β : Type} {R : α → β → Prop} {l : List α} {l' : List β}
+    (h : Rel2 R l l') : ∀ (t : Nat) (a : α), l[t]? = some a →
+    ∃ a', l'[t]? = some a' ∧ R a a' := by
+  induction h with
+  | nil => intro t a ha; simp at ha
+  | cons hr _ ih =>
+    intro t a ha
+    cases t with
+    | zero => simp at ha; subst ha; exact ⟨_, rfl, hr⟩
+    | succ t => exact ih t a (by simpa using ha)
 
 end Tools.VedReset
