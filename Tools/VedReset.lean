@@ -914,4 +914,35 @@ theorem resetOn_of_good {c : Contract} {m : Module} {b : List Stmt} {f : c.table
         · exact Or.inl (Or.inr h2)
         · exact Or.inr h2
 
+
+/-- One checked arrangement is enough: `runModule_perm` carries the run to every other
+well-ordered arrangement (the argument of `outputs_of_order`). -/
+theorem resetStmt_of_order {c : Contract} {m : Module} {f : c.table.Ty} (b0 : List Stmt)
+    (h : OrderOk m b0 = true) (hres : ResetOn c m b0 f) : ResetStmt c m f := by
+  simp only [OrderOk, Bool.and_eq_true, decide_eq_true_eq] at h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨hp, hwo⟩, hk⟩, hmem⟩, _⟩, _⟩, _⟩, _⟩, _⟩ := h
+  intro b hb hwob s0 hs r ins hD hR K
+  obtain ⟨envs, hrun, hall⟩ := hres s0 hs r ins hD hR K
+  refine ⟨envs, ?_, hall⟩
+  rw [← runModule_perm (declWidth m) ((isPermOf_sound hp).trans hb.symm)
+    (woCheck_sound _ _ hwo) hwob hmem hk]
+  exact hrun
+
+theorem order_facts {m : Module} {b : List Stmt} (h : OrderOk m b = true) :
+    b.Perm m.body ∧ WO [] b := by
+  simp only [OrderOk, Bool.and_eq_true, decide_eq_true_eq] at h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨hp, hwo⟩, _⟩, _⟩, _⟩, _⟩, _⟩, _⟩, _⟩ := h
+  exact ⟨isPermOf_sound hp, woCheck_sound _ _ hwo⟩
+
+/-- **Every accepted U1 statement has the synchronous reset statement.**  No hypothesis beyond
+`U1Stmt`: `ShapeStmt` already says `memInstFree m.body = true` (no memories, no instances), and
+`ShapeCore` ties every register to the contract's clock and reset. -/
+theorem resetStmt_of_u1 {c : Contract} {m : Module} {f : c.table.Ty} (h : U1Stmt c m f) :
+    ResetStmt c m f := by
+  obtain ⟨_, ⟨hsh, hmf⟩, _, ⟨b0, hb0⟩, hout⟩ := h
+  obtain ⟨hperm, hwo⟩ := order_facts hb0
+  exact resetStmt_of_order b0 hb0 (resetOn_of_good (good_of_order hsh hmf hb0) (hout b0 hperm hwo))
+
+#print axioms resetStmt_of_u1
+
 end Tools.VedReset
