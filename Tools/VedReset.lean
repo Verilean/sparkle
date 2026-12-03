@@ -513,7 +513,7 @@ theorem evalAssigns_agree (we : WEnv) (mems : MEnv) (S : String → Prop) :
           intro n hn
           by_cases hnl : n = l
           · simp [hnl]
-          · simp only [hnl, if_false]
+          · simp only [hnl, ↓reduceIte]
             apply hag
             rcases hn with hn | hn
             · exact Or.inl hn
@@ -611,5 +611,134 @@ theorem forall₂_getElem? {α β : Type} {R : α → β → Prop} {l : List α}
     cases t with
     | zero => simp at ha; subst ha; exact ⟨_, rfl, hr⟩
     | succ t => exact ih t a (by simpa using ha)
+
+
+/-! ## Lemma 3: non-register values are not observed
+
+Two runs of a well-ordered body with the same seeding, from states that agree on the REGISTERS
+only, agree observationally: every input, register output and assigned wire of every cycle has
+the same value, and the states after the run agree on the registers again.  This is not an
+equality of the whole trace (names that are neither read nor written may differ). -/
+
+theorem runSt_agree {c : Contract} {m : Module} {b : List Stmt} (G : Good c m b) (M : MEnv)
+    (seed : Nat → (String → Nat) → Env)
+    (hseed : ∀ j s s', (∀ n ∈ (regsOf b).map (·.1), s n = s' n) →
+      ∀ n, Seen m b n → seed j s n = seed j s' n) :
+    ∀ (k : Nat) (s s' : String → Nat) (es : List Env) (sf : String → Nat),
+    (∀ n ∈ (regsOf b).map (·.1), s n = s' n) →
+    runSt (declWidth m) b seed M k s = some (es, sf) →
+    ∃ es' sf', runSt (declWidth m) b seed M k s' = some (es', sf') ∧
+      Rel2 (ObsAgree m b) es es' ∧ ∀ n ∈ (regsOf b).map (·.1), sf n = sf' n
+  | 0, s, s', es, sf, hag, h => by
+    simp only [runSt, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    exact ⟨[], s', rfl, Rel2.nil, hag⟩
+  | k + 1, s, s', es, sf, hag, h => by
+    simp only [runSt, Option.bind_eq_bind] at h
+    cases hs : stepModule (declWidth m) b (seed k s) M with
+    | none => rw [hs] at h; exact absurd h (by simp)
+    | some p =>
+      obtain ⟨envF, nexts, M'⟩ := p
+      have hM := stepModule_mems_plain G.plain hs
+      subst M'
+      rw [hs] at h
+      simp only [Option.bind_some] at h
+      obtain ⟨hA, hR, _⟩ := stepModule_inv hs
+      have hseen : ∀ n, Seen m b n → seed k s n = seed k s' n := hseed k s s' hag
+      have hseen' : ∀ n, Seen m b n ∨ n ∈ ([] : List String) → seed k s n = seed k s' n := by
+        intro n hn
+        rcases hn with hn | hn
+        · exact hseen n hn
+        · simp at hn
+      obtain ⟨envF', hA', hagE⟩ := evalAssigns_agree (declWidth m) M (Seen m b) [] b G.wo
+        G.plain G.self
+        (fun x hx n hn => by
+          rcases G.reads x hx n (stmtReads_sub_allReads (G.plain x hx) hn) with h1 | h1 | h1
+          · exact Or.inl (Or.inl h1)
+          · exact Or.inl (Or.inr h1)
+          · exact Or.inr (Or.inr h1))
+        _ _ _ hseen' hA
+      have hObs : ObsAgree m b envF envF' := by
+        intro n hn
+        apply hagE
+        rcases hn with hn | hn
+        · exact Or.inl hn
+        · exact Or.inr (Or.inr hn)
+      have hR' : regNexts (declWidth m) M b envF' = some nexts := by
+        rw [← hR]
+        symm
+        apply regNexts_congr _ _ _ G.plain
+        intro o c' rn kd e i hm
+        have hq := mem_regsOf hm
+        refine ⟨hObs rn (Or.inl (Or.inl (G.rstIn _ hq))), ?_⟩
+        intro n hn
+        apply hObs
+        rcases G.reads _ hm n hn with h1 | h1 | h1
+        · exact Or.inl (Or.inl h1)
+        · exact Or.inl (Or.inr h1)
+        · exact Or.inr h1
+      have hs' : stepModule (declWidth m) b (seed k s') M = some (envF', nexts, M) := by
+        simp [stepModule, hA', hR', memNexts_plain (declWidth m) b G.plain M envF']
+      have hag2 := applyNexts_agree (fun n => n ∈ (regsOf b).map (·.1)) s s' nexts hag
+      cases hr : runSt (declWidth m) b seed M k (applyNexts s nexts) with
+      | none => rw [hr] at h; exact absurd h (by simp)
+      | some q =>
+        obtain ⟨rest, st'⟩ := q
+        rw [hr] at h
+        simp only [Option.bind_some, Option.some.injEq, Prod.mk.injEq] at h
+        obtain ⟨rfl, rfl⟩ := h
+        obtain ⟨es', sf', hr', hrel, hsf⟩ :=
+          runSt_agree G M seed hseed k _ _ rest st' hag2 hr
+        refine ⟨envF' :: es', sf', ?_, Rel2.cons hObs hrel, hsf⟩
+        simp [runSt, hs', hr']
+
+/-! ## Lemma 2 (continued): the state after a cycle whose reset is held -/
+
+theorem runSt_reset_state (we : WEnv) (body : List Stmt) (hp : ∀ s ∈ body, IsPlain s)
+    (hkeys : ((regsOf body).map (·.1)).Nodup) (M : MEnv)
+    (seed : Nat → (String → Nat) → Env)
+    (hrst : ∀ st' o c rn k e i, Stmt.register o c (rn, k) e i ∈ body →
+      seed 0 st' rn ≠ 0 ∧ rn ∉ writesOf body) :
+    ∀ (a : Nat) (st : String → Nat) (es : List Env) (sf : String → Nat),
+    runSt we body seed M (a + 1) st = some (es, sf) →
+    ∀ q ∈ regsOf body, sf q.1 = encodeInit q.2.2.2 (we q.1)
+  | 0, st, es, sf, h => by
+    simp only [runSt, Option.bind_eq_bind] at h
+    cases hs : stepModule we body (seed 0 st) M with
+    | none => rw [hs] at h; exact absurd h (by simp)
+    | some p =>
+      obtain ⟨envF, nexts, M'⟩ := p
+      rw [hs] at h
+      simp only [Option.bind_some, Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨hA, hR, _⟩ := stepModule_inv hs
+      have hl := regNexts_reset we M body hp envF nexts hR (by
+        intro o c rn k e i hm
+        obtain ⟨h1, h2⟩ := hrst st o c rn k e i hm
+        rw [evalAssigns_frame we M body hp _ envF hA rn h2]
+        exact h1)
+      intro q hq
+      rw [← h.2, hl]
+      apply applyNexts_of_mem
+      · simpa [List.map_map, Function.comp_def] using hkeys
+      · exact List.mem_map.mpr ⟨q, hq, rfl⟩
+  | a + 1, st, es, sf, h => by
+    rw [runSt] at h
+    simp only [Option.bind_eq_bind] at h
+    cases hs : stepModule we body (seed (a + 1) st) M with
+    | none => rw [hs] at h; exact absurd h (by simp)
+    | some p =>
+      obtain ⟨envF, nexts, M'⟩ := p
+      have hM := stepModule_mems_plain hp hs
+      subst M'
+      rw [hs] at h
+      simp only [Option.bind_some] at h
+      cases hr : runSt we body seed M (a + 1) (applyNexts st nexts) with
+      | none => rw [hr] at h; exact absurd h (by simp)
+      | some q =>
+        obtain ⟨rest, st'⟩ := q
+        rw [hr] at h
+        simp only [Option.bind_some, Option.some.injEq, Prod.mk.injEq] at h
+        rw [← h.2]
+        exact runSt_reset_state we body hp hkeys M seed hrst a _ rest st' hr
 
 end Tools.VedReset
