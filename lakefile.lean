@@ -1657,6 +1657,10 @@ lean_exe «svparser-test» where
   root := `Tests.SVParser.ParserTest
   supportInterpreter := true
 
+lean_exe «reset-kind-check» where
+  root := `Tests.SVParser.ResetKindCheck
+  supportInterpreter := true
+
 lean_exe «verilog-sim-le» where
   root := `Examples.SVParser.VerilogSim
   supportInterpreter := true

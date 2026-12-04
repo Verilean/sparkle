@@ -158,6 +158,9 @@ jobs:
     - name: "Run SVParser tests (34 tests: parse, lower, JIT, pcpi_mul, byte-lane, replication)"
       run: lake exe svparser-test
 
+    - name: "Run SV reset-kind controls (sensitivity list: accepted and refused cases)"
+      run: lake exe reset-kind-check
+
     # ---- iverilog round-trip ----
     # End-to-end: Sparkle → SystemVerilog → iverilog → vvp → value
     # check.  Catches emitter defects (e.g. `0'd0`, `(a+1)[7:0]`) that
