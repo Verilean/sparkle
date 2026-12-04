@@ -1,7 +1,9 @@
-# VED with reset, unit 2: asynchronous reset (draft for review)
+# VED with reset, unit 2: asynchronous reset
 
 Issue sparkle-ved-reset-async; follows unit 1 (`resetStmt_of_u1`, PR #208).  Revision 2 (statement
-2 corrected after review of c54ab12d).  Nothing is implemented yet.
+2 corrected after review of c54ab12d).  **Implemented** in `Tools/VedResetAsync.lean`
+(`resetStmtAsync_of_u1`, `resetDuringAsync_of_u1`) with the controls in
+`Tests/Ved/VedResetAsyncCheck.lean`.  The model is whole-cycle and edge-observed (see Scope).
 
 ## The gap
 
@@ -48,7 +50,9 @@ value is init for both kinds.
 ## Draft statements
 
 1. **Bridge, after the release.**  Under the hypotheses of `ResetOn`, the async run and the sync
-   run agree at every cycle `t > r`: they have the same outputs and the same register state.
+   run agree at every cycle `t > r`.  The public statement `ResetStmtAsync` concludes only the
+   **outputs**.  That the two runs also have the same register state is a fact used inside the
+   proof, not part of the statement.
    Hence `ResetStmt` also holds for the async run:
 
    ```
