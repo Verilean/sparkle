@@ -1,7 +1,7 @@
 # VED with reset, unit 2: asynchronous reset (draft for review)
 
-Issue sparkle-ved-reset-async; follows unit 1 (`resetStmt_of_u1`, PR #208).  Nothing is
-implemented yet.
+Issue sparkle-ved-reset-async; follows unit 1 (`resetStmt_of_u1`, PR #208).  Revision 2 (statement
+2 corrected after review of c54ab12d).  Nothing is implemented yet.
 
 ## The gap
 
@@ -56,17 +56,34 @@ value is init for both kinds.
    ```
 
    `ResetStmtAsync` is `ResetStmt` with `seedAsync` in place of `seedFwd`.
-2. **During the reset (new; only for async).**  Suppose every register of the module is
-   asynchronous and reset by the contract's reset.  Then in every reset cycle `t ≤ r`, every
-   output equals the source's output at cycle 0 on the inputs shifted by `t`:
+2. **During the reset (new; only for async, revision 2).**  "Every register is asynchronous" is
+   **not enough**.  A counterexample from the review:
+   - `q` is an async register (init 0, D 0) and `out = mux rst 1 q`;
+   - the source is the constant 0.
+
+   `U1Stmt` can hold, because it only covers reset = 0.  But during the reset `out = 1` while the
+   source is 0.  The shifted stream also has the reset at 1, so it does not satisfy `InputsOk`, and
+   `OutputsOn` does not apply to it.
+
+   Extra condition: **no combinational logic reads the reset**.
+   - `ResetUnread m rst`: no `assign` right-hand side and no register input mentions the reset
+     wire.  It is decidable, checked on the module.
+   - A soundness lemma: under `ResetUnread`, the evaluation of the assignments, and so every
+     output, does not depend on the value of the reset wire.
+
+   With every register asynchronous and reset by the contract's reset, and with `ResetUnread`, in
+   every reset cycle `t ≤ r` every output equals the source at cycle 0 on a **comparison stream
+   with the reset set to 0**:
 
    ```
-   env o.name = srcOf c f (fun u => ins (u + t)) o.name 0
+   let insT : Nat → String → Nat := fun u n => if n = rst then 0 else ins (u + t) n
+   env o.name = srcOf c f insT o.name 0
    ```
 
-   The register values do not matter: they all read their init, which is the source's state at
-   cycle 0.  This is what the synchronous statement cannot say.  For modules that mix sync and
-   async registers, the reset cycles stay unspecified.
+   `insT` satisfies `InputsOk` (data in range, reset 0), so `U1Stmt` (`OutputsOn`, cycle 0) gives
+   the right-hand side.  The register values do not matter: they all read their init, which is the
+   source's state at cycle 0.  For modules that mix sync and async registers, or that read the
+   reset in combinational logic, the reset cycles stay unspecified.
 
 ## Plan for the proofs
 
@@ -75,10 +92,11 @@ value is init for both kinds.
   (the reset arm wins).  The outputs of the reset cycles are not claimed by `ResetStmt`.  So unit 1's
   lemmas carry over: prefix success, the reset step, then the observational agreement from the
   release on.
-- **Statement 2.** In a reset cycle, the starting environment of the async run equals the cycle-0
-  starting environment of a run from `st0` on the shifted stream.  They agree on the inputs and on
-  the registers; other names are not observed (unit 1, lemma 3).  So the cycle-0 instance of
-  `OutputsOn` gives the outputs.
+- **Statement 2.** In a reset cycle, the starting environment of the async run and the cycle-0
+  starting environment of a run from `st0` on `insT` agree on the data inputs and on the registers.
+  They differ in the reset wire (non-zero against 0), which nothing reads under `ResetUnread`
+  (soundness lemma).  Other names are not observed (unit 1, lemma 3).  So the cycle-0 instance of
+  `OutputsOn` for `insT` gives the outputs.
 
 ## Controls
 
@@ -87,8 +105,10 @@ value is init for both kinds.
   - Statement 1: the same outputs as the sync run after the release.
 - **Witness:** a sync module whose output during reset differs from the async one with the same
   body.  This shows statement 2 needs async registers.
-- **Negative:** a mixed module (one sync and one async register on an observed path).  Statement 2
-  must not hold for it: give a concrete run.
+- **Negatives** for statement 2, each with a concrete run:
+  - a mixed module: one sync and one async register on an observed path;
+  - the review's counterexample: an async `q`, `out = mux rst 1 q`, source constant 0.  `U1Stmt`
+    holds and `ResetUnread` is false; the run shows `out = 1` while the source is 0 during reset.
 
 ## Not in this unit
 
