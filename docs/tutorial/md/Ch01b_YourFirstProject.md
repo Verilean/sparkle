@@ -11,7 +11,7 @@ tutorial-friendly version.  **Which Sparkle version to pin, which Lean
 toolchain it needs, the C compiler requirement and the supported
 platforms are stated only there**; this chapter does not repeat them.
 `<PIN>` below is the pin from that page (`v0.2.2` once tagged, until
-then the candidate commit SHA).
+then `v0.2.1`).
 
 ## Project tree
 

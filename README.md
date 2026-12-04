@@ -18,8 +18,8 @@ theorem proving to hardware design.
   can depend on Sparkle at a pinned version and use it in its own proofs.
 
 **Version:** 0.2.2 (the `version` of the package in [`lakefile.lean`](lakefile.lean)). Depend on the
-tag `v0.2.2` once it exists, until then on the full commit SHA named in the
-[release notes](docs/releases/0.2.2.md); `v0.2.0` does not contain `SparkleProof`. Public API and
+tag `v0.2.2` once it exists, until then on `v0.2.1` (see the
+[release notes](docs/releases/0.2.2.md)); `v0.2.0` does not contain `SparkleProof`. Public API and
 compatibility: [PublicAPI.md](docs/reference/PublicAPI.md); changes since 0.2.1, migration and known
 limitations: [docs/releases/0.2.2.md](docs/releases/0.2.2.md) (earlier: [0.2.1](docs/releases/0.2.1.md)).
 

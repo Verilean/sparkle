@@ -23,6 +23,11 @@ Let `SHA` be the 40-hex commit that is to be tagged. Every record below names th
 3. **Local checks on `SHA`.** `python3 -I scripts/research/check_links.py` and `python3 -I
    scripts/ci/ved_paths.py --check` exit 0; `python3 -I scripts/proof/run_core.py --selftest` and
    `python3 -I scripts/release/package_proof_evidence.py --selftest` exit 0.
+   **`lake check` on `SHA`, by hand** (it does not fit a hosted runner, so no workflow runs it;
+   [BuildAndCI.md](../research/BuildAndCI.md), section "`lake check --paranoid`"). On a machine with at
+   least 32 GB, with the pinned toolchain (`lean-toolchain` of `SHA`), after `lake build`: run `lake check`
+   and `lake check --paranoid`; record both exit codes, the "Uses axioms" line and the machine's memory.
+   They exist only from Lean 4.35, so they are not run on the 4.32.1 row.
 4. **Package the evidence** for `SHA`, from runs that started cold (a fresh build directory and no shared
    `.lake`; a run that hit a cache is recorded as such and is not evidence of a first install):
    ```bash
