@@ -66,8 +66,9 @@ value is init for both kinds.
    `OutputsOn` does not apply to it.
 
    Extra condition: **no combinational logic reads the reset**.
-   - `ResetUnread m rst`: no `assign` right-hand side and no register input mentions the reset
-     wire.  It is decidable, checked on the module.
+   - `ResetUnread m rst`: no `assign` right-hand side mentions the reset wire.  It is decidable,
+     checked on the module.  Register inputs may read the reset: in a reset cycle the register's
+     next value is its init whatever its input, and the outputs read only the assignments.
    - A soundness lemma: under `ResetUnread`, the evaluation of the assignments, and so every
      output, does not depend on the value of the reset wire.
 
