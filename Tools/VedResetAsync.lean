@@ -89,6 +89,28 @@ theorem seedAsync_eq_seedFwd (c : Contract) (m : Module) (K : Nat) (ins : Nat �
   simp only [seedAsync, seedFwd, hna n, Bool.false_and]
   simp
 
+/-- a body with no asynchronous register has no asynchronous register output (checkable by
+evaluation on a concrete module) -/
+theorem isAsyncReg_false_of_all (m : Module)
+    (h : (m.body.all fun s => match s with
+      | .register _ _ (_, .asynchronous) _ _ => false
+      | _ => true) = true) (n : String) : isAsyncReg m n = false := by
+  unfold isAsyncReg
+  cases hb : m.body.any (fun s => match s with
+      | .register o _ (_, .asynchronous) _ _ => o == n
+      | _ => false) with
+  | false => rfl
+  | true =>
+    obtain ⟨s, hs, hsn⟩ := List.any_eq_true.mp hb
+    have := (List.all_eq_true.mp h) s hs
+    cases s with
+    | register o ck rk e i =>
+      obtain ⟨rn, kd⟩ := rk
+      cases kd <;> simp_all
+    | assign l r => simp at hsn
+    | memory _ _ _ _ _ _ _ _ _ _ _ _ => simp at hsn
+    | inst _ _ _ => simp at hsn
+
 /-- a module without asynchronous registers: the async statement is the synchronous one -/
 theorem resetOnAsync_iff_of_noAsync (c : Contract) (m : Module) (b : List Stmt) (f : c.table.Ty)
     (hna : ∀ n, isAsyncReg m n = false) : ResetOnAsync c m b f ↔ ResetOn c m b f := by
