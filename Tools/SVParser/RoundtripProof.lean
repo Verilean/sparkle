@@ -1345,11 +1345,18 @@ def lowerTConns : List (String × Tools.SVParser.AST.SVExpr) →
 def lowerTItem : SVModuleItem → Option (List Sparkle.IR.AST.Stmt)
   | .contAssign (.ident l) rhs => do
     some [.assign l (← lowerT rhs)]
-  | .alwaysBlock (.posedge clk)
+  | .alwaysBlock sens
       [.ifElse (.ident rst)
         [.nonblockAssign (.ident out1) initE]
         [.nonblockAssign (.ident out2) inputE]] => do
     if out1 ≠ out2 then none else
+    -- the sensitivity list is classified once: `[posedge clk]` is a
+    -- synchronous reset, `[posedge clk, posedge rst]` an asynchronous one
+    let (clk, kind) ← match sens with
+      | [.posedge c] => if c = rst then none else some (c, Sparkle.IR.Type.ResetKind.synchronous)
+      | [.posedge c, .posedge r] =>
+        if r = rst ∧ c ≠ rst then some (c, Sparkle.IR.Type.ResetKind.asynchronous) else none
+      | _ => none
     let init' ← lowerT initE
     let input' ← lowerT inputE
     match init' with
@@ -1357,7 +1364,7 @@ def lowerTItem : SVModuleItem → Option (List Sparkle.IR.AST.Stmt)
       -- the shipping pipeline's post-optimize stripResetMux pass removes
       -- the redundant reset mux, so the image register carries the
       -- lowered input DIRECTLY (near-identity roundtrip)
-      some [.register out1 clk (rst, .asynchronous) input' iv]
+      some [.register out1 clk (rst, kind) input' iv]
     | _ => none
   | .wireDecl _ _ none => some []       -- declaration only
   | .wireDecl _ _ (some _) => some []   -- register initializer (guarded)
@@ -2714,7 +2721,7 @@ theorem fold_eq {wof we wires} (mems : MEnv)
     have hne : (we out == 0) = false := by
       simp only [beq_eq_false_iff_ne]; omega
     obtain ⟨iv, hivShape⟩ :
-        ∃ iv, img = [.register out clk (rst, .asynchronous) x'' iv] := by
+        ∃ iv, img = [.register out clk (rst, kind) x'' iv] := by
       by_cases hneg : init < 0
       · refine ⟨Int.ofNat (Tools.SVParser.EmitAst.encodeConst init (we out)),
           ?_⟩
@@ -2841,7 +2848,7 @@ theorem regNexts_eq {wof we wires} (mems : MEnv)
     have hne : (we out == 0) = false := by
       simp only [beq_eq_false_iff_ne]; omega
     obtain ⟨iv, hivShape, hivEnc⟩ :
-        ∃ iv, img = [.register out clk (rst, .asynchronous) x'' iv]
+        ∃ iv, img = [.register out clk (rst, kind) x'' iv]
           ∧ encodeInit iv (we out) = encodeInit init (we out) := by
       by_cases hneg : init < 0
       · refine ⟨Int.ofNat (Tools.SVParser.EmitAst.encodeConst init (we out)),
@@ -2943,7 +2950,7 @@ theorem memNexts_eq {wof we wires} {body body' : List Sparkle.IR.AST.Stmt}
     have hne : (we out == 0) = false := by
       simp only [beq_eq_false_iff_ne]; omega
     obtain ⟨iv, hivShape⟩ :
-        ∃ iv, img = [.register out clk (rst, .asynchronous) x'' iv] := by
+        ∃ iv, img = [.register out clk (rst, kind) x'' iv] := by
       by_cases hneg : init < 0
       · refine ⟨Int.ofNat (Tools.SVParser.EmitAst.encodeConst init (we out)),
           ?_⟩

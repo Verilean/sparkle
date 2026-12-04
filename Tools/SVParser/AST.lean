@@ -129,7 +129,8 @@ inductive SVModuleItem where
   | integerDecl   (name : String)                         -- integer i;
   | paramDecl     (param : SVParam)                       -- parameter/localparam
   | contAssign    (lhs rhs : SVExpr)                      -- assign lhs = rhs;
-  | alwaysBlock   (sensitivity : SVSensitivity) (body : List SVStmt)
+  | alwaysBlock   (sensitivity : List SVSensitivity) (body : List SVStmt)
+                  -- whole sensitivity list in source order; `[.star]` for `@*`
   | generateBlock (cond : SVExpr) (body : List SVModuleItem)
                   (elseBody : List SVModuleItem)          -- generate if (...) ... endgenerate
   | instantiation (moduleName instName : String)

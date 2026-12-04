@@ -527,6 +527,72 @@ def extractRegisters (resetBranch dataBranch : List SVStmt) : List RegInfo :=
     | some (_, dataExpr) => some { name, initValue := initVal, dataExpr }
     | none => some { name, initValue := initVal, dataExpr := .ref name }
 
+/-- Source text of one event, for messages. -/
+def sensText : SVSensitivity → String
+  | .posedge s => s!"posedge {s}"
+  | .negedge s => s!"negedge {s}"
+  | .star => "*"
+
+/-- Classify the whole event list of an edge-triggered `always` block ONCE
+    into `(clock, kind)`; every branch of lowering uses this result.
+    * one `posedge` clock;
+    * synchronous: no other event;
+    * asynchronous: exactly one more edge, on the reset signal detected in
+      the body (as written in the source), polarity matching the check, in
+      any order;
+    * same-polarity duplicates are normalised; everything else is refused
+      with a message naming the edge.
+    `reset` is the detected `(signal, activeHigh)`, if any. -/
+def classifyEvents (sens : List SVSensitivity) (reset : Option (String × Bool))
+    : Except String (String × Sparkle.IR.Type.ResetKind) := do
+  if sens.any (· == .star) then
+    throw s!"always block: '*' mixed with edge events ({", ".intercalate (sens.map sensText)}) is not supported"
+  let evs := sens.eraseDups
+  let name : SVSensitivity → String
+    | .posedge s => s | .negedge s => s | .star => ""
+  for e in evs do
+    if evs.any (fun f => f != e && name f == name e) then
+      throw s!"always block: signal '{name e}' appears with both polarities ({sensText e}); not supported"
+  match evs with
+  | [] => throw "always block: empty sensitivity list"
+  | [.negedge c] => throw s!"always block: negedge clock ({sensText (.negedge c)}) is not supported (IR registers are rising-edge)"
+  | [.star] => throw "always block: '*' mixed with edge events"
+  | [.posedge c] =>
+    match reset with
+    | some (r, _) =>
+      if r == c then
+        throw s!"always block: clock and reset check share the name '{c}' ({sensText (.posedge c)}); cannot tell the roles apart"
+      else pure (c, .synchronous)
+    | none => pure (c, .synchronous)
+  | [e1, e2] =>
+    match reset with
+    | none =>
+      throw s!"always block: events {sensText e1} or {sensText e2} but no reset check was found in the body; not supported"
+    | some (r, activeHigh) =>
+      let isR (e : SVSensitivity) := name e == r
+      let (rEv, other) ← match isR e1, isR e2 with
+        | true, false => pure (e1, e2)
+        | false, true => pure (e2, e1)
+        | false, false =>
+          throw s!"always block: events {sensText e1} and {sensText e2}: neither is the detected reset '{r}'"
+        | true, true =>
+          throw s!"always block: both events {sensText e1} and {sensText e2} are on the reset '{r}'"
+      match other with
+      | .posedge c =>
+        let wantPos := activeHigh
+        match rEv with
+        | .posedge _ =>
+          if wantPos then pure (c, .asynchronous)
+          else throw s!"always block: {sensText rEv} disagrees with the active-low reset check on '{r}'"
+        | .negedge _ =>
+          if !wantPos then pure (c, .asynchronous)
+          else throw s!"always block: {sensText rEv} disagrees with the active-high reset check on '{r}'"
+        | .star => throw "always block: '*' mixed with edge events"
+      | .negedge c => throw s!"always block: negedge clock ({sensText (.negedge c)}) is not supported (IR registers are rising-edge)"
+      | .star => throw "always block: '*' mixed with edge events"
+  | _ =>
+    throw s!"always block: more than two events ({", ".intercalate (evs.map sensText)}); the extra edge {sensText (evs.getD 2 .star)} would be dropped"
+
 /-- Detect reset pattern in if/else:
     if (!rst_n) → active-low reset, returns (resetSignal, initBranch, dataBranch)
     if (rst)    → active-high reset -/
@@ -549,6 +615,14 @@ def detectReset (cond : SVExpr) (thenBranch elseBranch : List SVStmt)
     -- if (rst): active-high, then=init, else=data
     if isResetName rst then some (rst, true, thenBranch, elseBranch) else none
   | _ => none
+
+/-- The reset check of an `always` body as written in the source:
+    `(signal, activeHigh)` of the first `if` that looks like a reset. -/
+def blockResetCheck (stmts : List SVStmt) : Option (String × Bool) :=
+  stmts.findSome? fun s => match s with
+    | .ifElse cond thenB elseB =>
+      (detectReset cond thenB elseB).map fun (sig, hi, _, _) => (sig, hi)
+    | _ => none
 
 -- ============================================================================
 -- Imperative → Dataflow conversion (If-Conversion / Guarded Assignments)
@@ -2241,12 +2315,42 @@ def lowerModule (svMod : SVModule) (paramOverrides : List (String × Nat) := [])
             body := body.push (.assign name value)
             if !((wireSet.contains name || portNameSet.contains name)) then
               wires := wires.push { name, ty := env.getHWType name }; wireSet := wireSet.insert name true
-    | .alwaysBlock (.posedge clock) stmts =>
+    | .alwaysBlock [.star] stmts =>
+      -- Sequential SSA: process statements top-to-bottom, creating SSA wires
+      -- for each variable write. This correctly handles read-then-overwrite patterns.
+      let (seqStmts, seqWires, finalEnv, _) := emitSequentialSSA stmts [] 0
+      body := body ++ seqStmts
+      -- Fix wire types: _seqN wires inherit type from their base variable
+      let typedSeqWires := seqWires.map fun w =>
+        -- Extract base name: "foo_seq3" → "foo"
+        let parts := w.name.splitOn "_seq"
+        let baseName := if parts.length >= 2 then parts[0]! else w.name
+        -- Look up base wire type from existing wires or env
+        let baseType := match wires.find? (fun p => p.name == baseName) with
+          | some p => p.ty
+          | none => match env.getHWType baseName with
+            | .bitVector n => if n > 0 then .bitVector n else w.ty
+            | other => other
+        { w with ty := baseType }
+      wires := wires ++ typedSeqWires
+      -- Create final assigns: map original variable names to their latest SSA wire
+      let sigNames := collectBlockNamesTop stmts |>.eraseDups
+      for sigName in sigNames do
+        let latestWire := seqEnvLookup finalEnv sigName
+        if latestWire != sigName then
+          body := body.push (.assign sigName (.ref latestWire))
+          if !(wireSet.contains sigName || portNameSet.contains sigName) then
+            let sigTy := env.getHWType sigName
+            wires := wires.push { name := sigName, ty := sigTy }; wireSet := wireSet.insert sigName true
+    | .alwaysBlock sens stmts =>
       -- Sequential: extract all register names, then build mux expression per register
+      -- The whole event list is classified once into (clock, kind).
+      let resetCheck0 := blockResetCheck stmts
+      let (clock, classifiedKind) ← classifyEvents sens resetCheck0
       -- Detect reset pattern: find first if/else that looks like a reset check
       -- PicoRV32 has flat assigns before the reset check, so we scan for it
       let mut resetName := "rst"
-      let mut resetKind : Sparkle.IR.Type.ResetKind := .asynchronous
+      let mut resetKind : Sparkle.IR.Type.ResetKind := classifiedKind
       let mut initMap : List (String × Nat) := []
       let resetCheck := stmts.findSome? fun s => match s with
         | .ifElse cond thenB elseB => detectReset cond thenB elseB
@@ -2376,33 +2480,6 @@ def lowerModule (svMod : SVModule) (paramOverrides : List (String × Nat) := [])
         if !((wireSet.contains regName || portNameSet.contains regName)) then
           wires := wires.push { name := regName, ty := hwTy }; wireSet := wireSet.insert regName true
 
-    | .alwaysBlock .star stmts =>
-      -- Sequential SSA: process statements top-to-bottom, creating SSA wires
-      -- for each variable write. This correctly handles read-then-overwrite patterns.
-      let (seqStmts, seqWires, finalEnv, _) := emitSequentialSSA stmts [] 0
-      body := body ++ seqStmts
-      -- Fix wire types: _seqN wires inherit type from their base variable
-      let typedSeqWires := seqWires.map fun w =>
-        -- Extract base name: "foo_seq3" → "foo"
-        let parts := w.name.splitOn "_seq"
-        let baseName := if parts.length >= 2 then parts[0]! else w.name
-        -- Look up base wire type from existing wires or env
-        let baseType := match wires.find? (fun p => p.name == baseName) with
-          | some p => p.ty
-          | none => match env.getHWType baseName with
-            | .bitVector n => if n > 0 then .bitVector n else w.ty
-            | other => other
-        { w with ty := baseType }
-      wires := wires ++ typedSeqWires
-      -- Create final assigns: map original variable names to their latest SSA wire
-      let sigNames := collectBlockNamesTop stmts |>.eraseDups
-      for sigName in sigNames do
-        let latestWire := seqEnvLookup finalEnv sigName
-        if latestWire != sigName then
-          body := body.push (.assign sigName (.ref latestWire))
-          if !(wireSet.contains sigName || portNameSet.contains sigName) then
-            let sigTy := env.getHWType sigName
-            wires := wires.push { name := sigName, ty := sigTy }; wireSet := wireSet.insert sigName true
     | .wireDecl name _ (some initExpr) =>
       -- `wire x = expr;` → assign — UNLESS x is procedurally assigned in
       -- an always block, in which case the initializer is register init
@@ -2424,9 +2501,15 @@ def lowerModule (svMod : SVModule) (paramOverrides : List (String × Nat) := [])
       let mut memClock : String := "clk"
       for prevItem in svMod.items do
         match prevItem with
-        | .alwaysBlock (.posedge blkClk) stmts =>
+        | .alwaysBlock sens stmts =>
+         if sens == [.star] then pure () else
+          -- The whole event list is classified once (same rule as registers).
+          let (blkClk, blkKind) ← classifyEvents sens (blockResetCheck stmts)
           -- Try full-word writes first: arr[idx] <= data
           let arrayWrites := collectArrayWrites name stmts
+          if blkKind == .asynchronous &&
+              (!arrayWrites.isEmpty || !(collectByteLaneWrites name stmts).isEmpty) then
+            throw s!"memory '{name}': written in an always block with an asynchronous reset event ({", ".intercalate (sens.map sensText)}); Stmt.memory cannot represent the async event, refusing instead of dropping it"
           if !arrayWrites.isEmpty then
             -- The memory is clocked by the block that WRITES it (firtool
             -- SRAM macros use `W0_clk`/`RW0_clk`, never a wire named
@@ -2507,7 +2590,14 @@ def lowerModule (svMod : SVModule) (paramOverrides : List (String × Nat) := [])
               else
                 extraReads := extraReads ++ [(lowerExpr idx, rdName)]
             | none => pure ()
-        | .alwaysBlock (.posedge _) innerStmts =>
+        | .alwaysBlock sens innerStmts =>
+         if sens == [.star] then pure () else
+          let (_, rdKind) ← classifyEvents sens (blockResetCheck innerStmts)
+          let readsThis := innerStmts.any fun s => match s with
+            | .nonblockAssign (.ident _) (.index (.ident arrN) _) => arrN == name
+            | _ => false
+          if rdKind == .asynchronous && readsThis then
+            throw s!"memory '{name}': read into a register in an always block with an asynchronous reset event ({", ".intercalate (sens.map sensText)}); Stmt.memory read ports cannot represent the async event, refusing instead of dropping it"
           for s in innerStmts do
             match s with
             | .nonblockAssign (.ident rdName) (.index (.ident arrN) idx) =>

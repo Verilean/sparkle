@@ -410,10 +410,10 @@ private def chkW (e : Expr) : Bool :=
          = .ok  ↔  emitAstModule m = some ‹same AST›
 
    Mirrored faithfully, including the quirks the probe exposed:
-   * the PARSER keeps only the FIRST posedge of a sensitivity list, so
-     an asynchronous-reset register and a synchronous one parse to the
-     SAME AST — reset KIND is not recoverable from the parsed module
-     (the lowering re-detects it from the if-shape);
+   * the parser keeps the WHOLE sensitivity list, so an asynchronous-reset
+     register (`posedge clk or posedge rst`) and a synchronous one
+     (`posedge clk`) parse to DIFFERENT ASTs and the reset kind is
+     recovered by the lowering's single classification of the list;
    * wire-decl register inits print as sized HEX, the reset arm inside
      `always_ff` as sized DECIMAL;
    * `.bit` and `.bitVector 1` both print bare `logic` → width `none`;
@@ -443,17 +443,24 @@ def regResetWidth (wires : List Sparkle.IR.AST.Port) (output : String) : Nat :=
     | _ => 8
   | none => 8
 
+/-- The sensitivity list the shipping emitter prints for a register:
+    `@(posedge clk or posedge rst)` (asynchronous) or `@(posedge clk)`. -/
+def regSensList (clk rst : String) : Sparkle.IR.Type.ResetKind → List SVSensitivity
+  | .asynchronous => [.posedge clk, .posedge rst]
+  | .synchronous => [.posedge clk]
+
 /-- One IR statement, as the list of parsed items its emission yields. -/
 def emitAstStmt (widthOf : String → Option Nat)
     (wires : List Sparkle.IR.AST.Port) :
     Sparkle.IR.AST.Stmt → Option (List SVModuleItem)
   | .assign lhs rhs => do
     some [.contAssign (.ident (sanitizeName lhs)) (← emitAstExpr widthOf rhs)]
-  | .register output clock (rstName, _) input initValue => do
+  | .register output clock (rstName, rstKind) input initValue => do
     let resetWidth := regResetWidth wires output
     let initE ← emitAstExpr widthOf (.const initValue resetWidth)
     let inputE ← emitAstExpr widthOf input
-    some [.alwaysBlock (.posedge (sanitizeName clock))
+    -- the same list the shipping emitter prints, per reset kind
+    some [.alwaysBlock (regSensList (sanitizeName clock) (sanitizeName rstName) rstKind)
       [.ifElse (.ident (sanitizeName rstName))
         [.nonblockAssign (.ident (sanitizeName output)) initE]
         [.nonblockAssign (.ident (sanitizeName output)) inputE]]]
@@ -474,12 +481,12 @@ def emitAstStmt (widthOf : String → Option Nat)
         pure (SVModuleItem.contAssign (.ident (sanitizeName rd))
           (.index (.ident mem) (← emitAstExpr widthOf a)))
       some ([decl] ++ reads ++
-        [.alwaysBlock (.posedge (sanitizeName clock)) writes])
+        [.alwaysBlock [.posedge (sanitizeName clock)] writes])
     else
       let reads ← readPorts.mapM fun (a, rd) => do
         pure (SVStmt.nonblockAssign (.ident (sanitizeName rd))
           (.index (.ident mem) (← emitAstExpr widthOf a)))
-      some [decl, .alwaysBlock (.posedge (sanitizeName clock)) (writes ++ reads)]
+      some [decl, .alwaysBlock [.posedge (sanitizeName clock)] (writes ++ reads)]
   | .inst moduleName instName connections => do
     let conns ← connections.mapM fun (p, e) => do
       pure (sanitizeName p, ← emitAstExpr widthOf e)
