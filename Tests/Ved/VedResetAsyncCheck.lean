@@ -18,7 +18,13 @@ declaration whose registers are switched to `.asynchronous`.  The source is the 
   same outputs after the release (and the source's); during the reset the delay differs (the
   asynchronous register already shows its init).
 * `seedAsync = seedFwd` for the synchronous modules.
-* AXIOMS: `resetStmtAsync_of_u1` uses the three standard axioms.
+* STATEMENT 2 (outputs during the reset, `resetDuringAsync_of_u1`): the theorem applied to the
+  asynchronous delay and counter; concrete runs with the outputs of the reset cycles equal to the
+  source at cycle 0 of the reset-0 comparison stream; negatives with concrete runs: (1) the
+  review's `mux rst 1 q` module (`U1Stmt` holds, `ResetUnread` is false, `out = 1` during the
+  reset, source 0); (2) a mixed sync/async delay chain (`AllAsync` is false, `out` = the power-up
+  value of the synchronous register during the reset, source 0).
+* AXIOMS: `resetStmtAsync_of_u1` and `resetDuringAsync_of_u1` use the three standard axioms.
 -/
 
 namespace Tests.Ved.VedResetAsyncCheck
@@ -41,6 +47,13 @@ def cnt : Signal defaultDomain (BitVec 8) :=
 #ved_u1 delay8
 #guard_msgs (drop info) in
 #ved_u1 cnt
+
+/-- a two-stage delay (the mixed negative uses it as the source) -/
+def delay2 (x : Signal defaultDomain (BitVec 8)) : Signal defaultDomain (BitVec 8) :=
+  Signal.register 0#8 (Signal.register 0#8 x)
+
+#guard_msgs (drop info) in
+#ved_u1 delay2
 
 /-- the statement with its register reset made asynchronous -/
 def stmtAsync : Stmt → Stmt
@@ -187,7 +200,125 @@ theorem async_seed_reset_cycle :
       "_gen_out" = 77 := by
   constructor <;> decide +kernel
 
-/-! ## 4. Axioms -/
+/-! ## 4. Statement 2: the outputs during the reset -/
+
+/-- the outputs of the reset cycles `t ≤ r` equal the source at cycle 0 of the comparison
+stream (reset 0, shifted to `t`) -/
+def duringCheck (c : Contract) (m : Sparkle.IR.AST.Module) (b : List Stmt) (f : c.table.Ty)
+    (r K : Nat) (ins : Nat → String → Nat) : Bool :=
+  match asyncRun c m b K ins with
+  | some ea => (List.range K).all fun t => !decide (t ≤ r) || c.outputs.all fun o =>
+      match ea[t]? with
+      | some x => x o.name == srcOf c f (insT "rst" ins t) o.name 0
+      | none => false
+  | none => false
+
+theorem asyncDelay_clk : asyncDelay.ved_contract.clkRst = some ("clk", "rst") := by decide +kernel
+theorem asyncCnt_clk : asyncCnt.ved_contract.clkRst = some ("clk", "rst") := by decide +kernel
+theorem asyncDelay_allAsync : AllAsync asyncDelay.ved_contract asyncDelay.ved_mod = true := by
+  decide +kernel
+theorem asyncCnt_allAsync : AllAsync asyncCnt.ved_contract asyncCnt.ved_mod = true := by
+  decide +kernel
+theorem asyncDelay_unread : ResetUnread asyncDelay.ved_mod "rst" = true := by decide +kernel
+theorem asyncCnt_unread : ResetUnread asyncCnt.ved_mod "rst" = true := by decide +kernel
+
+/-- POSITIVE: the theorem on the asynchronous delay -/
+theorem asyncDelay_during : ∀ b, b.Perm asyncDelay.ved_mod.body →
+    Sparkle.IR.Reorder.WO [] b → DuringOn asyncDelay.ved_contract asyncDelay.ved_mod b delay8 "rst" :=
+  fun b hp hw => resetDuringAsync_of_u1 asyncDelay_clk asyncDelay.ved_u1 asyncDelay_allAsync asyncDelay_unread b hp hw
+
+/-- POSITIVE: the theorem on the asynchronous counter -/
+theorem asyncCnt_during : ∀ b, b.Perm asyncCnt.ved_mod.body →
+    Sparkle.IR.Reorder.WO [] b → DuringOn asyncCnt.ved_contract asyncCnt.ved_mod b cnt "rst" :=
+  fun b hp hw => resetDuringAsync_of_u1 asyncCnt_clk asyncCnt.ved_u1 asyncCnt_allAsync asyncCnt_unread b hp hw
+
+-- concrete runs from the start state that is not `st0`
+theorem delay_during_r0 : duringCheck asyncDelay.ved_contract asyncDelay.ved_mod
+    asyncDelay.ved_body delay8 0 8 (mkIns 0) = true := by decide +kernel
+theorem delay_during_r2 : duringCheck asyncDelay.ved_contract asyncDelay.ved_mod
+    asyncDelay.ved_body delay8 2 8 (mkIns 2) = true := by decide +kernel
+theorem cnt_during_r0 : duringCheck asyncCnt.ved_contract asyncCnt.ved_mod
+    asyncCnt.ved_body cnt 0 8 (mkIns 0) = true := by decide +kernel
+theorem cnt_during_r2 : duringCheck asyncCnt.ved_contract asyncCnt.ved_mod
+    asyncCnt.ved_body cnt 2 8 (mkIns 2) = true := by decide +kernel
+
+/-- the claim is not vacuous: at cycle 0 of the run (`r = 2`) the output is the init 0, which is
+what the source shows at cycle 0; the start state holds 77 there -/
+theorem delay_during_value :
+    (asyncRun asyncDelay.ved_contract asyncDelay.ved_mod asyncDelay.ved_body 8 (mkIns 2)).map
+      (fun es => es[0]?.map (· "out")) = some (some 0) ∧
+    srcOf asyncDelay.ved_contract delay8 (insT "rst" (mkIns 2) 0) "out" 0 = 0 := by
+  constructor <;> decide +kernel
+
+/-! ### Negative 1: the review's counterexample
+
+`q` is an asynchronous register (init 0), `out = mux rst 1 q`.  The review's source is the constant
+0 with `D = 0`; the entry's generated proof does not handle a constant output, so the register's
+input is the data input `x` and the source is `delay8` (at reset 0 the module is `delay8`).
+`U1Stmt` holds (it covers only reset 0), `ResetUnread` is false, and during the reset `out = 1`
+while the source at cycle 0 is its init 0. -/
+
+def muxRstMod : Sparkle.IR.AST.Module :=
+  { name := "Tests.Ved.VedResetAsyncCheck.delay8", parameters := [],
+    inputs := [⟨"_gen_x", .bitVector 8⟩, ⟨"clk", .bit⟩, ⟨"rst", .bit⟩],
+    outputs := [⟨"out", .bitVector 8⟩],
+    wires := [⟨"_gen_x", .bitVector 8⟩, ⟨"q", .bitVector 8⟩],
+    body := [ .register "q" "clk" ("rst", .asynchronous) (.ref "_gen_x") 0,
+              .assign "out" (.op .mux [.ref "rst", .const 1 8, .ref "q"]) ],
+    assertions := [], isPrimitive := false }
+
+#guard_msgs (drop info) in
+run_cmd liftTermElabM (discard <| checkU1 ``delay8 `muxRst ``delay8 muxRstMod .generated)
+
+theorem muxRst_u1 : U1Stmt muxRst.ved_contract muxRst.ved_mod delay8 := muxRst.ved_u1
+theorem muxRst_allAsync : AllAsync muxRst.ved_contract muxRst.ved_mod = true := by decide +kernel
+theorem muxRst_reads : ResetUnread muxRst.ved_mod "rst" = false := by decide +kernel
+/-- during the reset the output is 1, the source 0 -/
+theorem muxRst_during_differs :
+    (asyncRun muxRst.ved_contract muxRst.ved_mod muxRst.ved_body 8 (mkIns 2)).map
+      (fun es => es[0]?.map (· "out")) = some (some 1) ∧
+    srcOf muxRst.ved_contract delay8 (insT "rst" (mkIns 2) 0) "out" 0 = 0 := by
+  constructor <;> decide +kernel
+theorem muxRst_check_fails : duringCheck muxRst.ved_contract muxRst.ved_mod muxRst.ved_body
+    delay8 2 8 (mkIns 2) = false := by decide +kernel
+
+/-! ### Negative 2: a mixed sync/async module on an observed path
+
+`delay2` with the first register asynchronous and the second synchronous: during the reset the
+output is the power-up value of the synchronous register (77), the source is 0. -/
+
+def mixedMod : Sparkle.IR.AST.Module :=
+  { name := "Tests.Ved.VedResetAsyncCheck.delay2", parameters := [],
+    inputs := [⟨"_gen_x", .bitVector 8⟩, ⟨"clk", .bit⟩, ⟨"rst", .bit⟩],
+    outputs := [⟨"out", .bitVector 8⟩],
+    wires := [⟨"_gen_x", .bitVector 8⟩, ⟨"_tmp_reg_input_0", .bitVector 8⟩,
+      ⟨"_gen_out", .bitVector 8⟩],
+    body := [ .register "_tmp_reg_input_0" "clk" ("rst", .asynchronous) (.ref "_gen_x") 0,
+              .register "_gen_out" "clk" ("rst", .synchronous) (.ref "_tmp_reg_input_0") 0,
+              .assign "out" (.ref "_gen_out") ],
+    assertions := [], isPrimitive := false }
+
+#guard_msgs (drop info) in
+run_cmd liftTermElabM (discard <| checkU1 ``delay2 `mixed ``delay2 mixedMod .generated)
+
+theorem mixed_u1 : U1Stmt mixed.ved_contract mixed.ved_mod delay2 := mixed.ved_u1
+theorem mixed_notAllAsync : AllAsync mixed.ved_contract mixed.ved_mod = false := by decide +kernel
+theorem mixed_unread : ResetUnread mixed.ved_mod "rst" = true := by decide +kernel
+theorem mixed_during_differs :
+    (asyncRun mixed.ved_contract mixed.ved_mod mixed.ved_body 8 (mkIns 2)).map
+      (fun es => es[0]?.map (· "out")) = some (some 77) ∧
+    srcOf mixed.ved_contract delay2 (insT "rst" (mkIns 2) 0) "out" 0 = 0 := by
+  constructor <;> decide +kernel
+theorem mixed_check_fails : duringCheck mixed.ved_contract mixed.ved_mod mixed.ved_body
+    delay2 2 8 (mkIns 2) = false := by decide +kernel
+
+/-! ## 5. Axioms -/
+
+/-- info: 'Tools.VedResetAsync.resetDuringAsync_of_u1' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Tools.VedResetAsync.resetDuringAsync_of_u1
+
+/-! ## 6. Axioms of statement 1 -/
 
 /-- info: 'Tools.VedResetAsync.resetStmtAsync_of_u1' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
