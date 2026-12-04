@@ -424,6 +424,6 @@ lake check            # kernel re-check; fails on an axiom outside propext / Cla
 lake check --paranoid # also the external checkers
 ```
 
-Run it before a release and after moving the pin.  On Linux it needs a writable `$XDG_RUNTIME_DIR`
+Run it on the release candidate (RELEASE-CHECKLIST step 3, which records the result) and after moving the pin.  On Linux it needs a writable `$XDG_RUNTIME_DIR`
 (it sandboxes the checkers with bubblewrap).
 

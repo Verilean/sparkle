@@ -5,7 +5,7 @@ open Lake DSL
 -- and README.md name the same number.  (`lake-manifest.json` "version" is the
 -- manifest format, not this.)
 package «sparkle» where
-  version := v!"0.2.1"
+  version := v!"0.2.2"
 
 -- Pinned to the revision Reservoir verifies against v4.32.1.  `main` is
 -- newer (9389649) but its own lean-toolchain still says v4.31.0; the pin
