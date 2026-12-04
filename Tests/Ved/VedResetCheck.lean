@@ -238,12 +238,24 @@ theorem bad_not_reset : ¬ ResetStmt badContract badMod delay8 := by
   rw [this] at hval
   exact absurd hval (by decide)
 
-/-- info: 'Tests.Ved.VedResetCheck.bad_not_reset' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in
-#print axioms bad_not_reset
+/-- every axiom of `n` is one of the three standard ones (which of them a `decide +kernel`
+proof uses depends on the Lean version) -/
+def checkStdAxioms (n : Name) : MetaM Unit := do
+  let ax ← collectAxioms n
+  let std := [``propext, ``Classical.choice, ``Quot.sound]
+  unless ax.all std.contains do throwError "{n}: axioms {ax}"
+  logInfo m!"{n}: standard axioms only"
 
-/-- info: 'Tests.Ved.VedResetCheck.cnt_r2' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: Tests.Ved.VedResetCheck.bad_not_reset: standard axioms only -/
 #guard_msgs in
-#print axioms cnt_r2
+run_meta checkStdAxioms ``bad_not_reset
+
+/-- info: Tests.Ved.VedResetCheck.cnt_r2: standard axioms only -/
+#guard_msgs in
+run_meta checkStdAxioms ``cnt_r2
+
+/-- info: Tests.Ved.VedResetCheck.delay8_r2: standard axioms only -/
+#guard_msgs in
+run_meta checkStdAxioms ``delay8_r2
 
 end Tests.Ved.VedResetCheck
