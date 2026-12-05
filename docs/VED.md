@@ -22,7 +22,8 @@ the module (and, for hierarchies, the design) only together with a kernel-checke
 in range and every cycle, each output port equals the matching projection of `f`.
 
 The statement is about the IR **returned by that synthesis run** (`f.ved_mod`, `f.ved_design`),
-under the IR semantics of `Sparkle/IR/Semantics.lean` with reset held at 0. It is order-free:
+under the IR semantics of `Sparkle/IR/Semantics.lean` with reset held at 0 (what follows from it for
+a run that starts from any state and holds the reset first: [Reset](#reset)). It is order-free:
 `OutputsStmt` speaks about every arrangement of the body in which each wire is assigned before it
 is read (`runModule_perm`, `Sparkle/IR/ReorderInvariance.lean`); the module itself is not
 reordered. It is not about the optimised IR or the printed SystemVerilog.
@@ -237,6 +238,44 @@ and for a registered read that the data latch equals the declaration's read.
   write payload, no instances; other shapes are refused at `shape`. Memories inside children are
   not covered by the hierarchy entries.
 
+## Reset
+
+`f.ved_u1` holds the reset at 0 and starts from the recorded initial state. Two general theorems
+(experimental, no entry command) derive from **any** `U1Stmt` what happens when the circuit powers
+up in an arbitrary state and the reset is held first. They take the theorem `#ved_u1` registered and
+add no hypothesis about the circuit; the statements are in `Tools/VedReset.lean` and
+`Tools/VedResetAsync.lean`.
+
+* **Synchronous reset**, `Tools.VedReset.resetStmt_of_u1 : U1Stmt c m f → ResetStmt c m f`. For
+  every well-ordered arrangement of the body, every power-up state in which each register fits its
+  width (`StateOk`; other names arbitrary), every stream whose data inputs fit (`DataOk`) and whose
+  reset is non-zero for the cycles `0..r` and 0 afterwards (`ResetPrefix`), and every run length `K`:
+  the run exists, and at every cycle `r < t < K` every output equals the source on the stream
+  shifted by `r + 1`, at cycle `t - r - 1`. Outputs during the reset cycles are not specified.
+* **Asynchronous reset after the release**, `Tools.VedResetAsync.resetStmtAsync_of_u1 :
+  U1Stmt c m f → ResetStmtAsync c m f`: the same statement for the run in which an asynchronous
+  register reads its initial value in every cycle where the reset is asserted (`seedAsync`).
+* **Asynchronous reset during the reset**, `Tools.VedResetAsync.resetDuringAsync_of_u1`. Extra
+  hypotheses, both decidable: every register is asynchronous and reset by the contract's reset
+  (`AllAsync`), and no assignment reads the reset wire (`ResetUnread`). Then at every reset cycle
+  `t ≤ r`, every output equals the source at cycle 0 on the stream shifted to `t` with the reset
+  wire set to 0. Without `ResetUnread` this is false (control: `out = mux rst 1 q`).
+
+Scope. The cycle model is the one of the U1 statement: one step per clock cycle, reset sampled per
+cycle. An asynchronous reset is observed at clock edges only; the time between edges, glitches and
+reset synchronisers are outside the model. Not covered: memories and instances (excluded by
+`U1Stmt` already), modules that mix synchronous and asynchronous registers during the reset (after
+the release they are covered), reset across a hierarchy.
+
+The SystemVerilog parser (`Tools/SVParser`, experimental) keeps the whole sensitivity list and
+lowers `always_ff @(posedge clk)` with `if (rst)` as a synchronous reset and
+`@(posedge clk or posedge rst)` as an asynchronous one; lists it cannot classify (a third edge,
+`negedge` clock, a reset edge that does not match the check) are refused with a message.
+
+* Checks: `Tests/Ved/VedResetCheck.lean` (synchronous), `Tests/Ved/VedResetAsyncCheck.lean`
+  (asynchronous, with the mixed and `mux rst` negatives), `Tests/SVParser/ResetKindCheck.lean`
+  (parser). Design records: `notes/ved/VED-RESET.md`, `VED-RESET-ASYNC.md`, `VED-RESET-PARSER.md`.
+
 ## Hierarchy
 
 ### Hierarchy: semantics and statement
@@ -375,7 +414,8 @@ child's own theorem) and `kid_seq_multi`. `U2HRStmtK` and the register-free `U2H
 ### Hierarchy: limits
 
 Refused today: children that themselves contain instances (depth ≥ 2, non-leaf modules in `d`),
-memories in children, several clocks or a derived clock/reset, reset ≠ 0 (outside the statement),
+memories in children, several clocks or a derived clock/reset, reset ≠ 0 (outside the statement; the
+[Reset](#reset) theorems are single-module),
 a single child instance whose output feeds the parent's own state while the declaration is not
 that call (`[open]`), and parents whose proof exceeds the budget. Unused modules in `d` are
 refused, not dropped.
