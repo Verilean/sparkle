@@ -209,8 +209,9 @@ Some points to read carefully:
   - Any input stream is covered, as long as each value fits its declared
     width.
   - The clock's value is left free: it is quantified, not fixed.
-  - The reset is held at 0.  Runs with reset asserted are outside the
-    statement.
+  - The reset is held at 0.  Runs with reset asserted are outside this
+    statement; §7c.11 derives from it what happens after a reset, from any
+    power-up state.
 - **Initial state.** `st0` starts every register at its declared initial
   value.
 - **The run.** `runModule` is the IR semantics in `Sparkle/IR/Semantics.lean`.
@@ -461,7 +462,8 @@ The theorem is accepted all the same, by §7c.4.
   - This chapter's statement `U1Stmt` has no memories and no instances;
     memories, packed ports and hierarchies have their own statements
     (`MemStmt`, `PackedStmt`, `U2HStmt` / `U2HRStmt`).
-  - Runs with reset held at 0.
+  - Runs with reset held at 0.  After a reset from any power-up state:
+    §7c.11 (a separate, experimental theorem derived from this one).
 - **Coverage.** 243 of 327 command rows are strict at the snapshot; that
   is not a claim that the IP library is verified, and the 327 are rows,
   not IPs.
@@ -745,6 +747,59 @@ Test 52 (a wide concat narrower than its destination) is a different bug, also i
 simulator.  For the slice-offset bug, the proved fragment covers the IR-level shape; the bug
 itself was elsewhere.  For the other two (`~`, concat element width), the proved fragment
 excludes exactly the unknown-width input that still prints unpinned.
+
+## 7c.11 After a reset, from any power-up state
+
+`delay8.ved_u1` starts from the recorded initial state `st0` and holds the reset at 0.  Real
+hardware powers up with arbitrary register values and is reset first.  A general theorem covers
+that case, for **every** circuit `#ved_u1` accepts, with no extra hypothesis:
+
+```text
+Tools.VedReset.resetStmt_of_u1 : U1Stmt c m f → ResetStmt c m f
+```
+
+`ResetStmt c m f` says: for every power-up state in which each register fits its width (other
+names are arbitrary), every input stream whose data inputs fit and whose reset is non-zero for the
+cycles `0..r` and 0 afterwards, and every run length `K`, the run exists, and at every cycle
+`r < t < K` every output equals `f` on the input stream **shifted by `r + 1`**, at cycle
+`t - r - 1`.  Read it as: once the reset is released, the circuit behaves as if it had just been
+switched on in its initial state at that moment.  The outputs during the reset cycles are not
+specified.
+
+On `delay8`, with the register powered up at 200 and the reset held at cycle 0 (`r = 0`):
+
+| t | 0 | 1 | 2 | 3 | 4 |
+|---|---|---|---|---|---|
+| `_gen_x` | 5 | 9 | 9 | 3 | 7 |
+| `rst` | **1** | 0 | 0 | 0 | 0 |
+| IR `out` (power-up 200) | 200 | 0 | 9 | 9 | 3 |
+| `delay8` on the stream shifted by 1, at `t - 1` | — | 0 | 9 | 9 | 3 |
+
+At t = 0 the register still shows its power-up value; the reset loads the initial value 0, which
+appears at t = 1; from then on the IR and the declaration agree, as the theorem says.  The
+theorem, its axioms and both rows are checked in
+[`Ex10_Reset.lean`](../../research/examples/tutorial/Ex10_Reset.lean):
+
+```bash
+lake build Tools.VedU1Entry Tools.VedReset
+lake env lean docs/research/examples/tutorial/Ex10_Reset.lean ; echo "exit $?"
+```
+
+**Asynchronous reset.**  `Tools.VedResetAsync.resetStmtAsync_of_u1` gives the same statement for a
+module whose registers have an asynchronous reset (a register shows its initial value in every
+cycle where the reset is asserted).  `resetDuringAsync_of_u1` also gives the outputs **during**
+the reset, when every register is asynchronous and no `assign` reads the reset.  Today
+`#ved_u1` reads only `defaultDomain`, whose reset is synchronous, so a `#ved_u1` module never has
+an asynchronous register; the asynchronous theorems apply to a `U1Stmt` about an asynchronous
+module obtained another way (`Tests/Ved/VedResetAsyncCheck.lean` builds two).
+
+**Scope.**
+- The cycle model of §7c.2: one step per clock cycle, the reset sampled once per cycle.  An
+  asynchronous reset is observed at clock edges; the time between edges, glitches and reset
+  synchronisers are outside the model.
+- Single modules without memories (as `U1Stmt`); not across a hierarchy.
+- The theorems are experimental (not part of `SparkleProof.*`); statements and checks:
+  [`docs/VED.md`, "Reset"](../../VED.md#reset).
 
 ```lean
 end Notebooks.Ch07c
