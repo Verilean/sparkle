@@ -255,6 +255,10 @@ add no hypothesis about the circuit; the statements are in `Tools/VedReset.lean`
 * **Asynchronous reset after the release**, `Tools.VedResetAsync.resetStmtAsync_of_u1 :
   U1Stmt c m f → ResetStmtAsync c m f`: the same statement for the run in which an asynchronous
   register reads its initial value in every cycle where the reset is asserted (`seedAsync`).
+  `#ved_u1` reads only `defaultDomain` (synchronous reset), so its modules have no asynchronous
+  register and this theorem says the same as the synchronous one for them; it applies to a
+  `U1Stmt` about an asynchronous module obtained another way (the Check builds two with
+  `checkU1`). Accepting an asynchronous domain in `#ved_u1` is not done yet.
 * **Asynchronous reset during the reset**, `Tools.VedResetAsync.resetDuringAsync_of_u1`. Extra
   hypotheses, both decidable: every register is asynchronous and reset by the contract's reset
   (`AllAsync`), and no `assign` right-hand side reads the reset wire (`ResetUnread`; register inputs

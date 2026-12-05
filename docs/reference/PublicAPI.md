@@ -162,7 +162,9 @@ Runnable use, from a generated theorem to a statement about the returned module 
 and then released, every output after the release equals the source on the stream shifted by
 `r + 1` (synchronous and asynchronous reset, in the clock-cycle model). For modules whose registers
 are all asynchronous and whose logic does not read the reset, `resetDuringAsync_of_u1` also gives
-the outputs during the reset. Statements, scope and checks: [VED.md, "Reset"](../VED.md#reset).
+the outputs during the reset. `#ved_u1` accepts only `defaultDomain` (synchronous reset), so for a
+`f.ved_u1` the asynchronous statement adds nothing; it is for a `U1Stmt` about an asynchronous
+module obtained another way. Statements, scope and checks: [VED.md, "Reset"](../VED.md#reset).
 They are experimental: not imported by `SparkleProof.*`, and their names and statements may change
 in a minor release. They do not change `U1Stmt` or anything in section 6.
 
