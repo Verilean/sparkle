@@ -251,11 +251,11 @@ variable {dom : DomainConfig} {αA αB : List Type} {ρA ρB τ : Type} [HasDoma
 
 /-- The fused body. -/
 @[reducible] def fuseBody
-    (bodyA : RegList dom (HList αA) (Circuit.SigList dom αA) αA → Circuit dom (Circuit.SigList dom αA) ρA)
+    (bodyA : RegList dom (HList αA) (Circuit.SigList dom αA) αA → Circuit (Circuit.SigList dom αA) ρA)
     (wA : ρA → τ)
-    (bodyB : τ → RegList dom (HList αB) (Circuit.SigList dom αB) αB → Circuit dom (Circuit.SigList dom αB) ρB) :
+    (bodyB : τ → RegList dom (HList αB) (Circuit.SigList dom αB) αB → Circuit (Circuit.SigList dom αB) ρB) :
     RegList dom (HList (αA ++ αB)) (Circuit.SigList dom (αA ++ αB)) (αA ++ αB) →
-      Circuit dom (Circuit.SigList dom (αA ++ αB)) ρB :=
+      Circuit (Circuit.SigList dom (αA ++ αB)) ρB :=
   fun _regs holds =>
     let LA := liveOfSigs αA (stake αA holds)
     let LB := liveOfSigs αB (sdrop αA holds)
@@ -269,15 +269,15 @@ variable [HListWireable αA] [HListWireable αB] [HListWireable (αA ++ αB)]
 
 /-- The write function of A's circuit over its state signal. -/
 @[reducible] def writesA
-    (bodyA : RegList dom (HList αA) (Circuit.SigList dom αA) αA → Circuit dom (Circuit.SigList dom αA) ρA) :
+    (bodyA : RegList dom (HList αA) (Circuit.SigList dom αA) αA → Circuit (Circuit.SigList dom αA) ρA) :
     Signal dom (HList αA) → Circuit.SigList dom αA :=
   fun x => (bodyA (mkRegList x αA (fun s => s) (fun f => f)) (mkHolds αA x)).snd
 
 /-- The write function of B's circuit over A's state signal (the closed argument) and its own state signal. -/
 @[reducible] def writesB
-    (bodyA : RegList dom (HList αA) (Circuit.SigList dom αA) αA → Circuit dom (Circuit.SigList dom αA) ρA)
+    (bodyA : RegList dom (HList αA) (Circuit.SigList dom αA) αA → Circuit (Circuit.SigList dom αA) ρA)
     (wA : ρA → τ)
-    (bodyB : τ → RegList dom (HList αB) (Circuit.SigList dom αB) αB → Circuit dom (Circuit.SigList dom αB) ρB) :
+    (bodyB : τ → RegList dom (HList αB) (Circuit.SigList dom αB) αB → Circuit (Circuit.SigList dom αB) ρB) :
     Signal dom (HList αA) → Signal dom (HList αB) → Circuit.SigList dom αB :=
   fun x y => (bodyB (wA (bodyA (mkRegList x αA (fun s => s) (fun f => f)) (mkHolds αA x)).fst)
     (mkRegList y αB (fun s => s) (fun f => f)) (mkHolds αB y)).snd
@@ -285,9 +285,9 @@ variable [HListWireable αA] [HListWireable αB] [HListWireable (αA ++ αB)]
 /-- Two `runCircuitH` wired feed-forward (B's body reads `wA` of A's result) are ONE `runCircuitH` over the appended registers,
 when the two write functions are pointwise in the state they read (the facts a generator proves on the reduced writes). -/
 theorem fuse_run (iA : HList αA) (iB : HList αB)
-    (bodyA : RegList dom (HList αA) (Circuit.SigList dom αA) αA → Circuit dom (Circuit.SigList dom αA) ρA)
+    (bodyA : RegList dom (HList αA) (Circuit.SigList dom αA) αA → Circuit (Circuit.SigList dom αA) ρA)
     (wA : ρA → τ)
-    (bodyB : τ → RegList dom (HList αB) (Circuit.SigList dom αB) αB → Circuit dom (Circuit.SigList dom αB) ρB)
+    (bodyB : τ → RegList dom (HList αB) (Circuit.SigList dom αB) αB → Circuit (Circuit.SigList dom αB) ρB)
     (hWA : ∀ t (x y : Signal dom (HList αA)), x.val t = y.val t →
       sat αA (writesA bodyA x) t = sat αA (writesA bodyA y) t)
     (hWB : ∀ t (x x' : Signal dom (HList αA)) (y y' : Signal dom (HList αB)), x.val t = x'.val t → y.val t = y'.val t →
@@ -343,11 +343,11 @@ variable {dom : DomainConfig} {αA αB : List Type} {ρA ρB ρ : Type} [HasDoma
 
 /-- The body of the fused run of two independent circuits: both bodies on their own part of the state, output `g`. -/
 @[reducible] def indepBody
-    (bodyA : RegList dom (HList αA) (Circuit.SigList dom αA) αA → Circuit dom (Circuit.SigList dom αA) ρA)
-    (bodyB : RegList dom (HList αB) (Circuit.SigList dom αB) αB → Circuit dom (Circuit.SigList dom αB) ρB)
+    (bodyA : RegList dom (HList αA) (Circuit.SigList dom αA) αA → Circuit (Circuit.SigList dom αA) ρA)
+    (bodyB : RegList dom (HList αB) (Circuit.SigList dom αB) αB → Circuit (Circuit.SigList dom αB) ρB)
     (g : ρA → ρB → ρ) :
     RegList dom (HList (αA ++ αB)) (Circuit.SigList dom (αA ++ αB)) (αA ++ αB) →
-      Circuit dom (Circuit.SigList dom (αA ++ αB)) ρ :=
+      Circuit (Circuit.SigList dom (αA ++ αB)) ρ :=
   fun _regs holds =>
     let LA := liveOfSigs αA (stake αA holds)
     let LB := liveOfSigs αB (sdrop αA holds)
@@ -361,8 +361,8 @@ variable [HListWireable αA] [HListWireable αB] [HListWireable (αA ++ αB)]
 /-- Two independent closed circuits are ONE `runCircuitH` over the appended registers whose output is `g` of the two results,
 when each write function is pointwise in the state it reads (the same facts as for `fuse_run`; B's writes do not read A). -/
 theorem fuse_indep (iA : HList αA) (iB : HList αB)
-    (bodyA : RegList dom (HList αA) (Circuit.SigList dom αA) αA → Circuit dom (Circuit.SigList dom αA) ρA)
-    (bodyB : RegList dom (HList αB) (Circuit.SigList dom αB) αB → Circuit dom (Circuit.SigList dom αB) ρB)
+    (bodyA : RegList dom (HList αA) (Circuit.SigList dom αA) αA → Circuit (Circuit.SigList dom αA) ρA)
+    (bodyB : RegList dom (HList αB) (Circuit.SigList dom αB) αB → Circuit (Circuit.SigList dom αB) ρB)
     (g : ρA → ρB → ρ)
     (hWA : ∀ t (x y : Signal dom (HList αA)), x.val t = y.val t →
       sat αA (writesA bodyA x) t = sat αA (writesA bodyA y) t)

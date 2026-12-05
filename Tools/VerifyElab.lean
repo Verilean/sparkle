@@ -59,7 +59,7 @@ def loopFOf {dom : Sparkle.Core.Domain.DomainConfig} {αs : List Type} {ρ : Typ
     [HasDomain ρ dom] [HListWireable αs] [Inhabited (HList αs)]
     (inits : HList αs)
     (body : RegList dom (HList αs) (Circuit.SigList dom αs) αs →
-            Circuit dom (Circuit.SigList dom αs) ρ) :
+            Circuit (Circuit.SigList dom αs) ρ) :
     Sparkle.Core.Signal.Signal dom (HList αs) → Sparkle.Core.Signal.Signal dom (HList αs) :=
   fun live =>
     packRegister αs inits
@@ -71,7 +71,7 @@ def outFOf {dom : Sparkle.Core.Domain.DomainConfig} {αs : List Type} {ρ : Type
     [HasDomain ρ dom] [HListWireable αs] [Inhabited (HList αs)]
     (inits : HList αs)
     (body : RegList dom (HList αs) (Circuit.SigList dom αs) αs →
-            Circuit dom (Circuit.SigList dom αs) ρ)
+            Circuit (Circuit.SigList dom αs) ρ)
     (L : Sparkle.Core.Signal.Signal dom (HList αs)) : ρ :=
   (body (mkRegList L αs (fun s => s) (fun f => f)) (mkHolds αs L)).fst
 
@@ -80,7 +80,7 @@ theorem runCircuitH_eq {dom : Sparkle.Core.Domain.DomainConfig} {αs : List Type
     [HasDomain ρ dom] [HListWireable αs] [Inhabited (HList αs)]
     (inits : HList αs)
     (body : RegList dom (HList αs) (Circuit.SigList dom αs) αs →
-            Circuit dom (Circuit.SigList dom αs) ρ) :
+            Circuit (Circuit.SigList dom αs) ρ) :
     runCircuitH inits body
       = outFOf inits body (Sparkle.Core.Signal.Signal.loop (loopFOf inits body)) := rfl
 
@@ -98,7 +98,7 @@ theorem runCircuitH_proj_eq {dom : Sparkle.Core.Domain.DomainConfig}
     (P : ρ → σ)
     (inits : HList αs)
     (body : RegList dom (HList αs) (Circuit.SigList dom αs) αs →
-            Circuit dom (Circuit.SigList dom αs) ρ) :
+            Circuit (Circuit.SigList dom αs) ρ) :
     P (runCircuitH inits body)
       = P (outFOf inits body
           (Sparkle.Core.Signal.Signal.loop (loopFOf inits body))) := rfl
