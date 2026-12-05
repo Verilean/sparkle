@@ -896,7 +896,6 @@ partial def emitStmt (stmt : Stmt) (typeMap : TypeMap)
       let nWords := wordsOf width
       -- Per-word slot expressions for wide logical shifts (shared by the
       -- direct `.op .shl`/`.op .shr` arms and `matWide` below).
-      let constAmt : Expr → Nat := fun b => match b with | .const v _ => v.toNat | _ => 0
       let shlSlot (aS : String) (sa j : Nat) : String :=
         let k := sa / 32; let r := sa % 32
         if j < k then "0u"
@@ -916,12 +915,6 @@ partial def emitStmt (stmt : Stmt) (typeMap : TypeMap)
       -- Materialise a single operand into an indexable array: a `.ref` renders
       -- directly; anything else (concat/const compound literal, …) is memcpy'd
       -- into a temp so it can be read per-word.
-      let matOp (label : String) (e : Expr) : List String × String :=
-        match e with
-        | .ref _ => ([], emitExpr typeMap e)
-        | _ =>
-          let tmp := s!"__{label}_{sn}"
-          ([s!"        uint32_t {tmp}[{nWords}]; memcpy({tmp}, {emitExpr typeMap e}, sizeof({tmp}));"], tmp)
       -- Materialise a wide sub-expression into an indexable temp array so it
       -- can be read per-word (needed when a shift/bitwise op is NESTED inside
       -- another op — `emitExpr` of a wide op is not a valid C expression, e.g.
@@ -1711,7 +1704,7 @@ def collectTickRefWires (body : List Stmt) : List String :=
     so they keep their original relative order at the end; on a
     combinational cycle the remaining statements fall back to source
     order (single-pass semantics, as before). -/
-def scheduleEvalBody (design : Option Design) (m : Module)
+def scheduleEvalBody (design : Option Design) (_m : Module)
     (body : List Stmt) : List Stmt × Bool := Id.run do
   let childOutputs : Stmt → List String := fun s => match s with
     | .inst modName _ conns =>
@@ -2046,7 +2039,7 @@ def emitModule (m : Module) (design : Option Design := none)
         if !skipNext && memberSet.contains buf then
           out := pushStr out "self->"
         out := pushStr out buf
-      return String.mk out.toList
+      return String.ofList out.toList
 
     let qualify := qualifyWith memberSet
     let evalBodyQ := evalBody.map qualify
@@ -2126,10 +2119,6 @@ def emitModule (m : Module) (design : Option Design := none)
     -- Build a map: register name → would-be self->reg_next.  We
     -- inject locals on the stack to elide the member-store
     -- overhead.
-    let regNames := m.body.filterMap fun s => match s with
-      | .register output .. => some (sanitizeName output)
-      | _ => none
-
     -- For evalTick: replace `self->reg_next` with `reg_next` (local)
     -- and `self->reg` reads stay as-is (still member).  At end of
     -- evalTick we copy locals into self->reg via the tick body.
@@ -2140,9 +2129,6 @@ def emitModule (m : Module) (design : Option Design := none)
 
     -- Filter tick body to drop sub-instance .tick() — already
     -- folded into evalTick of sub-instance via .eval() → .evalTick.
-    let evalTickTickBody := tickBodyQ.filter fun line =>
-      !instNames.any (fun inst => (line.splitOn s!"sparkle_evalTick_placeholder_TICK_{inst}").length > 1)
-
     -- eval_tick uses the reduced member set so register `_next`
     -- temporaries emit as bare locals (declared via evalTickLocals).
     let evalTickEvalBody := (evalBody.map qualifyET).map fun line =>

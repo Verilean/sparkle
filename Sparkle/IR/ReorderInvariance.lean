@@ -554,7 +554,7 @@ theorem evalAssigns_swap (we : WEnv) (mems : MEnv) {a b : Stmt}
                 intro n hn
                 have : n ≠ lb := fun hEq => hlb_ra (hEq ▸ hn)
                 simp [this]
-              simp [hvb, this, hva]
+              simp [this, hva]
           | some va =>
             have hrb' : evalExpr we (fun n => if n = la then va else env0 n) rb
                 = evalExpr we env0 rb := by
@@ -563,7 +563,7 @@ theorem evalAssigns_swap (we : WEnv) (mems : MEnv) {a b : Stmt}
               have : n ≠ la := fun hEq => hla_rb (hEq ▸ hn)
               simp [this]
             cases hvb : evalExpr we env0 rb with
-            | none => simp [hva, hvb, hrb']
+            | none => simp [hvb, hrb']
             | some vb =>
               have hra' : evalExpr we (fun n => if n = lb then vb else env0 n) ra
                   = evalExpr we env0 ra := by
@@ -579,7 +579,7 @@ theorem evalAssigns_swap (we : WEnv) (mems : MEnv) {a b : Stmt}
                 funext n
                 by_cases h1 : n = lb
                 · subst h1
-                  simp [Ne.symm hlab, hlab]
+                  simp [Ne.symm hlab]
                 · by_cases h2 : n = la <;> simp [h1, h2, hlab]
               simp [hva, hvb, hrb', hra', henv]
 
@@ -646,12 +646,12 @@ theorem WO_middle_indep :
         constructor
         · intro n hn
           have := hreads n hn
-          simp [writesOf_append, writesOf] at this
+          simp [writesOf] at this
           intro hin
           exact this.2.1 hin
         · intro n hn
           have := (hw n hn).2
-          simp [writesOf_append, writesOf] at this
+          simp [writesOf] at this
           intro hin
           exact this.2.1 hin
       | tail _ hmem => exact ih hrest p hmem
@@ -675,12 +675,12 @@ theorem WO_remove_middle :
       refine WO.cons hok ?_ ?_ ?_
       · intro n hn
         have := hreads n hn
-        simp [writesOf_append, writesOf] at this ⊢
+        simp [writesOf] at this ⊢
         exact ⟨this.1, this.2.2⟩
       · intro n hn
         have h1 := (hw n hn).1
         have h2 := (hw n hn).2
-        simp [writesOf_append, writesOf] at h2 ⊢
+        simp [writesOf] at h2 ⊢
         exact ⟨⟨h1, h2.2.1⟩, h2.1, h2.2.2⟩
       · have := ih hrest
         refine WO_done_congr (fun n => ?_) this
@@ -1360,12 +1360,12 @@ theorem stepModule_inv {we : WEnv} {body : List Stmt} {env0 : Env}
     | none => rw [hR] at h; exact absurd h (by simp)
     | some nn =>
       rw [hR] at h
-      try simp only [Option.bind_eq_bind, Option.bind_some] at h
+      try simp only [Option.bind_some] at h
       cases hM : memNexts we body mems e with
       | none => rw [hM] at h; exact absurd h (by simp)
       | some mm =>
         rw [hM] at h
-        simp only [Option.bind_eq_bind, Option.bind_some,
+        simp only [Option.bind_some,
           Option.some_inj, Prod.mk.injEq] at h
         obtain ⟨h1, h2, h3⟩ := h
         subst h1 h2 h3
@@ -1402,7 +1402,7 @@ theorem stepModule_perm (we : WEnv) {body body' : List Stmt}
       | none => rw [hR, hR'] at hReg; exact absurd hReg (by simp [OPerm])
       | some n' =>
         rw [hR, hR'] at hReg
-        try simp only [Option.bind_eq_bind, Option.bind_some]
+        try simp only [Option.bind_some]
         rw [← hMem]
         cases hM : memNexts we body mems envF with
         | none => simp
@@ -1445,7 +1445,7 @@ theorem runModule_perm (we : WEnv) {body body' : List Stmt}
           apply applyNexts_perm hN
           rw [regNexts_keys we mems envF body n hR]
           exact hkeys
-        try simp only [Option.bind_eq_bind, Option.bind_some]
+        try simp only [Option.bind_some]
         rw [hkeq, ih (applyNexts st n') m]
 
 /- ------------------------------------------------------------------ -/
@@ -1529,15 +1529,15 @@ theorem woCheck_sound (done : List String) (body : List Stmt)
       simpa [List.contains_iff_mem] using this
     · intro n hn
       have := hw n hn
-      simp only [Bool.and_eq_true, Bool.not_eq_true'] at this
+      simp only [Bool.not_eq_true'] at this
       constructor
       · intro hin
         have h1 := this.1
-        simp [List.contains_iff_mem] at h1
+        simp at h1
         exact h1 hin
       · intro hin
         have h2 := this.2
-        simp [List.contains_iff_mem] at h2
+        simp at h2
         exact h2 hin
 
 /-- Sound (one-directional) permutation check, erase-based. -/

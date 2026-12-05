@@ -256,7 +256,7 @@ end Circuit
     accumulator `W` (a `Circuit.SigList` at `runCircuitH`: one pending
     Signal per register slot; see `Slot` for why this replaced the
     function-composition `NextBuilder`, issue #95). -/
-def Circuit (dom : DomainConfig) (W : Type) (α : Type) : Type :=
+def Circuit (_dom : DomainConfig) (W : Type) (α : Type) : Type :=
   W → α × W
 
 namespace Circuit

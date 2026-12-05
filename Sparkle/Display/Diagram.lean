@@ -321,14 +321,13 @@ private partial def refsOf : Expr → List String
     the final column.  Edges follow `Expr.ref` dependencies. -/
 def fromModule (m : Module) : Diagram := Id.run do
   let inCount : Nat := m.inputs.length
-  let bodyCount : Nat := m.body.length
   let _outCount : Nat := m.outputs.length
 
   let mut nodes : List DiagNode := []
   let mut edges : List DiagEdge := []
 
   -- Input ports — column 0, one per row.
-  for h : i in [0:inCount] do
+  for _h : i in [0:inCount] do
     let p := m.inputs[i]!
     nodes := nodes ++ [{
       id := p.name, label := p.name, kind := .port,
@@ -380,7 +379,7 @@ def fromModule (m : Module) : Diagram := Id.run do
     row := row + 1
 
   -- Output ports — column 2, one per row.
-  for h : i in [0:m.outputs.length] do
+  for _h : i in [0:m.outputs.length] do
     let p := m.outputs[i]!
     nodes := nodes ++ [{
       id := s!"out:{p.name}", label := p.name, kind := .port,

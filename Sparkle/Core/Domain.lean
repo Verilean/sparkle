@@ -69,9 +69,7 @@ abbrev Sparkle.Core.Domain.ResetKind : Type := Sparkle.IR.Type.ResetKind
 
 namespace Sparkle.Core.Domain
 
-@[inherit_doc Sparkle.IR.Type.ResetKind.synchronous]
 abbrev ResetKind.synchronous  : ResetKind := Sparkle.IR.Type.ResetKind.synchronous
-@[inherit_doc Sparkle.IR.Type.ResetKind.asynchronous]
 abbrev ResetKind.asynchronous : ResetKind := Sparkle.IR.Type.ResetKind.asynchronous
 
 /-- Active edge of a clock signal -/

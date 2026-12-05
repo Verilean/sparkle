@@ -105,8 +105,6 @@ def mergeDuplicates (m : Module) : Module := Id.run do
   let nodes : List (String × Stmt) := m.body.filterMap fun st =>
     (definedNode st).map fun n => (n, st)
   if nodes.length < 2 then return m
-  let outputSet : HashMap String Bool :=
-    m.outputs.foldl (fun h p => h.insert p.name true) {}
   let tys : HashMap String HWType :=
     (m.inputs ++ m.outputs ++ m.wires).foldl (fun h p => h.insert p.name p.ty) {}
   -- plain aliases `y := x` (x ≠ y): canonical forms look through them —
