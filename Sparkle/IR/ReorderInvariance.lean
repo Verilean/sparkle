@@ -192,7 +192,7 @@ theorem comboReads_agree (we : WEnv) (mems : MEnv) (name : String)
         intro n hn
         by_cases hrd : n = rd
         · simp [hrd]
-        · simp only [hrd, if_false]
+        · simp only [hrd, ite_false]
           exact hag n
             (by simp only [List.flatMap_cons, List.mem_append]
                 exact Or.inr hn)
@@ -266,7 +266,7 @@ theorem evalAssigns_cons_congr (we : WEnv) (mems : MEnv) {X Y : List Stmt}
     cases cr with
     | false => exact h env
     | true =>
-      simp only [evalAssigns, if_true, Option.bind_eq_bind]
+      simp only [evalAssigns, ite_true, Option.bind_eq_bind]
       cases comboReads we mems n aw dw ((ra, rd) :: er) env with
       | none => rfl
       | some env' => simp [h]
@@ -299,7 +299,7 @@ theorem swap_assign_mem (we : WEnv) (mems : MEnv)
       = evalAssigns we mems
           (.memory nB awB dwB cB waB wdB wenB raB rdB true ewB erB
             :: .assign la ra :: rest) env0 := by
-  simp only [evalAssigns, if_true, Option.bind_eq_bind]
+  simp only [evalAssigns, ite_true, Option.bind_eq_bind]
   cases hva : evalExpr we env0 ra with
   | none =>
     cases hc0 : comboReads we mems nB awB dwB ((raB, rdB) :: erB) env0 with
@@ -379,7 +379,7 @@ theorem swap_mem_mem (we : WEnv) (mems : MEnv)
           (.memory nB awB dwB cB waB wdB wenB raB rdB true ewB erB
             :: .memory nA awA dwA cA waA wdA wenA raA rdA true ewA erA :: rest)
           env0 := by
-  simp only [evalAssigns, if_true, Option.bind_eq_bind]
+  simp only [evalAssigns, ite_true, Option.bind_eq_bind]
   cases hA0 : comboReads we mems nA awA dwA ((raA, rdA) :: erA) env0 with
   | none =>
     cases hB0 : comboReads we mems nB awB dwB ((raB, rdB) :: erB) env0 with
@@ -767,12 +767,12 @@ theorem regNexts_cons (we : WEnv) (mems : MEnv) (envF : Env)
     simp only [regNexts, stmtNexts]
     cases cr with
     | true =>
-      simp only [if_true]
+      simp only [ite_true]
       cases regNexts we mems t envF with
       | none => rfl
       | some nexts => rfl
     | false =>
-      simp only [Bool.false_eq_true, if_false, Option.bind_eq_bind]
+      simp only [Bool.false_eq_true, ite_false, Option.bind_eq_bind]
       cases syncReadLatches we mems name aw dw ((ra, rd) :: er) envF with
       | none => rfl
       | some latches =>
@@ -1322,10 +1322,10 @@ theorem regNexts_keys (we : WEnv) (mems : MEnv) (envF : Env) :
       simp only [regNexts] at h
       cases cr with
       | true =>
-        simp only [if_true] at h
+        simp only [ite_true] at h
         simpa [nextKeys, List.flatMap_cons] using ih l h
       | false =>
-        simp only [Bool.false_eq_true, if_false, Option.bind_eq_bind] at h
+        simp only [Bool.false_eq_true, ite_false, Option.bind_eq_bind] at h
         cases hl : syncReadLatches we mems name aw dw ((ra, rd) :: er) envF with
         | none => rw [hl] at h; exact absurd h (by simp)
         | some latches =>
@@ -1560,9 +1560,9 @@ theorem isPermOf_sound [DecidableEq α] :
     intro l₂ h
     simp only [isPermOf] at h
     by_cases hmem : a ∈ l₂
-    · rw [if_pos hmem] at h
+    · rw [ite_eq_left hmem] at h
       exact ((ih h).cons a).trans (List.perm_cons_erase hmem).symm
-    · rw [if_neg hmem] at h
+    · rw [ite_eq_right hmem] at h
       cases h
 
 end Sparkle.IR.Reorder

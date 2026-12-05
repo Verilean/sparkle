@@ -341,7 +341,7 @@ theorem extractReads_names {arr : String} :
     by_cases h : a = arr
     · subst h
       intro p hp
-      simp only [extractReads, if_true, List.mem_singleton] at hp
+      simp only [extractReads, ite_true, List.mem_singleton] at hp
       refine ⟨k0, Nat.le_refl _, by simp [extractReads], ?_⟩
       rw [hp]
     · intro p hp

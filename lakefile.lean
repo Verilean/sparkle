@@ -7,8 +7,8 @@ open Lake DSL
 package «sparkle» where
   version := v!"0.2.2"
   builtinLint := true
-  -- Missing API documentation and duplicate namespace names are existing
-  -- editorial/API choices; enforce the remaining Lean linters.
+  -- Missing API docs and type/namespace names such as Signal.Signal are
+  -- intentional API structure; enforce the remaining Lean linters.
   leanOptions := #[⟨`linter.all, true⟩, ⟨`linter.missingDocs, false⟩,
     ⟨`linter.extra.dupNamespace, false⟩]
 
