@@ -1560,9 +1560,9 @@ theorem isPermOf_sound [DecidableEq α] :
     intro l₂ h
     simp only [isPermOf] at h
     by_cases hmem : a ∈ l₂
-    · rw [ite_eq_left hmem] at h
+    · simp only [hmem] at h
       exact ((ih h).cons a).trans (List.perm_cons_erase hmem).symm
-    · rw [ite_eq_right hmem] at h
+    · simp only [hmem] at h
       cases h
 
 end Sparkle.IR.Reorder
