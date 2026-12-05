@@ -18,13 +18,14 @@ jobs:
     - name: Checkout code
       uses: actions/checkout@v4
 
-    - name: Install Elan
-      run: |
-        curl https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh -sSf | sh -s -- -y
-        echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
-
-    - name: Install Lean toolchain
-      run: elan default "$(cat lean-toolchain)"
+    - name: Set up Lean
+      uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee # v1.7.1
+      with:
+        auto-config: false
+        build: false
+        test: false
+        lint: false
+        use-mathlib-cache: false
 
     - name: Lint Sparkle with warnings as errors
       run: lake --wfail lint Sparkle
