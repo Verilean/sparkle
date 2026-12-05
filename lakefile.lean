@@ -438,6 +438,9 @@ lean_lib «Tools.VedU1Contract» where
 lean_lib «Tools.VedReset» where
   roots := #[`Tools.VedReset]
 
+lean_lib «Tools.VedResetAsync» where
+  roots := #[`Tools.VedResetAsync]
+
 lean_lib «Tools.VedU1Lemmas» where
   roots := #[`Tools.VedU1Lemmas]
 lean_lib «Tools.VedU1SmallReg» where
@@ -575,6 +578,9 @@ lean_lib «Tests.Ved.SparkleProofFacadeCheck» where
 
 lean_lib «Tests.Ved.VedResetCheck» where
   roots := #[`Tests.Ved.VedResetCheck]
+
+lean_lib «Tests.Ved.VedResetAsyncCheck» where
+  roots := #[`Tests.Ved.VedResetAsyncCheck]
 
 lean_lib «Tests.Ved.U1EntryCheck» where
   roots := #[`Tests.Ved.U1EntryCheck]

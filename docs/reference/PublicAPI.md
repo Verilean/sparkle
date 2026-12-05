@@ -79,6 +79,7 @@ is part of `SparkleProof`.
 |---|---|
 | `Tools.VedU1Entry`, `Tools.VedU1Contract`, `Tools.VedStrictAudit` | public (compatibility imports, section 2) |
 | `Tools.VedU1PackedEntry`, `Tools.VedU1Deep`, `Tools.VedU1StructOut`, `Tools.VedMemEntry`, `Tools.VedU1HierEntry`, `Tools.VedU2HierRegEntry`, `Tools.VedWriteChecked` (the entry of each experimental command above) | experimental |
+| `Tools.VedReset`, `Tools.VedResetAsync` (behaviour after a reset from any power-up state, derived from `U1Stmt`; section 5, "Reset") | experimental |
 | `Tools.SVParser.*` (SystemVerilog parser, emitter semantics) | experimental |
 | `Tools.VedU1*` (other), `Tools.VedCompose*`, `Tools.VedU2Hier*`, `Tools.Deep*`, `Tools.VedMem*`, `Tools.VedH3*`, `Tools.ConeFold*`, and the rest of `Tools.*` | internal |
 
@@ -117,7 +118,7 @@ U1Stmt c m f := CorrStmt c ∧ ShapeStmt c m ∧ WidthStmt c m ∧ OrderStmt m �
 
 | Part | Condition |
 |---|---|
-| input | `InputsOk c m ins`: every data input fits its declared width at every cycle, and the reset input is `0` at every cycle. The **clock input is not constrained**, and no claim is made about clock edges, timing, reset waveforms or reset ≠ 0. |
+| input | `InputsOk c m ins`: every data input fits its declared width at every cycle, and the reset input is `0` at every cycle. The **clock input is not constrained**, and `U1Stmt` makes no claim about clock edges, timing, reset waveforms or reset ≠ 0 (for a reset held at the start, see "Reset" below: experimental). |
 | initial state | `st0 c m`: each register starts at the initial value `c.inits` records from the module (`encodeInit`), other state at 0. |
 | domain | the synchronous cycle model of `Sparkle/IR/Semantics.lean` (`runModule`), one step per cycle, single clock. Not an arbitrary `DomainConfig`. |
 | horizon | every `K`; at every cycle `t < K` |
@@ -152,6 +153,18 @@ Runnable use, from a generated theorem to a statement about the returned module 
 [`Tests/Ved/SparkleProofFacadeCheck.lean`](../../Tests/Ved/SparkleProofFacadeCheck.lean)
 (`lake build Tests.Ved.SparkleProofFacadeCheck`). The older `Ex6_OwnLemma.lean` does the same with
 `.2.2.2.2` and is kept as it is.
+
+### Reset (experimental)
+
+`Tools.VedReset.resetStmt_of_u1 : U1Stmt c m f → ResetStmt c m f` and
+`Tools.VedResetAsync.resetStmtAsync_of_u1 : U1Stmt c m f → ResetStmtAsync c m f` apply to every
+`f.ved_u1`: from any power-up state with registers in range, with the reset held for cycles `0..r`
+and then released, every output after the release equals the source on the stream shifted by
+`r + 1` (synchronous and asynchronous reset, in the clock-cycle model). For modules whose registers
+are all asynchronous and whose logic does not read the reset, `resetDuringAsync_of_u1` also gives
+the outputs during the reset. Statements, scope and checks: [VED.md, "Reset"](../VED.md#reset).
+They are experimental: not imported by `SparkleProof.*`, and their names and statements may change
+in a minor release. They do not change `U1Stmt` or anything in section 6.
 
 ## 6. What 0.2.x keeps, what a minor may change
 
