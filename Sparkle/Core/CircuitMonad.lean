@@ -256,22 +256,22 @@ end Circuit
     accumulator `W` (a `Circuit.SigList` at `runCircuitH`: one pending
     Signal per register slot; see `Slot` for why this replaced the
     function-composition `NextBuilder`, issue #95). -/
-def Circuit (_dom : DomainConfig) (W : Type) (α : Type) : Type :=
+def Circuit (W : Type) (α : Type) : Type :=
   W → α × W
 
 namespace Circuit
 
 variable {dom : DomainConfig} {S α β : Type}
 
-@[reducible, inline] def pure' (a : α) : Circuit dom S α := fun b => (a, b)
+@[reducible, inline] def pure' (a : α) : Circuit S α := fun b => (a, b)
 
-@[reducible, inline] def bind (m : Circuit dom S α) (k : α → Circuit dom S β) :
-    Circuit dom S β :=
+@[reducible, inline] def bind (m : Circuit S α) (k : α → Circuit S β) :
+    Circuit S β :=
   fun b =>
     let p := m b
     k p.fst p.snd
 
-@[reducible] instance : Monad (Circuit dom S) where
+@[reducible] instance : Monad (Circuit S) where
   pure := Circuit.pure'
   bind := Circuit.bind
 
@@ -283,7 +283,7 @@ variable {dom : DomainConfig} {S α β : Type}
     tuple (a `Circuit.SigList` at `runCircuitH`), NOT the live-state shape:
     the write is pure tuple surgery and never touches the Signal graph. -/
 @[reducible, inline] def next {W : Type} (r : Reg dom S W τ) (sig : Signal dom τ) :
-    Circuit dom W Unit :=
+    Circuit W Unit :=
   fun w => ((), r.slot.update sig w)
 
 /-- Type class capturing "things that can be the rhs of a
@@ -314,7 +314,7 @@ class AsSignal (dom : DomainConfig) (τ : Type) (α : Type) where
     `next` at the user-visible API; `next` remains as the raw
     `Signal`-only form used internally. -/
 @[reducible, inline] def nextAny {W : Type} {α : Type} [AsSignal dom τ α]
-    (r : Reg dom S W τ) (val : α) : Circuit dom W Unit :=
+    (r : Reg dom S W τ) (val : α) : Circuit W Unit :=
   next r (AsSignal.toSignal val)
 
 /-- Read the live current-cycle Signal of a register handle.
@@ -504,7 +504,7 @@ class SignalLeaves (ρ : Type) (dom : outParam DomainConfig) where
     [HListWireable αs] [Inhabited (HList αs)]
     (inits : HList αs)
     (body : RegList dom (HList αs) (Circuit.SigList dom αs) αs →
-            Circuit dom (Circuit.SigList dom αs) ρ) : ρ :=
+            Circuit (Circuit.SigList dom αs) ρ) : ρ :=
   let idRead : Signal dom (HList αs) → Signal dom (HList αs) := fun s => s
   let idLift : (Circuit.SigList dom αs → Circuit.SigList dom αs) →
       Circuit.SigList dom αs → Circuit.SigList dom αs := fun f => f

@@ -1704,7 +1704,7 @@ def collectTickRefWires (body : List Stmt) : List String :=
     so they keep their original relative order at the end; on a
     combinational cycle the remaining statements fall back to source
     order (single-pass semantics, as before). -/
-def scheduleEvalBody (design : Option Design) (_m : Module)
+def scheduleEvalBody (design : Option Design)
     (body : List Stmt) : List Stmt × Bool := Id.run do
   let childOutputs : Stmt → List String := fun s => match s with
     | .inst modName _ conns =>
@@ -1842,7 +1842,7 @@ def emitModule (m : Module) (design : Option Design := none)
     let filteredBody := m.body.filter fun s => match s with
       | .assign lhs (.ref name) => lhs != name
       | _ => true
-    let (filteredBody, hasEvalCycle) := scheduleEvalBody design m filteredBody
+    let (filteredBody, hasEvalCycle) := scheduleEvalBody design filteredBody
     let allParts := filteredBody.map (emitStmt · typeMap design)
 
     let registerNames := m.body.filterMap fun s => match s with
