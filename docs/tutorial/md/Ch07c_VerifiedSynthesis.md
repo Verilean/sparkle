@@ -99,8 +99,9 @@ What the figure does not connect (red boxes):
   it to the copies on listed inputs only.
 - **Text to tree.** Printing the text and parsing it back with the
   shipping parser has no theorem: it is checked on listed inputs only
-  (§7c.10, "Text to tree").  It also loses facts: an asynchronous and a
-  synchronous reset print differently, but parse to the same tree.
+  (§7c.10, "Text to tree").  An asynchronous and a synchronous reset print
+  differently and parse to different trees: the parser keeps the whole
+  sensitivity list.
 - **The tools.** yosys, the FPGA flow and the C simulator have no
   theorem; co-simulation tests only.
 
@@ -713,10 +714,13 @@ What the file shows for each:
 
 **Text to tree.**  The tree is printed as text and parsed back by the shipping parser.
 `roundtrip_sem` is about the tree before printing.  For `s ? a : b` the text is `(s ? a : b)`,
-and the parser returns the same tree: a check on this input only.  A concrete loss in this
-step: a register with an asynchronous reset and one with a synchronous reset print as
-different text, and the parser makes the same tree of both (it keeps only the first `posedge`).
-The reset kind is re-detected later from the shape of the `if`.
+and the parser returns the same tree: a check on this input only.  The reset kind is not lost
+in this step: a register with an asynchronous reset (`@(posedge clk or posedge rst)`) and one with
+a synchronous reset (`@(posedge clk)`) print as different text, and the parser keeps the whole
+sensitivity list, so the trees differ (`Ex8_Roundtrip.lean` pins both).  Lowering classifies the
+list once into a clock and a reset kind, and refuses a list it cannot represent (a third edge, an
+edge on an unrelated signal, a polarity that disagrees with the `if`).  This is a check on listed
+inputs, not a theorem about the parser.
 
 **Shipping `partial def`s.**  `Sparkle.Backend.Verilog.emitExpr` is `partial`: Lean makes it
 `opaque`, with no unfolding equation (`emitExpr.eq_1` does not exist; both facts are pinned), so

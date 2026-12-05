@@ -266,9 +266,9 @@ def eNotUnk : Expr := .op .not [.ref "unknown"]
 -- That is a CHECK on this input (and on those in EmitAst.lean's `#guard` list). No theorem
 -- says `parse (print t) = t`.
 --
--- A concrete loss in that step: an asynchronous-reset register and a synchronous one print as
--- different text, and the parser makes the SAME tree of both: it keeps only the first
--- `posedge` of a sensitivity list.
+-- An asynchronous-reset register and a synchronous one print as different text
+-- (`@(posedge clk or posedge rst)` and `@(posedge clk)`).  The parser keeps the whole
+-- sensitivity list, so the two texts now parse to DIFFERENT trees; the reset kind is not lost.
 open Sparkle.IR.Type in
 def delayModAsync : Module :=
   { delayMod with
@@ -276,19 +276,22 @@ def delayModAsync : Module :=
              .assign "out" (.ref "_gen_out")] }
 
 #guard Sparkle.Backend.Verilog.emitModule delayModAsync != Sparkle.Backend.Verilog.emitModule delayMod
-/-- Both texts parse, and to the same tree.  A text that fails to parse is never "the same". -/
+/-- Both texts parse; are the trees equal?  A text that fails to parse is never "the same". -/
 def sameTree (a b : String) : Bool :=
   match Tools.SVParser.Parser.parseModuleFromString a, Tools.SVParser.Parser.parseModuleFromString b with
   | .ok x, .ok y => toString (repr x) == toString (repr y)
   | _, _ => false
 
 #guard (Tools.SVParser.Parser.parseModuleFromString (Sparkle.Backend.Verilog.emitModule delayMod)).toOption.isSome
-#guard sameTree (Sparkle.Backend.Verilog.emitModule delayModAsync) (Sparkle.Backend.Verilog.emitModule delayMod)
+#guard (Tools.SVParser.Parser.parseModuleFromString (Sparkle.Backend.Verilog.emitModule delayModAsync)).toOption.isSome
+#guard !sameTree (Sparkle.Backend.Verilog.emitModule delayModAsync) (Sparkle.Backend.Verilog.emitModule delayMod)
+-- Control: the same text is the same tree.
+#guard sameTree (Sparkle.Backend.Verilog.emitModule delayMod) (Sparkle.Backend.Verilog.emitModule delayMod)
 -- Controls: two texts that both fail to parse are not "the same tree" (comparing the two
 -- `Option`s directly would say `none == none`), and a failing text never matches a good one.
 #guard !sameTree "not verilog" "not verilog either"
 #guard !sameTree "not verilog" (Sparkle.Backend.Verilog.emitModule delayMod)
--- (the reset KIND is re-detected later from the shape of the `if`; see EmitAst.lean M0 notes.)
+-- (lowering classifies the list once into clock and reset kind; see EmitAst.lean M0 notes.)
 
 /-! ## D. NOT PROVED: the shipping emitter and parser are `partial def`s -/
 

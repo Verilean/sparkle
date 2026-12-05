@@ -1345,11 +1345,18 @@ def lowerTConns : List (String × Tools.SVParser.AST.SVExpr) →
 def lowerTItem : SVModuleItem → Option (List Sparkle.IR.AST.Stmt)
   | .contAssign (.ident l) rhs => do
     some [.assign l (← lowerT rhs)]
-  | .alwaysBlock (.posedge clk)
+  | .alwaysBlock sens
       [.ifElse (.ident rst)
         [.nonblockAssign (.ident out1) initE]
         [.nonblockAssign (.ident out2) inputE]] => do
     if out1 ≠ out2 then none else
+    -- the sensitivity list is classified once: `[posedge clk]` is a
+    -- synchronous reset, `[posedge clk, posedge rst]` an asynchronous one
+    let (clk, kind) ← match sens with
+      | [.posedge c] => if c = rst then none else some (c, Sparkle.IR.Type.ResetKind.synchronous)
+      | [.posedge c, .posedge r] =>
+        if r = rst ∧ c ≠ rst then some (c, Sparkle.IR.Type.ResetKind.asynchronous) else none
+      | _ => none
     let init' ← lowerT initE
     let input' ← lowerT inputE
     match init' with
@@ -1357,7 +1364,7 @@ def lowerTItem : SVModuleItem → Option (List Sparkle.IR.AST.Stmt)
       -- the shipping pipeline's post-optimize stripResetMux pass removes
       -- the redundant reset mux, so the image register carries the
       -- lowered input DIRECTLY (near-identity roundtrip)
-      some [.register out1 clk (rst, .asynchronous) input' iv]
+      some [.register out1 clk (rst, kind) input' iv]
     | _ => none
   | .wireDecl _ _ none => some []       -- declaration only
   | .wireDecl _ _ (some _) => some []   -- register initializer (guarded)
@@ -2449,6 +2456,7 @@ inductive BFrag (wof : String → Option Nat) (we : WEnv)
       (hso : Sparkle.Backend.Verilog.sanitizeName out = out)
       (hsc : Sparkle.Backend.Verilog.sanitizeName clk = clk)
       (hsr : Sparkle.Backend.Verilog.sanitizeName rst = rst)
+      (hcr : clk ≠ rst)
       (hx : ∀ env, Sparkle.IR.Semantics.Bounded we env →
         SFrag wof we env x)
       (hrw : Tools.SVParser.EmitAst.regResetWidth wires out = we out)
@@ -2604,7 +2612,7 @@ theorem evalAssigns_bounded {wof we wires} (mems : MEnv)
         rw [hwl] at this
         simpa using this
       · simpa [hn] using hb n
-  | reg hso hsc hsr hx hrw hw0 hwrst hrest ih =>
+  | reg hso hsc hsr hcr hx hrw hw0 hwrst hrest ih =>
     intro env0 envF hb h
     simp only [evalAssigns] at h
     exact ih hb h
@@ -2689,7 +2697,7 @@ theorem fold_eq {wof we wires} (mems : MEnv)
         rw [hwl] at this
         simpa using this
       · simpa [hn] using hb0 n
-  | reg hso hsc hsr hx hrw hw0 hwrst hrest ih =>
+  | reg hso hsc hsr hcr hx hrw hw0 hwrst hrest ih =>
     rename_i out clk rst kind x init rest
     obtain ⟨x'', hbind, hwid, _⟩ :=
       roundtrip_sem (hx (fun _ => 0) (bounded_zero we))
@@ -2714,21 +2722,21 @@ theorem fold_eq {wof we wires} (mems : MEnv)
     have hne : (we out == 0) = false := by
       simp only [beq_eq_false_iff_ne]; omega
     obtain ⟨iv, hivShape⟩ :
-        ∃ iv, img = [.register out clk (rst, .asynchronous) x'' iv] := by
+        ∃ iv, img = [.register out clk (rst, kind) x'' iv] := by
       by_cases hneg : init < 0
       · refine ⟨Int.ofNat (Tools.SVParser.EmitAst.encodeConst init (we out)),
           ?_⟩
-        simp [stmtImage, Tools.SVParser.EmitAst.emitAstStmt,
+        cases kind <;> simp [stmtImage, Tools.SVParser.EmitAst.emitAstStmt,
           show Tools.SVParser.EmitAst.regResetWidth wires out = we out from hrw,
           Tools.SVParser.EmitAst.emitAstExpr, hso, hsc, hsr,
-          hex1, hne, if_pos hneg, lowerTItem, lowerT, hex2] at hImg
-        exact hImg.symm
+          hex1, hne, if_pos hneg, lowerTItem, lowerT, hex2,
+          Tools.SVParser.EmitAst.regSensList, hcr] at hImg <;> exact hImg.symm
       · refine ⟨max init 0, ?_⟩
-        simp [stmtImage, Tools.SVParser.EmitAst.emitAstStmt,
+        cases kind <;> simp [stmtImage, Tools.SVParser.EmitAst.emitAstStmt,
           show Tools.SVParser.EmitAst.regResetWidth wires out = we out from hrw,
           Tools.SVParser.EmitAst.emitAstExpr, hso, hsc, hsr,
-          hex1, hne, if_neg hneg, lowerTItem, lowerT, hex2] at hImg
-        exact hImg.symm
+          hex1, hne, if_neg hneg, lowerTItem, lowerT, hex2,
+          Tools.SVParser.EmitAst.regSensList, hcr] at hImg <;> exact hImg.symm
     subst hivShape
     intro env0 hb0
     simp only [List.cons_append, List.nil_append, evalAssigns]
@@ -2810,7 +2818,7 @@ theorem regNexts_eq {wof we wires} (mems : MEnv)
     intro envF hbF
     simp only [List.cons_append, List.nil_append, regNexts]
     exact ih hRest envF hbF
-  | reg hso hsc hsr hx hrw hw0 hwrst hrest ih =>
+  | reg hso hsc hsr hcr hx hrw hw0 hwrst hrest ih =>
     rename_i out clk rst kind x init rest
     obtain ⟨x'', hbind, hwid, _⟩ :=
       roundtrip_sem (hx (fun _ => 0) (bounded_zero we))
@@ -2841,23 +2849,23 @@ theorem regNexts_eq {wof we wires} (mems : MEnv)
     have hne : (we out == 0) = false := by
       simp only [beq_eq_false_iff_ne]; omega
     obtain ⟨iv, hivShape, hivEnc⟩ :
-        ∃ iv, img = [.register out clk (rst, .asynchronous) x'' iv]
+        ∃ iv, img = [.register out clk (rst, kind) x'' iv]
           ∧ encodeInit iv (we out) = encodeInit init (we out) := by
       by_cases hneg : init < 0
       · refine ⟨Int.ofNat (Tools.SVParser.EmitAst.encodeConst init (we out)),
           ?_, encodeInit_image init (we out)⟩
-        simp [stmtImage, Tools.SVParser.EmitAst.emitAstStmt,
+        cases kind <;> simp [stmtImage, Tools.SVParser.EmitAst.emitAstStmt,
           show Tools.SVParser.EmitAst.regResetWidth wires out = we out from hrw,
           Tools.SVParser.EmitAst.emitAstExpr, hso, hsc, hsr,
-          hex1, hne, if_pos hneg, lowerTItem, lowerT, hex2] at hImg
-        exact hImg.symm
+          hex1, hne, if_pos hneg, lowerTItem, lowerT, hex2,
+          Tools.SVParser.EmitAst.regSensList, hcr] at hImg <;> exact hImg.symm
       · have hmax : (max init 0 : Int) = init := by omega
         refine ⟨max init 0, ?_, by rw [hmax]⟩
-        simp [stmtImage, Tools.SVParser.EmitAst.emitAstStmt,
+        cases kind <;> simp [stmtImage, Tools.SVParser.EmitAst.emitAstStmt,
           show Tools.SVParser.EmitAst.regResetWidth wires out = we out from hrw,
           Tools.SVParser.EmitAst.emitAstExpr, hso, hsc, hsr,
-          hex1, hne, if_neg hneg, lowerTItem, lowerT, hex2] at hImg
-        exact hImg.symm
+          hex1, hne, if_neg hneg, lowerTItem, lowerT, hex2,
+          Tools.SVParser.EmitAst.regSensList, hcr] at hImg <;> exact hImg.symm
     subst hivShape
     intro envF hbF
     simp only [List.cons_append, List.nil_append, regNexts,
@@ -2934,7 +2942,7 @@ theorem memNexts_eq {wof we wires} {body body' : List Sparkle.IR.AST.Stmt}
     intro mems envF hbF
     simp only [List.cons_append, List.nil_append, memNexts]
     exact ih hRest mems envF hbF
-  | reg hso hsc hsr hx hrw hw0 hwrst hrest ih =>
+  | reg hso hsc hsr hcr hx hrw hw0 hwrst hrest ih =>
     rename_i out clk rst kind x init rest
     obtain ⟨img, rest', hImg, hRest, rfl⟩ := cons_image_shape hI
     obtain ⟨x'', hbind, _, _⟩ :=
@@ -2943,21 +2951,21 @@ theorem memNexts_eq {wof we wires} {body body' : List Sparkle.IR.AST.Stmt}
     have hne : (we out == 0) = false := by
       simp only [beq_eq_false_iff_ne]; omega
     obtain ⟨iv, hivShape⟩ :
-        ∃ iv, img = [.register out clk (rst, .asynchronous) x'' iv] := by
+        ∃ iv, img = [.register out clk (rst, kind) x'' iv] := by
       by_cases hneg : init < 0
       · refine ⟨Int.ofNat (Tools.SVParser.EmitAst.encodeConst init (we out)),
           ?_⟩
-        simp [stmtImage, Tools.SVParser.EmitAst.emitAstStmt,
+        cases kind <;> simp [stmtImage, Tools.SVParser.EmitAst.emitAstStmt,
           show Tools.SVParser.EmitAst.regResetWidth wires out = we out from hrw,
           Tools.SVParser.EmitAst.emitAstExpr, hso, hsc, hsr,
-          hex1, hne, if_pos hneg, lowerTItem, lowerT, hex2] at hImg
-        exact hImg.symm
+          hex1, hne, if_pos hneg, lowerTItem, lowerT, hex2,
+          Tools.SVParser.EmitAst.regSensList, hcr] at hImg <;> exact hImg.symm
       · refine ⟨max init 0, ?_⟩
-        simp [stmtImage, Tools.SVParser.EmitAst.emitAstStmt,
+        cases kind <;> simp [stmtImage, Tools.SVParser.EmitAst.emitAstStmt,
           show Tools.SVParser.EmitAst.regResetWidth wires out = we out from hrw,
           Tools.SVParser.EmitAst.emitAstExpr, hso, hsc, hsr,
-          hex1, hne, if_neg hneg, lowerTItem, lowerT, hex2] at hImg
-        exact hImg.symm
+          hex1, hne, if_neg hneg, lowerTItem, lowerT, hex2,
+          Tools.SVParser.EmitAst.regSensList, hcr] at hImg <;> exact hImg.symm
     subst hivShape
     intro mems envF hbF
     simp only [List.cons_append, List.nil_append, memNexts]
@@ -3286,6 +3294,7 @@ def bfragCheck (wof : String → Option Nat)
     Sparkle.Backend.Verilog.sanitizeName out == out
     && Sparkle.Backend.Verilog.sanitizeName clk == clk
     && Sparkle.Backend.Verilog.sanitizeName rst == rst
+    && clk != rst
     && sfragCheck wof x
     && decide (Tools.SVParser.EmitAst.regResetWidth wires out
         = (wof out).getD 0)
@@ -3609,10 +3618,10 @@ theorem bfragCheck_sound (wof : String → Option Nat)
       (fun env hbe => sfragCheck_sound wof x h.1.2 env hbe)
       (bfragCheck_sound wof wires rest h.2)
   | .register out clk (rst, kind) x init :: rest, h => by
-    simp only [bfragCheck, Bool.and_eq_true, beq_iff_eq,
+    simp only [bfragCheck, Bool.and_eq_true, beq_iff_eq, bne_iff_ne,
       decide_eq_true_eq] at h
-    obtain ⟨⟨⟨⟨⟨⟨⟨hso, hsc⟩, hsr⟩, hx⟩, hrw⟩, hw0⟩, hwrst⟩, hrest⟩ := h
-    exact BFrag.reg hso hsc hsr
+    obtain ⟨⟨⟨⟨⟨⟨⟨⟨hso, hsc⟩, hsr⟩, hcr⟩, hx⟩, hrw⟩, hw0⟩, hwrst⟩, hrest⟩ := h
+    exact BFrag.reg hso hsc hsr hcr
       (fun env hbe => sfragCheck_sound wof x hx env hbe) hrw hw0 hwrst
       (bfragCheck_sound wof wires rest hrest)
   | .memory name aw dw clk wa wd wen ra rd cr ew er :: rest, h => by

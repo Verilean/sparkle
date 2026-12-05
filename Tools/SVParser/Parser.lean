@@ -632,17 +632,21 @@ partial def parseAlwaysBlock : P SVModuleItem := do
     | some _ =>
       -- always @* — try begin/end or single statement
       let body ← parseAlwaysBody
-      pure (SVModuleItem.alwaysBlock .star body)
+      pure (SVModuleItem.alwaysBlock [.star] body)
     | none =>
       lparen; let sens ← parseSensitivity
-      let _ ← many (do keyword "or"; let _ ← parseSensitivity; pure ())
+      -- Keep every event, in source order.  Both `or` and `,` separate events.
+      let rest ← many (do
+        match ← attempt (keyword "or") with
+        | some _ => parseSensitivity
+        | none => do comma; parseSensitivity)
       rparen
       let body ← parseAlwaysBody
-      pure (SVModuleItem.alwaysBlock sens body)
+      pure (SVModuleItem.alwaysBlock (sens :: rest.toList) body)
   | none =>
     -- always @* shorthand (without @)
     let body ← parseAlwaysBody
-    pure (SVModuleItem.alwaysBlock .star body)
+    pure (SVModuleItem.alwaysBlock [.star] body)
 where
   parseAlwaysBody : P (List SVStmt) := do
     match ← attempt (keyword "begin") with
