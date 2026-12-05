@@ -257,9 +257,9 @@ add no hypothesis about the circuit; the statements are in `Tools/VedReset.lean`
   register reads its initial value in every cycle where the reset is asserted (`seedAsync`).
 * **Asynchronous reset during the reset**, `Tools.VedResetAsync.resetDuringAsync_of_u1`. Extra
   hypotheses, both decidable: every register is asynchronous and reset by the contract's reset
-  (`AllAsync`), and no assignment reads the reset wire (`ResetUnread`). Then at every reset cycle
-  `t ≤ r`, every output equals the source at cycle 0 on the stream shifted to `t` with the reset
-  wire set to 0. Without `ResetUnread` this is false (control: `out = mux rst 1 q`).
+  (`AllAsync`), and no `assign` right-hand side reads the reset wire (`ResetUnread`; register inputs
+  may read it). Then at every reset cycle `t ≤ r` with `t < K`, every output equals the source at
+  cycle 0 on the stream shifted to `t` with the reset wire set to 0. Without `ResetUnread` this is false (control: `out = mux rst 1 q`).
 
 Scope. The cycle model is the one of the U1 statement: one step per clock cycle, reset sampled per
 cycle. An asynchronous reset is observed at clock edges only; the time between edges, glitches and
