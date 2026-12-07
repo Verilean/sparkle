@@ -1491,7 +1491,7 @@ mutual
     if callN > limit then
       CompilerM.liftMetaM $ throwError
         s!"Sparkle synth elaborator exceeded {limit} recursive translateExprToWire calls (likely runaway inline loop on hint={hint}).\n\nSet SPARKLE_TRANSLATE_LIMIT to raise the cap, or set `set_option trace.sparkle.compiler true` and grep for the deepest cycle to find the offending sub-expression."
-    if callN % 10000 == 0 then
+    if callN % 500 == 0 then
       CompilerM.liftMetaM do
         if (← IO.getEnv "SPARKLE_PROFILE").isSome then
           let hits ← sparkleCacheHits.get

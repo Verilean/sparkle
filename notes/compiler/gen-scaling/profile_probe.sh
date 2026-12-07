@@ -11,7 +11,7 @@ for n in $NS; do
   out=$(SPARKLE_PROFILE=1 timeout "${PROBE_TIMEOUT:-900}" kjob lake env lean "$D/${PREFIX:-Mesh}$V$n.lean" 2>&1)
   echo "== $V n=$n rc=$?"
   echo "$out" | grep -E '^SCALE'
-  echo "$out" | awk '/\[profile\] tick/{buf=""} /\[profile\] tick/,0{buf=buf $0 "\n"} END{printf "%s", buf}' | head -40
-  echo "$out" | grep -E "took|cumulative|^\s+[a-zA-Z].* [0-9.]+(ms|s)$" | head -40
+  echo "$out" | awk '/\[profile\] tick/{buf=""} /\[profile\] tick/,0{buf=buf $0 "\n"} END{printf "%s", buf}' | tail -16
+  echo "$out" | grep -E "took|cumulative|^\s+[a-zA-Z].* [0-9.]+(ms|s)$" | tail -16
 done
 exit 0
