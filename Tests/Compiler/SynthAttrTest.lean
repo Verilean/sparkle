@@ -342,7 +342,7 @@ elab "#assertSubModuleDedup" : command => do
       throwError "vivado ram_style should be written once (on the array, not a read wire):\n{viv}"
     let reg := modText viv regMod
     unless count reg "always_ff" == 2 do throwError "vivado dupReg should keep two registers:\n{viv}"
-    unless count reg "(* async_reg = \"true\", dont_touch = \"true\" *) logic _gen_b;" == 1 do
+    unless count reg "(* async_reg = \"true\", dont_touch = \"true\" *) logic _gen_b = 1'h0;" == 1 do
       throwError "vivado async_reg should be on register b:\n{viv}"
     unless count viv "async_reg" == 1 do throwError "vivado async_reg should be written once:\n{viv}"
     -- One dupMem module serves both the top and the grandchild path.
