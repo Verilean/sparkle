@@ -33,26 +33,27 @@ private unsafe def evalSynthAttrsUnsafe (e : Expr) : MetaM (List SynthAttr) := d
 @[implemented_by evalSynthAttrsUnsafe]
 opaque evalSynthAttrs (e : Expr) : MetaM (List SynthAttr)
 
-/-- Elaborate `stx` as a `SynthAttr`, or else as a `List SynthAttr`, and
-    evaluate it. -/
-def elabSynthAttrs (stx : Syntax) : TermElabM (List SynthAttr) := do
-  let elabAt (ty : Expr) : TermElabM Expr := do
-    let e ← Term.elabTerm stx (some ty)
-    Term.synthesizeSyntheticMVarsNoPostponing
-    instantiateMVars e
-  let one := mkConst ``SynthAttr
-  -- Try one `SynthAttr`, then a `List SynthAttr`. `withoutErrToSorry`
-  -- makes a failed attempt throw (instead of logging an error and
-  -- returning `sorry`), and the saved state undoes it.
-  let saved ← saveState
-  let e ← try Term.withoutErrToSorry (elabAt one) catch _ => do
-    saved.restore
-    elabAt (mkApp (mkConst ``List [Level.zero]) one)
+/-- Elaborate and evaluate one closed `SynthAttr` term. -/
+def elabSynthAttr (stx : Syntax) : TermElabM SynthAttr := do
+  let e ← Term.elabTerm stx (some (mkConst ``SynthAttr))
+  Term.synthesizeSyntheticMVarsNoPostponing
+  let e ← instantiateMVars e
   if e.hasSyntheticSorry then
     throwError "synth_attr: could not elaborate the attribute"
   if e.hasMVar || e.hasFVar then
     throwError "synth_attr: the attribute must be a closed term, got{indentExpr e}"
-  evalSynthAttrs e
+  match ← evalSynthAttrs e with
+  | [a] => return a
+  | _ => throwError "synth_attr: expected one attribute"
+
+/-- `stx` is one `SynthAttr` term or a list literal `[a, b, ...]` of them;
+    each element is elaborated as a `SynthAttr`, so `.useDsp true` works
+    inside the list too. -/
+def elabSynthAttrs (stx : Syntax) : TermElabM (List SynthAttr) := do
+  if stx[0].isToken "[" then
+    stx[1].getSepArgs.toList.mapM elabSynthAttr
+  else
+    return [← elabSynthAttr stx]
 
 /-- `@[synth_attr a]` / `@[synth_attr [a, b]]`. -/
 initialize synthAttrAttr : ParametricAttribute (List SynthAttr) ←
