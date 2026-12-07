@@ -79,9 +79,10 @@ one value separated by `; `.
 
 Duplicate merging: Sparkle merges registers and memories that provably hold
 the same value. Two copies with different attributes are kept apart; copies
-with the same attributes are merged and keep them. Two signals written by the
-same Lean expression are one signal (one register), and the attributes given
-to either apply to it.
+with the same attributes are merged and keep them. The elaborator also shares
+the translation of identical Lean expressions, so two attributed copies of the
+same expression can end up as one register carrying both sets of attributes;
+give the copies different inputs if they must stay separate.
 
 The hints do not check placement: a hint on a declaration the tool does not
 accept it on (for example `fsm_encoding` on a non-state register) is written
