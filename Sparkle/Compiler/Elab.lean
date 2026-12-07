@@ -1471,7 +1471,17 @@ mutual
           CompilerM.liftMetaM (sparkleCacheHits.modify (· + 1))
           return w
         | none => pure ()
+    let ts0 ← CompilerM.liftMetaM IO.monoMsNow
     let r ← translateExprToWireImpl e hint isTopLevel isNamed
+    let ts1 ← CompilerM.liftMetaM IO.monoMsNow
+    if ts1 - ts0 ≥ 100 then
+      CompilerM.liftMetaM do
+        if (← IO.getEnv "SPARKLE_PROFILE").isSome then
+          let head := match e.getAppFn with
+            | .const n _ => n.toString | .fvar _ => "fvar" | .lam .. => "lam"
+            | .letE .. => "letE" | .proj s i _ => s!"proj {s} {i}" | .mdata .. => "mdata"
+            | other => other.ctorName
+          IO.eprintln s!"[slow] {ts1 - ts0} ms head={head} args={e.getAppNumArgs} hint={hint} size={e.approxDepth}"
     if cacheable then
       if let some ref := cacheRef? then
         CompilerM.liftMetaM (ref.modify (·.insert ⟨e⟩ r))
