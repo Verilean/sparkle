@@ -113,7 +113,14 @@ elab "#assertSynthAttrs" id:ident : command => do
       "SynthAttr_Plain_" "SynthAttr_").replace "SynthAttr.Plain." "SynthAttr."
     unless gen == plainText do
       throwError "generic output differs from the attribute-free design:\n{gen}\n---\n{plainText}"
-    let viv := Sparkle.Backend.Verilog.toVerilogDesignFor .vivado design
+    -- Generic via the generic entry point equals the plain command's text.
+    let genFor ← Sparkle.Compiler.Elab.synthesizeHierarchicalFor .generic declName
+    unless Sparkle.Backend.Verilog.toVerilogDesignFor .generic genFor == gen do
+      throwError "synthesizeHierarchicalFor .generic differs from synthesizeHierarchical"
+    let forV (v : Vendor) := do
+      let d ← Sparkle.Compiler.Elab.synthesizeHierarchicalFor v declName
+      pure (Sparkle.Backend.Verilog.toVerilogDesignFor v d)
+    let viv ← forV .vivado
     let need := fun (txt : String) (vendor : String) (pats : List String) => do
       for p in pats do
         unless has txt p do
@@ -127,10 +134,10 @@ elab "#assertSynthAttrs" id:ident : command => do
     -- Both synchronizer stages are registers with `async_reg`.
     unless (viv.splitOn "async_reg = \"true\"").length == 3 do
       throwError "expected two async_reg registers:\n{viv}"
-    let yos := Sparkle.Backend.Verilog.toVerilogDesignFor .yosys design
+    let yos ← forV .yosys
     need yos "yosys" ["(* keep_hierarchy *)\nmodule ", "(* keep *) logic", "(* ram_style = \"block\" *) logic [15:0]"]
     if has yos "use_dsp" then throwError "yosys output spells use_dsp:\n{yos}"
-    let gw := Sparkle.Backend.Verilog.toVerilogDesignFor .gowin design
+    let gw ← forV .gowin
     need gw "gowin" ["(* syn_dspstyle = \"dsp\" *)\nmodule Sparkle_Tests_Compiler_SynthAttr_macPe", "syn_ramstyle = \"block_ram\"", "syn_maxfan = 8"]
     logInfo m!"{design.topModule}: attributes spelled for vivado/yosys/gowin, generic unchanged ✓"
 
@@ -172,25 +179,50 @@ def memCount (m : Module) : Nat :=
   m.body.countP fun | .memory .. => true | _ => false
 
 open Sparkle.IR.RegDedup
--- control: without attributes the copies merge (unchanged behaviour)
+
+/-- Generic text of a one-module design. -/
+def genericText (m : Module) : String :=
+  Sparkle.Backend.Verilog.toVerilogDesignFor .generic { topModule := m.name, modules := [m] }
+
+/-- Vivado text of a one-module design. -/
+def vivadoText (m : Module) : String :=
+  Sparkle.Backend.Verilog.toVerilogDesignFor .vivado { topModule := m.name, modules := [m] }
+
+-- Default (generic) merging ignores attributes: the copies merge as without
+-- attributes, and the generic text is byte-identical.
 #guard regCount (mergeDuplicates (twoRegs [])) == 1
 #guard memCount (mergeDuplicates (twoMems [])) == 1
--- an attribute on one copy only: both stay, the attribute stays on its own
-#guard regCount (mergeDuplicates (twoRegs [("b", [.asyncReg, .dontTouch])])) == 2
-#guard (mergeDuplicates (twoRegs [("b", [.asyncReg])])).signalAttributes == [("b", [.asyncReg])]
-#guard memCount (mergeDuplicates (twoMems [("r2", [.ramStyle .block])])) == 2
--- the same attributes on both: they merge, and the attributes stay on the survivor
-#guard regCount (mergeDuplicates (twoRegs [("a", [.asyncReg]), ("b", [.asyncReg])])) == 1
-#guard (mergeDuplicates (twoRegs [("a", [.asyncReg]), ("b", [.asyncReg])])).signalAttributes ==
-  [("a", [.asyncReg])]
+#guard regCount (mergeDuplicates (twoRegs [("b", [.asyncReg, .dontTouch])])) == 1
+#guard memCount (mergeDuplicates (twoMems [("r2", [.ramStyle .block])])) == 1
+#guard genericText (mergeDuplicates (twoRegs [("b", [.asyncReg, .dontTouch])])) ==
+  genericText (mergeDuplicates (twoRegs []))
+#guard genericText (mergeDuplicates (twoMems [("r2", [.ramStyle .block])])) ==
+  genericText (mergeDuplicates (twoMems []))
 
--- The kept memory's attribute lands on its array, not on a wire.
+-- Attribute-aware merging (vendor output): an attribute on one copy keeps both,
+-- with the attribute on its own copy.
+#guard regCount (mergeDuplicates (twoRegs [("b", [.asyncReg, .dontTouch])]) (attrAware := true)) == 2
+#guard (mergeDuplicates (twoRegs [("b", [.asyncReg])]) (attrAware := true)).signalAttributes ==
+  [("b", [.asyncReg])]
+#guard memCount (mergeDuplicates (twoMems [("r2", [.ramStyle .block])]) (attrAware := true)) == 2
+-- the same attributes on both: they merge, and the attributes stay on the survivor
+#guard regCount (mergeDuplicates (twoRegs [("a", [.asyncReg]), ("b", [.asyncReg])])
+  (attrAware := true)) == 1
+#guard (mergeDuplicates (twoRegs [("a", [.asyncReg]), ("b", [.asyncReg])])
+  (attrAware := true)).signalAttributes == [("a", [.asyncReg])]
+
+-- Vendor text: two memories, the attribute on the kept array (once, not on a wire).
 #guard
-  let txt := Sparkle.Backend.Verilog.toVerilogDesignFor .vivado
-    { topModule := "twoMems",
-      modules := [Sparkle.IR.RegDedup.mergeDuplicates (twoMems [("r2", [.ramStyle .block])])] }
+  let txt := vivadoText (mergeDuplicates (twoMems [("r2", [.ramStyle .block])]) (attrAware := true))
+  (txt.splitOn "logic [7:0] m1 [0:3];").length == 2 &&
   (txt.splitOn "(* ram_style = \"block\" *) logic [7:0] m2 [0:3];").length == 2 &&
   (txt.splitOn "ram_style").length == 2
+-- Vendor text: two registers, the attributes on `b` only.
+#guard
+  let txt := vivadoText (mergeDuplicates (twoRegs [("b", [.asyncReg, .dontTouch])]) (attrAware := true))
+  (txt.splitOn "(* async_reg = \"true\", dont_touch = \"true\" *) logic b").length == 2 &&
+  (txt.splitOn "async_reg").length == 2 &&
+  (txt.splitOn "b <= ").length == 2 && (txt.splitOn "a <= ").length == 2
 
 end Dedup
 

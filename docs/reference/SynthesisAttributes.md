@@ -42,7 +42,8 @@ a declaration to sit on.
 
 Tools: `generic` (no attributes), `vivado`, `quartus`, `yosys`, `synplify`
 (Lattice Radiant/Diamond, Microchip Libero), `gowin`. From Lean code:
-`Sparkle.Backend.Verilog.toVerilogDesignFor .vivado design`.
+`Sparkle.Backend.Verilog.toVerilogDesignFor .vivado
+(← Sparkle.Compiler.Elab.synthesizeHierarchicalFor .vivado ``top)`.
 
 ## Hints and their spelling
 
@@ -78,8 +79,12 @@ once with the last value (`[.useDsp true, .useDsp false]` gives
 one value separated by `; `.
 
 Duplicate merging: Sparkle merges registers and memories that provably hold
-the same value. Two copies with different attributes are kept apart; copies
-with the same attributes are merged and keep them. The elaborator also shares
+the same value. The default synthesis, and so every generic output, merges as
+if there were no attributes: generic output is byte-identical to the design
+without attributes. Vendor output (`#writeVerilogDesignFor`,
+`synthesizeHierarchicalFor`) merges attribute-aware: two copies with different
+attributes are kept apart; copies with the same attributes are merged and keep
+them. The elaborator also shares
 the translation of identical Lean expressions, so two attributed copies of the
 same expression can end up as one register carrying both sets of attributes;
 give the copies different inputs if they must stay separate.

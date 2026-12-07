@@ -518,7 +518,9 @@ def attributedNames (m : Module) : List String := m.signalAttributes.map (·.1)
 
 /-- A full design as SystemVerilog for one synthesis tool: `toVerilogDesign`
     plus the attributes spelled for `vendor`. Signals that carry attributes
-    are kept through the optimizer (as observable wires). -/
+    are kept through the optimizer (as observable wires). For a tool, pass
+    the design from `synthesizeHierarchicalFor vendor` (attribute-aware
+    duplicate merging); `.generic` ignores attributes entirely. -/
 def toVerilogDesignFor (vendor : Sparkle.IR.SynthAttr.Vendor) (d : Design) : String :=
   if vendor == .generic then toVerilogDesign d else
   let modules := d.modules.map (fun m =>
