@@ -151,6 +151,12 @@ deriving instance Lean.ToExpr for Sparkle.IR.AST.Port
 deriving instance Lean.ToExpr for Sparkle.IR.AST.Operator
 deriving instance Lean.ToExpr for Sparkle.IR.AST.Expr
 deriving instance Lean.ToExpr for Sparkle.IR.AST.Stmt
+deriving instance Lean.ToExpr for Sparkle.IR.SynthAttr.Vendor
+deriving instance Lean.ToExpr for Sparkle.IR.SynthAttr.RamStyle
+deriving instance Lean.ToExpr for Sparkle.IR.SynthAttr.RomStyle
+deriving instance Lean.ToExpr for Sparkle.IR.SynthAttr.FsmEncoding
+deriving instance Lean.ToExpr for Sparkle.IR.SynthAttr.AttrValue
+deriving instance Lean.ToExpr for Sparkle.IR.SynthAttr.SynthAttr
 deriving instance Lean.ToExpr for Sparkle.IR.AST.Module
 
 /-! ## Lemmas the generated proofs use -/
