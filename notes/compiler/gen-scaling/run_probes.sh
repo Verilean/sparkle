@@ -6,7 +6,7 @@
 set -u
 NS=${1:-"2 4 8 16"}
 PROBE_TIMEOUT=${PROBE_TIMEOUT:-1800}
-D=notes/compiler/gen-scaling/probes
+D=$PWD/notes/compiler/gen-scaling/probes
 if command -v python3 >/dev/null; then python3 scripts/ci/mesh_probe.py "$D" $NS >/dev/null || exit 1; fi
 kjob lake build Sparkle || exit 1
 for v in ${VARIANTS:-Inl Hw}; do
