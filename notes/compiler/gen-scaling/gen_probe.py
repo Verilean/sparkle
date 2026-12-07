@@ -102,15 +102,49 @@ def mesh(n: int, hw: bool) -> str:
     return "\n".join(out) + "\n"
 
 
+REC = """
+def peRow {{dom : DomainConfig}} (i : Nat) (a : Signal dom (BitVec 32)) :
+    List (Signal dom (BitVec 32)) → Nat → List (Signal dom (BitVec 32))
+  | [], _ => []
+  | p :: ps, j => peP a p (Signal.pure (BitVec.ofNat 32 (i * 1000 + j + 1))) :: peRow i (peA a) ps (j + 1)
+
+def meshRows {{dom : DomainConfig}} :
+    Nat → List (Signal dom (BitVec 32)) → List (Signal dom (BitVec 32)) → List (Signal dom (BitVec 32))
+  | _, [], ps => ps
+  | i, a :: as, ps => meshRows (i + 1) as (peRow i a ps 0)
+
+def xorAll {{dom : DomainConfig}} : List (Signal dom (BitVec 32)) → Signal dom (BitVec 32)
+  | [] => Signal.pure 0#32
+  | x :: xs => x ^^^ xorAll xs
+"""
+
+
+def mesh_rec(n: int) -> str:
+    args = " ".join(f"a{i}" for i in range(n))
+    lst = ", ".join(f"a{i}" for i in range(n))
+    return (f"\ndef mesh {{dom : DomainConfig}}\n    ({args} : Signal dom (BitVec 32)) :\n    Signal dom (BitVec 32) :=\n"
+            f"  xorAll (meshRows 0 [{lst}] (List.replicate {n} (Signal.pure 0#32)))\n")
+
+
+def mesh_bus(n: int) -> str:
+    body = mesh(n, False).rsplit("\n  let r0", 1)[0]
+    body = body.replace("Signal dom (BitVec 32) :=", f"Signal dom (BitVec {32 * n * n}) :=", 1)
+    ps = [f"p_{i}_{j}" for i in range(n) for j in range(n)]
+    return body + "\n  " + " ++ ".join(ps) + "\n"
+
+
 def main() -> None:
     outdir = Path(sys.argv[1])
     outdir.mkdir(parents=True, exist_ok=True)
     for n in map(int, sys.argv[2:]):
-        for tag, hw in (("inl", False), ("hw", True)):
+        for tag in ("inl", "hw", "bus", "rec"):
+            hw = tag == "hw"
             name = f"Mesh{tag.capitalize()}{n}.lean"
+            design = {"inl": lambda: mesh(n, False), "hw": lambda: mesh(n, True),
+                      "bus": lambda: mesh_bus(n), "rec": lambda: REC.format() + mesh_rec(n)}[tag]()
             body = (HEADER.format(tag=tag.capitalize(), n=n)
                     + (PE_HW if hw else PE_INL).format()
-                    + mesh(n, hw)
+                    + design
                     + FOOTER.format(tag=tag, ntag=tag.capitalize(), n=n, pes=n * n))
             (outdir / name).write_text(body)
             print(outdir / name)

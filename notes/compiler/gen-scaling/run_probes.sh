@@ -8,13 +8,14 @@ NS=${1:-"2 4 8 16"}
 PROBE_TIMEOUT=${PROBE_TIMEOUT:-1800}
 D=notes/compiler/gen-scaling/probes
 kjob lake build Sparkle || exit 1
-for v in Inl Hw; do
+for v in ${VARIANTS:-Inl Hw}; do
   for n in $NS; do
     f=$D/Mesh$v$n.lean
     s=$(date +%s)
     timeout "$PROBE_TIMEOUT" kjob lake env lean "$f" 2>&1 | grep -E '^SCALE|error' | head -5
     rc=${PIPESTATUS[0]}
     echo "WALL variant=$v n=$n rc=$rc wall_s=$(( $(date +%s) - s ))"
-    [ "$rc" -eq 124 ] && break
+    if [ "$rc" -eq 124 ]; then break; fi
   done
 done
+exit 0
