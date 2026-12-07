@@ -42,19 +42,31 @@ partial def isSpine (e : Expr) : Bool :=
 def isListType (ty : Expr) : MetaM Bool := do
   return (← whnfR ty).isAppOf ``List
 
-/-- Which explicit and implicit parameter positions of `c` have a `List`
-    type.  Cached per constant: a declaration's type does not change. -/
+/-- Which parameter positions of `c` have a `List` type.
+
+    Cached for one synthesis run only: the elaborator clears it when a
+    top-level synthesis starts (`resetCache`), since a later command can run
+    in a different environment (a declaration removed and introduced again
+    under the same name).  A failed analysis (e.g. a recursion or heartbeat
+    limit hit while reducing the type) is returned as "no list parameter"
+    and is not cached, so a later call under normal limits analyses again. -/
 initialize listParamCache : IO.Ref (Std.HashMap Name (Array Bool)) ← IO.mkRef {}
+
+/-- Clear the per-run cache (called at the start of a top-level synthesis). -/
+def resetCache : IO Unit := listParamCache.set {}
 
 def listParams (c : Name) : MetaM (Array Bool) := do
   if let some r := (← listParamCache.get).get? c then return r
   let some info := (← getEnv).find? c | return #[]
-  let r ← try
-      forallTelescopeReducing info.type fun xs _ =>
+  -- `tryCatchRuntimeEx`: a recursion or heartbeat limit is a runtime
+  -- exception, which plain `try`/`catch` does not catch.
+  tryCatchRuntimeEx
+    (do
+      let r ← forallTelescopeReducing info.type fun xs _ =>
         xs.mapM fun x => do isListType (← inferType x)
-    catch _ => pure #[]
-  listParamCache.modify (·.insert c r)
-  return r
+      listParamCache.modify (·.insert c r)
+      return r)
+    (fun _ => return #[])
 
 /-- Step budget per `evalListArgs` call; when it runs out the argument is
     left unevaluated (the translator then reduces it as before). -/
@@ -116,8 +128,9 @@ end
 /-- Reduce the `List` arguments of the application `e` (head a constant)
     to literal spines.  Returns `e` itself when nothing changed, when the
     head is not a constant, or when the reduction fails or runs out of
-    budget. -/
-def evalListArgs (e : Expr) : MetaM Expr := do
+    `budget` steps; in the last two cases the Meta state is restored to
+    what it was before the call. -/
+def evalListArgs (e : Expr) (budget : Nat := stepBudget) : MetaM Expr := do
   let .const c _ := e.getAppFn | return e
   let ps ← listParams c
   unless ps.any id do return e
@@ -128,14 +141,15 @@ def evalListArgs (e : Expr) : MetaM Expr := do
     if ps[i]! && !isSpine args[i]! then todo := true
   unless todo do return e
   let s ← saveState
-  try
-    let (args', (_, left)) ← (evalArgs c args).run ({}, stepBudget)
-    if left == 0 then
+  tryCatchRuntimeEx
+    (do
+      let (args', (_, left)) ← (evalArgs c args).run ({}, budget)
+      if left == 0 then
+        s.restore
+        return e
+      return mkAppN e.getAppFn args')
+    (fun _ => do
       s.restore
-      return e
-    return mkAppN e.getAppFn args'
-  catch _ =>
-    s.restore
-    return e
+      return e)
 
 end Sparkle.Compiler.ListArgEval
