@@ -50,10 +50,9 @@ def elabSynthAttr (stx : Syntax) : TermElabM SynthAttr := do
     each element is elaborated as a `SynthAttr`, so `.useDsp true` works
     inside the list too. -/
 def elabSynthAttrs (stx : Syntax) : TermElabM (List SynthAttr) := do
-  if stx[0].isToken "[" then
-    stx[1].getSepArgs.toList.mapM elabSynthAttr
-  else
-    return [← elabSynthAttr stx]
+  match stx with
+  | `([$xs,*]) => xs.getElems.toList.mapM (elabSynthAttr ·.raw)
+  | _ => return [← elabSynthAttr stx]
 
 /-- `@[synth_attr a]` / `@[synth_attr [a, b]]`. -/
 initialize synthAttrAttr : ParametricAttribute (List SynthAttr) ←
