@@ -81,7 +81,7 @@ elab "#assertSynthAttrs" id:ident : command => do
       , "(* keep_hierarchy = \"yes\" *)\nmodule "
       , "(* async_reg = \"true\", dont_touch = \"true\" *) logic"
       , "(* ram_style = \"block\" *) logic [15:0]"
-      , "(* max_fanout = 8 *) " ]
+      , "max_fanout = 8 *) logic _gen_s " ]
     -- Both synchronizer stages are registers with `async_reg`.
     unless (viv.splitOn "async_reg = \"true\"").length == 3 do
       throwError "expected two async_reg registers:\n{viv}"
