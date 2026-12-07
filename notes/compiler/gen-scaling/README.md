@@ -18,8 +18,10 @@ the fix.
 - kjob, node mkvs-dell, `-c 8 -m 24Gi`, pinned Lean 4.36.0. One run per probe (no repetitions); times
   are wall clock inside the probe.
 - Base: main `636ff38e` (with the probe scripts copied in, untracked), job `gen-fix-base1`.
-- Head: `perf/gen-scaling` `85165270` (the compiler code of `42919495`; later commits change only CI,
-  docs and these notes), job `gen-fix-new2`.
+- Head: `perf/gen-scaling` `85165270` (the compiler code of `42919495`: the commits up to `42919495`
+  change only CI, docs and these notes), job `gen-fix-new2`. The review fixes after `42919495` change
+  `ListArgEval` (failure fallback, cache scope); they were measured again only by the linearity check
+  (below), not by these tables.
 
 ## Results (ms)
 
@@ -91,6 +93,9 @@ API; not built in CI):
 - `gen-fix-ctl3`: `evalListArgs` under `maxRecDepth 1` — the exception escaped (a synthesis would
   fail instead of falling back).
 
-The fix (`39a4b43c`, `resetParamCache` rename after): `tryCatchRuntimeEx` in both places, failures
-not cached, the parameter cache cleared at each top-level synthesis. `Tests/Compiler/ListArgEvalTest.lean`
-checks all of this directly (job `gen-fix-rev2`).
+The fix: `tryCatchRuntimeEx` in both places, failures not cached (`39a4b43c`); then (second review)
+the parameter cache moved into the state of one `evalListArgs` call, so nothing is shared between
+calls, commands or environments (the process-wide cache keyed by name, reset at each top-level
+synthesis, could still be read from another environment). `Tests/Compiler/ListArgEvalTest.lean` checks
+this directly, including two environments that declare the same name with different types, used
+alternately.

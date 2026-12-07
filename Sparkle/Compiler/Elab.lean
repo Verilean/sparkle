@@ -4281,7 +4281,6 @@ mutual
       sparkleTypeCacheHits.set 0
       sparkleTypeCacheMiss.set 0
       sparkleSubModuleCache.set {}
-      Sparkle.Compiler.ListArgEval.resetParamCache
       sparkleSubInstanceOutputs.set {}
       sparkleSingleOutInstanceCache.set {}
       sparkleFvarValueMap.set {}

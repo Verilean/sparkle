@@ -42,43 +42,49 @@ partial def isSpine (e : Expr) : Bool :=
 def isListType (ty : Expr) : MetaM Bool := do
   return (← whnfR ty).isAppOf ``List
 
-/-- Which parameter positions of `c` have a `List` type.
-
-    Cached for one synthesis run only: the elaborator clears it when a
-    top-level synthesis starts (`resetParamCache`), since a later command can run
-    in a different environment (a declaration removed and introduced again
-    under the same name).  A failed analysis (e.g. a recursion or heartbeat
-    limit hit while reducing the type) is returned as "no list parameter"
-    and is not cached, so a later call under normal limits analyses again. -/
-initialize listParamCache : IO.Ref (Std.HashMap Name (Array Bool)) ← IO.mkRef {}
-
-/-- Clear the per-run cache (called at the start of a top-level synthesis). -/
-def resetParamCache : IO Unit := listParamCache.set {}
-
-def listParams (c : Name) : MetaM (Array Bool) := do
-  if let some r := (← listParamCache.get).get? c then return r
-  let some info := (← getEnv).find? c | return #[]
+/-- Which parameter positions of `c` have a `List` type, in the current
+    environment.  A failed analysis (e.g. a recursion or heartbeat limit hit
+    while reducing the type) is reported as `none`. -/
+def analyseParams (c : Name) : MetaM (Option (Array Bool)) := do
+  let some info := (← getEnv).find? c | return some #[]
   -- `tryCatchRuntimeEx`: a recursion or heartbeat limit is a runtime
   -- exception, which plain `try`/`catch` does not catch.
   tryCatchRuntimeEx
-    (do
-      let r ← forallTelescopeReducing info.type fun xs _ =>
-        xs.mapM fun x => do isListType (← inferType x)
-      listParamCache.modify (·.insert c r)
-      return r)
-    (fun _ => return #[])
+    (some <$> forallTelescopeReducing info.type fun xs _ =>
+      xs.mapM fun x => do isListType (← inferType x))
+    (fun _ => return none)
 
 /-- Step budget per `evalListArgs` call; when it runs out the argument is
     left unevaluated (the translator then reduces it as before). -/
 def stepBudget : Nat := 200000
 
-abbrev EvalM := StateRefT (Std.HashMap Expr Expr × Nat) MetaM
+/-- State of one `evalListArgs` call.  Everything cached here lives only for
+    that call, in that call's environment: nothing is shared with other
+    calls, other commands or other environments. -/
+structure EvalState where
+  /-- reduced lists, by the term they were reduced from -/
+  lists : Std.HashMap Expr Expr := {}
+  /-- `List` parameter positions, by constant (successful analyses only) -/
+  params : Std.HashMap Name (Array Bool) := {}
+  /-- steps left -/
+  budget : Nat
+
+abbrev EvalM := StateRefT EvalState MetaM
 
 private def tick : EvalM Bool := do
-  let (m, n) ← get
-  if n == 0 then return false
-  set (m, n - 1)
+  let st ← get
+  if st.budget == 0 then return false
+  set { st with budget := st.budget - 1 }
   return true
+
+/-- `analyseParams`, cached for this call; a failure is not cached. -/
+def listParams (c : Name) : EvalM (Array Bool) := do
+  if let some r := (← get).params.get? c then return r
+  match ← analyseParams c with
+  | some r =>
+    modify fun st => { st with params := st.params.insert c r }
+    return r
+  | none => return #[]
 
 mutual
 /-- Reduce the list `e` to a literal spine, call-by-value.  Returns a
@@ -86,10 +92,10 @@ mutual
     constructor is returned unevaluated. -/
 partial def evalList (e : Expr) : EvalM Expr := do
   if isSpine e then return e
-  if let some r := (← get).1.get? e then return r
+  if let some r := (← get).lists.get? e then return r
   unless ← tick do return e
   let r ← evalListCore e
-  modify fun (m, n) => (m.insert e r, n)
+  modify fun st => { st with lists := st.lists.insert e r }
   return r
 
 partial def evalListCore (e : Expr) : EvalM Expr := do
@@ -132,24 +138,26 @@ end
     what it was before the call. -/
 def evalListArgs (e : Expr) (budget : Nat := stepBudget) : MetaM Expr := do
   let .const c _ := e.getAppFn | return e
-  let ps ← listParams c
-  unless ps.any id do return e
-  let args := e.getAppArgs
-  -- Fast path: every list argument is already a literal spine.
-  let mut todo := false
-  for i in [0:min ps.size args.size] do
-    if ps[i]! && !isSpine args[i]! then todo := true
-  unless todo do return e
   let s ← saveState
   tryCatchRuntimeEx
     (do
-      let (args', (_, left)) ← (evalArgs c args).run ({}, budget)
-      if left == 0 then
+      let (r, st) ← (go c).run { budget }
+      if st.budget == 0 then
         s.restore
         return e
-      return mkAppN e.getAppFn args')
+      return r)
     (fun _ => do
       s.restore
       return e)
+where
+  go (c : Name) : EvalM Expr := do
+    let ps ← listParams c
+    let args := e.getAppArgs
+    -- Fast path: no list parameter, or every list argument already a spine.
+    let mut todo := false
+    for i in [0:min ps.size args.size] do
+      if ps[i]! && !isSpine args[i]! then todo := true
+    unless todo do return e
+    return mkAppN e.getAppFn (← evalArgs c args)
 
 end Sparkle.Compiler.ListArgEval
