@@ -21,6 +21,7 @@ import Sparkle.IR.ZeroWidth
 import Sparkle.IR.RegDedup
 import Sparkle.Compiler.DRC
 import Sparkle.Compiler.InlineAttr
+import Sparkle.Compiler.ListArgEval
 import Sparkle.Core.Signal
 import Sparkle.Core.Vector
 import Sparkle.Core.CircuitMonad
@@ -41,7 +42,7 @@ instance : Inhabited Sparkle.IR.AST.Port := ⟨{ name := "default", ty := .bit }
 
 /-- Compiler state tracking variable mappings and context -/
 structure CompilerState where
-  varMap : List (FVarId × String) := []  -- Map Lean variables to wire names
+  varMap : Std.HashMap FVarId String := {}  -- Map Lean variables to wire names
   dimVarMap : List (FVarId × DimExpr) := [] -- Retained Nat binders to symbolic dimensions
   clockWire : Option String := none       -- Name of clock wire (if any)
   symbolicMode : Bool := false -- Fail closed even when no binder was retained
@@ -106,7 +107,7 @@ namespace CompilerM
     `sparkleFvarWireMap` IORef. -/
 def lookupVar (fvarId : FVarId) : CompilerM (Option String) := do
   let s ← getCompilerState
-  match s.varMap.lookup fvarId with
+  match s.varMap.get? fvarId with
   | some w => return some w
   | none =>
     let m ← liftMetaM (sparkleFvarWireMap.get : IO _)
@@ -127,7 +128,7 @@ def withDimVarMapping {α : Type} (fvarId : FVarId) (dimension : DimExpr)
 /-- Execute an action with an additional variable mapping in scope -/
 def withVarMapping {α : Type} (fvarId : FVarId) (wireName : String) (k : CompilerM α) : CompilerM α := do
   let oldState ← getCompilerState
-  let newState := { oldState with varMap := (fvarId, wireName) :: oldState.varMap }
+  let newState := { oldState with varMap := oldState.varMap.insert fvarId wireName }
   withReader (fun _ => newState) k
 
 /-- Execute an action with a new local declaration in MetaM scope -/
@@ -1575,7 +1576,7 @@ mutual
             | some decl => return s!"{decl.userName}"
             | none => return "not_in_lctx"
           let st ← CompilerM.getCompilerState
-          let known := st.varMap.map (fun (k,_) => k.name)
+          let known := st.varMap.toList.map (fun (k,_) => k.name)
           CompilerM.liftMetaM $ throwError s!"Unbound variable: {fvarId.name} (userName={userName})\n  type: {tyPP}\n  hint: {hint}\n  known: {known}"
 
     let fn := e.getAppFn
@@ -2288,7 +2289,7 @@ mutual
     let varMap ← CompilerM.getCompilerState
     let hasMappedFvar := e.find? (fun sub =>
       match sub with
-      | .fvar fid => varMap.varMap.any (fun (vid, _) => vid == fid)
+      | .fvar fid => varMap.varMap.contains fid
       | _ => false
     ) |>.isSome
 
@@ -2457,7 +2458,7 @@ mutual
       | some wireName => return wireName
       | none =>
         let st ← CompilerM.getCompilerState
-        let known := st.varMap.map (fun (k,_) => k.name)
+        let known := st.varMap.toList.map (fun (k,_) => k.name)
         CompilerM.liftMetaM $ throwError s!"Unbound variable: {fvarId.name}. Known: {known}"
 
     | .letE name type value body _ => do
@@ -3557,6 +3558,10 @@ mutual
     -- which only runs when we actually throw.
     let lastInlineFail : IO.Ref (Option Lean.Exception) ← IO.mkRef none
     let tryInline : CompilerM (Option String) := do
+      -- List arguments are reduced once, call-by-value, before the
+      -- body is inlined (see `ListArgEval`): recursion over a list of
+      -- signals otherwise re-reduces the list term at every step.
+      let e ← CompilerM.liftMetaM (Sparkle.Compiler.ListArgEval.evalListArgs e)
       let eReduced ← CompilerM.liftMetaM do
         match ← Lean.Meta.unfoldDefinition? e with
           | some e' => return e'
@@ -4436,7 +4441,7 @@ mutual
           let compiler := buildEnv 0 compilerBody
           let circuitState := CircuitM.init declName.toString
           let compilerState : CompilerState :=
-            { varMap := [], dimVarMap := [], symbolicMode := symbolicMode
+            { varMap := {}, dimVarMap := [], symbolicMode := symbolicMode
             , clockWire := none, resetWire := none
             , exprCache := some cacheRef }
           let (_, finalCircuitState) ← (compiler.run compilerState).run circuitState

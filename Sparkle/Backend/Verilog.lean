@@ -7,6 +7,8 @@
 import Sparkle.IR.AST
 import Sparkle.IR.Type
 import Sparkle.IR.Optimize
+import Std.Data.HashMap
+import Std.Data.HashSet
 
 namespace Sparkle.Backend.Verilog
 
@@ -297,19 +299,25 @@ partial def emitExpr (widthOf : String → Option Nat := fun _ => none)
         s!"({emitExpr widthOf arg1} {emitOperator operator} {emitExpr widthOf arg2})"
     | _ => s!"/* ERROR: operator {operator} with wrong arity */"
 
-/-- Emit a single statement.
-    The optional `wires` parameter provides wire declarations for register
-    reset value width lookup. -/
-def emitStmt (stmt : Stmt) (indent : String := "    ")
-    (wires : List Port := []) : String :=
-  -- Wire-name → declared width, so `emitExpr` can elide full-width /
-  -- scalar slices that Verilog would reject.
-  let widthOf : String → Option Nat := fun n =>
-    (wires.find? (fun p => sanitizeName p.name == n)).bind fun p =>
-      match p.ty with
-      | .bitVector w => some w
-      | .bit         => some 1
-      | _            => none
+/-- Declared width of a wire type, as `emitExpr` reads it. -/
+private def portWidth? : HWType → Option Nat
+  | .bitVector w => some w
+  | .bit         => some 1
+  | _            => none
+
+/-- Name → type of the FIRST declaration with that name (the same entry
+    `List.find?` returns), keyed by `key`.  One map per module replaces a
+    scan of the wire list per reference, which made emission quadratic in
+    the number of wires. -/
+def firstTypeMap (key : String → String) (wires : List Port) : Std.HashMap String HWType :=
+  wires.foldl (init := {}) fun m p =>
+    let k := key p.name
+    if m.contains k then m else m.insert k p.ty
+
+/-- `emitStmt` with the wire lookups given as functions:
+    `widthOf` takes a sanitized name, `typeOf` the IR name. -/
+def emitStmtWith (widthOf : String → Option Nat) (typeOf : String → Option HWType)
+    (stmt : Stmt) (indent : String := "    ") : String :=
   match stmt with
   | .assign lhs rhs =>
     s!"{indent}assign {sanitizeName lhs} = {emitExpr widthOf rhs};"
@@ -321,12 +329,10 @@ def emitStmt (stmt : Stmt) (indent : String := "    ")
     -- reset rising edge).
     let (rstName, rstKind) := reset
     -- Look up output wire width for correct reset literal width
-    let resetWidth := match wires.find? (fun p => p.name == output) with
-      | some p => match p.ty with
-        | .bitVector w => w
-        | .bit => 1
-        | _ => 8
-      | none => 8
+    let resetWidth := match typeOf output with
+      | some (.bitVector w) => w
+      | some .bit => 1
+      | _ => 8
     let sensitivity := match rstKind with
       | .asynchronous =>
         s!"@(posedge {sanitizeName clock} or posedge {sanitizeName rstName})"
@@ -381,6 +387,18 @@ def emitStmt (stmt : Stmt) (indent : String := "    ")
     let connList := String.intercalate ", " connStrs
     s!"{indent}{sanitizeName moduleName} {sanitizeName instName} ({connList});"
 
+/-- Emit a single statement.
+    The optional `wires` parameter provides wire declarations for register
+    reset value width lookup. -/
+def emitStmt (stmt : Stmt) (indent : String := "    ")
+    (wires : List Port := []) : String :=
+  -- Wire-name → declared width, so `emitExpr` can elide full-width /
+  -- scalar slices that Verilog would reject.
+  emitStmtWith
+    (fun n => (wires.find? (fun p => sanitizeName p.name == n)).bind (portWidth? ·.ty))
+    (fun n => (wires.find? (fun p => p.name == n)).map (·.ty))
+    stmt indent
+
 /-- Emit port declarations for module header -/
 def emitPortList (inputs : List Port) (outputs : List Port) : String :=
   let inputDecls := inputs.map fun p =>
@@ -408,9 +426,11 @@ def emitWireDecls (wires : List Port) (indent : String := "    ")
   if wires.isEmpty then
     ""
   else
+    let inits : Std.HashMap String Int := regInits.foldl (init := {}) fun m (n, v) =>
+      if m.contains n then m else m.insert n v
     let wireDecls := wires.map fun p =>
-      match regInits.find? (·.1 == p.name) with
-      | some (_, init) =>
+      match inits.get? p.name with
+      | some init =>
         let w := p.ty.bitWidth
         let modulus : Int := (2 : Int) ^ w
         let v := ((init % modulus) + modulus) % modulus
@@ -441,7 +461,7 @@ def emitModule (m : Module) : String :=
                   s!"({emitPortList m.inputs m.outputs});\n"
 
     -- Filter out wires that are already declared as input/output ports
-    let portNames := (m.inputs ++ m.outputs).map (·.name)
+    let portNames : Std.HashSet String := (m.inputs ++ m.outputs).foldl (·.insert ·.name) {}
     let internalWires := m.wires.filter fun w => !portNames.contains w.name
     let regInits := m.body.filterMap fun s => match s with
       | .register output _ _ _ init => some (output, init)
@@ -458,7 +478,11 @@ def emitModule (m : Module) : String :=
       -- `~reset`) emitted width-UNKNOWN (`~(x)`), which reparses to a
       -- 32-bit-container xor — the width-pinned masked form is both
       -- more precise and roundtrip-stable (certified-roundtrip Test 68).
-      let stmts := m.body.map (emitStmt · "    " (m.wires ++ m.inputs ++ m.outputs))
+      let all := m.wires ++ m.inputs ++ m.outputs
+      let widths := firstTypeMap sanitizeName all
+      let types := firstTypeMap id all
+      let stmts := m.body.map (emitStmtWith (fun n => (widths.get? n).bind portWidth?)
+        (types.get? ·) · "    ")
       "\n" ++ String.intercalate "\n\n" stmts ++ "\n"
 
     let footer := "\nendmodule\n"
