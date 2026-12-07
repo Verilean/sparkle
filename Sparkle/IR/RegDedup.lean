@@ -116,10 +116,20 @@ def mergeDuplicates (m : Module) : Module := Id.run do
       if x != y && (fixedTy tys x).isSome && fixedTy tys x == fixedTy tys y then
         h.insert y x else h
     | _ => h
+  -- Synthesis attributes on a node (`Module.signalAttributes`) are part of
+  -- its key: two nodes with different attributes are never merged (a
+  -- `dontTouch` or `asyncReg` copy must not become an alias of a plain
+  -- one). With no attributes the key is the same string as before.
+  let attrsOf : HashMap String (List Sparkle.IR.SynthAttr.SynthAttr) :=
+    m.signalAttributes.foldl (init := {}) fun h (n, as) => h.insert n (h.getD n [] ++ as)
+  let attrKey (n : String) : String :=
+    match attrsOf.get? n with
+    | some as@(_ :: _) => s!"|S{repr as}"
+    | _ => ""
   -- a node of unknown or symbolic width gets a key of its own: never merged
   let tyKeyOf (n : String) : String :=
     match fixedTy tys n with
-    | some t => s!"T{repr t}"
+    | some t => s!"T{repr t}{attrKey n}"
     | none => s!"U{n}"
   -- partition refinement from the coarsest partition
   let mut cls : HashMap String Nat := nodes.foldl (fun h (n, _) => h.insert n 0) {}
@@ -169,9 +179,13 @@ def mergeDuplicates (m : Module) : Module := Id.run do
       | some r => .assign n (.ref r)
       | none => Sparkle.IR.Optimize.mapStmtExprs rename st
     | none => Sparkle.IR.Optimize.mapStmtExprs rename st
+  -- A merged node had the same attributes as its representative (they are
+  -- part of the key), so its own entry is dropped: the attributes stay on
+  -- the surviving register / memory / wire, not on the alias.
   return { m with
     body := body,
-    assertions := m.assertions.map fun (n, e) => (n, rename e) }
+    assertions := m.assertions.map fun (n, e) => (n, rename e),
+    signalAttributes := m.signalAttributes.filter fun (n, _) => !subst.contains n }
 
 def mergeDuplicatesDesign (d : Design) : Design :=
   { d with modules := d.modules.map mergeDuplicates }

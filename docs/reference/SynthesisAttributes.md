@@ -67,6 +67,22 @@ so `.ramStyle .block` is not written for Quartus; use
 `.raw .quartus "ramstyle" (.str "M20K")`. The exact strings are in
 `Sparkle/IR/SynthAttr.lean` (`SynthAttr.spell`).
 
+Attributes are hints to the vendor tool: Sparkle writes them on the right
+declaration, and the tool decides whether and how to honour them (DSP mapping,
+RAM type, keeping synchronizer stages together). Sparkle does not check the
+result.
+
+Several hints on one declaration are combined: a name given twice is written
+once with the last value (`[.useDsp true, .useDsp false]` gives
+`use_dsp = "no"`), and Quartus `altera_attribute` assignments are joined into
+one value separated by `; `.
+
+Duplicate merging: Sparkle merges registers and memories that provably hold
+the same value. Two copies with different attributes are kept apart; copies
+with the same attributes are merged and keep them. Two signals written by the
+same Lean expression are one signal (one register), and the attributes given
+to either apply to it.
+
 The hints do not check placement: a hint on a declaration the tool does not
 accept it on (for example `fsm_encoding` on a non-state register) is written
 anyway, and the tool decides.

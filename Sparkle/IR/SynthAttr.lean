@@ -11,6 +11,11 @@
   attribute for (or whose value depends on the device family, such as a
   Quartus block-RAM type) is left out for that tool; `raw` writes any
   attribute for one tool verbatim.
+
+  Attributes are hints to the vendor tool. Sparkle writes them on the right
+  declaration; whether and how the tool honours them (DSP mapping, RAM type,
+  placement of synchronizer stages) is the tool's decision and is not checked
+  here.
 -/
 
 namespace Sparkle.IR.SynthAttr
@@ -204,10 +209,29 @@ private def renderPair : String × AttrValue → String
   | (n, .nat k) => s!"{n} = {k}"
   | (n, .flag) => n
 
+/-- Combine the spelled pairs of one declaration:
+    - Quartus `altera_attribute` assignments are joined into one value,
+      separated by `; ` (Quartus reads several `-name` assignments from one
+      `altera_attribute` string; two `altera_attribute` entries on one
+      declaration are not combined by the tool);
+    - any other name given twice keeps its first position and takes the
+      LAST value (`[.useDsp true, .useDsp false]` is `use_dsp = "no"`);
+    - an identical repeat is written once. -/
+def combine (pairs : List (String × AttrValue)) : List (String × AttrValue) :=
+  pairs.foldl (init := []) fun acc (n, v) =>
+    match acc.find? (·.1 == n) with
+    | none => acc ++ [(n, v)]
+    | some (_, old) =>
+      let v' := match n, old, v with
+        | "altera_attribute", .str a, .str b =>
+          if (a.splitOn "; ").contains b then AttrValue.str a else .str (a ++ "; " ++ b)
+        | _, _, _ => v
+      acc.map fun p => if p.1 == n then (n, v') else p
+
 /-- The attribute instance `(* a = "x", b *) ` for `vendor`, or `""` when
     nothing is spelled for it (always `""` for `.generic`). -/
 def render (vendor : Vendor) (attrs : List SynthAttr) : String :=
-  match attrs.flatMap (SynthAttr.spell vendor) with
+  match combine (attrs.flatMap (SynthAttr.spell vendor)) with
   | [] => ""
   | pairs => "(* " ++ String.intercalate ", " (pairs.map renderPair) ++ " *) "
 
