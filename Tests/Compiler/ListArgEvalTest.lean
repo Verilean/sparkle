@@ -11,7 +11,7 @@
     - a failed parameter analysis is not cached: a call under a low limit,
       then a call under normal limits, still finds the list parameter
       (the first version cached the failure as "no list parameter");
-    - the parameter cache is cleared by `resetCache`.
+    - the parameter cache is cleared by `resetParamCache`.
 -/
 import Sparkle.Compiler.ListArgEval
 
@@ -45,12 +45,12 @@ def lowDepth (x : MetaM α) : MetaM (Option α) :=
 
 /-- A fingerprint of the Meta state a restored call must leave unchanged. -/
 def stateKey : MetaM (Nat × Nat × Nat) := do
-  return ((← getMCtx).decls.size, (← getMCtx).eAssignment.size,
+  return ((← getMCtx).decls.toList.length, (← getMCtx).eAssignment.toList.length,
     (← Core.getMessageLog).toList.length)
 
 -- Reduced to a literal spine, definitionally equal.
 run_meta do
-  resetCache
+  resetParamCache
   let e ← sample
   let r ← evalListArgs e
   unless r.isAppOf ``sumAll && isSpine r.appArg! do
@@ -71,7 +71,7 @@ run_meta do
 -- Meta state restored.  The parameter analysis is done first under normal
 -- limits so that the failure happens inside the reduction.
 run_meta do
-  resetCache
+  resetParamCache
   let e ← sample
   let ps ← listParams ``sumAll
   unless ps == #[true] do throwError "sumAll: expected one list parameter, got {ps}"
@@ -85,7 +85,7 @@ run_meta do
 -- which cached the failure as `#[]` and so disabled the reduction for the
 -- rest of the run).
 run_meta do
-  resetCache
+  resetParamCache
   let low ← lowDepth (listParams ``sumAll)
   -- The control is meaningful only if the low-limit analysis did fail.
   unless low == some #[] || low == none do
@@ -96,11 +96,11 @@ run_meta do
   let r ← evalListArgs (← sample)
   unless isSpine r.appArg! do throwError "reduction disabled after a failed analysis: {r}"
 
--- `resetCache` clears the cache.
+-- `resetParamCache` clears the cache.
 run_meta do
   let _ ← listParams ``incAll
   unless (← listParamCache.get).contains ``incAll do throwError "incAll not cached"
-  resetCache
-  if (← listParamCache.get).contains ``incAll then throwError "resetCache left incAll cached"
+  resetParamCache
+  if (← listParamCache.get).contains ``incAll then throwError "resetParamCache left incAll cached"
 
 end Sparkle.Tests.Compiler.ListArgEval

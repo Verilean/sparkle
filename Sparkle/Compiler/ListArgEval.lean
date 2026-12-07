@@ -45,7 +45,7 @@ def isListType (ty : Expr) : MetaM Bool := do
 /-- Which parameter positions of `c` have a `List` type.
 
     Cached for one synthesis run only: the elaborator clears it when a
-    top-level synthesis starts (`resetCache`), since a later command can run
+    top-level synthesis starts (`resetParamCache`), since a later command can run
     in a different environment (a declaration removed and introduced again
     under the same name).  A failed analysis (e.g. a recursion or heartbeat
     limit hit while reducing the type) is returned as "no list parameter"
@@ -53,7 +53,7 @@ def isListType (ty : Expr) : MetaM Bool := do
 initialize listParamCache : IO.Ref (Std.HashMap Name (Array Bool)) ← IO.mkRef {}
 
 /-- Clear the per-run cache (called at the start of a top-level synthesis). -/
-def resetCache : IO Unit := listParamCache.set {}
+def resetParamCache : IO Unit := listParamCache.set {}
 
 def listParams (c : Name) : MetaM (Array Bool) := do
   if let some r := (← listParamCache.get).get? c then return r
