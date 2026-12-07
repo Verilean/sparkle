@@ -15,6 +15,13 @@ is chosen, this page becomes `docs/releases/<version>.md` and gains the usual se
   `Sparkle/` (#214). The compiler, optimizer and C++ simulator edits only delete dead code; no change
   to generated output is intended.
 
+* **Synthesis attributes**: hints such as Vivado's `use_dsp`, `ram_style`, `async_reg` or
+  `keep_hierarchy` can be put on a definition (`@[synth_attr ...]`) or a signal
+  (`Signal.synthAttr`), and are written by `#writeVerilogDesignFor <tool>` for Vivado, Quartus,
+  Yosys, Synplify or Gowin. The default output is unchanged. See
+  [SynthesisAttributes.md](../reference/SynthesisAttributes.md).
+* `Sparkle.IR.AST.Module` has two new fields with defaults, `attributes` and `signalAttributes`.
+
 ## Compatibility
 
 * **`Circuit` takes one argument fewer** (#214). `Sparkle.Core.Circuit dom W α` is now
