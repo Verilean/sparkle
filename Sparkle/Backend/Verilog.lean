@@ -301,7 +301,7 @@ partial def emitExpr (widthOf : String → Option Nat := fun _ => none)
     The optional `wires` parameter provides wire declarations for register
     reset value width lookup. -/
 def emitStmt (stmt : Stmt) (indent : String := "    ")
-    (wires : List Port := []) : String :=
+    (wires : List Port := []) (attrOf : String → String := fun _ => "") : String :=
   -- Wire-name → declared width, so `emitExpr` can elide full-width /
   -- scalar slices that Verilog would reject.
   let widthOf : String → Option Nat := fun n =>
@@ -352,7 +352,7 @@ def emitStmt (stmt : Stmt) (indent : String := "    ")
     -- the IR documents and the CSim backend implements.
     let memSize := 2 ^ addrWidth
     let mem := sanitizeName name
-    let memDecl := s!"{indent}logic [{dataWidth-1}:0] {mem} [0:{memSize-1}];"
+    let memDecl := s!"{indent}{attrOf name}logic [{dataWidth-1}:0] {mem} [0:{memSize-1}];"
     let writePorts := (writeAddr, writeData, writeEnable) :: extraWrites
     let writeStmts := String.intercalate "\n" (writePorts.map fun (a, d, en) =>
       s!"{indent}    if ({emitExpr widthOf en}) begin\n" ++
@@ -382,11 +382,12 @@ def emitStmt (stmt : Stmt) (indent : String := "    ")
     s!"{indent}{sanitizeName moduleName} {sanitizeName instName} ({connList});"
 
 /-- Emit port declarations for module header -/
-def emitPortList (inputs : List Port) (outputs : List Port) : String :=
+def emitPortList (inputs : List Port) (outputs : List Port)
+    (attrOf : String → String := fun _ => "") : String :=
   let inputDecls := inputs.map fun p =>
-    s!"input {emitType p.ty} {sanitizeName p.name}"
+    s!"{attrOf p.name}input {emitType p.ty} {sanitizeName p.name}"
   let outputDecls := outputs.map fun p =>
-    s!"output {emitType p.ty} {sanitizeName p.name}"
+    s!"{attrOf p.name}output {emitType p.ty} {sanitizeName p.name}"
 
   let allPorts := inputDecls ++ outputDecls
   if allPorts.isEmpty then
@@ -404,7 +405,7 @@ def emitPortList (inputs : List Port) (outputs : List Port) : String :=
     XiangShan's golden files randomize such registers in an `initial`
     block, so the roundtrip diverged into X (CounterFilter class). -/
 def emitWireDecls (wires : List Port) (indent : String := "    ")
-    (regInits : List (String × Int) := []) : String :=
+    (regInits : List (String × Int) := []) (attrOf : String → String := fun _ => "") : String :=
   if wires.isEmpty then
     ""
   else
@@ -414,8 +415,8 @@ def emitWireDecls (wires : List Port) (indent : String := "    ")
         let w := p.ty.bitWidth
         let modulus : Int := (2 : Int) ^ w
         let v := ((init % modulus) + modulus) % modulus
-        s!"{indent}{emitType p.ty} {sanitizeName p.name} = {w}'h{String.ofList (Nat.toDigits 16 v.toNat)};"
-      | none => s!"{indent}{emitType p.ty} {sanitizeName p.name};"
+        s!"{indent}{attrOf p.name}{emitType p.ty} {sanitizeName p.name} = {w}'h{String.ofList (Nat.toDigits 16 v.toNat)};"
+      | none => s!"{indent}{attrOf p.name}{emitType p.ty} {sanitizeName p.name};"
     String.intercalate "\n" wireDecls ++ "\n"
 
 /-- Emit a SystemVerilog module parameter list. -/
@@ -427,18 +428,38 @@ def emitParameterList (parameters : List Parameter) : String :=
       s!"parameter integer {sanitizeName parameter.name} = {parameter.defaultValue}"
     " #(\n    " ++ String.intercalate ",\n    " declarations ++ "\n)"
 
-/-- Emit the full module -/
-def emitModule (m : Module) : String :=
+/-- Emit the full module, with synthesis attributes spelled for `vendor`.
+
+    `.generic` prints no attribute, so `emitModuleFor .generic m` is the
+    text `emitModule` has always produced. For another vendor, the module's
+    `attributes` go on the `module` line, and each `signalAttributes` entry on
+    the declaration of that port or wire — or, when the name is the read data
+    of a memory, on the memory array (where `ram_style` belongs). -/
+def emitModuleFor (vendor : Sparkle.IR.SynthAttr.Vendor) (m : Module) : String :=
   -- For primitive/blackbox modules, just emit a comment (actual module comes from vendor)
   if m.isPrimitive then
     s!"// Primitive module: {m.name}\n" ++
     s!"// This is a blackbox module provided by the technology library\n" ++
     s!"// Interface: inputs={m.inputs.length}, outputs={m.outputs.length}\n\n"
   else
+    let render := Sparkle.IR.SynthAttr.render vendor
+    let modAttr := match render m.attributes with
+      | "" => ""
+      | a => a.trimAsciiEnd.toString ++ "\n"
+    -- Memory read-data names whose attributes belong on the array.
+    let memReads : List (String × String) := m.body.foldl (fun acc s => match s with
+      | .memory name _ _ _ _ _ _ _ readData _ _ extraReads =>
+        acc ++ ((readData :: extraReads.map (·.2)).map (fun rd => (rd, name)))
+      | _ => acc) []
+    let sigAttrs := fun (n : String) => (m.signalAttributes.filter (·.1 == n)).flatMap (·.2)
+    let declAttr := fun (n : String) =>
+      if memReads.any (·.1 == n) then "" else render (sigAttrs n)
+    let memAttr := fun (memName : String) =>
+      render (memReads.filter (·.2 == memName) |>.flatMap (fun (rd, _) => sigAttrs rd))
     let header := s!"// Generated by Sparkle HDL\n" ++
                   s!"// Module: {m.name}\n\n" ++
-                  s!"module {sanitizeName m.name}{emitParameterList m.parameters} " ++
-                  s!"({emitPortList m.inputs m.outputs});\n"
+                  s!"{modAttr}module {sanitizeName m.name}{emitParameterList m.parameters} " ++
+                  s!"({emitPortList m.inputs m.outputs declAttr});\n"
 
     -- Filter out wires that are already declared as input/output ports
     let portNames := (m.inputs ++ m.outputs).map (·.name)
@@ -449,7 +470,7 @@ def emitModule (m : Module) : String :=
     let wires := if internalWires.isEmpty then
       ""
     else
-      "\n" ++ emitWireDecls internalWires "    " regInits ++ "\n"
+      "\n" ++ emitWireDecls internalWires "    " regInits declAttr ++ "\n"
 
     let body := if m.body.isEmpty then
       ""
@@ -458,12 +479,15 @@ def emitModule (m : Module) : String :=
       -- `~reset`) emitted width-UNKNOWN (`~(x)`), which reparses to a
       -- 32-bit-container xor — the width-pinned masked form is both
       -- more precise and roundtrip-stable (certified-roundtrip Test 68).
-      let stmts := m.body.map (emitStmt · "    " (m.wires ++ m.inputs ++ m.outputs))
+      let stmts := m.body.map (emitStmt · "    " (m.wires ++ m.inputs ++ m.outputs) memAttr)
       "\n" ++ String.intercalate "\n\n" stmts ++ "\n"
 
     let footer := "\nendmodule\n"
 
     header ++ wires ++ body ++ footer
+
+/-- Emit the full module (no synthesis attributes). -/
+def emitModule (m : Module) : String := emitModuleFor .generic m
 
 /-- Main entry point: Convert a Module to SystemVerilog -/
 def toVerilog (m : Module) : String :=
@@ -486,6 +510,22 @@ def toVerilog (m : Module) : String :=
     register (e.g. `uartRxHW`'s `rxValid`). -/
 def toVerilogDesign (d : Design) : String :=
   let modules := d.modules.map (fun m => emitModule (Sparkle.IR.Optimize.optimizeModule m))
+  String.intercalate "\n" modules
+
+/-- Names that carry signal attributes: kept by the optimizer, so the
+    attribute still has a declaration to sit on. -/
+def attributedNames (m : Module) : List String := m.signalAttributes.map (·.1)
+
+/-- A full design as SystemVerilog for one synthesis tool: `toVerilogDesign`
+    plus the attributes spelled for `vendor`. Signals that carry attributes
+    are kept through the optimizer (as observable wires). -/
+def toVerilogDesignFor (vendor : Sparkle.IR.SynthAttr.Vendor) (d : Design) : String :=
+  if vendor == .generic then toVerilogDesign d else
+  let modules := d.modules.map (fun m =>
+    let keep := attributedNames m
+    let opt := if keep.isEmpty then Sparkle.IR.Optimize.optimizeModule m
+      else Sparkle.IR.Optimize.optimizeModule m (observableWires := some keep)
+    emitModuleFor vendor opt)
   String.intercalate "\n" modules
 
 /-- Write module to a file -/

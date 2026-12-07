@@ -21,7 +21,9 @@ import Sparkle.IR.ZeroWidth
 import Sparkle.IR.RegDedup
 import Sparkle.Compiler.DRC
 import Sparkle.Compiler.InlineAttr
+import Sparkle.Compiler.SynthAttrAttr
 import Sparkle.Core.Signal
+import Sparkle.Core.SynthAttr
 import Sparkle.Core.Vector
 import Sparkle.Core.CircuitMonad
 import Sparkle.Display.Mime
@@ -3817,6 +3819,16 @@ mutual
 
       profHandler 0 (handleErrorPatterns e name args hint isNamed)  -- throws or returns ()
 
+      -- `Signal.synthAttr a s` / `Signal.synthAttrs as s`: `s`, with the
+      -- synthesis attributes recorded on the wire that carries it.
+      if (name == ``Sparkle.Core.Signal.Signal.synthAttr ||
+          name == ``Sparkle.Core.Signal.Signal.synthAttrs) && args.size == 4 then
+        let w ← translateExprToWire args[3]! hint (isNamed := isNamed)
+        let attrs ← CompilerM.liftMetaM (Sparkle.Compiler.evalSynthAttrs args[2]!)
+        modify fun cs => { cs with module := { cs.module with
+          signalAttributes := cs.module.signalAttributes ++ [(w, attrs)] } }
+        return w
+
       -- `Circuit.SigList`'s chain terminator carries no data, so it lowers
       -- to a 0-width constant rather than a module instantiation.  It shows
       -- up either bare (`PUnit.unit`, which carries a universe argument and
@@ -4472,6 +4484,9 @@ mutual
           -- synth loop; `finalize` reverses each list once so
           -- downstream consumers (Verilog backend, CppSim, etc.)
           -- see the natural forward order they always did.
+          let modAttrs := Sparkle.Compiler.synthAttrsOf (← getEnv) declName
+          if !modAttrs.isEmpty then
+            module := { module with attributes := module.attributes ++ modAttrs }
           let result := (module.finalize, finalCircuitState.design)
           -- Issue #67: cache the result by declName for reuse by
           -- later projections/instantiations within this synth.
