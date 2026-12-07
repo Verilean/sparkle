@@ -980,7 +980,8 @@ theorem memState_eq_loop {addrWidth dataWidth : Nat}
     funext addr
     show _ = (if we.val n && addr == wa.val n then wd.val n
         else (if n < n + 1 then loopGo (memStep init wa wd we) n else default) addr)
-    rw [if_pos (Nat.lt_succ_self n)]
+    have hlt : n < n + 1 := Nat.lt_succ_self n
+    simp only [hlt, ite_true]
     rw [ih]
     rfl
 

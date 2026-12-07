@@ -646,7 +646,6 @@ private initialize sparkleHWInferCalls : IO.Ref Nat ← IO.mkRef 0
 private initialize sparkleHWInferMs    : IO.Ref Nat ← IO.mkRef 0
 
 def inferHWTypeFromSignal (signalType : Lean.Expr) : CompilerM HWType := do
-  let t0 ← CompilerM.liftMetaM IO.monoMsNow
   let signalType ← CompilerM.liftMetaM (whnf signalType)
   match signalType with
   | .app (.app signalConstr _dom) innerType =>
@@ -3070,7 +3069,7 @@ mutual
     return none
 
   /-- Handle Signal.memory, Signal.memoryComboRead -/
-  partial def handleMemory (e : Lean.Expr) (name : Name) (args : Array Lean.Expr) (hint : String) (isNamed : Bool) : CompilerM (Option String) := do
+  partial def handleMemory (name : Name) (args : Array Lean.Expr) (hint : String) (isNamed : Bool) : CompilerM (Option String) := do
     -- Signal.memory: synchronous RAM/BRAM
     if isSignalPrim name "memory" && args.size >= 4 then
       trace[sparkle.compiler] "→ memory (sync)"
@@ -3886,7 +3885,7 @@ mutual
       if let some w ← profHandler 4 (handleBitVecOps e name args hint isNamed) then return w
       if let some w ← profHandler 5 (handleRegister e name args hint isNamed) then return w
       if let some w ← profHandler 6 (handleMux e name args hint isNamed) then return w
-      if let some w ← profHandler 7 (handleMemory e name args hint isNamed) then return w
+      if let some w ← profHandler 7 (handleMemory name args hint isNamed) then return w
       if let some w ← profHandler 8 (handleLoop e name args hint isNamed) then return w
       if let some w ← profHandler 9 (handleDefinitionUnfold e name args hint isNamed) then return w
       -- Not a valid module - throw error with debug info

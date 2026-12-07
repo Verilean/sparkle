@@ -224,8 +224,10 @@ def hwBool : HWType := .bit
     create a layering inversion).  `Sparkle.Core.Domain` re-exports
     this so user code keeps seeing `Sparkle.Core.Domain.ResetKind`. -/
 inductive ResetKind where
-  | synchronous  : ResetKind  -- Reset is sampled on the clock edge.
-  | asynchronous : ResetKind  -- Reset takes effect the moment it asserts.
+  /-- Reset is sampled on the active clock edge. -/
+  | synchronous  : ResetKind
+  /-- Reset takes effect as soon as it is asserted. -/
+  | asynchronous : ResetKind
   deriving Repr, BEq, DecidableEq, Inhabited
 
 end Sparkle.IR.Type

@@ -528,7 +528,7 @@ def inlineSingleUseWires (m : Module) (body : List Stmt)
     x = const → replace all refs to x with const
     x = y     → replace all refs to x with y (alias elimination)
     This runs even for _gen_ (JIT-observable) wires since they're just aliases. -/
-def propagateConstants (body : List Stmt) (dm : DefMap) : List Stmt × DefMap :=
+def propagateConstants (body : List Stmt) : List Stmt :=
   -- Find wires assigned to a constant or simple ref
   let constMap := body.foldl (fun (acc : HashMap String Expr) stmt =>
     match stmt with
@@ -543,13 +543,6 @@ def propagateConstants (body : List Stmt) (dm : DefMap) : List Stmt × DefMap :=
       | _ => acc
     | _ => acc
   ) {}
-  -- Substitute all references
-  let subst (e : Expr) : Expr :=
-    match e with
-    | .ref name => match constMap.get? name with
-      | some replacement => replacement
-      | none => e
-    | _ => e
   let rec substExpr : Expr → Expr
     | .ref name => match constMap.get? name with
       | some replacement => replacement
@@ -569,8 +562,7 @@ def propagateConstants (body : List Stmt) (dm : DefMap) : List Stmt × DefMap :=
         (er.map fun (a, r) => (substExpr a, r))
     | .inst mn ins conns => .inst mn ins (conns.map fun (p, e) => (p, substExpr e))
   let newBody := body.map substStmt
-  let newDm := buildDefMap newBody
-  (newBody, newDm)
+  newBody
 
 /-- Filter zero-bit elements out of an Expr tree.
 
@@ -849,8 +841,6 @@ def optimizeModule (m : Module)
     -- they don't get a chance to canonicalise the broken shapes.
     let m := eliminateZeroBits m
     let wm := buildWidthMap m
-    let dm := buildDefMap m.body
-
     -- Collect wires directly referenced by register inputs (before any optimization).
     -- These must not be inlined away, because CppSim's evalTick generates
     -- them as local variables in the combinational section.
@@ -864,19 +854,7 @@ def optimizeModule (m : Module)
     -- Phase 0: Constant and alias propagation
     -- Only propagate constants and aliases to wires that are NOT register outputs.
     -- Register outputs change every cycle and must not be treated as constants.
-    let registerOutputs := m.body.foldl (fun (s : HashMap String Bool) stmt =>
-      match stmt with
-      | .register output .. => s.insert output true
-      | _ => s
-    ) {}
-    let (constPropBody, dm) := propagateConstants m.body dm
-      |> fun (body, dm) =>
-        -- Verify: don't propagate refs that resolve to register outputs
-        -- The propagateConstants already only handles assigns, not registers,
-        -- so register outputs themselves are never in constMap.
-        -- However, aliases like `x = regOutput` can propagate `regOutput` as a ref.
-        -- This is correct: x becomes a ref to regOutput (which is a register member).
-        (body, dm)
+    let constPropBody := propagateConstants m.body
 
     -- Phase 0.5: Remove duplicate and identity assigns.
     -- SSA lowering can produce identical assigns from case/if branches,
@@ -948,8 +926,6 @@ def optimizeModule (m : Module)
 
     let prunedWires := m.wires.filter fun w =>
       (useCounts.getD w.name 0) > 0 || keepName w.name
-
-    let m2 := { m with body := prunedBody, wires := prunedWires }
 
     let m2 := { m with body := prunedBody, wires := prunedWires }
 

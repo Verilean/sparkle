@@ -1,0 +1,31 @@
+name: Lean lint
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lean-lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Set up Lean
+      uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee # v1.7.1
+      with:
+        auto-config: false
+        build: false
+        test: false
+        lint: false
+        use-mathlib-cache: false
+
+    - name: Lint Sparkle with warnings as errors
+      run: lake --wfail lint Sparkle
