@@ -3,6 +3,9 @@ import Sparkle.Compiler.Elab
 
 open Sparkle.Core.Domain Sparkle.Core.Signal
 
+set_option maxRecDepth 1000000
+set_option maxHeartbeats 0
+
 namespace GenScalingHw24
 
 structure PeOut (dom : DomainConfig) where
@@ -1824,4 +1827,4 @@ elab "#scale_probe" id:ident : command => do
 
 #scale_probe mesh
 
-end GenScalinghw24
+end GenScalingHw24

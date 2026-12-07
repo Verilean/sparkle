@@ -3,6 +3,9 @@ import Sparkle.Compiler.Elab
 
 open Sparkle.Core.Domain Sparkle.Core.Signal
 
+set_option maxRecDepth 1000000
+set_option maxHeartbeats 0
+
 namespace GenScalingInl32
 
 def peP {dom : DomainConfig} (aIn pIn w : Signal dom (BitVec 32)) : Signal dom (BitVec 32) :=
@@ -2149,4 +2152,4 @@ elab "#scale_probe" id:ident : command => do
 
 #scale_probe mesh
 
-end GenScalinginl32
+end GenScalingInl32

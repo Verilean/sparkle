@@ -17,6 +17,9 @@ import Sparkle.Compiler.Elab
 
 open Sparkle.Core.Domain Sparkle.Core.Signal
 
+set_option maxRecDepth 1000000
+set_option maxHeartbeats 0
+
 namespace GenScaling{tag}{n}
 """
 
@@ -69,7 +72,7 @@ elab "#scale_probe" id:ident : command => do
 
 #scale_probe mesh
 
-end GenScaling{tag}{n}
+end GenScaling{ntag}{n}
 """
 
 
@@ -108,7 +111,7 @@ def main() -> None:
             body = (HEADER.format(tag=tag.capitalize(), n=n)
                     + (PE_HW if hw else PE_INL).format()
                     + mesh(n, hw)
-                    + FOOTER.format(tag=tag, n=n, pes=n * n))
+                    + FOOTER.format(tag=tag, ntag=tag.capitalize(), n=n, pes=n * n))
             (outdir / name).write_text(body)
             print(outdir / name)
 
