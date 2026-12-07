@@ -887,6 +887,15 @@ private initialize sparkleLoopWireCache : IO.Ref (Std.HashMap String String) ←
     agree.  Maps `resultWire ↦ loopWire`. -/
 private initialize sparkleWireCanon : IO.Ref (Std.HashMap String String) ← IO.mkRef {}
 
+/-- Duplicate merging (`RegDedup.mergeDuplicates`) keeps copies with
+    different synthesis attributes apart.  Off for the default synthesis
+    (generic output does not depend on attributes); `synthesizeHierarchicalFor`
+    turns it on for one vendor synthesis, so every nested
+    `synthesizeCombinational` (sub-modules, their sub-modules) merges the same
+    way.  The sub-module cache holds results before merging, so cached
+    children are merged in the mode of the synthesis that reads them. -/
+initialize sparkleDedupAttrAware : IO.Ref Bool ← IO.mkRef false
+
 /-- Cache of previously-synthesised sub-modules.  Without this,
     the multi-output sub-module projection shortcut would re-
     invoke `synthesizeCombinational` once per `<call>.<field>`
@@ -4516,8 +4525,9 @@ mutual
     let m := Sparkle.IR.ZeroWidth.dropZeroWidthModule m
     let d := Sparkle.IR.ZeroWidth.dropZeroWidthDesign d
     if (← IO.getEnv "SPARKLE_NO_REGDEDUP").isSome then return (m, d)
-    return (Sparkle.IR.RegDedup.mergeDuplicates m,
-      Sparkle.IR.RegDedup.mergeDuplicatesDesign d)
+    let attrAware ← sparkleDedupAttrAware.get
+    return (Sparkle.IR.RegDedup.mergeDuplicates m attrAware,
+      Sparkle.IR.RegDedup.mergeDuplicatesDesign d attrAware)
 
   partial def synthesizeCombinationalWithParameters (declName : Name)
       (parameters : List (String × Nat)) :
@@ -4526,8 +4536,9 @@ mutual
     let m := Sparkle.IR.ZeroWidth.dropZeroWidthModule m
     let d := Sparkle.IR.ZeroWidth.dropZeroWidthDesign d
     if (← IO.getEnv "SPARKLE_NO_REGDEDUP").isSome then return (m, d)
-    return (Sparkle.IR.RegDedup.mergeDuplicates m,
-      Sparkle.IR.RegDedup.mergeDuplicatesDesign d)
+    let attrAware ← sparkleDedupAttrAware.get
+    return (Sparkle.IR.RegDedup.mergeDuplicates m attrAware,
+      Sparkle.IR.RegDedup.mergeDuplicatesDesign d attrAware)
 end
 
 def printModule (m : Sparkle.IR.AST.Module) : MetaM Unit := do

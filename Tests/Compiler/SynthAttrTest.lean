@@ -226,4 +226,133 @@ def vivadoText (m : Module) : String :=
 
 end Dedup
 
+/-! ### Duplicates inside sub-modules, through `synthesizeHierarchicalFor`
+
+Each sub-module is merged when it is synthesized, before it is added to the
+design; the vendor synthesis must merge it attribute-aware there too. The
+fixtures build two equal memories (equal write data written two ways) and
+two equal registers, with an attribute on one copy only, in a child and in a
+grandchild. -/
+
+/-- Two equal memories, `ramStyle` on the second. -/
+@[hardware_module]
+def dupMem {dom : DomainConfig} (we : Signal dom Bool) (wa ra : Signal dom (BitVec 2))
+    (wd : Signal dom (BitVec 8)) : Signal dom (BitVec 8) :=
+  let d1 : Signal dom (BitVec 8) := (· + 1#8) <$> wd
+  let d2 : Signal dom (BitVec 8) := wd + (Signal.pure (1#8) : Signal dom (BitVec 8))
+  let m1 : Signal dom (BitVec 8) := Signal.memory wa d1 we ra
+  let m2 : Signal dom (BitVec 8) := Signal.synthAttr (.ramStyle .block) (Signal.memory wa d2 we ra)
+  m1 ^^^ m2
+
+/-- Two equal registers, `asyncReg`/`dontTouch` on the second. -/
+@[hardware_module]
+def dupReg {dom : DomainConfig} (x : Signal dom (BitVec 1)) : Signal dom (BitVec 1) :=
+  let a := Signal.register 0#1 x
+  let b := Signal.synthAttrs [.asyncReg, .dontTouch] (Signal.register 0#1 x)
+  a ^^^ b
+
+/-- A child whose own child holds the duplicate memories (grandchild of `dupTop`). -/
+@[hardware_module]
+def dupMid {dom : DomainConfig} (we : Signal dom Bool) (wa ra : Signal dom (BitVec 2))
+    (wd : Signal dom (BitVec 8)) : Signal dom (BitVec 8) :=
+  Signal.register 0#8 (dupMem we wa ra wd)
+
+def dupTop {dom : DomainConfig} (we : Signal dom Bool) (wa ra : Signal dom (BitVec 2))
+    (wd : Signal dom (BitVec 8)) (x : Signal dom (BitVec 1)) : Signal dom (BitVec 8) :=
+  let r := dupMid we wa ra wd
+  let s := dupReg x
+  Signal.mux (s === 1#1) r (dupMem we ra wa wd)
+
+namespace Plain
+
+@[hardware_module]
+def dupMem {dom : DomainConfig} (we : Signal dom Bool) (wa ra : Signal dom (BitVec 2))
+    (wd : Signal dom (BitVec 8)) : Signal dom (BitVec 8) :=
+  let d1 : Signal dom (BitVec 8) := (· + 1#8) <$> wd
+  let d2 : Signal dom (BitVec 8) := wd + (Signal.pure (1#8) : Signal dom (BitVec 8))
+  let m1 : Signal dom (BitVec 8) := Signal.memory wa d1 we ra
+  let m2 : Signal dom (BitVec 8) := Signal.memory wa d2 we ra
+  m1 ^^^ m2
+
+@[hardware_module]
+def dupReg {dom : DomainConfig} (x : Signal dom (BitVec 1)) : Signal dom (BitVec 1) :=
+  let a := Signal.register 0#1 x
+  let b := Signal.register 0#1 x
+  a ^^^ b
+
+@[hardware_module]
+def dupMid {dom : DomainConfig} (we : Signal dom Bool) (wa ra : Signal dom (BitVec 2))
+    (wd : Signal dom (BitVec 8)) : Signal dom (BitVec 8) :=
+  Signal.register 0#8 (dupMem we wa ra wd)
+
+def dupTop {dom : DomainConfig} (we : Signal dom Bool) (wa ra : Signal dom (BitVec 2))
+    (wd : Signal dom (BitVec 8)) (x : Signal dom (BitVec 1)) : Signal dom (BitVec 8) :=
+  let r := dupMid we wa ra wd
+  let s := dupReg x
+  Signal.mux (s === 1#1) r (dupMem we ra wa wd)
+
+end Plain
+
+open Lean Elab Command in
+/-- `dupTop` through the public entry points. -/
+elab "#assertSubModuleDedup" : command => do
+  liftTermElabM do
+    let count (txt pat : String) : Nat := (txt.splitOn pat).length - 1
+    -- The text of one module of a design.
+    let modText (txt name : String) : String :=
+      match txt.splitOn s!"module {name} (" with
+      | [_, rest] => (rest.splitOn "endmodule").head!
+      | _ => ""
+    let memMod := "Sparkle_Tests_Compiler_SynthAttr_dupMem"
+    let regMod := "Sparkle_Tests_Compiler_SynthAttr_dupReg"
+    let top := `Sparkle.Tests.Compiler.SynthAttr.dupTop
+    -- The raw (unmerged) child really has two memories and two registers.
+    let (rawMem, _) ← Sparkle.Compiler.Elab.synthesizeCombinationalCore
+      `Sparkle.Tests.Compiler.SynthAttr.dupMem [] false
+    unless memCount rawMem == 2 do throwError "fixture: dupMem should have 2 raw memories"
+    let (rawReg, _) ← Sparkle.Compiler.Elab.synthesizeCombinationalCore
+      `Sparkle.Tests.Compiler.SynthAttr.dupReg [] false
+    unless regCount rawReg == 2 do throwError "fixture: dupReg should have 2 raw registers"
+    -- Generic: byte-identical with and without attributes, via both entry
+    -- points; the copies are merged (one array, one register block).
+    let gen := Sparkle.Backend.Verilog.toVerilogDesignFor .generic
+      (← Sparkle.Compiler.Elab.synthesizeHierarchical top)
+    let genFor := Sparkle.Backend.Verilog.toVerilogDesignFor .generic
+      (← Sparkle.Compiler.Elab.synthesizeHierarchicalFor .generic top)
+    let plain := ((Sparkle.Backend.Verilog.toVerilogDesign
+      (← Sparkle.Compiler.Elab.synthesizeHierarchical `Sparkle.Tests.Compiler.SynthAttr.Plain.dupTop)).replace
+      "SynthAttr_Plain_" "SynthAttr_").replace "SynthAttr.Plain." "SynthAttr."
+    unless gen == plain do
+      throwError "generic output differs from the attribute-free design:\n{gen}\n---\n{plain}"
+    unless genFor == gen do throwError "synthesizeHierarchicalFor .generic differs"
+    if count gen "(*" != 0 then throwError "generic output carries an attribute"
+    unless count (modText gen memMod) "[0:3];" == 1 do
+      throwError "generic dupMem should keep one merged array:\n{gen}"
+    unless count (modText gen regMod) "always_ff" == 1 do
+      throwError "generic dupReg should keep one merged register:\n{gen}"
+    -- Vivado: both copies kept in the child (reached from the top and from
+    -- the grandchild path), the attribute on the copy that carries it.
+    let viv := Sparkle.Backend.Verilog.toVerilogDesignFor .vivado
+      (← Sparkle.Compiler.Elab.synthesizeHierarchicalFor .vivado top)
+    let mem := modText viv memMod
+    unless count mem "[0:3];" == 2 do throwError "vivado dupMem should keep two arrays:\n{viv}"
+    unless count mem "(* ram_style = \"block\" *) logic [7:0] _gen_m2 [0:3];" == 1 do
+      throwError "vivado ram_style should be on the m2 array:\n{viv}"
+    unless count mem "ram_style" == 1 do
+      throwError "vivado ram_style should be written once (on the array, not a read wire):\n{viv}"
+    let reg := modText viv regMod
+    unless count reg "always_ff" == 2 do throwError "vivado dupReg should keep two registers:\n{viv}"
+    unless count reg "(* async_reg = \"true\", dont_touch = \"true\" *) logic _gen_b;" == 1 do
+      throwError "vivado async_reg should be on register b:\n{viv}"
+    unless count viv "async_reg" == 1 do throwError "vivado async_reg should be written once:\n{viv}"
+    -- One dupMem module serves both the top and the grandchild path.
+    unless count viv s!"module {memMod} (" == 1 do throwError "expected one dupMem module:\n{viv}"
+    -- The mode is restored: a later generic synthesis is unchanged.
+    let genAfter := Sparkle.Backend.Verilog.toVerilogDesignFor .generic
+      (← Sparkle.Compiler.Elab.synthesizeHierarchical top)
+    unless genAfter == gen do throwError "generic output changed after a vendor synthesis"
+    logInfo m!"sub-module duplicates: generic unchanged, vivado keeps attributed copies ✓"
+
+#assertSubModuleDedup
+
 end Sparkle.Tests.Compiler.SynthAttr

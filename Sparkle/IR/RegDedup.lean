@@ -193,7 +193,7 @@ def mergeDuplicates (m : Module) (attrAware : Bool := false) : Module := Id.run 
       m.signalAttributes.filter fun (n, _) => !subst.contains n
     else m.signalAttributes }
 
-def mergeDuplicatesDesign (d : Design) : Design :=
-  { d with modules := d.modules.map mergeDuplicates }
+def mergeDuplicatesDesign (d : Design) (attrAware : Bool := false) : Design :=
+  { d with modules := d.modules.map (mergeDuplicates · attrAware) }
 
 end Sparkle.IR.RegDedup
