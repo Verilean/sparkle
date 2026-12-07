@@ -2298,8 +2298,13 @@ mutual
     --    primitives (mux, register, memory). This handles local function inlining
     --    (e.g., `let f := fun x => ... Signal.mux ...; f arg`).
     let isBetaRedex := e.isApp && e.getAppFn.isLambda
-    let e ← if !hasMappedFvar || isBetaRedex then
-              CompilerM.liftMetaM (withTransparency TransparencyMode.reducible $ whnf e)
+    let e ← if !hasMappedFvar || isBetaRedex then do
+              let t0 ← CompilerM.liftMetaM IO.monoMsNow
+              let r ← CompilerM.liftMetaM (withTransparency TransparencyMode.reducible $ whnf e)
+              let t1 ← CompilerM.liftMetaM IO.monoMsNow
+              CompilerM.liftMetaM (sparkleInferMs.modify (· + (t1 - t0)))
+              CompilerM.liftMetaM (sparkleInferCalls.modify (· + 1))
+              pure r
             else pure e
     let fn := e.getAppFn
 
@@ -2328,7 +2333,11 @@ mutual
          | none =>
             -- Fallback to general reduction (use default transparency to preserve
             -- Signal.pure and mixed operator instance structure)
+            let t0 ← CompilerM.liftMetaM IO.monoMsNow
             let e' ← CompilerM.liftMetaM (withTransparency TransparencyMode.default $ whnf e)
+            let t1 ← CompilerM.liftMetaM IO.monoMsNow
+            CompilerM.liftMetaM (sparkleWhnfMs.modify (· + (t1 - t0)))
+            CompilerM.liftMetaM (sparkleWhnfCalls.modify (· + 1))
             if e' != e then translateExprToWire e' hint (isTopLevel := isTopLevel) (isNamed := isNamed)
             else translateExprToWireApp e hint isNamed
 
