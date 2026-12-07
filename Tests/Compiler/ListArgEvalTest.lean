@@ -8,10 +8,11 @@
       the Meta state is the one from before the call;
     - when the reduction fails (a recursion limit), the original expression
       comes back and the Meta state is restored;
-    - a failed parameter analysis is not cached: a call under a low limit,
-      then a call under normal limits, still finds the list parameter
-      (the first version cached the failure as "no list parameter");
-    - the parameter cache is cleared by `resetParamCache`.
+    - a failed parameter analysis does not disable later calls;
+    - nothing is shared between calls: two environments that declare the
+      same name with different types, used alternately, each get the answer
+      for their own declaration (the first versions kept a process-wide cache
+      keyed by name).
 -/
 import Sparkle.Compiler.ListArgEval
 
@@ -27,11 +28,13 @@ def sumAll : List Nat → Nat
   | [] => 0
   | x :: xs => x + sumAll xs
 
-/-- `sumAll (incAll (incAll [1, 2, 3]))`. -/
-def sample : MetaM Expr := do
+/-- `incAll (incAll [1, 2, 3])`. -/
+def listArg : MetaM Expr := do
   let lit ← mkListLit (mkConst ``Nat) [mkNatLit 1, mkNatLit 2, mkNatLit 3]
-  return mkApp (mkConst ``sumAll)
-    (mkApp (mkConst ``incAll) (mkApp (mkConst ``incAll) lit))
+  return mkApp (mkConst ``incAll) (mkApp (mkConst ``incAll) lit)
+
+/-- `sumAll (incAll (incAll [1, 2, 3]))`. -/
+def sample : MetaM Expr := return mkApp (mkConst ``sumAll) (← listArg)
 
 /-- Number of cells of a literal spine. -/
 partial def spineLen (e : Expr) : Nat :=
@@ -50,14 +53,12 @@ def stateKey : MetaM (Nat × Nat × Nat) := do
 
 -- Reduced to a literal spine, definitionally equal.
 run_meta do
-  resetParamCache
   let e ← sample
   let r ← evalListArgs e
   unless r.isAppOf ``sumAll && isSpine r.appArg! do
     throwError "not reduced to a spine: {r}"
   unless (← isDefEq r e) do throwError "not definitionally equal: {r}"
-  unless spineLen r.appArg! == 3 do
-    throwError "wrong spine length: {r}"
+  unless spineLen r.appArg! == 3 do throwError "wrong spine length: {r}"
 
 -- Out of budget: the original expression, the Meta state from before.
 run_meta do
@@ -67,40 +68,48 @@ run_meta do
   unless r == e do throwError "budget exhausted, but the expression changed: {r}"
   unless (← stateKey) == k0 do throwError "Meta state not restored after the budget ran out"
 
--- Failure (recursion limit) while reducing: the original expression, the
--- Meta state restored.  The parameter analysis is done first under normal
--- limits so that the failure happens inside the reduction.
+-- Failure (recursion limit): the original expression, the Meta state
+-- restored, and no exception escapes.
 run_meta do
-  resetParamCache
   let e ← sample
-  let ps ← listParams ``sumAll
-  unless ps == #[true] do throwError "sumAll: expected one list parameter, got {ps}"
   let k0 ← stateKey
   match ← lowDepth (evalListArgs e) with
   | some r => unless r == e do throwError "failed reduction changed the expression: {r}"
   | none => throwError "evalListArgs let a recursion-limit exception escape"
   unless (← stateKey) == k0 do throwError "Meta state not restored after a failed reduction"
 
--- A failed parameter analysis is not cached (control for the first version,
--- which cached the failure as `#[]` and so disabled the reduction for the
--- rest of the run).
+-- A failed parameter analysis does not disable later calls.
 run_meta do
-  resetParamCache
-  let low ← lowDepth (listParams ``sumAll)
-  -- The control is meaningful only if the low-limit analysis did fail.
-  unless low == some #[] || low == none do
+  let low ← lowDepth (analyseParams ``sumAll)
+  unless low == some none || low == none do
     throwError "maxRecDepth 1 did not make the analysis fail ({low}); the control needs a failure"
-  let ps ← listParams ``sumAll
-  unless ps == #[true] do
-    throwError "after a failed analysis, the normal analysis found {ps} (failure was cached)"
+  unless (← analyseParams ``sumAll) == some #[true] do throwError "normal analysis of sumAll"
   let r ← evalListArgs (← sample)
   unless isSpine r.appArg! do throwError "reduction disabled after a failed analysis: {r}"
 
--- `resetParamCache` clears the cache.
+-- Two environments, the same name `ctlC` with different types, used
+-- alternately (A, B, A, B): A's `ctlC` takes a list, B's a `Nat`.  Each call
+-- must see its own declaration.  With a cache keyed by name and shared
+-- between calls, B would treat its `Nat` argument as a list (after A), or
+-- the second A call would not reduce (after B).
 run_meta do
-  let _ ← listParams ``incAll
-  unless (← listParamCache.get).contains ``incAll do throwError "incAll not cached"
-  resetParamCache
-  if (← listParamCache.get).contains ``incAll then throwError "resetParamCache left incAll cached"
+  let natTy := mkConst ``Nat
+  let listTy ← mkAppM ``List #[natTy]
+  let declare (argTy : Expr) : MetaM Environment := withoutModifyingEnv do
+    addDecl (.axiomDecl { name := `ctlC, levelParams := [],
+      type := ← mkArrow argTy natTy, isUnsafe := false })
+    getEnv
+  let envA ← declare listTy
+  let envB ← declare natTy
+  let callA := mkApp (mkConst `ctlC) (← listArg)
+  let callB := mkApp (mkConst `ctlC) (← mkAppM ``HAdd.hAdd #[mkNatLit 1, mkNatLit 2])
+  let rA1 ← withEnv envA (evalListArgs callA)
+  unless isSpine rA1.appArg! do throwError "env A (first): list argument not reduced: {rA1}"
+  let rB ← withEnv envB (evalListArgs callB)
+  unless rB == callB do throwError "env B: Nat argument treated as a list: {rB}"
+  let rA2 ← withEnv envA (evalListArgs callA)
+  unless isSpine rA2.appArg! do throwError "env A (after B): list argument not reduced: {rA2}"
+  let rB2 ← withEnv envB (evalListArgs callB)
+  unless rB2 == callB do throwError "env B (after A again): Nat argument treated as a list: {rB2}"
 
 end Sparkle.Tests.Compiler.ListArgEval
