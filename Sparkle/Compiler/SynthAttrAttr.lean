@@ -33,26 +33,30 @@ private unsafe def evalSynthAttrsUnsafe (e : Expr) : MetaM (List SynthAttr) := d
 @[implemented_by evalSynthAttrsUnsafe]
 opaque evalSynthAttrs (e : Expr) : MetaM (List SynthAttr)
 
-/-- Elaborate and evaluate one closed `SynthAttr` term. -/
-def elabSynthAttr (stx : Syntax) : TermElabM SynthAttr := do
-  let e ← Term.elabTerm stx (some (mkConst ``SynthAttr))
+/-- Elaborate `stx` at type `ty` (a type mismatch is an error), and check
+    the result is closed. -/
+private def elabClosed (stx : Syntax) (ty : Expr) : TermElabM Expr := do
+  let e ← Term.elabTermEnsuringType stx (some ty)
   Term.synthesizeSyntheticMVarsNoPostponing
   let e ← instantiateMVars e
   if e.hasSyntheticSorry then
     throwError "synth_attr: could not elaborate the attribute"
   if e.hasMVar || e.hasFVar then
     throwError "synth_attr: the attribute must be a closed term, got{indentExpr e}"
-  match ← evalSynthAttrs e with
-  | [a] => return a
-  | _ => throwError "synth_attr: expected one attribute"
+  return e
 
-/-- `stx` is one `SynthAttr` term or a list literal `[a, b, ...]` of them;
-    each element is elaborated as a `SynthAttr`, so `.useDsp true` works
-    inside the list too. -/
+/-- `stx` is a `List SynthAttr` (`[.keepHierarchy, .maxFanout 8]`) or one
+    `SynthAttr` (`.useDsp true`). The list type is tried first, without
+    turning errors into `sorry`, and its state is undone when it fails. -/
 def elabSynthAttrs (stx : Syntax) : TermElabM (List SynthAttr) := do
-  match stx with
-  | `([$xs,*]) => xs.getElems.toList.mapM (elabSynthAttr ·.raw)
-  | _ => return [← elabSynthAttr stx]
+  let one := mkConst ``SynthAttr
+  let saved ← saveState
+  let e ← try
+      Term.withoutErrToSorry (elabClosed stx (mkApp (mkConst ``List [Level.zero]) one))
+    catch _ => do
+      saved.restore
+      elabClosed stx one
+  evalSynthAttrs e
 
 /-- `@[synth_attr a]` / `@[synth_attr [a, b]]`. -/
 initialize synthAttrAttr : ParametricAttribute (List SynthAttr) ←
