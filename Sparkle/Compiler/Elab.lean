@@ -1452,6 +1452,7 @@ mutual
         -- O(n²) overall on FSM-shape circuits).  Use the
         -- short-lived expression form so the read result is
         -- dropped immediately on cache miss.
+        let tc0 ← CompilerM.liftMetaM IO.monoMsNow
         let lookupResult ← CompilerM.liftMetaM do
           let cache ← (ref.get : IO _)
           match cache.get? ⟨e⟩ with
@@ -1462,6 +1463,9 @@ mutual
               return cache.get? ⟨eStripped⟩
             else
               return none
+        let tc1 ← CompilerM.liftMetaM IO.monoMsNow
+        CompilerM.liftMetaM (sparkleUnfoldDefMs.modify (· + (tc1 - tc0)))
+        CompilerM.liftMetaM (sparkleUnfoldDefCalls.modify (· + 1))
         match lookupResult with
         | some w =>
           CompilerM.liftMetaM (sparkleCacheHits.modify (· + 1))
@@ -1491,7 +1495,7 @@ mutual
     if callN > limit then
       CompilerM.liftMetaM $ throwError
         s!"Sparkle synth elaborator exceeded {limit} recursive translateExprToWire calls (likely runaway inline loop on hint={hint}).\n\nSet SPARKLE_TRANSLATE_LIMIT to raise the cap, or set `set_option trace.sparkle.compiler true` and grep for the deepest cycle to find the offending sub-expression."
-    if callN % 500 == 0 then
+    if callN % 100 == 0 then
       CompilerM.liftMetaM do
         if (← IO.getEnv "SPARKLE_PROFILE").isSome then
           let hits ← sparkleCacheHits.get
@@ -1506,7 +1510,7 @@ mutual
           let uCalls ← sparkleUnfoldDefCalls.get
           let uMs    ← sparkleUnfoldDefMs.get
           let mut tickLines : Array String :=
-            #[s!"[profile] tick {callN} (cache hits {hits}, typeCache hits={typeHits} miss={typeMiss})",
+            #[s!"[profile] tick {callN} at {← IO.monoMsNow} ms (cache hits {hits}, typeCache hits={typeHits} miss={typeMiss})",
               s!"  Meta whnf:       {wCalls} calls / {wMs} ms",
               s!"  Meta inferType:  {iCalls} calls / {iMs} ms",
               s!"  Meta unfoldDef?: {uCalls} calls / {uMs} ms"]
@@ -2286,11 +2290,15 @@ mutual
 
     -- Check if expression contains any of our mapped fvars (skip whnf if so)
     let varMap ← CompilerM.getCompilerState
+    let tf0 ← CompilerM.liftMetaM IO.monoMsNow
     let hasMappedFvar := e.find? (fun sub =>
       match sub with
       | .fvar fid => varMap.varMap.any (fun (vid, _) => vid == fid)
       | _ => false
     ) |>.isSome
+    let tf1 ← CompilerM.liftMetaM (do let _ := hasMappedFvar; if hasMappedFvar then IO.monoMsNow else IO.monoMsNow)
+    CompilerM.liftMetaM (sparkleWhnfMs.modify (· + (tf1 - tf0)))
+    CompilerM.liftMetaM (sparkleWhnfCalls.modify (· + 1))
 
     -- 2. Fallback to normal reduction (only if no mapped fvars)
     --    Exception: lambda applications (beta-redexes) are always reduced with

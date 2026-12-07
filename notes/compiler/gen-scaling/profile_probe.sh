@@ -12,6 +12,8 @@ for n in $NS; do
   echo "== $V n=$n rc=$?"
   echo "$out" | grep -E '^SCALE'
   echo "$out" | awk '/\[profile\] tick/{buf=""} /\[profile\] tick/,0{buf=buf $0 "\n"} END{printf "%s", buf}' | grep -E "tick|Meta|handle" | tail -15
+  echo "$out" | grep -E "\[profile\] tick" | tail -25
   echo "$out" | grep -E "took|cumulative|^\s+[a-zA-Z].* [0-9.]+(ms|s)$" | grep -E "tick|Meta|handle" | tail -15
+  echo "$out" | grep -E "\[profile\] tick" | tail -25
 done
 exit 0
