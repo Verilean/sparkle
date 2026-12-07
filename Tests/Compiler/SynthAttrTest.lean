@@ -293,6 +293,9 @@ def dupTop {dom : DomainConfig} (we : Signal dom Bool) (wa ra : Signal dom (BitV
 
 end Plain
 
+/-- Not a definition: synthesis of it fails (failure control). -/
+opaque notADefinition : Nat
+
 open Lean Elab Command in
 /-- `dupTop` through the public entry points. -/
 elab "#assertSubModuleDedup" : command => do
@@ -351,6 +354,43 @@ elab "#assertSubModuleDedup" : command => do
     let genAfter := Sparkle.Backend.Verilog.toVerilogDesignFor .generic
       (← Sparkle.Compiler.Elab.synthesizeHierarchical top)
     unless genAfter == gen do throwError "generic output changed after a vendor synthesis"
+    -- The mode is local to each call (Meta context, not shared state):
+    -- a generic synthesis started inside a vendor-mode context is generic,
+    -- a vendor synthesis inside a generic context is vendor, and nesting in
+    -- either order leaves the outer context's mode unchanged.
+    let key := Sparkle.Compiler.Elab.dedupAttrAwareKey
+    let genInVendor ← withOptions (·.setBool key true) do
+      let d ← Sparkle.Compiler.Elab.synthesizeHierarchicalFor .generic top
+      unless ← Sparkle.Compiler.Elab.dedupAttrAware do
+        throwError "vendor-mode context lost its mode after a nested generic synthesis"
+      pure (Sparkle.Backend.Verilog.toVerilogDesignFor .generic d)
+    unless genInVendor == gen do
+      throwError "generic synthesis inside a vendor-mode context is not generic:\n{genInVendor}"
+    let vivInGeneric ← withOptions (·.setBool key false) do
+      let d ← Sparkle.Compiler.Elab.synthesizeHierarchicalFor .vivado top
+      if ← Sparkle.Compiler.Elab.dedupAttrAware then
+        throwError "generic context took the vendor mode after a nested vendor synthesis"
+      pure (Sparkle.Backend.Verilog.toVerilogDesignFor .vivado d)
+    unless vivInGeneric == viv do
+      throwError "vendor synthesis inside a generic context differs:\n{vivInGeneric}"
+    -- vendor, vendor, then the default command: the default stays generic
+    let _ ← Sparkle.Compiler.Elab.synthesizeHierarchicalFor .vivado top
+    let _ ← Sparkle.Compiler.Elab.synthesizeHierarchicalFor .yosys top
+    if ← Sparkle.Compiler.Elab.dedupAttrAware then throwError "mode leaked out of vendor syntheses"
+    unless Sparkle.Backend.Verilog.toVerilogDesignFor .generic
+        (← Sparkle.Compiler.Elab.synthesizeHierarchical top) == gen do
+      throwError "default synthesis after two vendor syntheses is not generic"
+    -- A vendor synthesis that throws leaves no mode behind.
+    let failed ← try
+        let _ ← Sparkle.Compiler.Elab.synthesizeHierarchicalFor .vivado
+          `Sparkle.Tests.Compiler.SynthAttr.notADefinition
+        pure false
+      catch _ => pure true
+    unless failed do throwError "expected the vendor synthesis of a non-definition to fail"
+    if ← Sparkle.Compiler.Elab.dedupAttrAware then throwError "mode leaked out of a failed synthesis"
+    unless Sparkle.Backend.Verilog.toVerilogDesignFor .generic
+        (← Sparkle.Compiler.Elab.synthesizeHierarchical top) == gen do
+      throwError "default synthesis after a failed vendor synthesis is not generic"
     logInfo m!"sub-module duplicates: generic unchanged, vivado keeps attributed copies ✓"
 
 #assertSubModuleDedup

@@ -887,14 +887,20 @@ private initialize sparkleLoopWireCache : IO.Ref (Std.HashMap String String) ←
     agree.  Maps `resultWire ↦ loopWire`. -/
 private initialize sparkleWireCanon : IO.Ref (Std.HashMap String String) ← IO.mkRef {}
 
-/-- Duplicate merging (`RegDedup.mergeDuplicates`) keeps copies with
-    different synthesis attributes apart.  Off for the default synthesis
-    (generic output does not depend on attributes); `synthesizeHierarchicalFor`
-    turns it on for one vendor synthesis, so every nested
-    `synthesizeCombinational` (sub-modules, their sub-modules) merges the same
-    way.  The sub-module cache holds results before merging, so cached
-    children are merged in the mode of the synthesis that reads them. -/
-initialize sparkleDedupAttrAware : IO.Ref Bool ← IO.mkRef false
+/-- Options key: duplicate merging (`RegDedup.mergeDuplicates`) keeps
+    copies with different synthesis attributes apart.  Absent (false) in the
+    default synthesis, so generic output does not depend on attributes.
+    `synthesizeHierarchicalFor` sets it for one vendor synthesis (and clears
+    it for `.generic`) with `withOptions`; every nested
+    `synthesizeCombinational` (sub-modules, their sub-modules) reads it from
+    its own Meta context, so a synthesis cannot see the mode of another one.
+    Not a registered option: `set_option` cannot turn it on for the default
+    commands. -/
+def dedupAttrAwareKey : Lean.Name := `sparkle.internal.dedupAttrAware
+
+/-- Whether this synthesis merges duplicates attribute-aware. -/
+def dedupAttrAware : MetaM Bool :=
+  return (← getOptions).getBool dedupAttrAwareKey false
 
 /-- Cache of previously-synthesised sub-modules.  Without this,
     the multi-output sub-module projection shortcut would re-
@@ -4525,7 +4531,7 @@ mutual
     let m := Sparkle.IR.ZeroWidth.dropZeroWidthModule m
     let d := Sparkle.IR.ZeroWidth.dropZeroWidthDesign d
     if (← IO.getEnv "SPARKLE_NO_REGDEDUP").isSome then return (m, d)
-    let attrAware ← sparkleDedupAttrAware.get
+    let attrAware ← dedupAttrAware
     return (Sparkle.IR.RegDedup.mergeDuplicates m attrAware,
       Sparkle.IR.RegDedup.mergeDuplicatesDesign d attrAware)
 
@@ -4536,7 +4542,7 @@ mutual
     let m := Sparkle.IR.ZeroWidth.dropZeroWidthModule m
     let d := Sparkle.IR.ZeroWidth.dropZeroWidthDesign d
     if (← IO.getEnv "SPARKLE_NO_REGDEDUP").isSome then return (m, d)
-    let attrAware ← sparkleDedupAttrAware.get
+    let attrAware ← dedupAttrAware
     return (Sparkle.IR.RegDedup.mergeDuplicates m attrAware,
       Sparkle.IR.RegDedup.mergeDuplicatesDesign d attrAware)
 end

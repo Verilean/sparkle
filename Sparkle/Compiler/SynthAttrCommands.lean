@@ -27,20 +27,18 @@ def vendorOfIdent (id : Lean.Syntax) : CommandElabM Vendor :=
   | other => throwErrorAt id
       s!"unknown synthesis tool '{other}': expected generic, vivado, quartus, yosys, synplify or gowin"
 
-/-- `synthesizeHierarchical` for vendor-specific output. For `.generic` it is
-    `synthesizeHierarchical` itself. For a tool, duplicate merging
-    (`RegDedup.mergeDuplicates`) runs with `attrAware := true` in every module
-    of the hierarchy — the top and each sub-module synthesized on the way
-    (`sparkleDedupAttrAware`) — so copies with different attributes stay
-    apart; every other step is the same. The default synthesis (and so every
-    generic output) merges as if there were no attributes. -/
+/-- `synthesizeHierarchical` for vendor-specific output. For a tool,
+    duplicate merging (`RegDedup.mergeDuplicates`) runs with
+    `attrAware := true` in every module of the hierarchy — the top and each
+    sub-module synthesized on the way — so copies with different attributes
+    stay apart; every other step is the same. For `.generic` the mode is
+    off, as in the default synthesis, even when called from inside a vendor
+    synthesis. The mode is passed in the Meta context (`dedupAttrAwareKey`),
+    so it is local to this call. -/
 def synthesizeHierarchicalFor (vendor : Vendor) (declName : Lean.Name) :
-    Lean.MetaM Sparkle.IR.AST.Design := do
-  if vendor == .generic then return ← synthesizeHierarchical declName
-  let saved ← sparkleDedupAttrAware.get
-  sparkleDedupAttrAware.set true
-  try synthesizeHierarchical declName
-  finally sparkleDedupAttrAware.set saved
+    Lean.MetaM Sparkle.IR.AST.Design :=
+  withOptions (·.setBool dedupAttrAwareKey (vendor != .generic)) do
+    synthesizeHierarchical declName
 
 /-- Synthesize `id` hierarchically and write its Verilog for one tool. -/
 elab "#writeVerilogDesignFor " v:ident id:ident str:str : command => do
