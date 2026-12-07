@@ -79,3 +79,18 @@ draft of the release note quoted the elaboration time only, 0.3 s / 2.5 s; it wa
 
 Remaining: elaboration of the `Inl` mesh still grows faster than linear (about PEs^1.4 between 16 x 16
 and 48 x 48); within the check's limit, not addressed in this PR.
+
+## Review fix (P2-1): controls on the first version `42919495`
+
+`FailCacheControl.lean` and `EvalFailControl.lean` here were run against `42919495` (they use its
+API; not built in CI):
+
+- `gen-fix-ctl2`: `listParams` under `maxRecDepth 1` — the recursion-limit exception escaped
+  (`low=none`; plain `try`/`catch` does not catch runtime exceptions); nothing was cached, so the next
+  normal call found `#[true]`. An ordinary (non-runtime) error would have been cached as `#[]`.
+- `gen-fix-ctl3`: `evalListArgs` under `maxRecDepth 1` — the exception escaped (a synthesis would
+  fail instead of falling back).
+
+The fix (`39a4b43c`, `resetParamCache` rename after): `tryCatchRuntimeEx` in both places, failures
+not cached, the parameter cache cleared at each top-level synthesis. `Tests/Compiler/ListArgEvalTest.lean`
+checks all of this directly (job `gen-fix-rev2`).
