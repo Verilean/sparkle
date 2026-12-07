@@ -1,7 +1,8 @@
 # Sparkle: changes after 0.2.2 (not yet released)
 
 **Status.** This page collects the changes merged to `main` after the commit that `v0.2.2` is tagged
-from. It is not a release: nothing here can be pinned until a later tag exists. When the next version
+from (planned: `6b71f38ac6ee513ee92500f4b72b870d06c2e0b0`). It is not a release: no release tag is
+available for these changes yet. When the next version
 is chosen, this page becomes `docs/releases/<version>.md` and gains the usual sections of
 [0.2.2.md](0.2.2.md).
 
