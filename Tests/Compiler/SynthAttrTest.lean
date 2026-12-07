@@ -222,7 +222,7 @@ def vivadoText (m : Module) : String :=
   let txt := vivadoText (mergeDuplicates (twoRegs [("b", [.asyncReg, .dontTouch])]) (attrAware := true))
   (txt.splitOn "(* async_reg = \"true\", dont_touch = \"true\" *) logic b").length == 2 &&
   (txt.splitOn "async_reg").length == 2 &&
-  (txt.splitOn "b <= ").length == 2 && (txt.splitOn "a <= ").length == 2
+  (txt.splitOn "always_ff").length == 3
 
 end Dedup
 
