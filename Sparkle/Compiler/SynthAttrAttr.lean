@@ -25,7 +25,7 @@ syntax (name := synth_attr) "synth_attr " term : attr
 private unsafe def evalSynthAttrsUnsafe (e : Expr) : MetaM (List SynthAttr) := do
   let ty ← whnfR (← inferType e)
   if ty.isAppOf ``List then
-    evalExpr (List SynthAttr) (mkApp (mkConst ``List [levelZero]) (mkConst ``SynthAttr)) e
+    evalExpr (List SynthAttr) (mkApp (mkConst ``List [Level.zero]) (mkConst ``SynthAttr)) e
   else
     return [← evalExpr SynthAttr (mkConst ``SynthAttr) e]
 
@@ -41,8 +41,10 @@ def elabSynthAttrs (stx : Syntax) : TermElabM (List SynthAttr) := do
     Term.synthesizeSyntheticMVarsNoPostponing
     instantiateMVars e
   let one := mkConst ``SynthAttr
-  let e ← try elabAt one catch _ =>
-    elabAt (mkApp (mkConst ``List [levelZero]) one)
+  let saved ← saveState
+  let e ← try elabAt one catch _ => do
+    saved.restore
+    elabAt (mkApp (mkConst ``List [Level.zero]) one)
   if e.hasMVar || e.hasFVar then
     throwError "synth_attr: the attribute must be a closed term, got{indentExpr e}"
   evalSynthAttrs e

@@ -77,7 +77,7 @@ elab "#assertSynthAttrs" id:ident : command => do
         unless has txt p do
           throwError "{vendor} output lacks `{p}`:\n{txt}"
     need viv "vivado"
-      [ "(* use_dsp = \"yes\" *)\nmodule macPe"
+      [ "(* use_dsp = \"yes\" *)\nmodule Sparkle_Tests_Compiler_SynthAttr_macPe"
       , "(* keep_hierarchy = \"yes\" *)\nmodule "
       , "(* async_reg = \"true\", dont_touch = \"true\" *) logic"
       , "(* ram_style = \"block\" *) logic [15:0]"
@@ -89,7 +89,7 @@ elab "#assertSynthAttrs" id:ident : command => do
     need yos "yosys" ["(* keep_hierarchy *)\nmodule ", "(* keep *) logic", "(* ram_style = \"block\" *) logic [15:0]"]
     if has yos "use_dsp" then throwError "yosys output spells use_dsp:\n{yos}"
     let gw := Sparkle.Backend.Verilog.toVerilogDesignFor .gowin design
-    need gw "gowin" ["(* syn_dspstyle = \"dsp\" *)\nmodule macPe", "syn_ramstyle = \"block_ram\"", "syn_maxfan = 8"]
+    need gw "gowin" ["(* syn_dspstyle = \"dsp\" *)\nmodule Sparkle_Tests_Compiler_SynthAttr_macPe", "syn_ramstyle = \"block_ram\"", "syn_maxfan = 8"]
     logInfo m!"{design.topModule}: attributes spelled for vivado/yosys/gowin, generic unchanged ✓"
 
 #assertSynthAttrs attrTop
