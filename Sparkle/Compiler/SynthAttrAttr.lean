@@ -33,20 +33,21 @@ private unsafe def evalSynthAttrsUnsafe (e : Expr) : MetaM (List SynthAttr) := d
 @[implemented_by evalSynthAttrsUnsafe]
 opaque evalSynthAttrs (e : Expr) : MetaM (List SynthAttr)
 
-/-- Elaborate `stx` as a `SynthAttr` (or, for a list literal, a
-    `List SynthAttr`) and evaluate it. -/
+/-- Elaborate `stx` as a `SynthAttr`, or else as a `List SynthAttr`, and
+    evaluate it. -/
 def elabSynthAttrs (stx : Syntax) : TermElabM (List SynthAttr) := do
   let elabAt (ty : Expr) : TermElabM Expr := do
     let e ← Term.elabTerm stx (some ty)
     Term.synthesizeSyntheticMVarsNoPostponing
     instantiateMVars e
   let one := mkConst ``SynthAttr
-  -- A list literal is a `List SynthAttr`; anything else one `SynthAttr`.
-  -- (Trying one type and then the other does not work: the first attempt
-  -- logs its error instead of throwing it.)
-  let e ← if stx.getKind == ``«term[_]» then
-      elabAt (mkApp (mkConst ``List [Level.zero]) one)
-    else elabAt one
+  -- Try one `SynthAttr`, then a `List SynthAttr`. `withoutErrToSorry`
+  -- makes a failed attempt throw (instead of logging an error and
+  -- returning `sorry`), and the saved state undoes it.
+  let saved ← saveState
+  let e ← try Term.withoutErrToSorry (elabAt one) catch _ => do
+    saved.restore
+    elabAt (mkApp (mkConst ``List [Level.zero]) one)
   if e.hasSyntheticSorry then
     throwError "synth_attr: could not elaborate the attribute"
   if e.hasMVar || e.hasFVar then
