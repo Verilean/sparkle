@@ -25,6 +25,13 @@ is chosen, this page becomes `docs/releases/<version>.md` and gains the usual se
   Generated Verilog is unchanged. A CI step (`scripts/ci/gen_linearity.py`) fails when the time per
   statement grows by more than 2.5x from an 8 x 8 to a 16 x 16 mesh.
 
+* **Synthesis attributes**: hints such as Vivado's `use_dsp`, `ram_style`, `async_reg` or
+  `keep_hierarchy` can be put on a definition (`@[synth_attr ...]`) or a signal
+  (`Signal.synthAttr`), and are written by `#writeVerilogDesignFor <tool>` for Vivado, Quartus,
+  Yosys, Synplify or Gowin. The default output is unchanged. See
+  [SynthesisAttributes.md](../reference/SynthesisAttributes.md).
+* `Sparkle.IR.AST.Module` has two new fields with defaults, `attributes` and `signalAttributes`.
+
 ## Compatibility
 
 * **`Circuit` takes one argument fewer** (#214). `Sparkle.Core.Circuit dom W α` is now

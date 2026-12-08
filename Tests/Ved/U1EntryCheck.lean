@@ -71,7 +71,9 @@ info: VED U1 OK Tests.Ved.U1EntryCheck.delay8.ved_u1: [Classical.choice, Quot.so
              0,
            Sparkle.IR.AST.Stmt.assign "out" (Sparkle.IR.AST.Expr.ref "_gen_out")],
   assertions := [],
-  isPrimitive := false }
+  isPrimitive := false,
+  attributes := [],
+  signalAttributes := [] }
 -/
 #guard_msgs in
 #ved_u1 delay8

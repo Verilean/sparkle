@@ -101,7 +101,7 @@ def sigOf (alias : HashMap String String) (cls : HashMap String Nat) (self : Nat
     plain aliases `n := rep` (a duplicate register's output turns into an
     alias of the surviving register); user-named nodes keep their own
     statement is replaced by the alias as well (see below). -/
-def mergeDuplicates (m : Module) : Module := Id.run do
+def mergeDuplicates (m : Module) (attrAware : Bool := false) : Module := Id.run do
   let nodes : List (String × Stmt) := m.body.filterMap fun st =>
     (definedNode st).map fun n => (n, st)
   if nodes.length < 2 then return m
@@ -116,10 +116,23 @@ def mergeDuplicates (m : Module) : Module := Id.run do
       if x != y && (fixedTy tys x).isSome && fixedTy tys x == fixedTy tys y then
         h.insert y x else h
     | _ => h
+  -- `attrAware` (vendor-specific output only): synthesis attributes on a
+  -- node (`Module.signalAttributes`) are part of its key, so two nodes with
+  -- different attributes are never merged (a `dontTouch` or `asyncReg`
+  -- copy must not become an alias of a plain one). The default ignores
+  -- attributes, so the merge — and every output built on it — is the same
+  -- as for the design without attributes.
+  let attrsOf : HashMap String (List Sparkle.IR.SynthAttr.SynthAttr) :=
+    m.signalAttributes.foldl (init := {}) fun h (n, as) => h.insert n (h.getD n [] ++ as)
+  let attrKey (n : String) : String :=
+    if !attrAware then "" else
+    match attrsOf.get? n with
+    | some as@(_ :: _) => s!"|S{repr as}"
+    | _ => ""
   -- a node of unknown or symbolic width gets a key of its own: never merged
   let tyKeyOf (n : String) : String :=
     match fixedTy tys n with
-    | some t => s!"T{repr t}"
+    | some t => s!"T{repr t}{attrKey n}"
     | none => s!"U{n}"
   -- partition refinement from the coarsest partition
   let mut cls : HashMap String Nat := nodes.foldl (fun h (n, _) => h.insert n 0) {}
@@ -169,11 +182,18 @@ def mergeDuplicates (m : Module) : Module := Id.run do
       | some r => .assign n (.ref r)
       | none => Sparkle.IR.Optimize.mapStmtExprs rename st
     | none => Sparkle.IR.Optimize.mapStmtExprs rename st
+  -- With `attrAware`, a merged node had the same attributes as its
+  -- representative (they are part of the key), so its own entry is dropped:
+  -- the attributes stay on the surviving register / memory / wire, not on
+  -- the alias.
   return { m with
     body := body,
-    assertions := m.assertions.map fun (n, e) => (n, rename e) }
+    assertions := m.assertions.map fun (n, e) => (n, rename e),
+    signalAttributes := if attrAware then
+      m.signalAttributes.filter fun (n, _) => !subst.contains n
+    else m.signalAttributes }
 
-def mergeDuplicatesDesign (d : Design) : Design :=
-  { d with modules := d.modules.map mergeDuplicates }
+def mergeDuplicatesDesign (d : Design) (attrAware : Bool := false) : Design :=
+  { d with modules := d.modules.map (mergeDuplicates · attrAware) }
 
 end Sparkle.IR.RegDedup
