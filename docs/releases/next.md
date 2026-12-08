@@ -8,13 +8,13 @@ is chosen, this page becomes `docs/releases/<version>.md` and gains the usual se
 
 ## What changed
 
-* **Lint in CI** (#214): a new workflow, `Lean lint`, builds the `Sparkle` library with Lean's linters
+* **Lint in CI** (#214, contributed by [troibe](https://github.com/troibe)): a new workflow, `Lean lint`, builds the `Sparkle` library with Lean's linters
   on and warnings as errors (`lake --wfail lint Sparkle`, pinned toolchain only). The missing-docs and
   duplicate-namespace linters stay off. `Tools/` is not covered yet.
 * Unused bindings, unused `simp` arguments and deprecated `String` functions were removed from
   `Sparkle/` (#214). The compiler, optimizer and C++ simulator edits only delete dead code; no change
   to generated output is intended.
-* **Faster generation for large and list-built designs.** A design built by recursion over a
+* **Faster generation for large and list-built designs** (#217; reported by [troibe](https://github.com/troibe)). A design built by recursion over a
   `List (Signal ..)` (a systolic mesh whose rows feed each other, a reduction over all outputs) re-reduced
   its list at every recursion step; generating Verilog for an N x N mesh (elaboration, optimizer and
   emission together) took 48.6 s at 16 x 16 and did not finish in 10 minutes at 32 x 32. List arguments
@@ -25,7 +25,7 @@ is chosen, this page becomes `docs/releases/<version>.md` and gains the usual se
   Generated Verilog is unchanged. A CI step (`scripts/ci/gen_linearity.py`) fails when the time per
   statement grows by more than 2.5x from an 8 x 8 to a 16 x 16 mesh.
 
-* **Synthesis attributes**: hints such as Vivado's `use_dsp`, `ram_style`, `async_reg` or
+* **Synthesis attributes** (#216; requested by [troibe](https://github.com/troibe)): hints such as Vivado's `use_dsp`, `ram_style`, `async_reg` or
   `keep_hierarchy` can be put on a definition (`@[synth_attr ...]`) or a signal
   (`Signal.synthAttr`), and are written by `#writeVerilogDesignFor <tool>` for Vivado, Quartus,
   Yosys, Synplify or Gowin. The default output is unchanged. See

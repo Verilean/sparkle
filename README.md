@@ -668,12 +668,14 @@ Apache License 2.0 — see [LICENSE](LICENSE).
   - [Felix Arnold](https://github.com/plex1): the `registerWithEnable` hold-semantics fix across disabled cycles (#135);
   - [Kansuke Habano](https://github.com/habakan): the elaborator fix that routes a raw projection of a `hardware_module` result through its port map (#164);
   - [Willem Vanhulle](https://github.com/wvhulle): exported FFI symbols so clean `precompileModules` builds succeed (#55);
-  - [Trevor Morris](https://github.com/gotrevor): doc-gen4 moved into its own `docbuild/` sub-project (#76).
+  - [Trevor Morris](https://github.com/gotrevor): doc-gen4 moved into its own `docbuild/` sub-project (#76);
+  - [troibe](https://github.com/troibe): Lean's linter enabled for the `Sparkle` library, its warnings fixed, and the `Lean lint` CI job (#214).
 - Bug reports and requests that led to fixes:
   - [thomasnormal](https://github.com/thomasnormal): five SystemVerilog transpiler bugs (#41 to #45: reduction-AND width, dropped chained instances, operand signedness, parameter default widths, `casez` wildcards);
   - [gleachkr](https://github.com/gleachkr): the tutorial failing to verify (#24);
   - [ymherklotz](https://github.com/ymherklotz): the out-of-date `lake-manifest.json` (#1);
-  - [sparkwenc](https://github.com/sparkwenc): the request to keep up with the latest stable Lean (#166), which led to the Lean 4.36 pin and the multi-version CI.
+  - [sparkwenc](https://github.com/sparkwenc): the request to keep up with the latest stable Lean (#166), which led to the Lean 4.36 pin and the multi-version CI;
+  - [troibe](https://github.com/troibe): the report that generating a systolic-array mesh slowed down far faster than the mesh grew, which led to the generation-time fix and its linearity check (#217), and the request for Vivado DSP annotations that do not affect other synthesis tools, which led to vendor-specific synthesis attributes (#216).
 
   Per-phase credits live in [docs/CHANGELOG.md](docs/CHANGELOG.md); the full picture is the [contributor graph](https://github.com/Verilean/sparkle/graphs/contributors).
 - Related verification work whose ideas shaped the per-circuit proofs (VED), compared in [docs/research/RelatedWork.md](docs/research/RelatedWork.md):
