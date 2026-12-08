@@ -14,6 +14,16 @@ is chosen, this page becomes `docs/releases/<version>.md` and gains the usual se
 * Unused bindings, unused `simp` arguments and deprecated `String` functions were removed from
   `Sparkle/` (#214). The compiler, optimizer and C++ simulator edits only delete dead code; no change
   to generated output is intended.
+* **Faster generation for large and list-built designs.** A design built by recursion over a
+  `List (Signal ..)` (a systolic mesh whose rows feed each other, a reduction over all outputs) re-reduced
+  its list at every recursion step; generating Verilog for an N x N mesh (elaboration, optimizer and
+  emission together) took 48.6 s at 16 x 16 and did not finish in 10 minutes at 32 x 32. List arguments
+  are now reduced once before a definition is inlined (`Sparkle/Compiler/ListArgEval.lean`): the same
+  mesh takes 0.41 s at 16 x 16 and 2.8 s at 32 x 32. Verilog emission no longer scans the wire list for
+  every reference (emission of a 32 x 32 mesh: 0.60 s → 0.11 s). Measured once per size on one machine;
+  record in `notes/compiler/gen-scaling/README.md`.
+  Generated Verilog is unchanged. A CI step (`scripts/ci/gen_linearity.py`) fails when the time per
+  statement grows by more than 2.5x from an 8 x 8 to a 16 x 16 mesh.
 
 * **Synthesis attributes**: hints such as Vivado's `use_dsp`, `ram_style`, `async_reg` or
   `keep_hierarchy` can be put on a definition (`@[synth_attr ...]`) or a signal

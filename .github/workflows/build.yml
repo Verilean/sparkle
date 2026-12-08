@@ -148,6 +148,9 @@ jobs:
     - name: Concat/lambda argument order (source value vs evaluated IR)
       run: lake build concat-lambda-order-test
 
+    - name: "Generation time grows about linearly (N x N meshes: let per PE, hardware_module PE, list recursion)"
+      run: python3 scripts/ci/gen_linearity.py --small 8 --large 16
+
     # ---- Oracle Accuracy Tests ----
 
     - name: Run oracle accuracy tests (halt loop detection, timer skip, MIE/MTIE guard)
