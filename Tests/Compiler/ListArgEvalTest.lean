@@ -96,8 +96,8 @@ run_meta do
   let natTy := mkConst ``Nat
   let listTy ← mkAppM ``List #[natTy]
   let declare (argTy : Expr) : MetaM Environment := withoutModifyingEnv do
-    addDecl (.axiomDecl { name := `ctlC, levelParams := [],
-      type := ← mkArrow argTy natTy, isUnsafe := false })
+    let ty ← mkArrow argTy natTy
+    addDecl (.axiomDecl { name := `ctlC, levelParams := [], type := ty, isUnsafe := false })
     getEnv
   let envA ← declare listTy
   let envB ← declare natTy
