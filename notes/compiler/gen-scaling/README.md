@@ -99,3 +99,9 @@ calls, commands or environments (the process-wide cache keyed by name, reset at 
 synthesis, could still be read from another environment). `Tests/Compiler/ListArgEvalTest.lean` checks
 this directly, including two environments that declare the same name with different types, used
 alternately.
+
+Second-review control: `EnvControl.lean` here, run against `49da47fc` (job `gen-fix-ctl4`): with the
+process-wide cache, environment B's `ctlC : Nat → Nat` was treated as taking a list after A's
+`ctlC : List Nat → Nat` was analysed (`B unchanged=false`), and after a reset, A was not reduced once B
+had been analysed (`A2 reduced=false`). The per-call cache passes the same sequence
+(`Tests/Compiler/ListArgEvalTest.lean`, job `gen-fix-rev6`).
