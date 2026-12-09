@@ -12,7 +12,7 @@ package «sparkle» where
 -- newer (9389649) but its own lean-toolchain still says v4.31.0; the pin
 -- is what the toolchain bump is actually tested on.
 require LSpec from git
-  "https://github.com/argumentcomputer/LSpec" @ "3e23a4a"
+  "https://github.com/argumentcomputer/LSpec" @ "3e23a4ad2e91eaf07845cecad157b7ffbb437aed"
 
 -- C FFI library for Signal memoization barriers (defeats Lean 4.28 LICM)
 extern_lib «sparkle_barrier» pkg := do
