@@ -177,7 +177,7 @@ def connsLit (cs : List (String × Sparkle.IR.AST.Expr)) : String :=
 def strList (xs : List String) : String := "[" ++ ", ".intercalate (xs.map sq) ++ "]"
 
 /-- The generated (untrusted) proof text of `U1HStmt P.contract P.mod P.design F`. -/
-def scriptText (nm : HNames) (F : Name) (nDom : Nat) (m : Sparkle.IR.AST.Module) (d : Design) (kids : List Kid) :
+def scriptText (nm : HNames) (F : Name) (nDom : Nat) (m : Sparkle.IR.AST.Module) (kids : List Kid) :
     String := Id.run do
   let P := nm.user
   let kids := kids.map fun k => { k with nm := namesUser k.nm }
@@ -215,7 +215,6 @@ def scriptText (nm : HNames) (F : Name) (nDom : Nat) (m : Sparkle.IR.AST.Module)
     L := L.push s!"  have hone{i} : {K.contract}.table.out.flat.length = 1 := by decide"
     L := L.push s!"  have hsucc{i} := Tools.VedU1Hier.child_succ {K.contract} {K.mod} {G} (arr {K.mod}) {K.thm} hpw{i}.1 hpw{i}.2 hasg{i} hclk{i}"
     let binders := " ".intercalate ((k.tbl.ins.zipIdx).map fun (p, j) => s!"(A{j} : {sigTy p})")
-    let argsT := ", ".intercalate ((k.tbl.ins.zipIdx).map fun (_, j) => s!"A{j}")
     let obsL := ", ".intercalate ((k.tbl.ins.zipIdx).map fun (_, j) => s!"(A{j}.val t).toNat")
     let app := " ".intercalate ((k.tbl.ins.zipIdx).map fun (_, j) => s!"A{j}")
     let gApp := if k.tbl.ins.isEmpty then G else s!"({G} {app})"
@@ -277,7 +276,7 @@ structure Stats where
 
 /-- The checker under the entry: `m` and `d` are the values `synthesizeCombinational` returned.
 On a failure it restores the state saved when it started and throws a refusal. -/
-def checkU1H (decl : Name) (stmt : Lean.Expr) (nDom : Nat) (m : Sparkle.IR.AST.Module) (d : Design) :
+def checkU1H (decl : Name) (stmt : Lean.Expr) (m : Sparkle.IR.AST.Module) (d : Design) :
     TermElabM (Name × Nat × Nat) := do
   let nm := HNames.ofBase decl
   let saved ← saveState
@@ -337,13 +336,13 @@ def checkU1H (decl : Name) (stmt : Lean.Expr) (nDom : Nat) (m : Sparkle.IR.AST.M
       try discard <| checkU1E cdecl base cstmt cm .generated
       catch e => refuse decl "child" m!"child {cm.name}: {e.toMessageData}"
       kids := kids ++ [{ c := cm, decl := cdecl, nDom := cdom, tbl := ctbl, nm := Names.ofBase base }]
+    let text := "by\n" ++ scriptText nm stmt.getAppFn.constName! stmt.getAppNumArgs m kids
     let t1 ← IO.monoMsNow
     -- the full expected statement, with the ORIGINAL constant
     let expected := mkAppN (Lean.mkConst ``U1HStmt)
       #[Lean.mkConst nm.contract, Lean.mkConst nm.mod, Lean.mkConst nm.design, stmt]
     try check expected catch e => refuse decl "type" e.toMessageData
     unless ← isProp expected do refuse decl "type" m!"expected statement is not a Prop"
-    let text := "by\n" ++ scriptText nm stmt.getAppFn.constName! stmt.getAppNumArgs m d kids
     if (← IO.getEnv "VED_HIER_DEBUG").isSome then IO.eprintln text
     let stx ← match Lean.Parser.runParserCategory (← getEnv) `term text "<ved_u1_hier>" with
       | .ok s => pure s
@@ -392,7 +391,7 @@ def vedU1HierEntry (declName : Name) :
   let (m, d) ← try Sparkle.Compiler.Elab.synthesizeCombinational declName
     catch e => refuse declName "synthesis" e.toMessageData
   let t1 ← IO.monoMsNow
-  let (thm, childMs, proofMs) ← checkU1H declName stmt nDom m d
+  let (thm, childMs, proofMs) ← checkU1H declName stmt m d
   return (m, d, thm, nDom, { synthMs := t1 - t0, childMs, proofMs, peakKb := ← peakKb })
 
 /-- `#ved_u1_hier decl`: the hierarchical U1 entry; prints the theorem, its audit, the design and

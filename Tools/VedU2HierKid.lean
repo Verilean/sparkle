@@ -1,3 +1,4 @@
+import Tools.LintCompat
 import Tools.VedU2HierStmt
 
 /-!
@@ -143,10 +144,10 @@ theorem kid_inst (d : Design) (arr : Module → List Stmt) (m : Module)
     funext st n
     simp only [seedFwd]
     by_cases hn : (c.inputs.map (·.name)).contains n = true
-    · rw [if_pos hn, if_pos hn]
+    · rw [Tools.LintCompat.ifPos hn, Tools.LintCompat.ifPos hn]
       obtain ⟨E, Ec, S, Sc, hE, _⟩ := hcorr (K - 1 - j) (by omega)
       exact (hpre _ (by omega) E hE n (List.contains_iff_mem.mp hn)).symm
-    · rw [if_neg hn, if_neg hn]
+    · rw [Tools.LintCompat.ifNeg hn, Tools.LintCompat.ifNeg hn]
   obtain ⟨envs', hrun', hall⟩ := hout (arr c) hperm.1 hperm.2 (insCIn cs ins) hok' K
   have hcongr := runModule_congr_seed (declWidth c) (arr c)
     (seedFwd c K (insCOf (declWidth m) cs envs)) (seedFwd c K (insCIn cs ins)) K hseed

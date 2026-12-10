@@ -1,3 +1,4 @@
+import Tools.LintCompat
 import Tools.ConeFold
 import Tools.ConcatNorm
 
@@ -200,7 +201,7 @@ theorem go_append (we : WEnv) :
   | [], ys, va, vb, hva, _ => by
     have : va = [] := List.length_eq_zero_iff.mp (by simpa using hva)
     subst this
-    simp [evalExpr.go, widthOf.go, Nat.zero_shiftLeft]
+    simp [evalExpr.go, Nat.zero_shiftLeft]
   | x :: xs', ys, va, vb, hva, hvb => by
     cases va with
     | nil => simp at hva
@@ -460,8 +461,8 @@ theorem widthOf_op_shape (we : WEnv) {args args' : List Expr} (o : Operator)
          | nil => simp [widthOf, h1, h2]
          | cons h3 hrest3 =>
            cases hrest3 with
-           | nil => simp [widthOf, h1, h2, h3]
-           | cons h4 hrest4 => simp [widthOf, h1, h2, h3])
+           | nil => simp [widthOf, h2]
+           | cons h4 hrest4 => simp [widthOf])
 
 /-- Slice resolution preserves `widthOf` (under a width table that
     agrees with the semantic width environment). -/
@@ -510,7 +511,7 @@ theorem resolveSlicesT_width (wt : Std.HashMap String Nat) (we : WEnv)
   | case8 fuel e hi lo hne n href hguard ih1 =>
     rw [rsT_slice_reduce wt fuel e hi lo (fun ps h => hne ps h), href]
     dsimp only
-    rw [if_pos hguard]
+    rw [Tools.LintCompat.ifPos hguard]
     simp only [Bool.and_eq_true, beq_iff_eq] at hguard
     obtain ⟨hlo0, hwn⟩ := hguard
     subst hlo0
@@ -518,18 +519,18 @@ theorem resolveSlicesT_width (wt : Std.HashMap String Nat) (we : WEnv)
   | case9 fuel e hi lo hne n href hguard ih1 =>
     rw [rsT_slice_reduce wt fuel e hi lo (fun ps h => hne ps h), href]
     dsimp only
-    rw [if_neg hguard]
+    rw [Tools.LintCompat.ifNeg hguard]
     simp [widthOf]
   | case10 fuel e hi lo hne inner ihi ilo hsl hguard ih2 ih1 =>
     rw [rsT_slice_reduce wt fuel e hi lo (fun ps h => hne ps h), hsl]
     dsimp only
-    rw [if_pos hguard, ih1]
+    rw [Tools.LintCompat.ifPos hguard, ih1]
     simp only [widthOf]
     omega
   | case11 fuel e hi lo hne inner ihi ilo hsl hguard ih1 =>
     rw [rsT_slice_reduce wt fuel e hi lo (fun ps h => hne ps h), hsl]
     dsimp only
-    rw [if_neg hguard]
+    rw [Tools.LintCompat.ifNeg hguard]
     simp [widthOf]
   | case12 fuel e hi lo hne hnc hnr hns ih1 =>
     rw [rsT_slice_reduce wt fuel e hi lo (fun ps h => hne ps h)]
@@ -834,7 +835,7 @@ theorem resolveSlicesT_eval (wt : Std.HashMap String Nat) (we : WEnv)
     intro v h
     rw [rsT_slice_reduce wt fuel e hi lo (fun ps hh => hne ps hh), href]
     dsimp only
-    rw [if_pos hguard]
+    rw [Tools.LintCompat.ifPos hguard]
     simp only [Bool.and_eq_true, beq_iff_eq] at hguard
     obtain ⟨hlo0, hwn⟩ := hguard
     subst hlo0
@@ -856,7 +857,7 @@ theorem resolveSlicesT_eval (wt : Std.HashMap String Nat) (we : WEnv)
     intro v h
     rw [rsT_slice_reduce wt fuel e hi lo (fun ps hh => hne ps hh), href]
     dsimp only
-    rw [if_neg hguard]
+    rw [Tools.LintCompat.ifNeg hguard]
     simp only [evalExpr, Option.bind_eq_bind] at h
     cases hE : evalExpr we env e with
     | none => rw [hE] at h; simp at h
@@ -870,7 +871,7 @@ theorem resolveSlicesT_eval (wt : Std.HashMap String Nat) (we : WEnv)
     intro v h
     rw [rsT_slice_reduce wt fuel e hi lo (fun ps hh => hne ps hh), hsl]
     dsimp only
-    rw [if_pos hguard]
+    rw [Tools.LintCompat.ifPos hguard]
     obtain ⟨hcont, hlohi⟩ := hguard
     simp only [evalExpr, Option.bind_eq_bind] at h
     cases hE : evalExpr we env e with
@@ -904,7 +905,7 @@ theorem resolveSlicesT_eval (wt : Std.HashMap String Nat) (we : WEnv)
     intro v h
     rw [rsT_slice_reduce wt fuel e hi lo (fun ps hh => hne ps hh), hsl]
     dsimp only
-    rw [if_neg hguard]
+    rw [Tools.LintCompat.ifNeg hguard]
     simp only [evalExpr, Option.bind_eq_bind] at h
     cases hE : evalExpr we env e with
     | none => rw [hE] at h; simp at h
@@ -1138,7 +1139,7 @@ theorem resolveSlicesT_refs (wt : Std.HashMap String Nat) :
   | case8 fuel e hi lo hne n' href hguard ih1 =>
     rw [rsT_slice_reduce wt fuel e hi lo (fun ps h => hne ps h), href]
     dsimp only
-    rw [if_pos hguard]
+    rw [Tools.LintCompat.ifPos hguard]
     intro n hn
     have h2 : n ∈ refsOf (resolveSlicesT wt fuel e) := by
       rw [href]; exact hn
@@ -1146,7 +1147,7 @@ theorem resolveSlicesT_refs (wt : Std.HashMap String Nat) :
   | case9 fuel e hi lo hne n' href hguard ih1 =>
     rw [rsT_slice_reduce wt fuel e hi lo (fun ps h => hne ps h), href]
     dsimp only
-    rw [if_neg hguard]
+    rw [Tools.LintCompat.ifNeg hguard]
     intro n hn
     simp only [refsOf] at hn ⊢
     have h2 : n ∈ refsOf (resolveSlicesT wt fuel e) := by
@@ -1155,7 +1156,7 @@ theorem resolveSlicesT_refs (wt : Std.HashMap String Nat) :
   | case10 fuel e hi lo hne inner ihi ilo hsl hguard ih2 ih1 =>
     rw [rsT_slice_reduce wt fuel e hi lo (fun ps h => hne ps h), hsl]
     dsimp only
-    rw [if_pos hguard]
+    rw [Tools.LintCompat.ifPos hguard]
     intro n hn
     have h1 := ih1 n hn
     simp only [refsOf] at h1 ⊢
@@ -1165,7 +1166,7 @@ theorem resolveSlicesT_refs (wt : Std.HashMap String Nat) :
   | case11 fuel e hi lo hne inner ihi ilo hsl hguard ih1 =>
     rw [rsT_slice_reduce wt fuel e hi lo (fun ps h => hne ps h), hsl]
     dsimp only
-    rw [if_neg hguard]
+    rw [Tools.LintCompat.ifNeg hguard]
     intro n hn
     simp only [refsOf] at hn ⊢
     have h2 : n ∈ refsOf (resolveSlicesT wt fuel e) := by
@@ -1234,7 +1235,7 @@ theorem inlineConeT_refs (dm : DefMap) (stopAt : Std.HashMap String Bool) :
     intro e' h
     rw [inlineConeT.eq_def] at h
     dsimp only at h
-    simp only [hs, if_pos] at h
+    simp only [hs, Tools.LintCompat.ifPos] at h
     cases h
     intro m hm
     simp only [refsOf, List.mem_singleton] at hm
@@ -1580,8 +1581,7 @@ theorem widthOf_we_congr (we we' : WEnv) :
            | nil => simp [widthOf, hl a1 (by simp), hl a2 (by simp)]
            | cons a3 t3 =>
              cases t3 with
-             | nil => simp [widthOf, hl a1 (by simp), hl a2 (by simp),
-                 hl a3 (by simp)]
+             | nil => simp [widthOf, hl a2 (by simp)]
              | cons a4 t4 => simp [widthOf])
   | .concat args, h => by
     simp only [widthOf]
@@ -1618,6 +1618,7 @@ theorem zipFoldW_we_congr (we we' : WEnv) :
       exact zipFoldW_we_congr we we' as' (fun b hb => h b (by simp [hb]))
         vs' _
 
+set_option maxHeartbeats 1000000 in
 theorem evalOp_we_congr (we we' : WEnv) (o : Operator) :
     ∀ (args : List Expr),
       (∀ a ∈ args, widthOf we a = widthOf we' a) →
@@ -1650,7 +1651,7 @@ theorem evalOp_we_congr (we we' : WEnv) (o : Operator) :
              | nil => simp_all [evalOp]
              | cons v2 u2 =>
                cases u2 with
-               | nil => simp_all [evalOp]
+               | nil => simp_all [evalOp, -evalOp.eq_13]
                | cons v3 u3 =>
                  cases u3 with
                  | nil => simp_all [evalOp]
@@ -2265,7 +2266,7 @@ theorem evalOp_isSome (we : WEnv) (o : Operator) (args : List Expr)
                    cases t3 with
                    | nil => simp_all [evalOp]
                    | cons => simp_all
-                 | cons a4 s4 => simp_all [evalOp, arityOk])
+                 | cons a4 s4 => simp_all)
 mutual
 def evalOk : Expr → Bool
   | .const _ _ => true

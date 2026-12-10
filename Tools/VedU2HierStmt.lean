@@ -1,3 +1,4 @@
+import Tools.LintCompat
 import Tools.VedU2HierOrder
 
 /-!
@@ -77,7 +78,7 @@ theorem exists_arrHS (d : Design) (m : Module) (hord : OrderHS d m)
   · simpa using hw0
   · intro c hc
     have hcm : c ≠ m := hne c hc
-    simp only [hcm, if_false]
+    simp only [hcm, Tools.LintCompat.ifFalse]
     have h := hbc c hc
     simp only [OrderOk, Bool.and_eq_true, decide_eq_true_eq] at h
     obtain ⟨⟨⟨⟨⟨⟨⟨⟨hp, hwo⟩, _⟩, _⟩, _⟩, _⟩, _⟩, _⟩, _⟩ := h
@@ -184,13 +185,13 @@ theorem upd_oracle (env0 : Env) (O : String → Nat) (outs : List String) (n : S
       | nil => cases hn
       | cons y ys ih =>
         by_cases hy : y = n
-        · subst hy; simp [List.find?_cons]
+        · subst hy; simp
         · have hn' : n ∈ ys := by
             rcases List.mem_cons.mp hn with h | h
             · exact absurd h.symm hy
             · exact h
           have hb : (y == n) = false := beq_eq_false_iff_ne.mpr hy
-          simp [List.find?_cons, hb, ih hn']
+          simp [hb, ih hn']
     simp [this, hn]
   · have : (outs.map fun y => (y, O y)).find? (fun p => p.1 == n) = none := by
       rw [List.find?_eq_none]
@@ -252,8 +253,8 @@ theorem open_eq_evalAssigns (d : Design) (we : WEnv) (mems : MEnv) (O : String �
         congr 1
         funext n
         by_cases hn : n = l
-        · subst hn; simp [oracleSeed, instOutsOf, hlr, upd]
-        · simp [oracleSeed, instOutsOf, hn, Ne.symm hn, upd] <;> congr
+        · subst hn; simp [oracleSeed, hlr, upd]
+        · simp [oracleSeed, instOutsOf, hn, Ne.symm hn, upd]; congr
     | register o c r e i =>
       have hcell : cellVals we (oracleIE d O) (Stmt.register o c r e i) env0 = some [] := rfl
       rw [evalAssignsI_cons_some we _ _ _ _ _ hcell]

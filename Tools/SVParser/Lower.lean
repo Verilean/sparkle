@@ -1429,7 +1429,6 @@ partial def emitSequentialSSA (stmts : List SVStmt)
       , wires ++ thenWires ++ elseWires ++ muxWires
       , mergedEnv, muxStep )
     | .caseStmt sel arms default_ =>
-      let selExpr := substExprEnv curEnv (lowerExpr sel)
       -- Process default first for base values
       let (defStmts, defWires, defEnv, defStep) := match default_ with
         | some d => emitSequentialSSA d curEnv step
@@ -2673,14 +2672,6 @@ def lowerModule (svMod : SVModule) (paramOverrides : List (String × Nat) := [])
     | _ => dedupBody := [stmt] ++ dedupBody
 
   -- Collect assertions from all always blocks
-  -- Helper: collect blocking assigns from SV stmts for inlining
-  let collectAssignsFromStmts := fun (stmts : List SVStmt) =>
-    stmts.filterMap fun s => match s with
-      | .blockAssign lhs rhs =>
-        match exprToName lhs with
-        | some n => some (n, lowerExpr rhs)
-        | none => none
-      | _ => none
   let mut assertions : List (String × Expr) := []
   let mut assertIdx : Nat := 0
   for item in svMod.items do

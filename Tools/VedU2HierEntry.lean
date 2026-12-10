@@ -401,7 +401,7 @@ def scriptTextS (nm : HNames) (F : Name) (nDom : Nat) (tbl : DeclTable) (opn : O
   let openApp := s!"({O} {openArgs} {pArgs})"
   let _ := nIn
   -- the open parent's meaning on the SAME (m, d): instances are free oracle values
-  let hIs := insts.zipIdx.map fun (ii, j) => s!"hO{j}"
+  let hIs := insts.zipIdx.map fun (_, j) => s!"hO{j}"
   for (ii, j) in insts.zipIdx do
     L := L.push s!"  have hO{j} : Tools.VedU1Hier.instOuts {P.design} {sq ii.mn} {connsLit ii.cs} = [{sq ii.y}] := by decide"
   let hOl := ", ".intercalate hIs

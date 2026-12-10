@@ -1,3 +1,4 @@
+import Tools.LintCompat
 import Tools.VedU2HierSem
 
 /-!
@@ -325,11 +326,11 @@ theorem instEvalS_succ {d : Design} {m : Module} (arr : Module → List Stmt) (s
   obtain ⟨l, hl⟩ := outWrites_some c cs E' href
   refine ⟨l, ?_⟩
   unfold instEvalS
-  simp only [hf, hinok, if_true]
+  simp only [hf, hinok, Tools.LintCompat.ifTrue]
   have : childRunS arr we c cs env (st [i]) = some E' := by
-    simp only [childRunS, childSeedS, he, Option.map_some, Option.bind_some]
+    simp only [childRunS, childSeedS, he, Option.map_some]
     exact hE'
-  simp only [this, Option.bind_some]
+  simp only [this]
   exact hl
 
 theorem leafBody_iff : ∀ b : List Stmt, leafBody b = true ↔
@@ -376,7 +377,7 @@ theorem childRun_succ (arr : Module → List Stmt) (we : WEnv) (c : Module) (cs 
     (fun n => if (regOuts (arr c)).contains n && !(inNames c).contains n then stc n else e n)
   obtain ⟨nx', hnx'⟩ := regNexts_succ_leaf _ _ _ E0 nx0 hleaf hN0 E'
   refine ⟨E', nx', ?_, hnx'⟩
-  simp only [childRunS, childSeedS, he, Option.map_some, Option.bind_some]
+  simp only [childRunS, childSeedS, he, Option.map_some]
   exact hE'
 
 theorem evalAssignsI_succ_S (m : Module) (ie : InstEval) :
@@ -466,7 +467,7 @@ theorem restrict_applyNexts (names : List String) (s : String → Nat) (nx : Lis
     restrictTo names (applyNexts s nx) = applyNexts (restrictTo names s) nx := by
   funext n
   by_cases hn : n ∈ names
-  · simp only [restrictTo, applyNexts, List.contains_eq_mem, decide_eq_true_eq, hn, if_true]
+  · simp only [restrictTo, applyNexts, List.contains_eq_mem, decide_eq_true_eq, hn, Tools.LintCompat.ifTrue]
   · have : nx.find? (fun p => p.1 == n) = none := by
       rw [List.find?_eq_none]
       intro p hp
@@ -518,9 +519,9 @@ theorem find_ups : ∀ (ups : Ups), (ups.map (·.1)).Nodup → ∀ u ∈ ups,
     intro hnd u hu
     rw [List.map_cons, List.nodup_cons] at hnd
     rcases List.mem_cons.mp hu with rfl | hm
-    · simp [List.find?_cons]
+    · simp
     · have hne : y.1 ≠ u.1 := fun e => hnd.1 (List.mem_map.mpr ⟨u, hm, e.symm⟩)
-      simp [List.find?_cons, hne, ih hnd.2 u hm]
+      simp [hne, ih hnd.2 u hm]
 
 theorem applyH_at (st : HSt) (ups : Ups) (hnd : (ups.map (·.1)).Nodup) (u : Path × List (String × Nat))
     (hu : u ∈ ups) : applyH st ups u.1 = applyNexts (st u.1) u.2 := by
@@ -619,7 +620,7 @@ theorem evalAssigns_keeps (we : WEnv) (mems : MEnv) (n : String) :
       cases hv : evalExpr we env r with
       | none => simp [hv] at h
       | some v =>
-        simp only [hv, Option.bind_some] at h
+        simp only [hv] at h
         have := ih _ E (fun s hs => hw s (List.mem_cons_of_mem _ hs)) hl h
         rw [this]
         have hne := hw _ (List.mem_cons_self ..) l r rfl
@@ -690,7 +691,7 @@ theorem childNexts_fst (d : Design) (arr : Module → List Stmt) (we : WEnv) (st
   | some c =>
     simp only [hf] at h
     by_cases hok : instOkS c cs = true
-    · simp only [hok, if_true] at h
+    · simp only [hok, Tools.LintCompat.ifTrue] at h
       cases hr : childRunS arr we c cs envF (st [i]) with
       | none => simp [hr] at h
       | some envC =>
@@ -709,7 +710,7 @@ theorem stepHS_some_inv {d : Design} {arr : Module → List Stmt} {m : Module} {
       ups = ([], nxP) :: ys := by
   unfold stepHS at h
   by_cases hclk : clkRstOk d m = true
-  · rw [if_pos hclk] at h
+  · rw [Tools.LintCompat.ifPos hclk] at h
     cases hf : evalAssignsI (declWidth m) (instEvalS d arr st (declWidth m)) (arr m) env0 with
     | none => simp [hf] at h
     | some E =>
@@ -723,7 +724,7 @@ theorem stepHS_some_inv {d : Design} {arr : Module → List Stmt} {m : Module} {
           obtain ⟨h1, h2⟩ := h
           subst h1; subst h2
           exact ⟨hclk, rfl, nxP, ys, hn, hk, rfl⟩
-  · rw [if_neg hclk] at h; simp at h
+  · rw [Tools.LintCompat.ifNeg hclk] at h; simp at h
 
 theorem seedFwd_shift (c : Module) (we : WEnv) (cs : List (String × Expr)) (E : Env) (rest : List Env)
     (k j : Nat) (hj : j < k) :
@@ -761,12 +762,12 @@ theorem seedFwd_first (c : Module) (we : WEnv) (cs : List (String × Expr)) (env
     have hmem : n ∈ inNames c := by simpa using hn
     obtain ⟨p, hp', rfl⟩ := List.mem_map.mp hmem
     obtain ⟨ex, hl, hv⟩ := hp p hp'
-    simp only [hn', if_true, hn, Bool.not_true, Bool.and_false, Bool.false_eq_true, if_false]
+    simp only [hn', Tools.LintCompat.ifTrue, hn, Bool.not_true, Bool.and_false, Bool.false_eq_true, Tools.LintCompat.ifFalse]
     simp [insCOf, hl, hv]
   · have hn' : (c.inputs.map (·.name)).contains n = false := by
       simpa [inNames] using hn
     have hnot : n ∉ inNames c := by simpa using hn
-    simp only [hn', Bool.false_eq_true, if_false]
+    simp only [hn', Bool.false_eq_true, Tools.LintCompat.ifFalse]
     have hn0 : (inNames c).contains n = false := by simpa using hn
     simp [restrictTo, hz n hnot, hnot]
 
@@ -841,7 +842,7 @@ theorem runHS_proj_aux (d : Design) (arr : Module → List Stmt) (m : Module)
         obtain ⟨nx, hnx, hyeq⟩ : ∃ nx, regNexts (declWidth c') (fun _ _ => 0) (arr c') envC = some nx ∧
             y = ([i], nx) := by
           unfold childNexts at hyc
-          simp only [hf, hinok, if_true, hrunC, Option.bind_some] at hyc
+          simp only [hf, hinok, Tools.LintCompat.ifTrue, hrunC] at hyc
           cases hn : regNexts (declWidth c') (fun _ _ => 0) (arr c') envC with
           | none => simp [hn] at hyc
           | some nx => simp [hn] at hyc; exact ⟨nx, rfl, hyc.symm⟩
@@ -1039,17 +1040,17 @@ theorem instPair_tie (d : Design) (m : Module) (hok : clkRstOk d m = true)
     unfold designClkRst
     cases hrc : regClkRst m.body with
     | some q =>
-      simp only [hrc]
+      simp only
       have : (regsOf m.body).isEmpty = false := by
         cases hr2 : regsOf m.body with
         | nil => simp [regClkRst, hr2] at hrc
         | cons _ _ => rfl
       simp only [this, Bool.false_or, Bool.and_eq_true, hrc] at hpar
       have := List.all_eq_true.mp hpar.2 _ hpm
-      simp only [hpair, hrc, beq_iff_eq, Option.some.injEq] at this
+      simp only [hpair, beq_iff_eq, Option.some.injEq] at this
       rw [this]
     | none =>
-      simp only [hrc]
+      simp only
       have : (regsOf m.body).isEmpty = true := by
         cases hr2 : regsOf m.body with
         | nil => rfl
@@ -1100,7 +1101,7 @@ theorem runHS_inputs (d : Design) (arr : Module → List Stmt) (m : Module) (hA 
           simp at hE; subst hE
           rw [hG.1 n (fun h => hwr n h hn)]
           have hc : (m.inputs.map (·.name)).contains n = true := by simpa [inNames] using hn
-          simp only [seedFwd, hc, if_true]
+          simp only [seedFwd, hc, Tools.LintCompat.ifTrue]
           have : K - 1 - k = K - (k + 1) + 0 := by omega
           rw [this]
         | succ t =>

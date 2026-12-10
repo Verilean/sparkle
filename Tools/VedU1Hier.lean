@@ -1,3 +1,4 @@
+import Tools.LintCompat
 import Tools.VedU1HierComp
 
 /-!
@@ -215,7 +216,7 @@ theorem exists_arr (d : Design) (m : Module) (hord : OrderH d m)
   · simpa using hw0
   · intro c hc
     have hcm : c ≠ m := hne c hc
-    simp only [hcm, if_false]
+    simp only [hcm, Tools.LintCompat.ifFalse]
     have h := hbc c hc
     simp only [OrderOk, Bool.and_eq_true, decide_eq_true_eq] at h
     obtain ⟨⟨⟨⟨⟨⟨⟨⟨hp, hwo⟩, _⟩, _⟩, _⟩, _⟩, _⟩, _⟩, _⟩ := h

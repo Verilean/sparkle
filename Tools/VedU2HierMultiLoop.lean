@@ -1,3 +1,4 @@
+import Tools.LintCompat
 import Sparkle.Core.Signal
 
 /-!
@@ -36,7 +37,7 @@ theorem loop_unique {dom : DomainConfig} {α : Type} [Inhabited α]
     rw [Signal.loopGo_eq]
     have h1 := hc t ⟨fun i => if i < t then Signal.loopGo f i else default⟩ X (fun i hi => by
       show (if i < t then Signal.loopGo f i else default) = X.val i
-      rw [if_pos hi]
+      rw [Tools.LintCompat.ifPos hi]
       exact ih i hi)
     rw [h1]
     exact hX t
@@ -63,7 +64,7 @@ theorem loop_knot {dom : DomainConfig} {α : Type} [Inhabited α] {O : Type}
       intro i hi
       rw [← hQ]
       show Signal.loopGo (fun x => F (Os x) x) i = (if i < t then Signal.loopGo (fun x => F (Os x) x) i else default)
-      rw [if_pos hi]
+      rw [Tools.LintCompat.ifPos hi]
     rw [hQt]
     calc (F (Os Q) Q).val t
         = (F (Os Q) ⟨fun i => if i < t then Signal.loopGo (fun x => F (Os x) x) i else default⟩).val t :=

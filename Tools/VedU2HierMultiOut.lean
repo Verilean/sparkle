@@ -1,3 +1,4 @@
+import Tools.LintCompat
 import Tools.VedU2HierStep
 
 /-!
@@ -282,11 +283,11 @@ theorem instEvalS_succ_multi {d : Design} {m : Module} (arr : Module → List St
   obtain ⟨l, hl⟩ := outWrites_some c cs E' href
   refine ⟨l, ?_⟩
   unfold instEvalS
-  simp only [hf, hinok, if_true]
+  simp only [hf, hinok, Tools.LintCompat.ifTrue]
   have : childRunS arr we c cs env (st [i]) = some E' := by
-    simp only [childRunS, childSeedS, he, Option.map_some, Option.bind_some]
+    simp only [childRunS, childSeedS, he, Option.map_some]
     exact hE'
-  simp only [this, Option.bind_some]
+  simp only [this]
   exact hl
 
 /-! copied from Tools/VedU2HierProj.lean (`stepHS_succ`): the shape hypothesis is `HierShapeK` -/
@@ -398,7 +399,7 @@ theorem runHS_proj_aux_multi (d : Design) (arr : Module → List Stmt) (m : Modu
         obtain ⟨nx, hnx, hyeq⟩ : ∃ nx, regNexts (declWidth c') (fun _ _ => 0) (arr c') envC = some nx ∧
             y = ([i], nx) := by
           unfold childNexts at hyc
-          simp only [hf, hinok, if_true, hrunC, Option.bind_some] at hyc
+          simp only [hf, hinok, Tools.LintCompat.ifTrue, hrunC] at hyc
           cases hn : regNexts (declWidth c') (fun _ _ => 0) (arr c') envC with
           | none => simp [hn] at hyc
           | some nx => simp [hn] at hyc; exact ⟨nx, rfl, hyc.symm⟩
@@ -635,10 +636,10 @@ theorem kid_inst_multi (d : Design) (arr : Module → List Stmt) (m : Module)
     funext st n
     simp only [seedFwd]
     by_cases hn : (c.inputs.map (·.name)).contains n = true
-    · rw [if_pos hn, if_pos hn]
+    · rw [Tools.LintCompat.ifPos hn, Tools.LintCompat.ifPos hn]
       obtain ⟨E, Ec, S, Sc, hE, _⟩ := hcorr (K - 1 - j) (by omega)
       exact (hpre _ (by omega) E hE n (List.contains_iff_mem.mp hn)).symm
-    · rw [if_neg hn, if_neg hn]
+    · rw [Tools.LintCompat.ifNeg hn, Tools.LintCompat.ifNeg hn]
   obtain ⟨envs', hrun', hall⟩ := hout (arr c) hperm.1 hperm.2 (insCIn cs ins) hok' K
   have hcongr := runModule_congr_seed (declWidth c) (arr c)
     (seedFwd c K (insCOf (declWidth m) cs envs)) (seedFwd c K (insCIn cs ins)) K hseed
@@ -739,10 +740,10 @@ theorem kid_inst_net_multi (d : Design) (arr : Module → List Stmt) (m : Module
     funext st n
     simp only [seedFwd]
     by_cases hn : (c.inputs.map (·.name)).contains n = true
-    · rw [if_pos hn, if_pos hn]
+    · rw [Tools.LintCompat.ifPos hn, Tools.LintCompat.ifPos hn]
       obtain ⟨E, Ec, S, Sc, hE, _⟩ := hcorr (K - 1 - j) (by omega)
       exact (hpre _ (by omega) E hE n (List.contains_iff_mem.mp hn)).symm
-    · rw [if_neg hn, if_neg hn]
+    · rw [Tools.LintCompat.ifNeg hn, Tools.LintCompat.ifNeg hn]
   obtain ⟨envs', hrun', hall⟩ := hout (arr c) hperm.1 hperm.2 (netIn ck cs ins F) hok' K
   have hcongr := runModule_congr_seed (declWidth c) (arr c)
     (seedFwd c K (insCOf (declWidth m) cs envs)) (seedFwd c K (netIn ck cs ins F)) K hseed
@@ -1014,11 +1015,11 @@ theorem kid_step_multi (d : Design) (arr : Module → List Stmt) (m : Module)
     funext n
     simp only [seedFwd]
     by_cases hn : (c.inputs.map (·.name)).contains n = true
-    · rw [if_pos hn, if_pos hn]
+    · rw [Tools.LintCompat.ifPos hn, Tools.LintCompat.ifPos hn]
       have h : K - 1 - (K - 1 - t) = t := by omega
       rw [h]
       exact (hpre n (List.contains_iff_mem.mp hn)).symm
-    · rw [if_neg hn, if_neg hn]
+    · rw [Tools.LintCompat.ifNeg hn, Tools.LintCompat.ifNeg hn]
   obtain ⟨envs', hrun', hall⟩ := hout (arr c) hperm.1 hperm.2 (netIn ck cs ins F) hok' K
   rw [← hst0] at hrun'
   have hloc := runModule_asg_local (declWidth c) (arr c) hasg
@@ -1263,10 +1264,10 @@ theorem kid_seq_multi (d : Design) (arr : Module → List Stmt) (m : Module)
     funext st n
     simp only [seedFwd]
     by_cases hn : (c.inputs.map (·.name)).contains n = true
-    · rw [if_pos hn, if_pos hn]
+    · rw [Tools.LintCompat.ifPos hn, Tools.LintCompat.ifPos hn]
       obtain ⟨E, Ec, S, Sc, hE, _⟩ := hcorr (t0 + 1 - 1 - j) (by omega)
       exact (hpre _ (by omega) E hE n (List.contains_iff_mem.mp hn)).symm
-    · rw [if_neg hn, if_neg hn]
+    · rw [Tools.LintCompat.ifNeg hn, Tools.LintCompat.ifNeg hn]
   -- the child's run, cut at `t0 + 1` cycles
   obtain ⟨L', hL', hLe⟩ := runModule_prefix (declWidth c) (arr c)
     (seedFwd c K (insCOf (declWidth m) cs envs)) (t0 + 1) (K - (t0 + 1)) (st0Of c) (fun _ _ => 0) cenvs
@@ -1481,7 +1482,7 @@ theorem lookup_zip_ext : ∀ (names : List String) (L1 L2 : List Nat), names.Nod
   | _ :: _, _ :: _, [], _, _, h, _ => by simp at h
   | n :: ns, a :: l1, b :: l2, hnd, hl1, hl2, h => by
     have hn := h n (List.mem_cons_self ..)
-    simp only [List.zip_cons_cons, List.lookup, beq_self_eq_true, if_true, Option.getD_some] at hn
+    simp only [List.zip_cons_cons, List.lookup, beq_self_eq_true, Option.getD_some] at hn
     subst hn
     have hnd' := List.nodup_cons.mp hnd
     have := lookup_zip_ext ns l1 l2 hnd'.2 (by simpa using hl1) (by simpa using hl2) (by

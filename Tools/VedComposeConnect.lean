@@ -1,3 +1,4 @@
+import Tools.LintCompat
 import Lean
 import Tools.VedComposeResearchCut
 import Tools.DeepElab
@@ -238,7 +239,7 @@ theorem cone_deep_eval {n : Nat} (nm : Fin n → String) (hinj : ∀ i j, nm i =
   intro x hx
   obtain ⟨j, hj, hl, hw⟩ := hW x hx
   have hτ : tauOf nm tab x = nm ⟨j, hj⟩ := by
-    simp only [tauOf, hl, dif_pos hj]
+    simp only [tauOf, hl, Tools.LintCompat.ditePos hj]
   rw [hτ, weOfC_names nm Γget hinj ⟨j, hj⟩, envOfC_names nm V hinj ⟨j, hj⟩]
   exact ⟨hw.symm, (hV (x, j) (lookup_mem tab x j hl) hj).symm⟩
 
@@ -282,7 +283,7 @@ theorem slc_sound (we : WEnv) (E : Env) (hi lo : Nat) (e : Expr) :
   cases e with
   | slice e h1 l1 =>
     by_cases hc : lo ≤ hi ∧ hi + l1 ≤ h1
-    · have hslc : slc hi lo (.slice e h1 l1) = .slice e (l1 + hi) (l1 + lo) := by simp only [slc]; rw [if_pos hc]
+    · have hslc : slc hi lo (.slice e h1 l1) = .slice e (l1 + hi) (l1 + lo) := by simp only [slc]; rw [Tools.LintCompat.ifPos hc]
       rw [hslc]
       refine ⟨?_, by simp only [widthOf]; omega⟩
       simp only [evalExpr]
@@ -292,7 +293,7 @@ theorem slc_sound (we : WEnv) (E : Env) (hi lo : Nat) (e : Expr) :
         simp only [Bind.bind, Option.bind]
         have : l1 + hi - (l1 + lo) = hi - lo := by omega
         rw [this, slice_slice_val v l1 (h1 - l1 + 1) hi lo hc.1 (by omega)]
-    · have hslc : slc hi lo (.slice e h1 l1) = .slice (.slice e h1 l1) hi lo := by simp only [slc]; rw [if_neg hc]
+    · have hslc : slc hi lo (.slice e h1 l1) = .slice (.slice e h1 l1) hi lo := by simp only [slc]; rw [Tools.LintCompat.ifNeg hc]
       rw [hslc]
       exact ⟨rfl, rfl⟩
   | const _ _ => exact ⟨rfl, rfl⟩
@@ -306,18 +307,18 @@ theorem refs_slc (hi lo : Nat) (e : Expr) (x : String) (hx : x ∈ refs (slc hi 
   cases e with
   | slice e h1 l1 =>
     by_cases hc : lo ≤ hi ∧ hi + l1 ≤ h1
-    · have hslc : slc hi lo (.slice e h1 l1) = .slice e (l1 + hi) (l1 + lo) := by simp only [slc]; rw [if_pos hc]
+    · have hslc : slc hi lo (.slice e h1 l1) = .slice e (l1 + hi) (l1 + lo) := by simp only [slc]; rw [Tools.LintCompat.ifPos hc]
       rw [hslc] at hx
       simpa [refs] using hx
-    · have hslc : slc hi lo (.slice e h1 l1) = .slice (.slice e h1 l1) hi lo := by simp only [slc]; rw [if_neg hc]
+    · have hslc : slc hi lo (.slice e h1 l1) = .slice (.slice e h1 l1) hi lo := by simp only [slc]; rw [Tools.LintCompat.ifNeg hc]
       rw [hslc] at hx
       simpa [refs] using hx
-  | const _ _ => simpa [slc, refs] using hx
+  | const _ _ => simp [slc, refs] at hx
   | ref _ => simpa [slc, refs] using hx
   | op _ _ => simpa [slc, refs] using hx
   | concat _ => simpa [slc, refs] using hx
-  | sliceDim _ _ _ => simpa [slc, refs] using hx
-  | index _ _ => simpa [slc, refs] using hx
+  | sliceDim _ _ _ => simp [slc, refs] at hx
+  | index _ _ => simp [slc, refs] at hx
 
 def flatC : List Expr → Expr
   | [a, .concat rest] => .concat (a :: rest)
@@ -359,7 +360,7 @@ theorem refs_flat : ∀ n e x, x ∈ refs (flat n e) → x ∈ refs e := by
       simp only [flat, refs] at hx ⊢
       exact refsL_map_sub _ as (fun a _ y hy => ih a y hy) x (refs_flatC _ x hx)
     | slice e hi lo =>
-      simp only [flat, refs]
+      simp only [refs]
       simp only [flat] at hx
       exact ih e x (refs_slc _ _ _ x hx)
     | const _ _ => exact hx
@@ -437,11 +438,11 @@ theorem cone_connect_bnf (d : Design) (m : Module) (b0 : List Stmt)
   simp only [cutNames, List.mem_append] at hcut
   unfold leafEnv
   rcases hcut with (h | h) | h
-  · rw [if_pos h]; exact hEin x h
-  · rw [if_neg (hri x h), if_pos h]; exact hEreg x h
+  · rw [Tools.LintCompat.ifPos h]; exact hEin x h
+  · rw [Tools.LintCompat.ifNeg (hri x h), Tools.LintCompat.ifPos h]; exact hEreg x h
   · obtain ⟨mn, i, cs, hi, hy⟩ := mem_instOutsOf d b0 x h
     have hw := instOutsOf_sub_wrsH d b0 x h
-    rw [if_neg (hwi x hw), if_neg (hwr x hw)]
+    rw [Tools.LintCompat.ifNeg (hwi x hw), Tools.LintCompat.ifNeg (hwr x hw)]
     exact hEorc mn i cs hi x hy
 
 /-! ## F: the connection -/
@@ -679,17 +680,17 @@ theorem regs_spec {Γr Γi : List Nat} {wOut : Nat} (deep : Cdo Γr Γi wOut) (n
 theorem leafEnv_reg {m : Module} {b0 : List Stmt} {ins : Nat → String → Nat} {t : Nat} {p : String → Nat}
     {Ow : (Nat → String → Nat) → String → Nat → Nat} {x : String} (hx : x ∈ regOuts b0) (hn : x ∉ inNames m) :
     leafEnv m b0 ins t p Ow x = p x := by
-  unfold leafEnv; rw [if_neg hn, if_pos hx]
+  unfold leafEnv; rw [Tools.LintCompat.ifNeg hn, Tools.LintCompat.ifPos hx]
 
 theorem leafEnv_in {m : Module} {b0 : List Stmt} {ins : Nat → String → Nat} {t : Nat} {p : String → Nat}
     {Ow : (Nat → String → Nat) → String → Nat → Nat} {x : String} (hx : x ∈ inNames m) :
     leafEnv m b0 ins t p Ow x = ins t x := by
-  unfold leafEnv; rw [if_pos hx]
+  unfold leafEnv; rw [Tools.LintCompat.ifPos hx]
 
 theorem leafEnv_orc {m : Module} {b0 : List Stmt} {ins : Nat → String → Nat} {t : Nat} {p : String → Nat}
     {Ow : (Nat → String → Nat) → String → Nat → Nat} {x : String} (hn : x ∉ inNames m) (hr : x ∉ regOuts b0) :
     leafEnv m b0 ins t p Ow x = Ow ins x t := by
-  unfold leafEnv; rw [if_neg hn, if_neg hr]
+  unfold leafEnv; rw [Tools.LintCompat.ifNeg hn, Tools.LintCompat.ifNeg hr]
 
 theorem mask_next {w a v : Nat} (h : v = a) (hlt : v < 2 ^ w) : mask w a = v := by
   subst h; exact Nat.mod_eq_of_lt hlt
@@ -786,7 +787,7 @@ theorem smGet_smOf {α : Type} (l : List (String × α)) (x : String) : smGet (s
     · subst hx; simp [List.lookup]
     · have hk : nameKey x ≠ nameKey a := fun h => hx (nameKey_inj h)
       have hb : (x == a) = false := by simpa using hx
-      simp [List.lookup, hk, hx, hb]
+      simp [List.lookup, hk, hb]
 
 /-- A name set. -/
 def setOf (l : List String) : VT Unit := smOf (l.map fun x => (x, ()))
@@ -822,7 +823,7 @@ theorem dw_find (x : String) : ∀ l : List Sparkle.IR.AST.Port,
     by_cases h : w.name = x
     · have hb : (w.name == x) = true := by simpa using h
       have hb' : (x == w.name) = true := by simpa using h.symm
-      cases w with | mk n ty => cases ty <;> simp_all [dwOf, List.lookup, List.find?_cons]
+      cases w with | mk n ty => cases ty <;> simp_all [dwOf]
     · have hb : (w.name == x) = false := by simpa using h
       have hb' : (x == w.name) = false := by simpa using Ne.symm h
       simp only [List.map_cons, List.lookup, List.find?_cons, hb, hb']

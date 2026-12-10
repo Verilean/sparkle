@@ -98,7 +98,6 @@ def hlocLines (a : ConnArgs) : List String := Id.run do
   let k := a.pm.length
   let dw := s!"Tools.VedU1Contract.declWidth {a.mod}"
   let owT := s!"(fun ins y t => {a.ow})"
-  let common := s!"hinj ({a.inpU} ins) t"
   let mut L : Array String := #[]
   L := L.push (if a.slow then s!"    have hWk : Tools.VedComposeResearch.WOKb ({dw}) {a.mod} {a.body} = true := by decide +kernel"
     else s!"    have hWk : Tools.VedComposeResearch.WOKb ({dw}) {a.mod} {a.body} = true := Tools.VedComposeConnect.wokbF_sound (by decide +kernel)")

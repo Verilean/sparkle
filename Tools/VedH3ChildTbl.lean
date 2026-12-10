@@ -1,3 +1,4 @@
+import Tools.LintCompat
 import Tools.VedU1TableGen
 
 /-!
@@ -111,7 +112,7 @@ theorem NData.W_inj (D : NData) (h : D.ok = true) :
   have e : D.ns[a]? = D.ns[b]? := by
     rw [List.getElem?_eq_getElem (show a < D.ns.length by omega),
       List.getElem?_eq_getElem (show b < D.ns.length by omega), hab]
-  exact (List.getElem?_inj (show a < D.ns.length by omega) hnd).1 e
+  exact (hnd.getElem?_inj (show a < D.ns.length by omega)).1 e
 
 theorem NData.W_ne_inp (D : NData) (h : D.ok = true) : ∀ a, a < D.N → D.W a ≠ D.inp := by
   obtain ⟨_, hl, _, _, hi, _⟩ := D.ok_sound h

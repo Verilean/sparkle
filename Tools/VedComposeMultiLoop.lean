@@ -1,3 +1,4 @@
+import Tools.LintCompat
 import Tools.VedU2HierMultiLoop
 
 /-!
@@ -30,7 +31,7 @@ theorem loop_pair {dom : DomainConfig} {α β : Type} [Inhabited α] [Inhabited 
     rw [Signal.loopGo_eq]
     exact (hA t _ _ (fun i hi => by
       show (if i < t then Signal.loopGo FA i else default) = (Signal.loop FA).val i
-      rw [if_pos hi]; rfl)).symm
+      rw [Tools.LintCompat.ifPos hi]; rfl)).symm
   have hfixB : ∀ t, (FB (Signal.loop FA) (Signal.loop (FB (Signal.loop FA)))).val t
       = (Signal.loop (FB (Signal.loop FA))).val t := by
     intro t
@@ -38,7 +39,7 @@ theorem loop_pair {dom : DomainConfig} {α β : Type} [Inhabited α] [Inhabited 
     rw [Signal.loopGo_eq]
     exact (hB t _ _ _ _ (fun _ _ => rfl) (fun i hi => by
       show (if i < t then Signal.loopGo (FB (Signal.loop FA)) i else default) = (Signal.loop (FB (Signal.loop FA))).val i
-      rw [if_pos hi]; rfl)).symm
+      rw [Tools.LintCompat.ifPos hi]; rfl)).symm
   refine Tools.VedU2HierMulti.loop_unique (fun p : Signal dom (α × β) =>
           (⟨fun i => ((FA (Signal.map Prod.fst p)).val i, (FB (Signal.map Prod.fst p) (Signal.map Prod.snd p)).val i)⟩ : Signal dom (α × β)))
       ?_ (⟨fun i => ((Signal.loop FA).val i, (Signal.loop (FB (Signal.loop FA))).val i)⟩ : Signal dom (α × β)) ?_ t

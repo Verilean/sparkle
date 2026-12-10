@@ -1,5 +1,6 @@
 import Lean
 import Tools.VedU1Loop
+import Tools.LintCompat
 
 /-!
 # `ved_wire`: closing a large `Nat` / `Int` goal wire by wire (U1 loop script)
@@ -331,8 +332,8 @@ partial def dfsOmega (fuel : Nat) : TacticM Unit := do
   for g' in gs do
     setGoals [g']
     try
-      if i == 0 then evalTactic (← `(tactic| set_option linter.deprecated false in simp only [if_pos $hc:ident] at *))
-      else evalTactic (← `(tactic| set_option linter.deprecated false in simp only [if_neg $hc:ident] at *))
+      if i == 0 then evalTactic (← `(tactic| simp only [Tools.LintCompat.ifPos $hc:ident] at *))
+      else evalTactic (← `(tactic| simp only [Tools.LintCompat.ifNeg $hc:ident] at *))
     catch _ => pure ()
     i := i + 1
     dfsOmega (fuel - 1)

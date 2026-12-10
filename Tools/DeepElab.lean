@@ -1,3 +1,4 @@
+import Tools.LintCompat
 /-
   The GENERAL Signal↔IR theorem — the deep-embedding track (E0–E2).
 
@@ -165,7 +166,7 @@ theorem CExpr.compile_width {Γ w} (names : Fin Γ.length → String)
   | sub a b iha ihb =>
     simp [CExpr.compile, Sparkle.IR.Semantics.widthOf, iha, ihb]
   | mux c t e ihc iht ihe =>
-    simp [CExpr.compile, Sparkle.IR.Semantics.widthOf, iht, ihe]
+    simp [CExpr.compile, Sparkle.IR.Semantics.widthOf, iht]
   | eq a b iha ihb =>
     simp [CExpr.compile, Sparkle.IR.Semantics.widthOf]
   | and a b iha ihb =>
@@ -211,9 +212,9 @@ theorem CExpr.compile_correct {Γ w} (names : Fin Γ.length → String)
   induction e with
   | const w v =>
     simp only [CExpr.compile, CExpr.denote, evalExpr, mask,
-      BitVec.toNat_ofNat, Int.add_emod_right, ← Int.natCast_pow,
+      BitVec.toNat_ofNat, Int.add_emod_right,
       ← Int.natCast_emod, Int.ofNat_eq_natCast, Int.toNat_natCast,
-      Option.some_inj, Nat.mod_mod_of_dvd _ (Nat.dvd_refl _)]
+      Nat.mod_mod_of_dvd _ (Nat.dvd_refl _)]
   | var i =>
     simp [CExpr.compile, CExpr.denote, evalExpr, hv]
   | add a b iha ihb =>
@@ -238,8 +239,7 @@ theorem CExpr.compile_correct {Γ w} (names : Fin Γ.length → String)
       simp [hc, h0]
   | eq a b iha ihb =>
     simp [CExpr.compile, CExpr.denote, evalExpr, evalList, evalOp,
-      iha, ihb, Sparkle.IR.Semantics.widthOf, mask,
-      CExpr.compile_width names we hw]
+      iha, ihb, Sparkle.IR.Semantics.widthOf, mask]
     by_cases he : denote ρ a = denote ρ b
     · simp [he]
     · have hne : (denote ρ a).toNat ≠ (denote ρ b).toNat := fun h =>
@@ -271,8 +271,7 @@ theorem CExpr.compile_correct {Γ w} (names : Fin Γ.length → String)
       BitVec.toNat_ushiftRight, CExpr.compile_width names we hw]
   | lt a b iha ihb =>
     simp [CExpr.compile, CExpr.denote, evalExpr, evalList, evalOp,
-      iha, ihb, Sparkle.IR.Semantics.widthOf, mask,
-      CExpr.compile_width names we hw]
+      iha, ihb, Sparkle.IR.Semantics.widthOf, mask]
     by_cases hlt : denote ρ a < denote ρ b
     · simp [hlt, BitVec.lt_def.mp hlt]
     · have : ¬ (denote ρ a).toNat < (denote ρ b).toNat := fun h =>
@@ -280,8 +279,7 @@ theorem CExpr.compile_correct {Γ w} (names : Fin Γ.length → String)
       simp [hlt, this]
   | le a b iha ihb =>
     simp [CExpr.compile, CExpr.denote, evalExpr, evalList, evalOp,
-      iha, ihb, Sparkle.IR.Semantics.widthOf, mask,
-      CExpr.compile_width names we hw]
+      iha, ihb, Sparkle.IR.Semantics.widthOf, mask]
     by_cases hle : denote ρ a ≤ denote ρ b
     · simp [hle, BitVec.le_def.mp hle]
     · have : ¬ (denote ρ a).toNat ≤ (denote ρ b).toNat := fun h =>
@@ -307,13 +305,12 @@ theorem CExpr.compile_correct {Γ w} (names : Fin Γ.length → String)
     · simp [hle]
     · simp [hle]
   | slice a hi lo iha =>
-    simp [CExpr.compile, CExpr.denote, evalExpr, evalList, iha,
-      mask, BitVec.extractLsb'_toNat, Nat.shiftRight_eq_div_pow]
+    simp [CExpr.compile, CExpr.denote, evalExpr, iha, mask, BitVec.extractLsb'_toNat, Nat.shiftRight_eq_div_pow]
   | not a iha =>
     simp [CExpr.compile, CExpr.denote, evalExpr, evalList, evalOp,
       iha, Sparkle.IR.Semantics.widthOf, mask,
       CExpr.compile_width names we hw, toNat_not_xor,
-      BitVec.toNat_mod_cancel, BitVec.toNat_not]
+      BitVec.toNat_not]
     exact Nat.mod_eq_of_lt (by have := Nat.two_pow_pos w; omega)
   | neg a iha =>
     simp [CExpr.compile, CExpr.denote, evalExpr, evalList, evalOp,
@@ -427,7 +424,7 @@ theorem chainMap_lookup {n : Nat} (names : Fin n → String)
       subst this
       simp [chainMap]
     · have hne : i ≠ j := fun h => by subst h; simp at hj
-      simp only [chainMap, hj, if_neg (by simpa using hj)]
+      simp only [chainMap, hj]
       exact ih i (by
         rcases List.mem_cons.mp hi with h | h
         · exact absurd h.symm (fun h => hne h.symm)
@@ -473,7 +470,7 @@ theorem natJoin_right {Γr Γi : List Nat} (r : Fin Γr.length → Nat) (x : Fin
     (k : Nat) (hk : k < Γi.length) (h : Γr.length + k < (Γr ++ Γi).length) :
     natJoin r x ⟨Γr.length + k, h⟩ = x ⟨k, hk⟩ := by
   unfold natJoin
-  rw [dif_neg (Nat.not_lt.mpr (Nat.le_add_right _ _))]
+  rw [Tools.LintCompat.diteNeg (Nat.not_lt.mpr (Nat.le_add_right _ _))]
   congr 1
   exact Fin.ext (Nat.add_sub_cancel_left _ _)
 
@@ -515,7 +512,7 @@ theorem chainMap_notin {n : Nat} (names : Fin n → String)
   | [] => rfl
   | i :: rest => by
     simp only [chainMap]
-    rw [if_neg (by simpa using hs i)]
+    rw [Tools.LintCompat.ifNeg (by simpa using hs i)]
     exact chainMap_notin names val s hs rest
 
 /-- Names outside the register/input family read 0. -/
@@ -913,7 +910,7 @@ theorem CdoM.toNat_denote0 {Γr Γi Γm Γc wOut} (c : CdoM Γr Γi Γm Γc wOut
       rw [h0 i, envOfC_names names _ hinj]
       show natJoin (natJoin (c.irState inp t) (fun j => (inp t j).toNat)) (c.irReads inp t) ⟨i.val, _⟩ = _
       unfold natJoin
-      rw [dif_pos i.isLt]
+      rw [Tools.LintCompat.ditePos i.isLt]
       exact natJoin_eq_join _ _ i) e] at h
   exact Option.some.inj h
 
@@ -947,17 +944,17 @@ theorem CdoM.memUpd_natView {Γr Γi Γm Γc wOut} (c : CdoM Γr Γi Γm Γc wOu
     omega
   simp only [CMem.natView, CdoM.memUpd, mask, Nat.mod_eq_of_lt hav, Nat.mod_eq_of_lt hdv]
   by_cases hi : i < 2 ^ (Γm.get k).1
-  · rw [if_pos hi, if_pos hi]
+  · rw [Tools.LintCompat.ifPos hi, Tools.LintCompat.ifPos hi]
     have haddr : (BitVec.ofNat (Γm.get k).1 i = (c.writes k).1.denote ρ) ↔ i = av := by
       rw [BitVec.toNat_eq, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hi, hwa]
     by_cases he : ev ≠ 0
-    · rw [if_pos he]
+    · rw [Tools.LintCompat.ifPos he]
       by_cases hia : i = av
-      · rw [if_pos hia, if_pos ⟨hen.mpr he, haddr.mpr hia⟩, hwd]
-      · rw [if_neg hia, if_neg (fun h => hia (haddr.mp h.2))]
-    · rw [if_neg he, if_neg (fun h => he (hen.mp h.1))]
+      · rw [Tools.LintCompat.ifPos hia, Tools.LintCompat.ifPos ⟨hen.mpr he, haddr.mpr hia⟩, hwd]
+      · rw [Tools.LintCompat.ifNeg hia, Tools.LintCompat.ifNeg (fun h => hia (haddr.mp h.2))]
+    · rw [Tools.LintCompat.ifNeg he, Tools.LintCompat.ifNeg (fun h => he (hen.mp h.1))]
   · have : ¬ i = av := by omega
-    rw [if_neg hi, if_neg this, ite_self, if_neg hi]
+    rw [Tools.LintCompat.ifNeg hi, Tools.LintCompat.ifNeg this, ite_self, Tools.LintCompat.ifNeg hi]
 
 /-- The IR's synchronous read: the latched `mask dw (mems name (mask aw
     av))` is the contents at the address `av` (in the deep view). -/
@@ -966,7 +963,7 @@ theorem CMem.natView_latch {Γm : List MemSig} (μ : CMem Γm) (k : Fin Γm.leng
     mask dw (μ.natView k (mask aw av)) = (μ k (BitVec.ofNat _ av)).toNat := by
   subst haw; subst hdw
   simp only [CMem.natView, mask]
-  erw [if_pos (Nat.mod_lt _ (Nat.two_pow_pos _))]
+  erw [Tools.LintCompat.ifPos (Nat.mod_lt _ (Nat.two_pow_pos _))]
   rw [Nat.mod_eq_of_lt (BitVec.isLt _)]
   congr 2
   apply BitVec.eq_of_toNat_eq
@@ -1171,7 +1168,7 @@ theorem CdoW.irWiresAt_eq (c : CdoW Γr Γi Γw wOut)
   | succ n ih =>
     simp only [CdoW.irWiresAt, CdoW.wiresAt]
     by_cases hj : j.val = n
-    · rw [if_pos hj, if_pos hj]
+    · rw [Tools.LintCompat.ifPos hj, Tools.LintCompat.ifPos hj]
       rw [CExpr.compile_correct names _ _ (CEnv.join ρ (c.wiresAt ρ n))
         (fun k => weOfC_names names _ hinj k)
         (fun k => by
@@ -1180,7 +1177,7 @@ theorem CdoW.irWiresAt_eq (c : CdoW Γr Γi Γw wOut)
           funext m
           exact ih m)]
       rfl
-    · rw [if_neg hj, if_neg hj]
+    · rw [Tools.LintCompat.ifNeg hj, Tools.LintCompat.ifNeg hj]
       exact ih j
 
 theorem CdoW.irWires_eq (c : CdoW Γr Γi Γw wOut)
@@ -1285,7 +1282,7 @@ theorem CdoW.irWiresAt_stable {Γr Γi Γw : List Nat} {wOut : Nat} (c : CdoW Γ
     · subst h; rfl
     · have hlt : j.val < n := by omega
       show (if j.val = n then _ else c.irWiresAt names ρ n j) = _
-      rw [if_neg h]
+      rw [Tools.LintCompat.ifNeg h]
       exact ih j hlt
 
 theorem CdoW.irWires_eq_at {Γr Γi Γw : List Nat} {wOut : Nat} (c : CdoW Γr Γi Γw wOut)
@@ -1298,7 +1295,7 @@ theorem CdoW.irWires_eq_at {Γr Γi Γw : List Nat} {wOut : Nat} (c : CdoW Γr �
   unfold CdoW.irWires
   rw [c.irWiresAt_stable names ρ Γw.length j j.isLt]
   show (if j.val = j.val then _ else _) = _
-  rw [if_pos rfl]
+  rw [Tools.LintCompat.ifPos rfl]
 
 
 
@@ -3066,7 +3063,7 @@ elab "#verify_elab_deep" id:ident : command =>
         -- constants
         liftCoreM <| addAndCompile <| .defnDecl {
           name := bodyId.getId, levelParams := []
-          type := mkApp (mkConst ``List [levelZero]) (mkConst ``Sparkle.IR.AST.Stmt)
+          type := mkApp (mkConst ``List [Lean.Level.zero]) (mkConst ``Sparkle.IR.AST.Stmt)
           value := toExpr bodyO, hints := .abbrev, safety := .safe }
         liftCoreM <| Lean.enableRealizationsForConst bodyId.getId
         let weBody ← do
@@ -3077,8 +3074,8 @@ elab "#verify_elab_deep" id:ident : command =>
         elabSyncS (← `(def $weMId : Sparkle.IR.Semantics.WEnv := fun n => $weBody))
         liftCoreM <| addAndCompile <| .defnDecl {
           name := wtLId.getId, levelParams := []
-          type := mkApp (mkConst ``List [levelZero])
-            (mkApp2 (mkConst ``Prod [levelZero, levelZero]) (mkConst ``String) (mkConst ``Nat))
+          type := mkApp (mkConst ``List [Lean.Level.zero])
+            (mkApp2 (mkConst ``Prod [Lean.Level.zero, Lean.Level.zero]) (mkConst ``String) (mkConst ``Nat))
           value := toExpr wt.toList, hints := .abbrev, safety := .safe }
         liftCoreM <| Lean.enableRealizationsForConst wtLId.getId
         elabSyncS (← `(def $wtMId : Std.HashMap String Nat :=
@@ -3402,7 +3399,7 @@ elab "#verify_elab_deep" id:ident : command =>
           if masked then
             liftCoreM <| addAndCompile <| .defnDecl {
               name := bodyXId.getId, levelParams := []
-              type := mkApp (mkConst ``List [levelZero]) (mkConst ``Sparkle.IR.AST.Stmt)
+              type := mkApp (mkConst ``List [Lean.Level.zero]) (mkConst ``Sparkle.IR.AST.Stmt)
               value := toExpr bodyX, hints := .abbrev, safety := .safe }
             liftCoreM <| Lean.enableRealizationsForConst bodyXId.getId
             let dmX := Sparkle.IR.Optimize.buildDefMap bodyX
@@ -4151,7 +4148,7 @@ elab "#verify_elab_deep" id:ident : command =>
     let addStmtList (id : Ident) (l : List Sparkle.IR.AST.Stmt) : CommandElabM Unit := do
       liftCoreM <| addAndCompile <| .defnDecl {
         name := id.getId, levelParams := []
-        type := mkApp (mkConst ``List [levelZero]) (mkConst ``Sparkle.IR.AST.Stmt)
+        type := mkApp (mkConst ``List [Lean.Level.zero]) (mkConst ``Sparkle.IR.AST.Stmt)
         value := toExpr l, hints := .abbrev, safety := .safe }
       liftCoreM <| Lean.enableRealizationsForConst id.getId
     let outT0 : Term ← if hasMem then `(CdoM.out $deepId) else `(Cdo.out $deepId)
@@ -4215,7 +4212,7 @@ elab "#verify_elab_deep" id:ident : command =>
         fun n => $weBody))
       liftCoreM <| addAndCompile <| .defnDecl {
         name := bodyId.getId, levelParams := []
-        type := mkApp (mkConst ``List [levelZero])
+        type := mkApp (mkConst ``List [Lean.Level.zero])
           (mkConst ``Sparkle.IR.AST.Stmt)
         value := toExpr (deepOrderBody m.body),
         hints := .abbrev, safety := .safe }
@@ -4230,15 +4227,15 @@ elab "#verify_elab_deep" id:ident : command =>
         ++ (combos.map (·.2.1))
       liftCoreM <| addAndCompile <| .defnDecl {
         name := stopLId.getId, levelParams := []
-        type := mkApp (mkConst ``List [levelZero]) (mkConst ``String)
+        type := mkApp (mkConst ``List [Lean.Level.zero]) (mkConst ``String)
         value := toExpr stopL, hints := .abbrev, safety := .safe }
       liftCoreM <| Lean.enableRealizationsForConst stopLId.getId
       elabSync (← `(def $stopAtMId : Std.HashMap String Bool :=
         ($stopLId).foldl (fun h n => h.insert n true) {}))
       liftCoreM <| addAndCompile <| .defnDecl {
         name := wtLId.getId, levelParams := []
-        type := mkApp (mkConst ``List [levelZero])
-          (mkApp2 (mkConst ``Prod [levelZero, levelZero])
+        type := mkApp (mkConst ``List [Lean.Level.zero])
+          (mkApp2 (mkConst ``Prod [Lean.Level.zero, Lean.Level.zero])
             (mkConst ``String) (mkConst ``Nat))
         value := toExpr wt.toList, hints := .abbrev, safety := .safe }
       liftCoreM <| Lean.enableRealizationsForConst wtLId.getId
@@ -5707,9 +5704,9 @@ elab "#verify_elab_deep" id:ident : command =>
             | _ => `(tactic| (simp only [CdoM.irReads]; exact BitVec.isLt _))
           bndTacs := bndTacs.push (← `(tactic| by_cases $hId:ident : $predT:term))
           bndTacs := bndTacs.push (← `(tactic| rotate_left))
-          bndTacs := bndTacs.push (← `(tactic| set_option linter.deprecated false in rw [if_neg $hId:ident]))
+          bndTacs := bndTacs.push (← `(tactic| rw [Tools.LintCompat.ifNeg $hId:ident]))
           bndTacs := bndTacs.push (← `(tactic| rotate_left))
-          bndTacs := bndTacs.push (← `(tactic| set_option linter.deprecated false in rw [if_pos $hId:ident, beq_iff_eq.mp $hId:ident, $wRfl:term]))
+          bndTacs := bndTacs.push (← `(tactic| rw [Tools.LintCompat.ifPos $hId:ident, beq_iff_eq.mp $hId:ident, $wRfl:term]))
           bndTacs := bndTacs.push closer
         bndTacs := bndTacs.push (← `(tactic| exact Nat.two_pow_pos _))
         elabSync (← `(theorem $dEnvStBndId $paramBinders* (t : Nat)

@@ -29,3 +29,10 @@ jobs:
 
     - name: Lint Sparkle with warnings as errors
       run: lake --wfail lint Sparkle
+
+    - name: Lint Tools with warnings as errors (excluding missing-doc warnings)
+      run: |
+        find Tools -name '*.lean' -print \
+          | sed 's#/#.#g; s#\.lean$##' \
+          | sort -u \
+          | xargs -n 1 lake --wfail lint --builtin-only --linters=.all,-.missingDocs

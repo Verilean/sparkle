@@ -1,3 +1,4 @@
+import Tools.LintCompat
 import Tools.VedU1Table
 
 /-!
@@ -377,7 +378,7 @@ theorem kv_sound (Fn : Nat → Form) : ∀ (f p v : Nat), kv Fn f p = some v →
     | alias j =>
       rw [hf] at h
       by_cases hj : j < p
-      · simp only [hj, if_true] at h
+      · simp only [hj, Tools.LintCompat.ifTrue] at h
         obtain ⟨hp, hv⟩ := ih j v h
         refine ⟨PureAt.alias hf hj hp, fun x => ?_⟩
         rw [V_eq x Fn p (by rw [hf]; intro k hk; simp [Form.reads] at hk; omega), hf]
@@ -412,13 +413,13 @@ theorem skeleton_val (Fn : Nat → Form) (t : Nat) (ht : 1 ≤ t) (hv : ValidN F
     intro j hj
     have hr := hv (3 * t + (j + 1)) (by omega)
     rw [h2 (j + 1) (by omega) (by omega)] at hr
-    simp only [E, if_neg (Nat.succ_ne_zero j)]
+    simp only [E, Tools.LintCompat.ifNeg (Nat.succ_ne_zero j)]
     rw [V_eq x Fn _ (by rw [h2 (j + 1) (by omega) (by omega)]; exact hr), h2 (j + 1) (by omega) (by omega)]
     simp only [Form.ev]
     by_cases hj0 : j = 0
     · subst hj0; simp
     · have : ¬ (j + 1 = 1) := by omega
-      simp only [this, if_false, hj0, if_false]
+      simp only [this, Tools.LintCompat.ifFalse, hj0, Tools.LintCompat.ifFalse]
       have e : 3 * t + (j + 1) - 1 = 3 * t + j := by omega
       rw [e]
   have hcv : ∀ j, j ≤ t → E j = cv (fun i => if x = i then 1 else 0) (fun i => tbl.getD i 0 % 2 ^ w) t (last % 2 ^ w) j := by
@@ -433,7 +434,7 @@ theorem skeleton_val (Fn : Nat → Form) (t : Nat) (ht : 1 ≤ t) (hv : ValidN F
       rw [hc _ hk, hd _ hk x]
   have hfin : V x Fn (4 * t) = E t := by
     have : 4 * t = 3 * t + t := by omega
-    simp only [E, if_neg (by omega : t ≠ 0)]
+    simp only [E, Tools.LintCompat.ifNeg (by omega : t ≠ 0)]
     rw [this]
   have hr3 := hv (4 * t + 1) (by omega)
   rw [h3] at hr3
@@ -480,17 +481,17 @@ theorem Wt_inj (t : Nat) : ∀ a b, a < 4 * t + 2 → b < 4 * t + 2 → Wt t a =
     exact (nm_inj (kind a) (kind b) h).2
   · rw [Wt_lt t a ha', Wt_ge t b (by omega)] at h
     by_cases hb4 : b = 4 * t
-    · simp only [hb4, if_true] at h; exact absurd h (nm_ne_of_ne_t g1 _ _)
-    · simp only [hb4, if_false] at h; exact absurd h (nm_ne_of_ne_t g2 _ _)
+    · simp only [hb4, Tools.LintCompat.ifTrue] at h; exact absurd h (nm_ne_of_ne_t g1 _ _)
+    · simp only [hb4, Tools.LintCompat.ifFalse] at h; exact absurd h (nm_ne_of_ne_t g2 _ _)
   · rw [Wt_ge t a (by omega), Wt_lt t b hb'] at h
     by_cases ha4 : a = 4 * t
-    · simp only [ha4, if_true] at h; exact absurd h.symm (nm_ne_of_ne_t g1 _ _)
-    · simp only [ha4, if_false] at h; exact absurd h.symm (nm_ne_of_ne_t g2 _ _)
+    · simp only [ha4, Tools.LintCompat.ifTrue] at h; exact absurd h.symm (nm_ne_of_ne_t g1 _ _)
+    · simp only [ha4, Tools.LintCompat.ifFalse] at h; exact absurd h.symm (nm_ne_of_ne_t g2 _ _)
   · rw [Wt_ge t a (by omega), Wt_ge t b (by omega)] at h
     by_cases h1 : a = 4 * t <;> by_cases h2 : b = 4 * t
     · omega
-    · simp only [h1, h2, if_true, if_false] at h; exact absurd h ne_go
-    · simp only [h1, h2, if_true, if_false] at h; exact absurd h.symm ne_go
+    · simp only [h1, h2, Tools.LintCompat.ifTrue, Tools.LintCompat.ifFalse] at h; exact absurd h ne_go
+    · simp only [h1, h2, Tools.LintCompat.ifTrue, Tools.LintCompat.ifFalse] at h; exact absurd h.symm ne_go
     · omega
 
 theorem Wt_ne_inp (t : Nat) (inp : String) (h1 : inp.toList[1]? ≠ some 't') (h2 : inp ≠ "_gen_out")

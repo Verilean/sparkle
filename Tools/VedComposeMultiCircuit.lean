@@ -1,3 +1,4 @@
+import Tools.LintCompat
 import Lean
 import Tools.VedComposeMultiLoop
 import Sparkle.Core.CircuitMonad
@@ -34,7 +35,7 @@ register_option ved.compose.noReach : Bool := {
 
 /-- The effective `noReach`: an explicit `ved.compose.noReach` (true or false) wins; unset, it is on exactly when `ved.compose.connect` is on. -/
 def noReachEff (o : Lean.Options) : Bool :=
-  match o.find `ved.compose.noReach with
+  match o.find? `ved.compose.noReach with
   | some (.ofBool b) => b
   | _ => o.getBool `ved.compose.connect false
 
@@ -171,7 +172,7 @@ theorem loop_append {dom : DomainConfig} (αA αB : List Type) [Inhabited (HList
     rw [Signal.loopGo_eq]
     exact (hA t _ _ (fun i hi => by
       show (if i < t then Signal.loopGo (fun x => packRegister αA iA (WA x)) i else default) = _
-      rw [if_pos hi]; rfl)).symm
+      rw [Tools.LintCompat.ifPos hi]; rfl)).symm
   have hB : ∀ t (x x' : Signal dom (HList αA)) (y y' : Signal dom (HList αB)), (∀ i, i < t → x.val i = x'.val i) →
        (∀ i, i < t → y.val i = y'.val i) → (packRegister αB iB (WB x y)).val t = (packRegister αB iB (WB x' y')).val t := by
     intro t x x' y y' hx hy
@@ -185,7 +186,7 @@ theorem loop_append {dom : DomainConfig} (αA αB : List Type) [Inhabited (HList
     rw [Signal.loopGo_eq]
     exact (hB t _ _ _ _ (fun _ _ => rfl) (fun i hi => by
       show (if i < t then Signal.loopGo (fun y => packRegister αB iB (WB (loopA iA WA) y)) i else default) = _
-      rw [if_pos hi]; rfl)).symm
+      rw [Tools.LintCompat.ifPos hi]; rfl)).symm
   have e1 : Signal.map (htake αA) (⟨fun i => happend αA ((loopA iA WA).val i) ((loopB iA iB WA WB).val i)⟩ :
         Signal dom (HList (αA ++ αB))) = loopA iA WA :=
     Tools.VedU2HierMulti.signal_ext (fun i => htake_happend αA _ _)

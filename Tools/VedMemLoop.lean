@@ -286,8 +286,6 @@ elab "ved_dbg_state" : tactic => do
     if let some g := gs[gi2]? then
       let t ← g.withContext do return toString (← ppExpr (← instantiateMVars (← g.getType)))
       out := out ++ s!"\nGOAL{gi2} ({t.length} chars):\n" ++ t.take 1500 ++ "\n.....\n" ++ (t.drop (t.length - 1200)).toString
-  if let some g := gs.find? (fun g => true) then
-    let _ := g
   for g in gs do
     let tg ← g.withContext do instantiateMVars (← g.getType)
     if (Tools.VedU1WireShare.loopsDag tg).size > 0 then

@@ -1,3 +1,4 @@
+import Tools.LintCompat
 import Lean
 import Tools.VedComposeStep
 import Tools.VedU2HierMultiBundle
@@ -350,7 +351,7 @@ theorem refs_bnS (we : WEnv) (hi lo : Nat) (e : Expr) (x : String) (hx : x ∈ r
       cases ha : alignedIdx we names hi lo with
       | none => simpa [hm, ha, refs] using hx
       | some k =>
-        simp only [hm, ha, refs, refsL, List.append_nil, List.mem_singleton] at hx
+        simp only [hm, ha, refs, List.mem_singleton] at hx
         obtain ⟨hk, _⟩ := alignedIdx_spec we names hi lo k ha
         have hes := refNames_eq es names hm
         subst hes
@@ -363,11 +364,11 @@ theorem refs_bnS (we : WEnv) (hi lo : Nat) (e : Expr) (x : String) (hx : x ∈ r
     split at hx
     · exact hx
     · simpa [refs] using hx
-  | const _ _ => simpa [bnS, refs] using hx
-  | op _ _ => simpa [bnS, refs] using hx
-  | slice _ _ _ => simpa [bnS, refs] using hx
-  | sliceDim _ _ _ => simpa [bnS, refs] using hx
-  | index _ _ => simpa [bnS, refs] using hx
+  | const _ _ => simp [bnS, refs] at hx
+  | op _ _ => simp [bnS, refs] at hx; exact hx
+  | slice _ _ _ => simp [bnS, refs] at hx; exact hx
+  | sliceDim _ _ _ => simp [bnS, refs] at hx
+  | index _ _ => simp [bnS, refs] at hx
 
 theorem refs_bn (we : WEnv) : ∀ n e x, x ∈ refs (bn we n e) → x ∈ refs e := by
   intro n
@@ -463,8 +464,8 @@ theorem WOKb_sound (we : WEnv) (m : Module) (b : List Stmt) (h : WOKb we m b = t
   intro l r hr
   unfold Atab at hr
   by_cases hm : (outsOf m).contains l = true
-  · rw [if_pos hm] at hr; cases hr
-  · rw [if_neg hm] at hr
+  · rw [Tools.LintCompat.ifPos hm] at hr; cases hr
+  · rw [Tools.LintCompat.ifNeg hm] at hr
     have hm2 := asgOf_mem hr
     have h3 := List.all_eq_true.mp h _ hm2
     have hc' : (outsOf m).contains l = false := by simpa using hm
@@ -546,11 +547,11 @@ theorem cone_connect (d : Design) (m : Module) (b0 : List Stmt)
   simp only [cutNames, List.mem_append] at hcut
   unfold leafEnv
   rcases hcut with (h | h) | h
-  · rw [if_pos h]; exact hEin x h
-  · rw [if_neg (hri x h), if_pos h]; exact hEreg x h
+  · rw [Tools.LintCompat.ifPos h]; exact hEin x h
+  · rw [Tools.LintCompat.ifNeg (hri x h), Tools.LintCompat.ifPos h]; exact hEreg x h
   · obtain ⟨mn, i, cs, hi, hy⟩ := mem_instOutsOf d b0 x h
     have hw := instOutsOf_sub_wrsH d b0 x h
-    rw [if_neg (hwi x hw), if_neg (hwr x hw)]
+    rw [Tools.LintCompat.ifNeg (hwi x hw), Tools.LintCompat.ifNeg (hwr x hw)]
     exact hEorc mn i cs hi x hy
 
 /-- **THE CONNECTION PROPOSITION WITH BUNDLE SLICES.**  As `cone_connect`, with the narrow normaliser `bn` applied to the
@@ -590,11 +591,11 @@ theorem cone_connect_bn (d : Design) (m : Module) (b0 : List Stmt)
   simp only [cutNames, List.mem_append] at hcut
   unfold leafEnv
   rcases hcut with (h | h) | h
-  · rw [if_pos h]; exact hEin x h
-  · rw [if_neg (hri x h), if_pos h]; exact hEreg x h
+  · rw [Tools.LintCompat.ifPos h]; exact hEin x h
+  · rw [Tools.LintCompat.ifNeg (hri x h), Tools.LintCompat.ifPos h]; exact hEreg x h
   · obtain ⟨mn, i, cs, hi, hy⟩ := mem_instOutsOf d b0 x h
     have hw := instOutsOf_sub_wrsH d b0 x h
-    rw [if_neg (hwi x hw), if_neg (hwr x hw)]
+    rw [Tools.LintCompat.ifNeg (hwi x hw), Tools.LintCompat.ifNeg (hwr x hw)]
     exact hEorc mn i cs hi x hy
 
 end Tools.VedComposeResearch
