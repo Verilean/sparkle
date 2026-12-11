@@ -3131,9 +3131,9 @@ def flattenDesign (design : Design) (svDesign : SVDesign := { modules := [] }) :
       | .register n clk rst input init => .register n clk rst (genExpr input) init
       | .inst mn in_ conns => .inst mn in_ (conns.map fun (p, e) => (p, genExpr e))
       | .memory n aw dw clk wa wd we ra rd combo ew er =>
-        .memory n aw dw clk (genExpr wa) (genExpr wd) (genExpr we) (genExpr ra) rd combo
+        .memory n aw dw clk (genExpr wa) (genExpr wd) (genExpr we) (genExpr ra) (addGen rd) combo
           (ew.map fun (a, d, e) => (genExpr a, genExpr d, genExpr e))
-          (er.map fun (a, r) => (genExpr a, r))
+          (er.map fun (a, r) => (genExpr a, addGen r))
 
     let flatModule : Module := {
       name := top.name
