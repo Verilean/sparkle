@@ -1678,6 +1678,12 @@ lean_exe «reset-kind-check» where
   root := `Tests.SVParser.ResetKindCheck
   supportInterpreter := true
 
+-- C backend wide (>64-bit) multiply through the JIT (cc -O2): exact products of
+-- 80-bit and 416-bit operands, raw and optimized design.
+lean_exe «wide-mul-jit-test» where
+  root := `Tests.Compiler.WideMulJITTest
+  supportInterpreter := true
+
 lean_exe «verilog-sim-le» where
   root := `Examples.SVParser.VerilogSim
   supportInterpreter := true
