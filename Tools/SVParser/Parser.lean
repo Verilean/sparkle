@@ -103,6 +103,19 @@ where
   containsSubstrP (s sub : String) : Bool :=
     (s.splitOn sub).length > 1
 
+/-- System tasks with no effect on design state (simulation output / control). -/
+def benignSysTasks : List String :=
+  ["$display", "$displayb", "$displayh", "$displayo", "$write", "$writeb",
+   "$writeh", "$writeo", "$strobe", "$monitor", "$finish", "$stop", "$fatal",
+   "$error", "$warning", "$info", "$fdisplay", "$fwrite", "$fstrobe",
+   "$fmonitor", "$fflush", "$fclose"]
+
+/-- System functions that only compute a value. -/
+def pureSysFuncs : List String :=
+  ["$signed", "$unsigned", "$clog2", "$time", "$stime", "$realtime", "$bits",
+   "$isunknown", "$onehot", "$onehot0", "$countones", "$rtoi", "$itor",
+   "$test$plusargs"]
+
 -- ============================================================================
 -- Expression parsing (all mutually recursive)
 -- ============================================================================
@@ -443,7 +456,13 @@ partial def parseStmt : P SVStmt := do
   -- lost its structure (no reset, holds replaced by the reset constants).
   match ← attempt (matchStr "$") with
   | some _ =>
-    let _ ← identifier
+    let task ← identifier
+    -- Only tasks with no effect on the design are dropped.  Any other task
+    -- (`$readmemh`, `$readmemb`, user-defined ones, …) changes state or is
+    -- unknown: the statement fails, so the enclosing always block goes to
+    -- the skipped-block check, which refuses it instead of losing it.
+    unless benignSysTasks.contains ("$" ++ task) do
+      fail s!"system task ${task} is not supported"
     match ← attempt lparen with
     | some _ =>
       let mut depth : Nat := 1
@@ -779,19 +798,6 @@ def stripNoise (cs : Array Char) (lo hi : Nat) : Array Char := Id.run do
     else
       out := out.push c; i := i + 1
   return out
-
-/-- System tasks with no effect on design state (simulation output / control). -/
-def benignSysTasks : List String :=
-  ["$display", "$displayb", "$displayh", "$displayo", "$write", "$writeb",
-   "$writeh", "$writeo", "$strobe", "$monitor", "$finish", "$stop", "$fatal",
-   "$error", "$warning", "$info", "$fdisplay", "$fwrite", "$fstrobe",
-   "$fmonitor", "$fflush", "$fclose"]
-
-/-- System functions that only compute a value. -/
-def pureSysFuncs : List String :=
-  ["$signed", "$unsigned", "$clog2", "$time", "$stime", "$realtime", "$bits",
-   "$isunknown", "$onehot", "$onehot0", "$countones", "$rtoi", "$itor",
-   "$test$plusargs"]
 
 /-- Words that may be followed by `(` or `;` without being a task/function call. -/
 def stmtKeywords : List String :=

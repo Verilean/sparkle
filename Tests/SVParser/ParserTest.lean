@@ -2975,6 +2975,30 @@ endmodule
     | none => IO.println "PASS"; passed := passed + 1
   catch e => IO.println s!"FAIL: {e}"; failed := failed + 1
 
+  -- Test 83: a VALID always block (it parses) with a state-changing or
+  -- unknown system task is refused; the normal statement parser used to
+  -- accept every `$task` as an empty statement, so `$readmemh` vanished
+  -- without reaching the skipped-block check.  `$display` stays accepted.
+  IO.print "  Test 83: state-changing system tasks in a parsable block are refused... "
+  try
+    let mk := fun (stmt : String) => s!"
+module tasks (input clk, input a, output q);
+  reg [7:0] note;
+  always @(posedge clk) begin
+    {stmt}
+  end
+  assign q = a;
+endmodule
+"
+    let refused := ["$readmemh(\"f.hex\", note);", "$readmemb(\"f.bin\", note);",
+      "$mytask(note);", "$mytask;"]
+    let accepted := ["$display(\"x=%d\", a);", "$finish;", "$write(\"(\");"]
+    match refused.find? (fun st => lowers (mk st)), accepted.find? (fun st => !lowers (mk st)) with
+    | some st, _ => IO.println s!"FAIL: accepted `{st}`"; failed := failed + 1
+    | none, some st => IO.println s!"FAIL: refused `{st}`"; failed := failed + 1
+    | none, none => IO.println "PASS"; passed := passed + 1
+  catch e => IO.println s!"FAIL: {e}"; failed := failed + 1
+
   -- Test 82: CSE must not drop a wire that a register names in its reset
   -- (or clock) field.  VexRiscv's `pcReg <= externalResetVector` is lowered
   -- with the synthesized reset wire `_no_rst = 1'b0`; CSE merged that assign
