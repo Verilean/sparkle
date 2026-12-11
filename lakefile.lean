@@ -7,7 +7,6 @@ open Lake DSL
 package «sparkle» where
   version := v!"0.2.2"
   builtinLint := true
-  leanOptions := #[⟨`linter.all, true⟩, ⟨`linter.missingDocs, false⟩]
 
 -- Pinned to the revision Reservoir verifies against v4.32.1.  `main` is
 -- newer (9389649) but its own lean-toolchain still says v4.31.0; the pin
@@ -201,7 +200,8 @@ def sparkleCSrcDir : System.FilePath :=
 lean_lib «Sparkle» where
   -- Missing API docs and type/namespace names such as Signal.Signal are
   -- intentional API structure; enforce the remaining Lean linters for Sparkle.
-  leanOptions := #[⟨`linter.extra.dupNamespace, false⟩]
+  leanOptions := #[⟨`linter.all, true⟩, ⟨`linter.missingDocs, false⟩,
+    ⟨`linter.extra.dupNamespace, false⟩]
   precompileModules := true
   -- Force the two extern archives whole-into the precompiled
   -- `libsparkle_Sparkle.so` so it self-resolves `sparkle_cache_get` /
