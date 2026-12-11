@@ -305,7 +305,7 @@ jobs:
     # same RTL and firmware, then counts executed instructions per cycle
     # against the committed golden C and FAILS outside ±3 %.
     - name: "Install valgrind (exact instruction counts)"
-      run: sudo apt-get install -y valgrind
+      run: sudo apt-get update && sudo apt-get install -y valgrind
 
     - name: "LiteX: JIT vs Verilator co-simulation + instruction-count gate"
       run: BENCH_JSON=litex-bench-results.json WORK=/tmp/sparkle-gate bench/gate/run.sh
