@@ -32,7 +32,7 @@ jobs:
 
     - name: Lint Tools with warnings as errors (excluding missing-doc warnings)
       run: |
-        find Tools -name '*.lean' -print \
+        # Tools has no umbrella target, so discover and lint each module separately.
+        find Tools -type f -name '*.lean' -print \
           | sed 's#/#.#g; s#\.lean$##' \
-          | sort -u \
-          | xargs -n 1 lake --wfail lint --builtin-only --linters=.all,-.missingDocs
+          | xargs -r -n 1 lake --wfail lint
