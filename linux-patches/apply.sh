@@ -64,9 +64,12 @@ if [ -f "${LINUX_DIR}/.config" ]; then
     echo "  + set CONFIG_SPARKLE_BITNET=y in .config"
 fi
 
-# 6. Optional debug-trace patch (apply if present and not already applied).
+# 6. Optional debug-trace patch, only with SPARKLE_LINUX_DEBUG_TRACE=1.
+#    Its 'B' tracepoint stores to the UART's physical address after the MMU
+#    is on, which is a store page fault: with it applied (or half applied,
+#    when the init/main.c hunk does not fit) Linux loops in head.S.
 DEBUG_PATCH="${PATCH_DIR}/debug-uart-trace.patch"
-if [ -f "${DEBUG_PATCH}" ]; then
+if [ "${SPARKLE_LINUX_DEBUG_TRACE:-0}" = "1" ] && [ -f "${DEBUG_PATCH}" ]; then
     if ! grep -q 'SPARKLE-DEBUG' "${LINUX_DIR}/init/main.c" 2>/dev/null; then
         if patch -d "${LINUX_DIR}" -p1 --forward --silent < "${DEBUG_PATCH}"; then
             echo "  + applied debug-uart-trace.patch"
