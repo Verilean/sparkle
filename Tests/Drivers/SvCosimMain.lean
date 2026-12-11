@@ -75,7 +75,7 @@ def wordsOf64 (w : Nat) : Nat := (w + 63) / 64
     step as the data it samples — a testbench race, not a design
     difference (picorv32_wb). -/
 def isClockName (n : String) : Bool :=
-  let base := if n.endsWith "_i" then n.dropRight 2 else n
+  let base := if n.endsWith "_i" then (n.dropEnd 2).toString else n
   n == "clock" || n == "clk" || base.endsWith "clk" || base.endsWith "clock"
 
 /-- Scripted resets and their active level: `some true` = active-high
@@ -84,7 +84,7 @@ def isClockName (n : String) : Bool :=
     CPU is not re-reset on half of all cycles by random data.  Other
     reset-like names (`io_reset`, `debugReset`) stay random data. -/
 def resetLevel? (n : String) : Option Bool :=
-  let base := if n.endsWith "_i" then n.dropRight 2 else n
+  let base := if n.endsWith "_i" then (n.dropEnd 2).toString else n
   if base == "reset" || base == "rst" || base.endsWith "_rst" && n.endsWith "_i"
       || base.endsWith "_reset" && n.endsWith "_i" then some true
   else if base == "resetn" || base == "rstn" || base == "rst_n" || base == "reset_n"
@@ -352,11 +352,11 @@ def zeroInitLines (path : String) (scalars : List String)
 /-- Memories in Sparkle's emitted Verilog: `logic [w-1:0] name [0:N-1];`. -/
 def emittedArrays (src : String) : List (String × Nat) :=
   (src.splitOn "\n").filterMap fun line =>
-    let toks := (line.trim.splitOn " ").filter (· != "")
+    let toks := (line.trimAscii.toString.splitOn " ").filter (· != "")
     match toks.reverse with
     | range :: name :: _ =>
       if toks.head? == some "logic" && range.startsWith "[0:" && range.endsWith "];" then
-        ((range.drop 3).dropRight 2).toString.toNat?.map fun hi => (name, hi + 1)
+        ((range.drop 3).dropEnd 2).toString.toNat?.map fun hi => (name, hi + 1)
       else none
     | _ => none
 
@@ -392,7 +392,7 @@ partial def rtZeroInit (rtDir file path : String) (recurse : Bool) (depth : Nat 
   let mut out := zeroInitLines path [] (emittedArrays src)
   if recurse then
     for line in src.splitOn "\n" do
-      match (line.trim.splitOn " ").filter (· != "") with
+      match (line.trimAscii.toString.splitOn " ").filter (· != "") with
       | modName :: instName :: conn :: _ =>
         if conn.startsWith "(." then
           out := out ++ (← rtZeroInit rtDir s!"{modName}.sv" s!"{path}.{instName}" true (depth + 1))
