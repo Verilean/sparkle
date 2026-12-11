@@ -1,13 +1,12 @@
 #!/usr/bin/env bash
 # Run inside a kjob Pod from the repo root: bash notes/bitnet/soc_grep.sh
-# Shows how the BitNet FFN appears in the generated SoC Verilog and JIT C.
+# Builds the SoC, shows the FFN tail in the generated Verilog and JIT C, and keeps both files in the Job state dir.
 set -u
 kjob lake env bash -c '
 lake build IP.RV32.SoCVerilog >/dev/null 2>&1 || { echo build failed; exit 1; }
 SV=verilator/generated_soc.sv; C=verilator/generated_soc_jit.c
-for f in $SV $C; do echo "== $f: $(wc -l < $f) lines"; done
-echo "== SV decls/assigns for FFN names"
-grep -nE "_gen_(gateAcc|accExt|scaleExt|prod|xExt|gateActivated|sum|top2|bitnetOut|aiInputReg|mmioRdata)(_[0-9]+)?\b" $SV | grep -E "logic|assign" | cut -c1-260 | head -60
-echo "== C lines for FFN names"
-grep -nE "_gen_(gateAcc|accExt|scaleExt|prod|xExt|gateActivated|sum|top2|mmioRdata)(_[0-9]+)?\b" $C | cut -c1-260 | head -60
+if [ -n "${KJOB_STATE_DIR:-}" ]; then mkdir -p "$KJOB_STATE_DIR/out" && cp $SV $C verilator/generated_soc_cppsim.h "$KJOB_STATE_DIR/out/" && echo "copied to $KJOB_STATE_DIR/out"; fi
+P="_gen_(downAcc|downAcc48|elemResult|bExt_1|aExt_1|downScaled|upAcc|upScaled)\b"
+echo "== SV"; grep -nE "$P" $SV | cut -c1-260 | head -30
+echo "== C";  grep -nE "$P" $C | cut -c1-260 | head -40
 '
