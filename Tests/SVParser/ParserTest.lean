@@ -2860,11 +2860,184 @@ endmodule
     else IO.println s!"FAIL: {r} (want [12255453] = 0x00BB00DD)"; failed := failed + 1
   catch e => IO.println s!"FAIL: {e}"; failed := failed + 1
 
-  -- Test 78 (PicoRV32 PCPI timeout): `if (x)` with a multi-bit `x` means
+  -- Tests 78-81: the skipped-always check is conservative.
+  let lowers := fun (src : String) => match parseAndLowerHierarchical src with
+    | .ok _ => true | .error _ => false
+  -- Test 78: increments and compound assignments are assignments.
+  IO.print "  Test 78: ++/--/compound assignment in an unparsable block driving a used signal is an error... "
+  try
+    let mk := fun (stmt : String) => s!"
+module bad (input clk, input a, output q);
+  reg [7:0] cnt;
+  always @(posedge clk) begin
+    {stmt}
+    foo bar baz;
+  end
+  assign q = cnt[0];
+endmodule
+"
+    let stmts := ["cnt++;", "cnt--;", "++cnt;", "--cnt;", "cnt += 1;", "cnt -= 1;",
+      "cnt |= 1;", "cnt &= 1;", "cnt ^= 1;", "cnt <<= 1;", "cnt >>= 1;",
+      "cnt <<<= 1;", "cnt >>>= 1;", "cnt[3:0] += 1;", "{cnt} *= 2;"]
+    match stmts.find? (fun st => lowers (mk st)) with
+    | some st => IO.println s!"FAIL: lowered (`{st}` dropped silently)"; failed := failed + 1
+    | none => IO.println "PASS"; passed := passed + 1
+  catch e => IO.println s!"FAIL: {e}"; failed := failed + 1
+
+  -- Test 79: a skipped block that drives only a register's clock or reset.
+  IO.print "  Test 79: skipped block driving only an internal clock/reset is an error... "
+  try
+    let clkMod := fun (stmt : String) => s!"
+module bad (input clk, input d, output reg r);
+  reg ck;
+  always @(posedge clk) begin
+    {stmt}
+    foo bar baz;
+  end
+  always @(posedge ck) r <= d;
+endmodule
+"
+    let rstMod := fun (stmt : String) => s!"
+module bad (input clk, input d, output reg r);
+  reg rstn;
+  always @(posedge clk) begin
+    {stmt}
+    foo bar baz;
+  end
+  always @(posedge clk or negedge rstn)
+    if (!rstn) r <= 1'b0; else r <= d;
+endmodule
+"
+    let a := clkMod "ck++;"
+    let b := clkMod "ck <= ~ck;"
+    let c := rstMod "rstn += 1;"
+    let d := rstMod "rstn <= 1'b1;"
+    match [a, b, c, d].find? lowers with
+    | some src => IO.println s!"FAIL: lowered, dropped silently:{src}"; failed := failed + 1
+    | none => IO.println "PASS"; passed := passed + 1
+  catch e => IO.println s!"FAIL: {e}"; failed := failed + 1
+
+  -- Test 80: debug-only blocks (system tasks, unread names) are accepted and
+  -- leave the module exactly as if the block were absent.
+  IO.print "  Test 80: debug-only skipped block is accepted and the module is unchanged... "
+  try
+    let withDbg := "
+module dbg (input clk, input a, output reg q);
+  reg [7:0] note;
+  integer n;
+  always @(posedge clk) begin
+    q <= a;
+  end
+  always @(posedge clk) begin
+    note++;
+    note += 8'd2;
+    $display(\"q = %d; note <= %d\", q, note);
+    if (a) $write(\"a=1\\n\");
+    foo bar baz;
+  end
+endmodule
+"
+    let without := "
+module dbg (input clk, input a, output reg q);
+  reg [7:0] note;
+  integer n;
+  always @(posedge clk) begin
+    q <= a;
+  end
+endmodule
+"
+    match parseAndLowerHierarchical withDbg, parseAndLowerHierarchical without with
+    | .ok d1, .ok d2 =>
+      if toString (repr d1) == toString (repr d2) then IO.println "PASS"; passed := passed + 1
+      else IO.println "FAIL: the debug-only block changed the module"; failed := failed + 1
+    | .error e, _ => IO.println s!"FAIL: debug-only block rejected: {e}"; failed := failed + 1
+    | _, .error e => IO.println s!"FAIL: control module rejected: {e}"; failed := failed + 1
+  catch e => IO.println s!"FAIL: {e}"; failed := failed + 1
+
+  -- Test 81: a block whose effects cannot be classified is refused even if
+  -- none of the names it visibly assigns is used.
+  IO.print "  Test 81: unclassifiable skipped block is refused... "
+  try
+    let mk := fun (stmt : String) => s!"
+module bad (input clk, input a, output q);
+  reg [7:0] note;
+  always @(posedge clk) begin
+    {stmt}
+    foo bar baz;
+  end
+  assign q = a;
+endmodule
+"
+    let stmts := ["do_something;", "do_something(a);", "$readmemh(\"f.hex\", note);",
+      "force note = 1;", "(a) ++;"]
+    match stmts.find? (fun st => lowers (mk st)) with
+    | some st => IO.println s!"FAIL: accepted `{st}`"; failed := failed + 1
+    | none => IO.println "PASS"; passed := passed + 1
+  catch e => IO.println s!"FAIL: {e}"; failed := failed + 1
+
+  -- Test 83: a VALID always block (it parses) with a state-changing or
+  -- unknown system task is refused; the normal statement parser used to
+  -- accept every `$task` as an empty statement, so `$readmemh` vanished
+  -- without reaching the skipped-block check.  `$display` stays accepted.
+  IO.print "  Test 83: state-changing system tasks in a parsable block are refused... "
+  try
+    let mk := fun (stmt : String) => s!"
+module tasks (input clk, input a, output q);
+  reg [7:0] note;
+  always @(posedge clk) begin
+    {stmt}
+  end
+  assign q = a;
+endmodule
+"
+    let refused := ["$readmemh(\"f.hex\", note);", "$readmemb(\"f.bin\", note);",
+      "$mytask(note);", "$mytask;"]
+    let accepted := ["$display(\"x=%d\", a);", "$finish;", "$write(\"(\");"]
+    match refused.find? (fun st => lowers (mk st)), accepted.find? (fun st => !lowers (mk st)) with
+    | some st, _ => IO.println s!"FAIL: accepted `{st}`"; failed := failed + 1
+    | none, some st => IO.println s!"FAIL: refused `{st}`"; failed := failed + 1
+    | none, none => IO.println "PASS"; passed := passed + 1
+  catch e => IO.println s!"FAIL: {e}"; failed := failed + 1
+
+  -- Test 82: CSE must not drop a wire that a register names in its reset
+  -- (or clock) field.  VexRiscv's `pcReg <= externalResetVector` is lowered
+  -- with the synthesized reset wire `_no_rst = 1'b0`; CSE merged that assign
+  -- into an earlier 1-bit zero assign, but the reset is a String field that
+  -- the rename never reaches, so CSim guarded the register with an undriven
+  -- local (garbage -> the register was forced to its init value).
+  IO.print "  Test 82: CSE keeps the driver of a register's reset wire... "
+  try
+    let m : Module :=
+      { name := "rv"
+        inputs := [⟨"clk", .bit⟩, ⟨"vec", .bitVector 8⟩]
+        outputs := [⟨"q", .bitVector 8⟩, ⟨"z", .bit⟩]
+        wires := [⟨"_no_rst", .bit⟩, ⟨"pc", .bitVector 8⟩]
+        body := [ .assign "z" (.const 0 1)
+                , .assign "_no_rst" (.const 0 1)
+                , .register "pc" "clk" ("_no_rst", .synchronous)
+                    (.op .mux [.ref "_no_rst", .ref "vec", .op .add [.ref "pc", .const 1 8]]) 0
+                , .assign "q" (.ref "pc") ] }
+    let d := Sparkle.IR.Optimize.optimizeDesign { topModule := "rv", modules := [m] }
+    match d.modules.head? with
+    | none => IO.println "FAIL: no module"; failed := failed + 1
+    | some o =>
+      let driven := o.body.any fun st => match st with
+        | .assign l _ => l == "_no_rst" | _ => false
+      let regKept := o.body.any fun st => match st with
+        | .register _ _ (r, _) _ _ => r == "_no_rst" | _ => false
+      if !regKept then IO.println "FAIL: register lost its reset"; failed := failed + 1
+      else if !driven then
+        IO.println "FAIL: `_no_rst` has no driver after optimization"; failed := failed + 1
+      else if (toCDesign d |>.splitOn "_no_rst = ").length < 2 then
+        IO.println "FAIL: C never assigns _no_rst"; failed := failed + 1
+      else IO.println "PASS"; passed := passed + 1
+  catch e => IO.println s!"FAIL: {e}"; failed := failed + 1
+
+  -- Test 84 (PicoRV32 PCPI timeout): `if (x)` with a multi-bit `x` means
   -- `x != 0`.  The path guard was ANDed with `x` bitwise, so only bit 0
   -- decided: the 4-bit down-counter went 15 → 14 and stopped, and the
   -- else branch (bitwise NOT) fired on every even value.
-  IO.print "  Test 78: multi-bit `if` condition is `!= 0` (PicoRV32 pcpi_timeout_counter)... "
+  IO.print "  Test 84: multi-bit `if` condition is `!= 0` (PicoRV32 pcpi_timeout_counter)... "
   try
     let v := "
 module cntdn (input clk, output [3:0] q, output [3:0] z);
@@ -2898,10 +3071,10 @@ endmodule
     else IO.println s!"FAIL: {r} (want [7, 0])"; failed := failed + 1
   catch e => IO.println s!"FAIL: {e}"; failed := failed + 1
 
-  -- Test 79 (LiteX power-on reset): `reg x = v;` is the power-on value.
+  -- Test 85 (LiteX power-on reset): `reg x = v;` is the power-on value.
   -- The initializer was parsed and discarded, so `crg_int_rst = 1'd1`
   -- started at 0 and the SoC never saw its reset.
-  IO.print "  Test 79: `reg x = v;` declaration initializer is the power-on value (LiteX crg_int_rst)... "
+  IO.print "  Test 85: `reg x = v;` declaration initializer is the power-on value (LiteX crg_int_rst)... "
   try
     let v := "
 module por (input clk, output [7:0] q, output r);
@@ -2924,11 +3097,11 @@ endmodule
     else IO.println s!"FAIL: {r} (want [200, 0])"; failed := failed + 1
   catch e => IO.println s!"FAIL: {e}"; failed := failed + 1
 
-  -- Test 80 (LiteX RAMs): a memory read into an INTERNAL wire.  Flat
+  -- Test 86 (LiteX RAMs): a memory read into an INTERNAL wire.  Flat
   -- lowering renames internal wires to `_gen_<name>` but left the
   -- memory's read-data name alone, so the readers saw an undriven wire
   -- and every such RAM read back 0.
-  IO.print "  Test 80: memory read into an internal wire survives flat lowering (LiteX sram/main_ram)... "
+  IO.print "  Test 86: memory read into an internal wire survives flat lowering (LiteX sram/main_ram)... "
   try
     let v := "
 module ramq (input clk, input [3:0] adr, input we, input [31:0] dat_w, output [31:0] dat_r);
@@ -2951,11 +3124,11 @@ endmodule
     else IO.println s!"FAIL: {r} (want [4661] = 0x1235)"; failed := failed + 1
   catch e => IO.println s!"FAIL: {e}"; failed := failed + 1
 
-  -- Test 81 (PicoRV32 reg_sh): a narrow register loaded from a wider
+  -- Test 87 (PicoRV32 reg_sh): a narrow register loaded from a wider
   -- wire is truncated to ITS width.  CSim took every `.ref` as already
   -- masked, so a chain made only of references got no mask at all and
   -- the 5-bit register kept bits 5-7 of its uint8 container.
-  IO.print "  Test 81: narrow register loaded from a wider wire is truncated (PicoRV32 reg_sh)... "
+  IO.print "  Test 87: narrow register loaded from a wider wire is truncated (PicoRV32 reg_sh)... "
   try
     let v := "
 module trunc (input clk, input en, input [31:0] v, output [7:0] q);
@@ -2973,7 +3146,7 @@ endmodule
     else IO.println s!"FAIL: {r} (want [31])"; failed := failed + 1
   catch e => IO.println s!"FAIL: {e}"; failed := failed + 1
 
-  -- Test 82 (CSim decision trees + in-place registers).  The JIT emits a
+  -- Test 88 (CSim decision trees + in-place registers).  The JIT emits a
   -- priority chain as nested `if`s and writes a register in place when
   -- nothing later needs its old value.  Three things that go wrong if
   -- that is done carelessly:
@@ -2983,7 +3156,7 @@ endmodule
   --   * registers that read each other (`a <= b; b <= a`) cannot both be
   --     written in place;
   --   * a shift chain must be written from the far end backwards.
-  IO.print "  Test 82: decision-tree fall-through, swap and shift chain keep non-blocking semantics... "
+  IO.print "  Test 88: decision-tree fall-through, swap and shift chain keep non-blocking semantics... "
   try
     let v := "
 module pri (input clk, input [3:0] s, output [7:0] q, output [7:0] ab, output [7:0] d1, output [7:0] d2);
@@ -3022,13 +3195,13 @@ endmodule
     else IO.println s!"FAIL: {r} (want [55, 3, 1, 1])"; failed := failed + 1
   catch e => IO.println s!"FAIL: {e}"; failed := failed + 1
 
-  -- Test 83 (CSim fast configuration): `toCJIT (fusedLocalWires := true)`
+  -- Test 89 (CSim fast configuration): `toCJIT (fusedLocalWires := true)`
   -- keeps wires on the stack inside eval_tick and computes a wire only
   -- under the conditions all its readers share.  `big` is read in two
   -- states by two registers (a disjunctive guard), `chain2` only through
   -- `chain3`; the registers must end up exactly as in the default
   -- configuration.
-  IO.print "  Test 83: fused-local eval_tick (lazy wires, in-place registers) matches the default configuration... "
+  IO.print "  Test 89: fused-local eval_tick (lazy wires, in-place registers) matches the default configuration... "
   try
     let v := "
 module lazyw (input clk, input [7:0] a, input [7:0] b, output [15:0] o1, output [15:0] o2, output [15:0] o3);
