@@ -19,10 +19,12 @@ namespace Notebooks.Ch09b
 ```
 ## 9b.1 What the DRC checks
 
-Every synthesis command (`#synthesizeVerilog`, `#showVerilog`,
-`#writeVerilogDesign`, `#writeDesign`, `#writeCppSimDesign`,
-`#writeCudaDesign`, …) runs a **design rule check** on the synthesized
-IR before any backend sees it. Findings are printed as
+The synthesis commands that emit code — `#synthesizeVerilog`,
+`#showVerilog`, `#synthesizeVerilogDesign`, `#writeVerilogDesign`,
+`#writeDesign`, `#writeCppSimDesign`, `#writeCudaDesign` and
+`#writeCudaIntraDesign` — run a **design rule check** on the synthesized
+IR before any backend sees it. (`#synthesize` and `#synthesizeDesign`,
+which only print the IR, do not.) Findings are printed as
 `[DRC <rule> <severity>] <message>` followed by a `fix:` line.
 
 | Rule | Severity | Finding |
@@ -41,6 +43,23 @@ The error-class rules describe RTL that is wrong or that tools reject;
 the warning-class rules describe legal RTL that is usually a mistake or
 a timing hazard. DRC never changes the design — the Verilog is the same
 with or without it.
+
+**DRC checks each module on its own.** It does not look up the port
+directions of a sub-module instance, so a wire connected to an instance
+counts both as driven (it might be a child output) and as read (it might
+be a child input). That makes the instance checks conservative in one
+direction only — they stay quiet rather than report a false error — and
+these mistakes are **not** reported:
+
+- a wire whose only connection is a child's *input*, and that nothing
+  drives (no DRC003);
+- a wire driven by two child outputs, or by a child output and an
+  assignment (no DRC002);
+- a combinational loop that passes through a child (no DRC001).
+
+For designs with instances, a clean DRC is therefore not proof that the
+hierarchy is wired correctly; simulate the top module (Chapter 8b) and
+read the synthesis tool's multiple-driver and loop warnings.
 
 ## 9b.2 DRC in action
 
@@ -90,7 +109,9 @@ set_option sparkle.drc.strict true
 
 With strict mode on, a DRC001–DRC005 finding fails the command
 (`DRC failed with N error(s)`), so `lake build` exits non-zero before a
-broken netlist reaches yosys.
+broken netlist reaches yosys. Warning-class findings stay warnings and do
+not fail the command. Strict mode only sees what DRC checks: the
+module-local limits in 9b.1 still apply.
 
 ## 9b.4 Reading "does not synthesize" errors
 
@@ -158,10 +179,12 @@ The full catalogue, with a fix for each pattern, is in
 ## 9b.6 When synthesis is slow
 
 Set `SPARKLE_PROFILE=1` in the environment before `lake build` or
-`lake env lean`. Each synthesis command then prints its phase timings
-(and appends them to `/tmp/sparkle-profile.log`), which tells you
-whether the time goes into translating the Lean term or into the IR
-passes. `docs/reference/Compiler_Performance.md` explains how to read
+`lake env lean`. Every synthesis command then logs the translator's
+per-step timings (and appends them to `/tmp/sparkle-profile.log`), which
+tells you whether the time goes into translating the Lean term or into
+the IR passes. `#synthesizeVerilog` also prints a one-line phase summary
+(`synth … ms, drc … ms, optimize+print … ms`); the other commands do not
+have that line yet. `docs/reference/Compiler_Performance.md` explains how to read
 the log.
 
 ## 9b.7 Checklist before the board
@@ -170,6 +193,8 @@ Before running the Chapter 9 flow on a new design:
 
 1. **DRC is clean** with `set_option sparkle.drc.strict true`, and the
    remaining DRC010 warnings are on outputs you know are combinational.
+   With sub-module instances, also check the hierarchy in simulation:
+   DRC does not see drivers or loops through children (9b.1).
 2. **It simulates** against a reference (Chapter 8b).
 3. **It fits**: `#verify_fpga <design> tangNano20K` (Chapter 9.7).
 4. **The top wrapper** maps every port to a pin in the `.cst` file, and

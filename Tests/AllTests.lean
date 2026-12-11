@@ -81,6 +81,7 @@ import Tests.TestCppSim
 import Tests.TestCudaSim
 import Tests.TestSmt
 import Tests.DRCTest
+import Tests.DRCEntryTest
 import Tests.CudaTutorialTest
 import Tests.Compiler.MultiInstanceTest
 import Tests.Compiler.SynthAttrTest

@@ -19,6 +19,16 @@
   By default every finding is reported as a warning; with
   `set_option sparkle.drc.strict true` the error-class findings fail the
   command.  DRC never changes the design.
+
+  The checks are module-local.  A sub-module instance's port directions are
+  not looked up, so a wire connected to an instance counts as driven (it may
+  be an output of the child) and as read (it may be an input).  As a result
+  DRC does NOT report:
+    - an undriven wire whose only connection is a child's input (DRC003);
+    - a wire driven by two child outputs, or by a child output and an
+      `assign` (DRC002);
+    - a combinational loop that goes through a child (DRC001).
+  Each module of a design is checked on its own.
 -/
 
 import Sparkle.IR.AST
@@ -202,7 +212,8 @@ def checkModule (m : Module) : List Diag := Id.run do
     if k > 1 then
       out := out.push (diag "DRC002" .error
         s!"module '{m.name}': '{n}' is driven by {k} statements"
-        "merge the writes into one (e.g. a mux); Verilog would resolve them arbitrarily")
+        ("merge the writes into one (e.g. a mux): conflicting drivers of a net " ++
+          "resolve to X, and a variable written from several processes is illegal"))
   let reads : List String := m.body.flatMap stmtRefs
   let readSet : HashSet String := reads.foldl (fun s n => s.insert n) {}
   -- DRC004 undeclared names

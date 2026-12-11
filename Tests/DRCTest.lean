@@ -86,6 +86,36 @@ def seqComb : Module :=
     body := [.register "r" "clk" ("rst", .asynchronous) (.ref "a") 0,
              .assign "q" (.op .add [.ref "r", .ref "a"])] }
 
+/-! Module-local boundary: the cases below are NOT reported, because an
+instance's port directions are not looked up (see the DRC.lean header).
+These tests pin that behaviour so a change to it is deliberate. -/
+
+/-- `w` is never driven; its only connection is a child's input. -/
+def instInputOnly : Module :=
+  { name := "instInputOnly", inputs := [bv "a" 8], outputs := [bv "q" 8], wires := [bv "w" 8],
+    body := [.inst "child" "u0" [("x", .ref "w"), ("y", .ref "q")]] }
+
+/-- `w` is connected to the outputs of two instances. -/
+def twoChildOutputs : Module :=
+  { name := "twoChildOutputs", inputs := [bv "a" 8], outputs := [bv "q" 8], wires := [bv "w" 8],
+    body := [.inst "child" "u0" [("x", .ref "a"), ("y", .ref "w")],
+             .inst "child" "u1" [("x", .ref "a"), ("y", .ref "w")],
+             .assign "q" (.ref "w")] }
+
+/-- `w1 → child → w2 → w1`: a loop through a (combinational) child. -/
+def loopViaChild : Module :=
+  { name := "loopViaChild", inputs := [bv "a" 8], outputs := [bv "q" 8],
+    wires := [bv "w1" 8, bv "w2" 8],
+    body := [.assign "w1" (.op .add [.ref "w2", .ref "a"]),
+             .inst "child" "u0" [("x", .ref "w1"), ("y", .ref "w2")],
+             .assign "q" (.ref "w1")] }
+
+/-- The same wires with `w2 = w1` as an assignment: a loop outside the child. -/
+def loopBeside : Module :=
+  { loopViaChild with
+    name := "loopBeside"
+    body := loopViaChild.body ++ [.assign "w2" (.ref "w1")] }
+
 def tests : TestSeq :=
   group "DRC rules" (
     test "clean design: no findings" (rules clean == []) $
@@ -107,6 +137,14 @@ def tests : TestSeq :=
     test "error-class rules are errors"
       (((checkModule loop).filter (·.rule == "DRC001")).all (·.severity == .error)) $
     test "warning-class rules are warnings"
-      (((checkModule unusedIn).filter (·.rule == "DRC012")).all (·.severity == .warning)))
+      (((checkModule unusedIn).filter (·.rule == "DRC012")).all (·.severity == .warning)) $
+    test "boundary: undriven wire on a child input is not DRC003"
+      (!(rules instInputOnly).contains "DRC003") $
+    test "boundary: two child outputs on one wire are not DRC002"
+      (!(rules twoChildOutputs).contains "DRC002") $
+    test "boundary: a loop through a child is not DRC001"
+      (!(rules loopViaChild).contains "DRC001") $
+    test "a loop outside children is still DRC001 next to an instance"
+      ((rules loopBeside).contains "DRC001"))
 
 end Sparkle.Tests.DRCTest
