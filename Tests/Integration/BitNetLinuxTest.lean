@@ -43,6 +43,56 @@ private def hex32 (v : Nat) : String :=
   let s := String.ofList (Nat.toDigits 16 v)
   String.ofList (List.replicate (8 - s.length) '0') ++ s
 
+/-- What the UART lines have shown so far.  Three sources print
+    "BITNET PASS"/"BITNET FAIL": the boot ROM selftest (boot.S, before
+    OpenSBI), the driver's probe selftest (after "registered"), and the
+    userspace /init (after "BITNET TEST:").  Only the userspace marker ends
+    the run; the earlier ones are recorded.  (The run used to stop at the
+    boot ROM's line, before Linux booted.) -/
+structure Markers where
+  registered : Bool := false
+  user       : Bool := false
+  romPass    : Bool := false
+  romFail    : Bool := false
+  drvFail    : Bool := false
+  pass       : Bool := false
+  fail       : Bool := false
+  deriving BEq, Repr
+
+private def has (line pat : String) : Bool := (line.splitOn pat).length > 1
+
+/-- Classify one complete UART line. -/
+def Markers.step (m : Markers) (line : String) : Markers :=
+  let m := if has line "sparkle-bitnet" && has line "registered" then { m with registered := true } else m
+  let m := if has line "BITNET TEST:" then { m with user := true } else m
+  let isPass := has line "BITNET PASS"
+  let isFail := has line "BITNET FAIL"
+  if !(isPass || isFail) then m
+  else if m.user then { m with pass := m.pass || isPass, fail := m.fail || isFail }
+  else if m.registered then { m with drvFail := m.drvFail || isFail }
+  else { m with romPass := m.romPass || isPass, romFail := m.romFail || isFail }
+
+/-- The run passes only on a userspace PASS with no FAIL anywhere. -/
+def Markers.ok (m : Markers) : Bool :=
+  m.pass && !m.fail && m.registered && m.romPass && !m.romFail && !m.drvFail
+
+private def runLines (ls : List String) : Markers := ls.foldl Markers.step {}
+
+-- A full successful log: ROM PASS, driver PASS, userspace PASS.
+#guard (runLines ["BITNET v1a SELFTEST", "BITNET PASS", "OpenSBI v0.9",
+  "sparkle-bitnet 40000000.bitnet: registered as /dev/bitnet0", "BITNET PASS",
+  "BITNET TEST: 8 vectors", "BITNET PASS"]).ok
+-- The ROM marker alone is not a userspace PASS (the old harness stopped here).
+#guard (runLines ["BITNET PASS"]) == { romPass := true }
+#guard !(runLines ["BITNET PASS"]).ok
+-- A ROM FAIL or a driver FAIL fails the run even if userspace passes.
+#guard !(runLines ["BITNET FAIL", "x: sparkle-bitnet registered", "BITNET TEST:", "BITNET PASS"]).ok
+#guard !(runLines ["BITNET PASS", "x: sparkle-bitnet registered", "BITNET FAIL",
+  "BITNET TEST:", "BITNET PASS"]).ok
+-- A userspace FAIL is recorded as such, not as a ROM or driver result.
+#guard (runLines ["BITNET PASS", "x: sparkle-bitnet registered", "BITNET TEST:", "BITNET FAIL"]).fail
+#guard !(runLines ["BITNET PASS", "x: sparkle-bitnet registered", "BITNET TEST:", "BITNET FAIL"]).drvFail
+
 def main (args : List String) : IO UInt32 := do
   let cppPath    := args[0]? |>.getD "verilator/generated_soc_jit.c"
   let maxCycles  := (args[1]? >>= String.toNat?).getD 60_000_000
@@ -100,18 +150,7 @@ def main (args : List String) : IO UInt32 := do
 
   let uartBytesRef ← IO.mkRef (#[] : Array UInt8)
   let uartLineRef  ← IO.mkRef ("" : String)
-  let registeredRef ← IO.mkRef false
-  -- Three sources print "BITNET PASS"/"BITNET FAIL": the boot ROM selftest
-  -- (boot.S, before OpenSBI), the driver's probe selftest (after
-  -- "registered"), and the userspace /init (after "BITNET TEST:").  Only
-  -- the userspace marker ends the run; the earlier ones are recorded.  (The
-  -- run used to stop at the boot ROM's line, before Linux booted.)
-  let romPassRef ← IO.mkRef false
-  let romFailRef ← IO.mkRef false
-  let drvFailRef ← IO.mkRef false
-  let userRef ← IO.mkRef false
-  let passRef ← IO.mkRef false
-  let failRef ← IO.mkRef false
+  let markersRef ← IO.mkRef ({} : Markers)
   -- Trap / SATP / PTW tracer (mirrors verilator/tb_soc.cpp visibility).
   -- Default ON; SPARKLE_TRACE=0 skips per-cycle observation entirely.
   let traceRef ← Sparkle.IP.RV32.JITDebug.mkTracer
@@ -132,41 +171,25 @@ def main (args : List String) : IO UInt32 := do
         if ch == '\n' then
           let line ← uartLineRef.get
           IO.println line
-          if (line.splitOn "sparkle-bitnet").length > 1 &&
-             (line.splitOn "registered").length > 1 then
-            registeredRef.set true
-          if (line.splitOn "BITNET TEST:").length > 1 then
-            userRef.set true
-          let isPass := (line.splitOn "BITNET PASS").length > 1
-          let isFail := (line.splitOn "BITNET FAIL").length > 1
-          if isPass || isFail then
-            if ← userRef.get then
-              if isPass then passRef.set true
-              if isFail then failRef.set true
-            else if ← registeredRef.get then
-              if isFail then drvFailRef.set true
-            else
-              if isPass then romPassRef.set true
-              if isFail then romFailRef.set true
+          markersRef.modify (·.step line)
           uartLineRef.set ""
         else
           uartLineRef.modify (·.push ch)
-      let p ← passRef.get
-      if p then return false
-      let f ← failRef.get
-      if f then return false
+      let m ← markersRef.get
+      if m.pass || m.fail then return false
       if cycle % 1_000_000 == 0 && cycle > 0 then
         IO.println s!"  [cycle {cycle}] PC=0x{hex32 out.pc.toNat}"
       return true
 
   let endTime ← IO.monoNanosNow
   let elapsedMs := (endTime - startTime) / 1_000_000
-  let registered ← registeredRef.get
-  let pass ← passRef.get
-  let fail ← failRef.get
-  let romPass ← romPassRef.get
-  let romFail ← romFailRef.get
-  let drvFail ← drvFailRef.get
+  let m ← markersRef.get
+  let registered := m.registered
+  let pass := m.pass
+  let fail := m.fail
+  let romPass := m.romPass
+  let romFail := m.romFail
+  let drvFail := m.drvFail
 
   let rem ← uartLineRef.get
   if !rem.isEmpty then IO.println rem
@@ -183,7 +206,7 @@ def main (args : List String) : IO UInt32 := do
 
   JIT.destroy handle
 
-  if pass && registered && romPass && !romFail && !drvFail then
+  if m.ok then
     IO.println "\n✅ BitNet Linux driver test: PASS"
     return 0
   else
