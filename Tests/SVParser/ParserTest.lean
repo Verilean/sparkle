@@ -2975,5 +2975,39 @@ endmodule
     | none => IO.println "PASS"; passed := passed + 1
   catch e => IO.println s!"FAIL: {e}"; failed := failed + 1
 
+  -- Test 82: CSE must not drop a wire that a register names in its reset
+  -- (or clock) field.  VexRiscv's `pcReg <= externalResetVector` is lowered
+  -- with the synthesized reset wire `_no_rst = 1'b0`; CSE merged that assign
+  -- into an earlier 1-bit zero assign, but the reset is a String field that
+  -- the rename never reaches, so CSim guarded the register with an undriven
+  -- local (garbage -> the register was forced to its init value).
+  IO.print "  Test 82: CSE keeps the driver of a register's reset wire... "
+  try
+    let m : Module :=
+      { name := "rv"
+        inputs := [⟨"clk", .bit⟩, ⟨"vec", .bitVector 8⟩]
+        outputs := [⟨"q", .bitVector 8⟩, ⟨"z", .bit⟩]
+        wires := [⟨"_no_rst", .bit⟩, ⟨"pc", .bitVector 8⟩]
+        body := [ .assign "z" (.const 0 1)
+                , .assign "_no_rst" (.const 0 1)
+                , .register "pc" "clk" ("_no_rst", .synchronous)
+                    (.op .mux [.ref "_no_rst", .ref "vec", .op .add [.ref "pc", .const 1 8]]) 0
+                , .assign "q" (.ref "pc") ] }
+    let d := Sparkle.IR.Optimize.optimizeDesign { topModule := "rv", modules := [m] }
+    match d.modules.head? with
+    | none => IO.println "FAIL: no module"; failed := failed + 1
+    | some o =>
+      let driven := o.body.any fun st => match st with
+        | .assign l _ => l == "_no_rst" | _ => false
+      let regKept := o.body.any fun st => match st with
+        | .register _ _ (r, _) _ _ => r == "_no_rst" | _ => false
+      if !regKept then IO.println "FAIL: register lost its reset"; failed := failed + 1
+      else if !driven then
+        IO.println "FAIL: `_no_rst` has no driver after optimization"; failed := failed + 1
+      else if (toCDesign d |>.splitOn "_no_rst = ").length < 2 then
+        IO.println "FAIL: C never assigns _no_rst"; failed := failed + 1
+      else IO.println "PASS"; passed := passed + 1
+  catch e => IO.println s!"FAIL: {e}"; failed := failed + 1
+
   IO.println s!"\n=== Results: {passed} passed, {failed} failed ==="
   return if failed == 0 then 0 else 1

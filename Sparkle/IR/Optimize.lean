@@ -737,6 +737,18 @@ def cseAndMergeInstances (m : Module) (body0 : List Stmt)
     let wireW : Std.HashMap String Nat :=
       (m.inputs ++ m.outputs ++ m.wires).foldl
         (fun acc p => acc.insert p.name p.ty.bitWidth) {}
+    -- Register resets and clocks and memory clocks are String fields,
+    -- which `renameRefs` never rewrites.  Dropping such a wire as a
+    -- duplicate would leave the field naming a wire with no driver (a
+    -- synthesized `_no_rst = 0` merged into any other 1-bit zero assign:
+    -- CSim then read an uninitialised local as the register's reset).
+    let nameFieldUses : HashMap String Bool := body0.foldl (fun acc s =>
+      match s with
+      | .register _ clk (rst, _) _ _ => (acc.insert clk true).insert rst true
+      | .memory _ _ _ clk .. => acc.insert clk true
+      | _ => acc) {}
+    let protectedWire := fun (w : String) =>
+      protectedWire w || nameFieldUses.contains w
     let mut body := body0
     for _ in [:16] do
       -- Wires driven by a non-instance statement or module input.
