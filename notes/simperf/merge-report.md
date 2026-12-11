@@ -92,3 +92,20 @@ it will come in through main.
 - The remaining JIT executables in the ip-tests.yml groups (about 35 more) and the `verilator/` benchmark steps.
 - Lint job (`lean-lint.yml`) was not run as such; the build output showed no new warnings in the files touched after the
   follow-up.
+
+## Second merge: main 6bf2ec0b (2026-12-12)
+
+PR #139 was squash-merged into main as 6bf2ec0b, together with #136 (eb1fbb23) and #222 (6db044ea, wide-multiply fix).
+
+- `2a40a2ae`-era base was feat/cpu-roundtrip 7260fa1e. First merged the final #139 head 2891b956 into this branch
+  (real three-way merge, base 7260fa1e). Conflicts:
+  - `bench/cpus/run.sh`: took #139's gate version (exit codes checked, `$rt_bin`/`$cosim_bin`) and kept this branch's
+    `${SV_COSIM_FLAGS:-}` on both cosim calls.
+  - `Tests/SVParser/ParserTest.lean`: both sides added Tests 78-83. #139's keep 78-83; this branch's are renumbered 84-89
+    (multi-bit `if`, `reg x = v;`, memory read into an internal wire, narrow register load, decision-tree semantics,
+    fused-local eval_tick).
+- Then merged main 6bf2ec0b. Main's copies of the SV files equal 2891b956 (`git diff origin/feat/cpu-roundtrip origin/main`
+  on those paths is empty), so the four conflicting paths take this branch's side. CSim.lean (wideMulInto) and build.yml
+  auto-merged.
+- The build.yml difference against main (LiteX Verilator/JIT steps removed) is this branch's 14bc18d8, which moves
+  the LiteX benchmark to bench/gate.
