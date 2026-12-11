@@ -32,6 +32,16 @@ systemd-run --user --scope -p MemoryMax=60G -p MemorySwapMax=0 \
    re-emitted core; the memory-bus traces must be identical. Needs
    `riscv32-none-elf-gcc`.
 
+Every build, `sv-roundtrip` and `sv-cosim` exit code is checked, and a
+cosim run that prints no `=== sv-cosim` summary, or whose leaf and
+hierarchical runs have no `OK` comparison, is a failure (it prints
+`GATE FAIL: …` and ends with `GATE FAILED`). `test_run_gate.sh` is the
+control for this: it points `SV_ROUNDTRIP_BIN` / `SV_COSIM_BIN` at stubs and
+checks that a stub with a valid summary passes, and that a stub which exits
+non-zero without any `RT✗`/`JIT✗`/`TOOL✗` marker, prints no summary,
+compares nothing, or a failing roundtrip stub makes `run.sh` fail. It needs
+no iverilog and no Lean build: `bench/cpus/test_run_gate.sh`.
+
 It exits non-zero on any parse/lower failure, co-simulation mismatch, or
 trace difference. It is not part of CI (it downloads sources and needs
 iverilog); the minimal form of every bug it found is a unit test in
