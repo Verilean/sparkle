@@ -528,7 +528,7 @@ def inlineSingleUseWires (m : Module) (body : List Stmt)
     x = const → replace all refs to x with const
     x = y     → replace all refs to x with y (alias elimination)
     This runs even for _gen_ (JIT-observable) wires since they're just aliases. -/
-def propagateConstants (body : List Stmt) (dm : DefMap) : List Stmt × DefMap :=
+def propagateConstants (body : List Stmt) : List Stmt :=
   -- Find wires assigned to a constant or simple ref
   let constMap := body.foldl (fun (acc : HashMap String Expr) stmt =>
     match stmt with
@@ -543,13 +543,6 @@ def propagateConstants (body : List Stmt) (dm : DefMap) : List Stmt × DefMap :=
       | _ => acc
     | _ => acc
   ) {}
-  -- Substitute all references
-  let subst (e : Expr) : Expr :=
-    match e with
-    | .ref name => match constMap.get? name with
-      | some replacement => replacement
-      | none => e
-    | _ => e
   let rec substExpr : Expr → Expr
     | .ref name => match constMap.get? name with
       | some replacement => replacement
@@ -569,8 +562,7 @@ def propagateConstants (body : List Stmt) (dm : DefMap) : List Stmt × DefMap :=
         (er.map fun (a, r) => (substExpr a, r))
     | .inst mn ins conns => .inst mn ins (conns.map fun (p, e) => (p, substExpr e))
   let newBody := body.map substStmt
-  let newDm := buildDefMap newBody
-  (newBody, newDm)
+  newBody
 
 /-- Filter zero-bit elements out of an Expr tree.
 
@@ -618,13 +610,20 @@ partial def eliminateZeroBitInExpr (wm : WidthMap) : Expr → Expr
     -- still map to legal Verilog `name[hi:lo]` and the
     -- SoC-Verilog field indexer relies on them.
     let w := inferWidth wm e'
-    if hi == 0 && lo == 0 && w == 1 then e'
-    else
-      match e' with
-      | .op _ _ =>
-        if lo == 0 && w == hi + 1 then e'
-        else .slice e' hi lo
-      | _ => .slice e' hi lo
+    match e' with
+    -- A left shift is context-sized in the backends (it can grow past
+    -- its operand; `inferWidth` reports only the operand's width), so the
+    -- slice over it is the explicit truncation the elaborator emitted for a
+    -- fixed-width shift: keep it, also for a 1-bit operand.
+    | .op .shl _ => .slice e' hi lo
+    | _ =>
+      if hi == 0 && lo == 0 && w == 1 then e'
+      else
+        match e' with
+        | .op _ _ =>
+          if lo == 0 && w == hi + 1 then e'
+          else .slice e' hi lo
+        | _ => .slice e' hi lo
   | .index a i => .index (eliminateZeroBitInExpr wm a) (eliminateZeroBitInExpr wm i)
   | .sliceDim e hi lo =>
     .sliceDim (eliminateZeroBitInExpr wm e) hi lo
@@ -852,8 +851,6 @@ def optimizeModule (m : Module)
     -- they don't get a chance to canonicalise the broken shapes.
     let m := eliminateZeroBits m
     let wm := buildWidthMap m
-    let dm := buildDefMap m.body
-
     -- Collect wires directly referenced by register inputs (before any optimization).
     -- These must not be inlined away, because CppSim's evalTick generates
     -- them as local variables in the combinational section.
@@ -867,19 +864,7 @@ def optimizeModule (m : Module)
     -- Phase 0: Constant and alias propagation
     -- Only propagate constants and aliases to wires that are NOT register outputs.
     -- Register outputs change every cycle and must not be treated as constants.
-    let registerOutputs := m.body.foldl (fun (s : HashMap String Bool) stmt =>
-      match stmt with
-      | .register output .. => s.insert output true
-      | _ => s
-    ) {}
-    let (constPropBody, dm) := propagateConstants m.body dm
-      |> fun (body, dm) =>
-        -- Verify: don't propagate refs that resolve to register outputs
-        -- The propagateConstants already only handles assigns, not registers,
-        -- so register outputs themselves are never in constMap.
-        -- However, aliases like `x = regOutput` can propagate `regOutput` as a ref.
-        -- This is correct: x becomes a ref to regOutput (which is a register member).
-        (body, dm)
+    let constPropBody := propagateConstants m.body
 
     -- Phase 0.5: Remove duplicate and identity assigns.
     -- SSA lowering can produce identical assigns from case/if branches,
@@ -932,14 +917,21 @@ def optimizeModule (m : Module)
     -- Phase 1: Replace slice-of-concat with direct references
     let optimizedBody := cseBody.map (optimizeStmt dm wm)
 
-    -- Phase 2: Dead code elimination
+    -- Phase 2: Dead code elimination.  Observable wires (read BY NAME at
+    -- runtime through `JIT.resolveWires`, e.g. `_gen_done`,
+    -- `_gen_trap_taken`) count as used: once constant/alias propagation
+    -- has redirected every reference to an alias's target, the alias has
+    -- zero uses but must still exist under its own name.
     let useCounts := countAllUses optimizedBody
     let outputSet := m.outputs.foldl (fun s p => s.insert p.name true) ({} : HashMap String Bool)
+    let observableSet : HashMap String Bool :=
+      (observableWires.getD []).foldl (fun s w => s.insert w true) {}
+    let keepName := fun (w : String) => outputSet.contains w || observableSet.contains w
 
     let prunedBody := optimizedBody.filter fun stmt =>
       match stmt with
       | .assign lhs _ =>
-        outputSet.contains lhs || (useCounts.getD lhs 0) > 0
+        keepName lhs || (useCounts.getD lhs 0) > 0
       | _ => true
 
     -- Registers and memories survive this phase (`| _ => true` above), so
@@ -949,10 +941,8 @@ def optimizeModule (m : Module)
     -- Phase 4.5 drops dead registers together with their wires.
     let stmtDefined := statementDefinedNames optimizedBody
     let prunedWires := m.wires.filter fun w =>
-      (useCounts.getD w.name 0) > 0 || outputSet.contains w.name ||
+      (useCounts.getD w.name 0) > 0 || keepName w.name ||
         stmtDefined.contains w.name
-
-    let m2 := { m with body := prunedBody, wires := prunedWires }
 
     let m2 := { m with body := prunedBody, wires := prunedWires }
 
@@ -964,12 +954,12 @@ def optimizeModule (m : Module)
     let finalBody := inlinedBody.filter fun stmt =>
       match stmt with
       | .assign lhs _ =>
-        outputSet.contains lhs || (useCounts2.getD lhs 0) > 0
+        keepName lhs || (useCounts2.getD lhs 0) > 0
       | _ => true
 
     let stmtDefined2 := statementDefinedNames finalBody
     let finalWires := inlinedWires.filter fun w =>
-      (useCounts2.getD w.name 0) > 0 || outputSet.contains w.name ||
+      (useCounts2.getD w.name 0) > 0 || keepName w.name ||
         stmtDefined2.contains w.name
 
     -- Phase 4.5: prune registers (and instances) unreachable from the

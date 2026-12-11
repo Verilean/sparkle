@@ -19,8 +19,7 @@ private theorem sm_cons (a b : BitVec 64) (n : Nat) :
     simp only [sm,
       show (a >>> 1) >>> n = a >>> (1 + n) from (BitVec.shiftRight_add a 1 n).symm,
       show (b <<< 1) <<< n = b <<< (1 + n) from (BitVec.shiftLeft_add b 1 n).symm,
-      show 1 + n = n + 1 from by omega,
-      show 1 + (n + 1) = (n + 1) + 1 from by omega]
+      show 1 + n = n + 1 from by omega]
     rw [← BitVec.add_assoc, ih, sm, BitVec.add_assoc]
 
 private theorem csa_sum (n : Nat) (rd0 rdx0 a b : BitVec 64) :
@@ -54,7 +53,7 @@ private theorem mod_double (a m : Nat) (hm : 0 < m) :
   have h3 : m * (a/m) = 2 * m * (a/m/2) + m * (a/m%2) := by
     have := congrArg (m * ·) h2
     -- this : m * (a/m) = m * (2*(a/m/2) + a/m%2)
-    simp only [Nat.mul_add, Nat.mul_comm, Nat.mul_assoc, Nat.mul_left_comm] at this ⊢
+    simp only [Nat.mul_add, Nat.mul_comm, Nat.mul_left_comm] at this ⊢
     omega
   have h5 : a = 2 * m * (a/m/2) + (m * (a/m%2) + a%m) := by omega
   calc a % (2*m)
@@ -92,7 +91,7 @@ private theorem sm_eq_mul (a b : BitVec 64) : sm a b 64 = a * b := by
         have h := hc
         rw [BitVec.getLsbD_ushiftRight, BitVec.getLsbD] at h
         -- h : a.toNat.testBit n = true, i.e. (a>>>n).testBit 0 = true
-        simp [Nat.testBit, Nat.shiftRight_eq_div_pow, Nat.and_one_is_mod, bne_iff_ne] at h
+        simp [Nat.testBit, Nat.shiftRight_eq_div_pow] at h
         have hlt := Nat.mod_lt (a.toNat / 2^n) (show 0 < 2 by omega)
         omega
       rw [hbit, Nat.mul_one] at hmd
@@ -111,8 +110,7 @@ private theorem sm_eq_mul (a b : BitVec 64) : sm a b 64 = a * b := by
       have hbit : a.toNat / 2^n % 2 = 0 := by
         have h := hc
         rw [BitVec.getLsbD_ushiftRight, BitVec.getLsbD] at h
-        simp [Nat.testBit, Nat.shiftRight_eq_div_pow, Nat.and_one_is_mod, bne_iff_ne,
-          Bool.not_eq_true'] at h
+        simp [Nat.testBit, Nat.shiftRight_eq_div_pow] at h
         have hlt := Nat.mod_lt (a.toNat / 2^n) (show 0 < 2 by omega)
         omega
       have hmd := mod_double a.toNat (2^n) (Nat.two_pow_pos n)

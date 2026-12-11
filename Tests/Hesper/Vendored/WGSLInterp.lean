@@ -527,22 +527,10 @@ inductive Exp : WGSLType → Type where
         → Exp (.subgroupMatrixResult st m n) → Exp (.subgroupMatrixResult st m n)
   | subgroupExclusiveMul {t : WGSLType} : Exp t → Exp t
   | subgroupInclusiveMul {t : WGSLType} : Exp t → Exp t
-  -- Texture remaining variants (Phase 3 stubs).
-  | textureSampleBaseClampToEdge : Exp (.texture2D "f32") → Exp .sampler
-                                   → Exp (.vec2 .f32) → Exp (.vec4 .f32)
-  | textureSampleBias : Exp (.texture2D "f32") → Exp .sampler
-                        → Exp (.vec2 .f32) → Exp (.scalar .f32) → Exp (.vec4 .f32)
-  | textureSampleGrad : Exp (.texture2D "f32") → Exp .sampler
-                        → Exp (.vec2 .f32) → Exp (.vec2 .f32) → Exp (.vec2 .f32)
-                        → Exp (.vec4 .f32)
-  | textureSampleCompare : Exp (.texture2D "f32") → Exp .sampler
-                           → Exp (.vec2 .f32) → Exp (.scalar .f32)
-                           → Exp (.scalar .f32)
-  | textureGather : Exp (.scalar .u32) → Exp (.texture2D "f32") → Exp .sampler
-                    → Exp (.vec2 .f32) → Exp (.vec4 .f32)
-  | textureNumLayers : Exp (.texture2D "f32") → Exp (.scalar .u32)
-  | textureNumLevels : Exp (.texture2D "f32") → Exp (.scalar .u32)
-  | textureNumSamples : Exp (.texture2D "f32") → Exp (.scalar .u32)
+  -- The eight remaining texture variants of Hesper (textureSampleBaseClampToEdge,
+  -- textureSampleBias, textureSampleGrad, textureSampleCompare, textureGather,
+  -- textureNumLayers/Levels/Samples) are not vendored: they were constant stubs here,
+  -- and Lean 4.36 limits a compiled inductive to 244 constructors (tags up to 243).
 
 /-! ## Environment
 
@@ -1459,15 +1447,6 @@ def Exp.eval (env : EvalEnv) : {t : WGSLType} → Exp t → t.denote
       pure out
   | _, .subgroupExclusiveMul e => Exp.eval env e
   | _, .subgroupInclusiveMul e => Exp.eval env e
-  -- Texture remaining variants — all stub to default
-  | _, .textureSampleBaseClampToEdge _ _ _ => (0.0, 0.0, 0.0, 0.0)
-  | _, .textureSampleBias _ _ _ _          => (0.0, 0.0, 0.0, 0.0)
-  | _, .textureSampleGrad _ _ _ _ _        => (0.0, 0.0, 0.0, 0.0)
-  | _, .textureSampleCompare _ _ _ _       => 0.0
-  | _, .textureGather _ _ _ _              => (0.0, 0.0, 0.0, 0.0)
-  | _, .textureNumLayers _                 => 0
-  | _, .textureNumLevels _                 => 0
-  | _, .textureNumSamples _                => 0
 
 /-! ## State-passing evaluator for atomics (Phase 4)
 
