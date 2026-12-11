@@ -138,6 +138,14 @@ inductive SVModuleItem where
                   (paramOverrides : List (String × SVExpr) := [])
   | taskDecl      (name : String) (body : List SVStmt)    -- task ... endtask
   | readmemh      (filename : String) (memName : String)  -- $readmemh("file", mem)
+  | signedDecl    (name : String)                         -- `wire/reg signed … name`
+  /-- An `always` block the parser could not read and skipped, with the
+      names it assigns.  Lowering rejects the module if any of them is
+      used; a block that only drives unread names (simulation-only debug
+      strings) is dropped.  `unclassified` is `some reason` when some
+      construct of the block could not be classified (so the target list
+      may be incomplete): lowering then always rejects the module. -/
+  | skippedAlways (targets : List String) (unclassified : Option String := none)
   deriving Repr, BEq
 
 /-- A parsed Verilog module -/
