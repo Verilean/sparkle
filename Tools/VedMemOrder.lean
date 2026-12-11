@@ -375,8 +375,9 @@ theorem inclS_sound (T : NT (Nat × Stmt)) (l0 : List Stmt) (hv : ∀ p ∈ T.va
     have h2 : p.2 = s := of_decide_eq_true h1
     exact h2 ▸ hv p (NT.find_mem _ _ _ hfd)
 
-theorem perm_of_nodup_mem [DecidableEq α] : ∀ (l₁ l₂ : List α), l₁.Nodup → l₂.Nodup → (∀ a, a ∈ l₁ ↔ a ∈ l₂) →
+theorem perm_of_nodup_mem : ∀ (l₁ l₂ : List α), l₁.Nodup → l₂.Nodup → (∀ a, a ∈ l₁ ↔ a ∈ l₂) →
     l₁.Perm l₂ := by
+  classical
   intro l₁
   induction l₁ with
   | nil =>
@@ -460,7 +461,7 @@ theorem mem_tagW (b : List Stmt) :
       exact ⟨j, by omega, by simp only [tagW, List.mem_append]; exact Or.inr hm⟩
 
 theorem not_contains_of {l : List String} {x : String} (h : x ∉ l) : (!l.contains x) = true := by
-  simp [List.contains_iff_mem, h]
+  simp [h]
 
 /-- the order part of `woCheck` from the table -/
 theorem wo_aux (E : List Ent) (T : NT Ent) (hf : ∀ e ∈ E, T.find (skey e.code) = some e) :
@@ -627,7 +628,7 @@ theorem OrderOkM_of_parts (m : Module) (b : List Stmt) (hperm : permT b m.body =
     have := uniq e1 h1 e2 h2 (c1.trans c2.symm)
     exact hk (by rw [this])
   simp only [OrderOkM, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, Bool.or_eq_true, List.contains_iff_mem,
-    Bool.not_eq_true', Bool.not_eq_true]
+    Bool.not_eq_true']
   refine ⟨⟨⟨⟨⟨⟨⟨⟨isPermOf_complete hP, hwo⟩, hkeys⟩, hmem⟩, ?_⟩, ?_⟩, ?_⟩, ?_⟩, ?_⟩
   · intro s hs x hx
     have := hloc s hs x hx

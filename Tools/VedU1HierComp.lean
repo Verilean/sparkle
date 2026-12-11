@@ -58,7 +58,7 @@ theorem outWrites_names (c : Module) (conns : List (String × Expr)) (envC : Env
       obtain ⟨b, rs, hb, hr, hl⟩ := (mapM_cons_some _ _ _ _).mp h
       simp only [Option.some.injEq] at hb
       subst hb; subst hl
-      simp [List.filterMap_cons, ih rs hr]
+      simp [ih rs hr]
     | _ =>
       obtain ⟨b, rs, hb, hr, hl⟩ := (mapM_cons_some _ _ _ _).mp h
       simp at hb
@@ -226,7 +226,7 @@ def obsArgs : (ps : List PTy) → ArgSigs ps → Nat → List Nat
 
 def applyArgs {R : Type} : (ps : List PTy) → InTy ps R → ArgSigs ps → R
   | [], f, _ => f
-  | p :: ps, f, (a, r) => applyArgs ps (f a) r
+  | _ :: ps, f, (a, r) => applyArgs ps (f a) r
 
 /-- The input stream whose value at time `t` on port `ns[i]` is the i-th entry of `vals t`. -/
 def streamOf (ns : List String) (vals : Nat → List Nat) : Nat → String → Nat :=
@@ -431,7 +431,7 @@ theorem streamOf_lt : ∀ (ps : List PTy) (ns : List String) (args : ArgSigs ps)
       have hnd' := List.nodup_cons.mp hnd
       simp only [List.zip_cons_cons, List.mem_cons, Prod.mk.injEq] at hm
       rcases hm with ⟨rfl, rfl⟩ | hm
-      · simp only [streamOf, obsArgs, List.zip_cons_cons, List.lookup, beq_self_eq_true, ite_true,
+      · simp only [streamOf, obsArgs, List.zip_cons_cons, List.lookup, beq_self_eq_true,
           Option.getD_some]
         exact PTy.obs_lt _ _
       · have hn : n ∈ ns' := (List.of_mem_zip hm).1
@@ -642,7 +642,7 @@ theorem child_rel_out (cc : Contract) (cm : Module) (g : cc.table.Ty) (b : List 
     rw [← hcore.2.2.2.2.2.1, hout]; simp
   have h1 := hO _ hoo
   rw [ho, hx] at h1
-  simp only [List.zip_cons_cons, List.zip_nil_right, List.lookup, beq_self_eq_true, ite_true, Option.getD_some] at h1
+  simp only [List.zip_cons_cons, List.zip_nil_right, List.lookup, beq_self_eq_true, Option.getD_some] at h1
   rw [hx]
   congr 1
   simp only [leafOut, hnames, hE, Option.map_some, Option.getD_some, outNameOf, hout, List.headD_cons]

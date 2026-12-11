@@ -69,7 +69,6 @@ def loopFOf {dom : Sparkle.Core.Domain.DomainConfig} {αs : List Type} {ρ : Typ
 /-- The output projection, same decomposition. -/
 def outFOf {dom : Sparkle.Core.Domain.DomainConfig} {αs : List Type} {ρ : Type}
     [HasDomain ρ dom] [HListWireable αs] [Inhabited (HList αs)]
-    (inits : HList αs)
     (body : RegList dom (HList αs) (Circuit.SigList dom αs) αs →
             Circuit (Circuit.SigList dom αs) ρ)
     (L : Sparkle.Core.Signal.Signal dom (HList αs)) : ρ :=
@@ -82,7 +81,7 @@ theorem runCircuitH_eq {dom : Sparkle.Core.Domain.DomainConfig} {αs : List Type
     (body : RegList dom (HList αs) (Circuit.SigList dom αs) αs →
             Circuit (Circuit.SigList dom αs) ρ) :
     runCircuitH inits body
-      = outFOf inits body (Sparkle.Core.Signal.Signal.loop (loopFOf inits body)) := rfl
+      = outFOf body (Sparkle.Core.Signal.Signal.loop (loopFOf inits body)) := rfl
 
 /-- A struct-returning `circuit do` projects one field.  The loop's
     STATE (`loopFOf`, which reads only `.snd`) is independent of the
@@ -100,7 +99,7 @@ theorem runCircuitH_proj_eq {dom : Sparkle.Core.Domain.DomainConfig}
     (body : RegList dom (HList αs) (Circuit.SigList dom αs) αs →
             Circuit (Circuit.SigList dom αs) ρ) :
     P (runCircuitH inits body)
-      = P (outFOf inits body
+      = P (outFOf body
           (Sparkle.Core.Signal.Signal.loop (loopFOf inits body))) := rfl
 
 /-- The generic joint-trace lemma: ONE per-instance obligation
@@ -549,7 +548,7 @@ elab "#verify_elab" id:ident : command => do
   let bodyId := mkI s!"{base}_body"
   liftCoreM <| addAndCompile <| .defnDecl {
     name := bodyId.getId, levelParams := []
-    type := mkApp (mkConst ``List [levelZero]) (mkConst ``Sparkle.IR.AST.Stmt)
+    type := mkApp (mkConst ``List [Lean.Level.zero]) (mkConst ``Sparkle.IR.AST.Stmt)
     value := toExpr (Tools.SVParser.Lower.topoSortBody m.body),
     hints := .abbrev, safety := .safe }
   liftCoreM <| Lean.enableRealizationsForConst bodyId.getId
@@ -557,14 +556,14 @@ elab "#verify_elab" id:ident : command => do
   let stopLId := mkI s!"{base}_stopL"
   liftCoreM <| addAndCompile <| .defnDecl {
     name := stopLId.getId, levelParams := []
-    type := mkApp (mkConst ``List [levelZero]) (mkConst ``String)
+    type := mkApp (mkConst ``List [Lean.Level.zero]) (mkConst ``String)
     value := toExpr stopL, hints := .abbrev, safety := .safe }
   liftCoreM <| Lean.enableRealizationsForConst stopLId.getId
   let wtLId := mkI s!"{base}_wtL"
   liftCoreM <| addAndCompile <| .defnDecl {
     name := wtLId.getId, levelParams := []
-    type := mkApp (mkConst ``List [levelZero])
-      (mkApp2 (mkConst ``Prod [levelZero, levelZero])
+    type := mkApp (mkConst ``List [Lean.Level.zero])
+      (mkApp2 (mkConst ``Prod [Lean.Level.zero, Lean.Level.zero])
         (mkConst ``String) (mkConst ``Nat))
     value := toExpr wt.toList, hints := .abbrev, safety := .safe }
   liftCoreM <| Lean.enableRealizationsForConst wtLId.getId
@@ -1217,7 +1216,7 @@ elab "#verify_elab" id:ident : command => do
       let bodyXId := mkI s!"{base}_body{tag}"
       liftCoreM <| addAndCompile <| .defnDecl {
         name := bodyXId.getId, levelParams := []
-        type := mkApp (mkConst ``List [levelZero]) (mkConst ``Sparkle.IR.AST.Stmt)
+        type := mkApp (mkConst ``List [Lean.Level.zero]) (mkConst ``Sparkle.IR.AST.Stmt)
         value := toExpr bodyX, hints := .abbrev, safety := .safe }
       liftCoreM <| Lean.enableRealizationsForConst bodyXId.getId
       -- per-register constants, in bodyX's register order; `oi` is the

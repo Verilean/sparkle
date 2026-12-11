@@ -17,9 +17,6 @@ stage with `onesStageSig_toNat`.  Untrusted like the script: the kernel checks e
 
 namespace Tools.VedH3ChildChain
 
-set_option linter.unusedSimpArgs false
-set_option linter.unusedVariables false
-
 open Sparkle.IR.AST Sparkle.IR.Semantics Sparkle.Core.Signal
 
 def onesAddN (a b : Nat) : Nat := ((a + b) % 65536 + (a + b) / 65536) % 65536
@@ -70,7 +67,7 @@ theorem s1_eval (we : WEnv) (mems : MEnv) (env : Env) (hi0 : String) (g : Stg)
   have hAm : env g.A % 65536 = env g.A := Nat.mod_eq_of_lt hA
   have hBm : env g.B % 65536 = env g.B := Nat.mod_eq_of_lt hB
   simp [Stg.s1, evalAssigns, evalExpr, evalExpr.go, evalList, evalOp, widthOf, w0, wA, wB, wa, wb, h0, mask,
-    d1a, d1b, d1c, d2a, d2b, d2c, d3a, d3b, d4, d5, d6, n1, n2, n3, n4, n5, n6, n7, n8, n9, n10, n11, Nat.shiftRight_eq_div_pow]
+    n1, n3, n6, n9, n11, Nat.shiftRight_eq_div_pow]
   refine ⟨by omega, ?_⟩
   intro n h1 h2 h3 h4 h5
   simp [h1, h2, h3, h4, h5]
@@ -95,7 +92,7 @@ theorem s2_eval (we : WEnv) (mems : MEnv) (env : Env) (hi1 : String) (g : Stg)
   have hcm : env g.carBit % 2 = env g.carBit := Nat.mod_eq_of_lt hc
   have hlm : env g.low % 65536 = env g.low := Nat.mod_eq_of_lt hl
   simp [Stg.s2, evalAssigns, evalExpr, evalExpr.go, evalList, evalOp, widthOf, w1, wc, wl, wr, h1, mask,
-    d1a, d1b, d1c, d2, n1, n2, n3, n4]
+    n3]
   refine ⟨by omega, ?_⟩
   intro n h1 h2
   simp [h1, h2]
@@ -130,7 +127,7 @@ theorem stg_eval (we : WEnv) (mems : MEnv) (env : Env) (hi0 hi1 : String) (g : S
     (by rw [v2]; exact hcm) (by rw [v1]; exact Nat.mod_lt _ (by omega)) d7 d8
   refine ⟨env2, ?_, ?_, ?_⟩
   · rw [Tools.ConeFold.evalAssigns_append]
-    simp only [hr1, Option.bind_eq_bind, Option.bind_some, hr2]
+    simp only [hr1, Option.bind_some, hr2]
   · rw [v3, v1, v2]
     simp only [onesAddN]
   · intro n hn
@@ -199,7 +196,7 @@ theorem chain_eval (we : WEnv) (mems : MEnv) (hi0 hi1 : String) :
     refine ⟨env', ?_, ?_, ?_⟩
     · simp only [chainBody, List.flatMap_cons]
       rw [Tools.ConeFold.evalAssigns_append]
-      simp only [hr, Option.bind_eq_bind, Option.bind_some]
+      simp only [hr, Option.bind_some]
       exact hr'
     · intro n hn
       have h1 : n ∉ writtenAll rest := fun h => hn (hwr h)
@@ -219,14 +216,14 @@ theorem xor_ones16 : ∀ a, a < 65536 → a ^^^ 65535 = 65535 - a := by
   omega
 
 theorem post_eval (we : WEnv) (mems : MEnv) (envC : Env) (sl o1 outn : String)
-    (hw : we sl = 16) (hv : envC sl < 65536) (d1 : o1 ≠ sl) (d2 : outn ≠ o1) :
+    (hw : we sl = 16) (hv : envC sl < 65536) (d1 : o1 ≠ sl) :
     ∃ envF, evalAssigns we mems
       [.assign o1 (.op .not [.ref sl]), .assign outn (.ref o1)] envC = some envF ∧
       envF outn = 65535 - envC sl := by
   have n1 := Ne.symm d1
   have hx := xor_ones16 _ hv
   have hm : (65535 - envC sl) % 65536 = 65535 - envC sl := Nat.mod_eq_of_lt (by omega)
-  simp [evalAssigns, evalExpr, evalList, evalOp, widthOf, hw, mask, d1, d2, n1, hx, hm]
+  simp [evalAssigns, evalExpr, evalList, evalOp, widthOf, hw, mask, hx, hm]
 
 structure CData where
   pre : List Stmt
@@ -262,7 +259,7 @@ theorem body_eval (we : WEnv) (mems : MEnv) (D : CData) (hok : D.ok we) (env0 en
     (hpre : evalAssigns we mems D.pre env0 = some env1) (hf : D.PreFacts env1) :
     ∃ envF, evalAssigns we mems D.body env0 = some envF ∧
       envF D.outn = 65535 - D.stages.foldl (fun a g => onesAddN a (env1 g.B)) (env1 D.g0.A) := by
-  obtain ⟨hg0, hch, hBW, hh1, hwl, hd1, hd2, hh01, hBh1⟩ := hok
+  obtain ⟨hg0, hch, hBW, hh1, hwl, hd1, _, hh01, hBh1⟩ := hok
   obtain ⟨h0, hA0, hBs⟩ := hf
   have hg0' := hg0
   obtain ⟨hw1, d1, d2, d3, d4, d5, d6, hw2, d7, d8, hn0, hn1⟩ := hg0'
@@ -330,9 +327,9 @@ theorem body_eval (we : WEnv) (mems : MEnv) (D : CData) (hok : D.ok we) (env0 en
         simp only [List.foldl_cons]
         exact ih _ (by simp only [onesAddN]; exact Nat.mod_lt _ (by omega))
     exact hc _ _ (by rw [hcA]; simp only [onesAddN]; exact Nat.mod_lt _ (by omega))
-  obtain ⟨envF, hrF, vF⟩ := post_eval we mems env_d D.lastS D.o1 D.outn hwl hv hd1 hd2
+  obtain ⟨envF, hrF, vF⟩ := post_eval we mems env_d D.lastS D.o1 D.outn hwl hv hd1
   refine ⟨envF, ?_, ?_⟩
-  · simp only [CData.body, Tools.ConeFold.evalAssigns_append, hpre, Option.bind_eq_bind, Option.bind_some]
+  · simp only [CData.body, Tools.ConeFold.evalAssigns_append, hpre, Option.bind_some]
     rw [hra]
     simp only [Option.bind_some]
     rw [hconst]
@@ -388,7 +385,7 @@ theorem onesBV_toNat (a b : BitVec 16) : (onesBV a b).toNat = onesAddN a.toNat b
   have hb := b.isLt
   simp only [onesBV, onesAddN, BitVec.toNat_add, BitVec.toNat_append, BitVec.extractLsb'_toNat,
     BitVec.toNat_ofNat]
-  simp only [Nat.zero_mod, Nat.zero_shiftLeft, Nat.zero_or, Nat.shiftRight_zero, Nat.shiftRight_eq_div_pow,
+  simp only [Nat.zero_mod, Nat.zero_shiftLeft, Nat.zero_or, Nat.shiftRight_eq_div_pow,
     Nat.reducePow, Nat.div_one]
   have hs : (a.toNat + b.toNat) % 131072 = a.toNat + b.toNat := Nat.mod_eq_of_lt (by omega)
   have hq : (a.toNat + b.toNat) / 65536 < 2 := by omega

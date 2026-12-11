@@ -227,7 +227,7 @@ theorem inlineConeT_width (dm : DefMap) (stopAt : Std.HashMap String Bool)
     intro e' h
     rw [inlineConeT.eq_def] at h
     dsimp only at h
-    simp only [hs, if_neg, Bool.false_eq_true, ite_false] at h
+    simp only [hs, Bool.false_eq_true, ite_false] at h
     simp at h
   | case3 fuel n hs hdm hf =>
     intro e' h
@@ -235,13 +235,13 @@ theorem inlineConeT_width (dm : DefMap) (stopAt : Std.HashMap String Bool)
     | fuel + 1, _ =>
       rw [inlineConeT.eq_def] at h
       dsimp only at h
-      simp only [hs, if_neg, Bool.false_eq_true, ite_false, hdm] at h
+      simp only [hs, Bool.false_eq_true, ite_false, hdm] at h
       simp at h
   | case4 n hs fuel rhs hdm ih =>
     intro e' h
     rw [inlineConeT.eq_def] at h
     dsimp only at h
-    simp only [hs, if_neg, Bool.false_eq_true, ite_false, hdm] at h
+    simp only [hs, Bool.false_eq_true, ite_false, hdm] at h
     rw [ih e' h]  -- h : inlineConeT dm stopAt fuel rhs = .ok e' verbatim
     rw [hwf n rhs hdm (by simpa using hs)]
     simp [Sparkle.IR.Semantics.widthOf]
@@ -253,7 +253,7 @@ theorem inlineConeT_width (dm : DefMap) (stopAt : Std.HashMap String Bool)
     | error err => rw [hl] at h; simp [Bind.bind, Except.bind] at h
     | ok args' =>
       rw [hl] at h
-      simp [Bind.bind, Except.bind, pure, Except.pure] at h
+      simp [Bind.bind, Except.bind] at h
       subst h
       have hm := ih args' hl
       cases o <;>
@@ -267,9 +267,9 @@ theorem inlineConeT_width (dm : DefMap) (stopAt : Std.HashMap String Bool)
              | nil => simp [Sparkle.IR.Semantics.widthOf, h1, h2]
              | cons h3 hrest3 =>
                cases hrest3 with
-               | nil => simp [Sparkle.IR.Semantics.widthOf, h1, h2, h3]
+               | nil => simp [Sparkle.IR.Semantics.widthOf, h2]
                | cons h4 hrest4 =>
-                 simp [Sparkle.IR.Semantics.widthOf, h1, h2, h3])
+                 simp [Sparkle.IR.Semantics.widthOf])
   | case6 fuel args ih =>
     intro e' h
     rw [inlineConeT.eq_def] at h
@@ -278,7 +278,7 @@ theorem inlineConeT_width (dm : DefMap) (stopAt : Std.HashMap String Bool)
     | error err => rw [hl] at h; simp [Bind.bind, Except.bind] at h
     | ok args' =>
       rw [hl] at h
-      simp [Bind.bind, Except.bind, pure, Except.pure] at h
+      simp [Bind.bind, Except.bind] at h
       subst h
       simp [Sparkle.IR.Semantics.widthOf, widthOfGo_congr we (ih args' hl)]
   | case7 fuel e hi lo ih =>
@@ -289,7 +289,7 @@ theorem inlineConeT_width (dm : DefMap) (stopAt : Std.HashMap String Bool)
     | error err => rw [he] at h; simp [Bind.bind, Except.bind] at h
     | ok e0 =>
       rw [he] at h
-      simp [Bind.bind, Except.bind, pure, Except.pure] at h
+      simp [Bind.bind, Except.bind] at h
       subst h
       simp [Sparkle.IR.Semantics.widthOf]
   | case8 x array idx =>
@@ -329,7 +329,7 @@ theorem inlineConeT_width (dm : DefMap) (stopAt : Std.HashMap String Bool)
       | error err => rw [hr] at h; simp [Bind.bind, Except.bind] at h
       | ok rest' =>
         rw [hr] at h
-        simp [Bind.bind, Except.bind, pure, Except.pure] at h
+        simp [Bind.bind, Except.bind] at h
         rw [← h]
         exact .cons (iha a' ha) (ihrest rest' hr)
 
@@ -352,19 +352,19 @@ theorem inlineConeTL_width (dm : DefMap) (stopAt : Std.HashMap String Bool)
   | case2 n hs e' h =>
     rw [inlineConeT.eq_def] at h
     dsimp only at h
-    simp only [hs, if_neg, Bool.false_eq_true, ite_false] at h
+    simp only [hs, Bool.false_eq_true, ite_false] at h
     simp at h
   | case3 fuel n hs hdm hf e' h =>
     match fuel, hf with
     | fuel + 1, _ =>
       rw [inlineConeT.eq_def] at h
       dsimp only at h
-      simp only [hs, if_neg, Bool.false_eq_true, ite_false, hdm] at h
+      simp only [hs, Bool.false_eq_true, ite_false, hdm] at h
       simp at h
   | case4 n hs fuel rhs hdm ih e' h =>
     rw [inlineConeT.eq_def] at h
     dsimp only at h
-    simp only [hs, if_neg, Bool.false_eq_true, ite_false, hdm] at h
+    simp only [hs, Bool.false_eq_true, ite_false, hdm] at h
     rw [ih e' h]  -- h : inlineConeT dm stopAt fuel rhs = .ok e' verbatim
     rw [hwf n rhs hdm (by simpa using hs)]
     simp [Sparkle.IR.Semantics.widthOf]
@@ -375,7 +375,7 @@ theorem inlineConeTL_width (dm : DefMap) (stopAt : Std.HashMap String Bool)
     | error err => rw [hl] at h; simp [Bind.bind, Except.bind] at h
     | ok args' =>
       rw [hl] at h
-      simp [Bind.bind, Except.bind, pure, Except.pure] at h
+      simp [Bind.bind, Except.bind] at h
       subst h
       have hm := ih args' hl
       cases o <;>
@@ -389,9 +389,9 @@ theorem inlineConeTL_width (dm : DefMap) (stopAt : Std.HashMap String Bool)
              | nil => simp [Sparkle.IR.Semantics.widthOf, h1, h2]
              | cons h3 hrest3 =>
                cases hrest3 with
-               | nil => simp [Sparkle.IR.Semantics.widthOf, h1, h2, h3]
+               | nil => simp [Sparkle.IR.Semantics.widthOf, h2]
                | cons h4 hrest4 =>
-                 simp [Sparkle.IR.Semantics.widthOf, h1, h2, h3])
+                 simp [Sparkle.IR.Semantics.widthOf])
   | case6 fuel args ih e' h =>
     rw [inlineConeT.eq_def] at h
     dsimp only at h
@@ -399,7 +399,7 @@ theorem inlineConeTL_width (dm : DefMap) (stopAt : Std.HashMap String Bool)
     | error err => rw [hl] at h; simp [Bind.bind, Except.bind] at h
     | ok args' =>
       rw [hl] at h
-      simp [Bind.bind, Except.bind, pure, Except.pure] at h
+      simp [Bind.bind, Except.bind] at h
       subst h
       simp [Sparkle.IR.Semantics.widthOf, widthOfGo_congr we (ih args' hl)]
   | case7 fuel e hi lo ih e' h =>
@@ -409,7 +409,7 @@ theorem inlineConeTL_width (dm : DefMap) (stopAt : Std.HashMap String Bool)
     | error err => rw [he] at h; simp [Bind.bind, Except.bind] at h
     | ok e0 =>
       rw [he] at h
-      simp [Bind.bind, Except.bind, pure, Except.pure] at h
+      simp [Bind.bind, Except.bind] at h
       subst h
       simp [Sparkle.IR.Semantics.widthOf]
   | case8 x array idx e' h =>
@@ -448,7 +448,7 @@ theorem inlineConeTL_width (dm : DefMap) (stopAt : Std.HashMap String Bool)
       | error err => rw [hr] at h; simp [Bind.bind, Except.bind] at h
       | ok rest' =>
         rw [hr] at h
-        simp [Bind.bind, Except.bind, pure, Except.pure] at h
+        simp [Bind.bind, Except.bind] at h
         rw [← h]
         exact .cons (iha a' ha) (ihrest rest' hr)
 
@@ -605,7 +605,7 @@ theorem inlineConeT_eval (dm : DefMap) (stopAt : Std.HashMap String Bool)
     | error err => rw [hl] at h; simp [Bind.bind, Except.bind] at h
     | ok args' =>
       rw [hl] at h
-      simp [Bind.bind, Except.bind, pure, Except.pure] at h
+      simp [Bind.bind, Except.bind] at h
       subst h
       have hm := inlineConeTL_width dm stopAt we hwf fuel args args' hl
       simp only [evalExpr, ih args' hl, hw,
@@ -618,7 +618,7 @@ theorem inlineConeT_eval (dm : DefMap) (stopAt : Std.HashMap String Bool)
     | error err => rw [hl] at h; simp [Bind.bind, Except.bind] at h
     | ok args' =>
       rw [hl] at h
-      simp [Bind.bind, Except.bind, pure, Except.pure] at h
+      simp [Bind.bind, Except.bind] at h
       subst h
       have hm := inlineConeTL_width dm stopAt we hwf fuel args args' hl
       simp only [evalExpr, ih args' hl, evalGo_congr we hm]
@@ -630,7 +630,7 @@ theorem inlineConeT_eval (dm : DefMap) (stopAt : Std.HashMap String Bool)
     | error err => rw [he] at h; simp [Bind.bind, Except.bind] at h
     | ok e0 =>
       rw [he] at h
-      simp [Bind.bind, Except.bind, pure, Except.pure] at h
+      simp [Bind.bind, Except.bind] at h
       subst h
       simp only [evalExpr, ih e0 he]
   | case8 x array idx =>
@@ -669,7 +669,7 @@ theorem inlineConeT_eval (dm : DefMap) (stopAt : Std.HashMap String Bool)
       | error err => rw [hr] at h; simp [Bind.bind, Except.bind] at h
       | ok rest' =>
         rw [hr] at h
-        simp [Bind.bind, Except.bind, pure, Except.pure] at h
+        simp [Bind.bind, Except.bind] at h
         subst h
         simp only [evalList, iha a' ha, ihrest rest' hr]
 

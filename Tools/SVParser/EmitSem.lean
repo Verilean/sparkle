@@ -347,11 +347,10 @@ private theorem evalAt_immune_all {wof : String → Option Nat}
       have hpow : (2 : Nat) ^ w' ≤ 2 ^ W := Nat.pow_le_pow_right (by omega) hW
       simp only [evalAt]
       cases hv : evalSV wof env w' a with
-      | none => simp [hv]
+      | none => simp
       | some v =>
         have hlt : v % 2 ^ w' < 2 ^ w' := Nat.mod_lt _ (Nat.two_pow_pos _)
-        simp [hv, mask, Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le hlt hpow),
-          Nat.mod_mod_of_dvd _ (Nat.dvd_refl _), Nat.mod_eq_of_lt hlt]
+        simp [mask, Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le hlt hpow), Nat.mod_mod_of_dvd _ (Nat.dvd_refl _)]
   | .slice (.ident n) hi lo, w, _, hw => by
     simp only [widthSV, Option.some_inj] at hw
     subst hw
@@ -369,15 +368,13 @@ private theorem evalAt_immune_all {wof : String → Option Nat}
         Nat.pow_le_pow_right (by omega) hW
       simp only [evalAt]
       cases hwn : wof n with
-      | none => simp [hwn]
+      | none => simp
       | some wn =>
         by_cases hc : lo ≤ hi ∧ hi < wn
         · have hlt : (env n >>> lo) % 2 ^ (hi - lo + 1)
               < 2 ^ (hi - lo + 1) := Nat.mod_lt _ (Nat.two_pow_pos _)
-          simp [hwn, hc, mask,
-            Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le hlt hpow),
-            Nat.mod_mod_of_dvd _ (Nat.dvd_refl _), Nat.mod_eq_of_lt hlt]
-        · simp [hwn, hc]
+          simp [hc, mask, Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le hlt hpow)]
+        · simp [hc]
   | .binary .eq a b, w, _, hw => by
     simp only [widthSV, Option.some_inj] at hw
     subst hw
@@ -456,11 +453,10 @@ private theorem evalAt_immune_all {wof : String → Option Nat}
       have hpow : (2 : Nat) ^ w ≤ 2 ^ W := Nat.pow_le_pow_right (by omega) hW
       simp only [evalAt]
       cases hv : goConcat wof env svs with
-      | none => simp [hv]
+      | none => simp
       | some v =>
         have hlt := goConcat_lt svs w v hw hv
-        simp [hv, mask, Nat.mod_eq_of_lt hlt,
-          Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le hlt hpow)]
+        simp [mask, Nat.mod_eq_of_lt hlt, Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le hlt hpow)]
   | .ternary c t f, w, himm, hw => by
     simp only [immuneSV, Bool.and_eq_true] at himm
     obtain ⟨himmT, himmF⟩ := himm
@@ -513,10 +509,10 @@ private theorem evalAt_immune_all {wof : String → Option Nat}
           stbA (max sa sb) (Nat.le_max_left _ _),
           stbB (max sa sb) (Nat.le_max_right _ _)]
       cases hva : evalAt wof env sa a with
-      | none => simp [hva]
+      | none => simp
       | some va =>
       cases hvb : evalAt wof env sb b with
-      | none => simp [hva, hvb]
+      | none => simp
       | some vb =>
       have hlt : va &&& vb < 2 ^ max sa sb :=
         Nat.lt_of_le_of_lt Nat.and_le_left
@@ -524,7 +520,7 @@ private theorem evalAt_immune_all {wof : String → Option Nat}
             (Nat.pow_le_pow_right (by omega) (Nat.le_max_left _ _)))
       have hpow : (2 : Nat) ^ max sa sb ≤ 2 ^ W :=
         Nat.pow_le_pow_right (by omega) hW
-      simp [hva, hvb, mask, Nat.mod_eq_of_lt hlt,
+      simp [mask, Nat.mod_eq_of_lt hlt,
         Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le hlt hpow)]
   | .binary .bitOr a b, w, himm, hw => by
     simp only [immuneSV, Bool.and_eq_true] at himm
@@ -551,10 +547,10 @@ private theorem evalAt_immune_all {wof : String → Option Nat}
           stbA (max sa sb) (Nat.le_max_left _ _),
           stbB (max sa sb) (Nat.le_max_right _ _)]
       cases hva : evalAt wof env sa a with
-      | none => simp [hva]
+      | none => simp
       | some va =>
       cases hvb : evalAt wof env sb b with
-      | none => simp [hva, hvb]
+      | none => simp
       | some vb =>
       have hlt : va ||| vb < 2 ^ max sa sb :=
         Nat.or_lt_two_pow
@@ -564,7 +560,7 @@ private theorem evalAt_immune_all {wof : String → Option Nat}
             (Nat.pow_le_pow_right (by omega) (Nat.le_max_right _ _)))
       have hpow : (2 : Nat) ^ max sa sb ≤ 2 ^ W :=
         Nat.pow_le_pow_right (by omega) hW
-      simp [hva, hvb, mask, Nat.mod_eq_of_lt hlt,
+      simp [mask, Nat.mod_eq_of_lt hlt,
         Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le hlt hpow)]
   | .binary .bitXor a b, w, himm, hw => by
     simp only [immuneSV, Bool.and_eq_true] at himm
@@ -591,10 +587,10 @@ private theorem evalAt_immune_all {wof : String → Option Nat}
           stbA (max sa sb) (Nat.le_max_left _ _),
           stbB (max sa sb) (Nat.le_max_right _ _)]
       cases hva : evalAt wof env sa a with
-      | none => simp [hva]
+      | none => simp
       | some va =>
       cases hvb : evalAt wof env sb b with
-      | none => simp [hva, hvb]
+      | none => simp
       | some vb =>
       have hlt : va ^^^ vb < 2 ^ max sa sb :=
         Nat.xor_lt_two_pow
@@ -604,7 +600,7 @@ private theorem evalAt_immune_all {wof : String → Option Nat}
             (Nat.pow_le_pow_right (by omega) (Nat.le_max_right _ _)))
       have hpow : (2 : Nat) ^ max sa sb ≤ 2 ^ W :=
         Nat.pow_le_pow_right (by omega) hW
-      simp [hva, hvb, mask, Nat.mod_eq_of_lt hlt,
+      simp [mask, Nat.mod_eq_of_lt hlt,
         Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le hlt hpow)]
 
 /-- The stability face of `evalAt_immune_all` (the shape the fragment
@@ -838,7 +834,7 @@ private theorem concat_elems_sem {wof : String → Option Nat} {we : WEnv}
       [], by simp [evalList],
       by simp [goConcat, Sparkle.IR.Semantics.evalExpr.go],
       by simp [Sparkle.IR.Semantics.evalExpr.go,
-        Sparkle.IR.Semantics.widthOf.go, Nat.zero_lt_one]⟩
+        Sparkle.IR.Semantics.widthOf.go]⟩
   | cons a rest ih =>
     intro svs hsome hsem hpin hemit
     obtain ⟨vA, hvA⟩ := Option.isSome_iff_exists.mp
@@ -977,7 +973,7 @@ private theorem biased_lt {w a b : Nat} (hw : 0 < w)
     rw [← Nat.pow_succ]; congr 1; omega
   unfold toSigned
   by_cases hA : a < 2 ^ (w - 1) <;> by_cases hB : b < 2 ^ (w - 1) <;>
-    simp only [if_pos, if_neg, hA, hB, if_true, if_false] <;>
+    simp only [if_pos, hA, hB, if_false] <;>
     omega
 
 private theorem biased_le {w a b : Nat} (hw : 0 < w)
@@ -989,7 +985,7 @@ private theorem biased_le {w a b : Nat} (hw : 0 < w)
     rw [← Nat.pow_succ]; congr 1; omega
   unfold toSigned
   by_cases hA : a < 2 ^ (w - 1) <;> by_cases hB : b < 2 ^ (w - 1) <;>
-    simp only [if_pos, if_neg, hA, hB, if_true, if_false] <;>
+    simp only [if_pos, hA, hB, if_false] <;>
     omega
 
 /-- Fragment values are width-bounded: under a bounded environment,
@@ -1029,7 +1025,7 @@ theorem sf4_bounded {wof : String → Option Nat} {we : WEnv} {e : Expr}
     obtain ⟨vrest2, hvrest2, hvrest⟩ := Option.bind_eq_some_iff.mp hvrest
     obtain ⟨vf, hvf, hvrest2⟩ := Option.bind_eq_some_iff.mp hvrest2
     obtain ⟨vnil, hvnil, hvrest2⟩ := Option.bind_eq_some_iff.mp hvrest2
-    simp only [evalList, Option.some_inj] at hvnil
+    simp only [Option.some_inj] at hvnil
     subst hvnil
     simp only [Option.some_inj] at hvrest2 hvrest hvals
     subst hvrest2; subst hvrest; subst hvals
@@ -1050,7 +1046,7 @@ theorem sf4_bounded {wof : String → Option Nat} {we : WEnv} {e : Expr}
     simp only [evalList, Option.bind_eq_bind] at hvals
     obtain ⟨vx, hvx, hvals⟩ := Option.bind_eq_some_iff.mp hvals
     obtain ⟨vnil, hvnil, hvals⟩ := Option.bind_eq_some_iff.mp hvals
-    simp only [evalList, Option.some_inj] at hvnil
+    simp only [Option.some_inj] at hvnil
     subst hvnil
     simp only [Option.some_inj] at hvals
     subst hvals
@@ -1069,7 +1065,7 @@ theorem sf4_bounded {wof : String → Option Nat} {we : WEnv} {e : Expr}
     simp only [evalList, Option.bind_eq_bind] at hvals
     obtain ⟨vx, hvx, hvals⟩ := Option.bind_eq_some_iff.mp hvals
     obtain ⟨vnil, hvnil, hvals⟩ := Option.bind_eq_some_iff.mp hvals
-    simp only [evalList, Option.some_inj] at hvnil
+    simp only [Option.some_inj] at hvnil
     subst hvnil
     simp only [Option.some_inj] at hvals
     subst hvals
@@ -1172,7 +1168,7 @@ theorem sf4_bounded {wof : String → Option Nat} {we : WEnv} {e : Expr}
       obtain ⟨vrest, hvrest, hvals⟩ := Option.bind_eq_some_iff.mp hvals
       obtain ⟨vb, hvb, hvrest⟩ := Option.bind_eq_some_iff.mp hvrest
       obtain ⟨vnil, hvnil, hvrest⟩ := Option.bind_eq_some_iff.mp hvrest
-      simp only [evalList, Option.some_inj] at hvnil
+      simp only [Option.some_inj] at hvnil
       subst hvnil
       simp only [Option.some_inj] at hvrest hvals
       subst hvrest; subst hvals
@@ -1212,8 +1208,7 @@ private theorem emit_immune {wof : String → Option Nat} {we : WEnv}
     · simp only [Tools.SVParser.EmitAst.emitAstExpr, hne,
         if_pos hneg, Option.some_inj] at hsv
       subst hsv
-      simp only [immuneSV, decide_eq_true_eq,
-        Tools.SVParser.EmitAst.encodeConst]
+      simp only [immuneSV, Tools.SVParser.EmitAst.encodeConst]
       have hlt := Int.emod_lt_of_pos
         (b := ((2 ^ w : Nat) : Int))
         ((v % ((2 ^ w : Nat) : Int)) + ((2 ^ w : Nat) : Int)) h2
@@ -1269,8 +1264,7 @@ private theorem emit_immune {wof : String → Option Nat} {we : WEnv}
     simp only [Tools.SVParser.EmitAst.emitAstExpr, hwT, hne,
       Option.bind_eq_bind] at hsv
     obtain ⟨svx, _, hsv⟩ := Option.bind_eq_some_iff.mp hsv
-    simp only [hne, Bool.false_eq_true, if_false,
-      Option.some_inj] at hsv
+    simp only [Bool.false_eq_true, if_false, Option.some_inj] at hsv
     subst hsv; rfl
   | neg hx ihx =>
     intro himm sv hsv
@@ -1542,7 +1536,7 @@ theorem emit_sem {wof : String → Option Nat} {we : WEnv} {env : Env}
       simp only [Tools.SVParser.EmitAst.emitAstExpr, hne,
         if_neg hneg, Option.some_inj] at hsv
       subst hsv
-      refine ⟨by simp [widthSV, hne, Sparkle.IR.Semantics.widthOf], ?_⟩
+      refine ⟨by simp [widthSV, Sparkle.IR.Semantics.widthOf], ?_⟩
       simp only [evalAt, litVal, evalExpr, Sparkle.IR.Semantics.widthOf]
       congr 1
       rcases Int.eq_ofNat_of_zero_le (Int.not_lt.mp hneg) with ⟨n, rfl⟩
@@ -1615,8 +1609,8 @@ theorem emit_sem {wof : String → Option Nat} {we : WEnv} {env : Env}
         rw [htn] at hsb'
         rw [hsb'] at hvbAt
         simp only [evalAt, Option.bind_eq_bind, hvbAt, hvb',
-          Option.map_some, Option.bind_some, hvc, hvcv, evalList,
-          Option.bind_some, evalOp, Option.some_inj]
+          Option.map_some, Option.bind_some, hvc, hvcv,
+          Option.bind_some]
         -- the inner mask (at the shl's width) is absorbed: it lands
         -- below `widthOf c`, so the outer mask is a no-op on it
         have habs : ∀ x : Nat,
@@ -1638,7 +1632,7 @@ theorem emit_sem {wof : String → Option Nat} {we : WEnv} {env : Env}
           simp
         simp only [evalExpr, Option.bind_eq_bind]
         rw [hlist]
-        simp [evalOp, Sparkle.IR.Semantics.widthOf, hWn, mask, habs]
+        simp [evalOp, Sparkle.IR.Semantics.widthOf, hWn, mask]
 
   | binop op hop hA hB ha hb iha ihb =>
     rename_i a b
@@ -1696,7 +1690,7 @@ theorem emit_sem {wof : String → Option Nat} {we : WEnv} {env : Env}
         rw [hBv] at hB'
         simp only [Sparkle.IR.Semantics.widthOf, evalAt,
           Option.bind_eq_bind, hA', hB', Option.bind_some, evalList,
-          hAv, hBv, evalOp, Option.some_inj]
+          hAv, hBv, evalOp]
   | mux hwf hc ht hf ihc iht ihf =>
     rename_i c t f
     intro sv hsv
@@ -1712,7 +1706,7 @@ theorem emit_sem {wof : String → Option Nat} {we : WEnv} {env : Env}
     obtain ⟨hwff, hvf⟩ := ihf svf hsf
     constructor
     · simp [widthSV, hwt, hwff, Sparkle.IR.Semantics.widthOf, hwf,
-        Nat.max_self]
+        ]
     · -- condition is self-determined; arms inherit the context width
       have hW : Sparkle.IR.Semantics.widthOf we (.op .mux [c, t, f])
           = Sparkle.IR.Semantics.widthOf we t := by
@@ -1739,7 +1733,7 @@ theorem emit_sem {wof : String → Option Nat} {we : WEnv} {env : Env}
           (sf4_eval_isSome hf env))
       | some vf =>
       simp only [evalList, hC, hT, hF, Option.bind_some,
-        Option.bind_eq_bind, evalOp, Option.some_inj]
+        Option.bind_eq_bind, evalOp]
       have hvf' : evalAt wof env (Sparkle.IR.Semantics.widthOf we t) svf
           = evalExpr we env f := hwf ▸ hvf
       by_cases hvc0 : vc ≠ 0
@@ -1753,8 +1747,7 @@ theorem emit_sem {wof : String → Option Nat} {we : WEnv} {env : Env}
     simp only [Tools.SVParser.EmitAst.emitAstExpr, hwT, hne,
       Option.bind_eq_bind] at hsv
     obtain ⟨svx, hsx, hsv⟩ := Option.bind_eq_some_iff.mp hsv
-    simp only [hne, Bool.false_eq_true, if_false,
-      Option.some_inj] at hsv
+    simp only [Bool.false_eq_true, if_false, Option.some_inj] at hsv
     subst hsv
     obtain ⟨hwx, hvx⟩ := ihx svx hsx
     have hW : Sparkle.IR.Semantics.widthOf we (.op .not [x]) = w := by
@@ -1765,7 +1758,7 @@ theorem emit_sem {wof : String → Option Nat} {we : WEnv} {env : Env}
       -- the emitted `w'(x ^ w'dM)`: cast boundary puts the xor in a
       -- w-bit context, and everything is width w
       simp only [evalAt, evalSV, Option.bind_eq_bind, widthSV, hwx,
-        hwS, Option.bind_some, Nat.max_self,
+        hwS, Option.bind_some,
         Nat.max_eq_right (Nat.le_refl w)]
       rw [show evalExpr we env (.op .not [x])
             = ((evalList we env [x]).bind fun vals =>
@@ -1773,17 +1766,17 @@ theorem emit_sem {wof : String → Option Nat} {we : WEnv} {env : Env}
                   (Sparkle.IR.Semantics.widthOf we (.op .not [x])))
           from rfl]
       cases hX : evalExpr we env x with
-      | none => simp [evalList, hX, hvx, hwS ▸ hvx]
+      | none => simp [evalList, hX, hwS ▸ hvx]
       | some vx =>
       simp only [evalList, hX, Option.bind_some, Option.bind_eq_bind,
-        evalOp, Option.some_inj, litVal]
+        evalOp, litVal]
       rw [hwS] at hvx
       simp only [hvx, hX, Option.bind_some]
       -- mask w (mask w (vx ^^^ mask w (2^w-1))) = mask w (vx ^^^ (2^w-1))
       have hm : mask w ((2 : Nat) ^ w - 1) = 2 ^ w - 1 := by
         have := Nat.two_pow_pos w
-        simp [mask, Nat.mod_eq_of_lt (by omega)]
-      simp [mask, hm, Nat.mod_mod_of_dvd _ (Nat.dvd_refl _), hwS]
+        simp [mask]
+      simp [mask, Nat.mod_mod_of_dvd _ (Nat.dvd_refl _), hwS]
   | neg hx ihx =>
     rename_i x
     intro sv hsv
@@ -1813,7 +1806,7 @@ theorem emit_sem {wof : String → Option Nat} {we : WEnv} {env : Env}
       rw [hX] at hvx
       simp only [evalAt, hvx, Option.bind_eq_bind, Option.bind_some,
         evalList, hX, evalOp, Sparkle.IR.Semantics.widthOf,
-        Option.some_inj]
+        ]
   | cmpU op hop hA hB ha hb iha ihb =>
     rename_i a b
     intro sv hsv
@@ -1868,7 +1861,7 @@ theorem emit_sem {wof : String → Option Nat} {we : WEnv} {env : Env}
         | some vb =>
         simp only [evalAt, hwa, hwb, Option.bind_eq_bind,
           Option.bind_some, hA', hB', hA, hB,
-          evalList, evalOp, Option.some_inj]
+          evalList, evalOp]
   | cmpS op hop hwTa hwTb hA hB hw0 ha hb iha ihb =>
     rename_i a b
     intro sv hsv
@@ -2083,7 +2076,7 @@ theorem emit_sem {wof : String → Option Nat} {we : WEnv} {env : Env}
       have hIR : evalExpr we env
           (.slice (.concat [.const 0 w, x]) (w - 1) 0)
           = some (mask w (mask (Sparkle.IR.Semantics.widthOf we x) vx)) := by
-        simp only [evalExpr, evalList, hc0, hvxv, Option.bind_eq_bind,
+        simp only [evalExpr, evalList, hvxv, Option.bind_eq_bind, Option.bind_some, Option.some_inj,
           Option.bind_some, Option.some_inj,
           Sparkle.IR.Semantics.evalExpr.go]
         simp [mask, Nat.shiftRight_zero, Nat.shiftLeft_eq, hsucc,
@@ -2126,8 +2119,7 @@ theorem emit_sem {wof : String → Option Nat} {we : WEnv} {env : Env}
       simp [evalExpr, hvxv]
     by_cases h0 : lo = 0
     · subst h0
-      simp only [if_pos rfl, beq_self_eq_true, if_true,
-        Option.some_inj] at hsv
+      simp only [beq_self_eq_true, if_true, Option.some_inj] at hsv
       subst hsv
       constructor
       · simp [widthSV, hW, Nat.sub_zero]
@@ -2215,10 +2207,10 @@ theorem emit_sem {wof : String → Option Nat} {we : WEnv} {env : Env}
         first
         | simp only [evalAt, hva, hamt, Option.bind_eq_bind,
             Option.bind_some, evalList, hA, hB, evalOp,
-            Sparkle.IR.Semantics.widthOf, hmax rfl, Option.some_inj]
+            Sparkle.IR.Semantics.widthOf, hmax rfl]
         | simp only [evalAt, hva, hamt, Option.bind_eq_bind,
             Option.bind_some, evalList, hA, hB, evalOp,
-            Sparkle.IR.Semantics.widthOf, Option.some_inj]
+            Sparkle.IR.Semantics.widthOf]
   | sliceRefFull n hi hs hw hfull =>
     intro sv hsv
     have helide : (0 == 0 && hi + 1 == we n) = true := by simp [hfull]
@@ -2314,7 +2306,7 @@ theorem sf4_emit_isSome {wof : String → Option Nat} {we : WEnv}
     simp [Tools.SVParser.EmitAst.emitAstExpr, hs, hw, helide, hhi]
   | sliceRefFull n hi hs hw hfull =>
     have helide : (0 == 0 && hi + 1 == we n) = true := by simp [hfull]
-    simp [Tools.SVParser.EmitAst.emitAstExpr, hs, hw, helide, hfull]
+    simp [Tools.SVParser.EmitAst.emitAstExpr, hs, hw, hfull]
   | concat hall hpin ihall =>
     rename_i args
     obtain ⟨svs, hsvs⟩ := Option.isSome_iff_exists.mp
@@ -2336,7 +2328,7 @@ theorem sf4_emit_isSome {wof : String → Option Nat} {we : WEnv}
       (simp only [Tools.SVParser.EmitAst.emitAstExpr, hsa, hsc,
          Tools.SVParser.EmitAst.binOpOf, Option.bind_eq_bind,
          Option.bind_some]
-       split <;> simp [hsa, hsc, Tools.SVParser.EmitAst.binOpOf])
+       split <;> simp)
   | shiftOp op hop hwb ha hb iha ihb =>
     obtain ⟨sva, hsa⟩ := Option.isSome_iff_exists.mp iha
     obtain ⟨svb, hsb⟩ := Option.isSome_iff_exists.mp ihb
@@ -2712,8 +2704,6 @@ theorem sf4Check_sound {wof : String → Option Nat} {we : WEnv} :
     split at h <;>
       first
       | (simp_all; done)
-      | grind
-      | (simp_all; grind)
   case case24 args ih =>
     simp only [sf4Check, List.all_eq_true, List.mem_attach,
       true_implies, Subtype.forall, Bool.and_eq_true] at h
@@ -2780,7 +2770,6 @@ theorem sf4Check_sound {wof : String → Option Nat} {we : WEnv} :
       first
       | (simp_all; done)
       | grind
-      | (simp_all; grind)
 
 /-- The headline form: at the assignment context width (which the
     module fragment's width-agreement conditions supply), the emitted
@@ -2794,7 +2783,7 @@ theorem emit_sem_evalSV {wof : String → Option Nat} {we : WEnv}
       = evalExpr we env e := by
   obtain ⟨hw, hv⟩ := emit_sem h hbe hbw sv hsv
   unfold evalSV
-  simp [hw, Nat.max_self, hv]
+  simp [hw, hv]
 
 /- ------------------------------------------------------------------ -/
 /- The memory layer: combinational read ports and write ports.          -/
@@ -3077,7 +3066,7 @@ theorem eqSV_iff : ∀ a b : SVExpr, eqSV a b = true ↔ a = b
   | .lit l, b => by cases b <;> simp [eqSV]
   | .ident n, b => by cases b <;> simp [eqSV]
   | .unary o a, b => by
-    cases b <;> simp [eqSV, Bool.and_eq_true, eqSV_iff a, and_assoc]
+    cases b <;> simp [eqSV, Bool.and_eq_true, eqSV_iff a]
   | .binary o a c, b => by
     cases b <;> simp [eqSV, Bool.and_eq_true, eqSV_iff a, eqSV_iff c,
       and_assoc]
@@ -3096,7 +3085,7 @@ theorem eqSV_iff : ∀ a b : SVExpr, eqSV a b = true ↔ a = b
   | .repeat_ c v, b => by
     cases b <;> simp [eqSV, Bool.and_eq_true, eqSV_iff c, eqSV_iff v]
   | .sizeCast w a, b => by
-    cases b <;> simp [eqSV, Bool.and_eq_true, eqSV_iff a, and_assoc]
+    cases b <;> simp [eqSV, Bool.and_eq_true, eqSV_iff a]
 
 theorem eqSVList_iff : ∀ (l l' : List SVExpr), eqSVList l l' = true ↔ l = l'
   | [], l' => by cases l' <;> simp [eqSVList]
@@ -3236,9 +3225,7 @@ theorem emit_sem_comboReads {wof : String → Option Nat} {we : WEnv}
     Stated over PAIRED read lists so the induction runs on one
     structure. -/
 theorem splice_agree {wof : String → Option Nat} {we : WEnv}
-    {mems : MEnv} {env : Env} {arr : String} {aw dw : Nat}
-    (hbe : Bounded we env)
-    (hbw : ∀ n wn, wof n = some wn → env n < 2 ^ wn) :
+    {mems : MEnv} {env : Env} {arr : String} {aw dw : Nat} :
     ∀ (readsIR : List (String × Expr)) (readsSV : List (String × SVExpr)),
       -- paired, name for name, with each SV address the emission of the
       -- IR one and its value right at width `aw`
@@ -3266,9 +3253,9 @@ theorem splice_agree {wof : String → Option Nat} {we : WEnv}
       simp only [spliceReads, spliceReadsSV, hval, hname,
         Option.bind_eq_bind]
       cases hv : evalExpr we env p.2 with
-      | none => simp [hv]
+      | none => simp
       | some vi =>
-        simp only [hv, Option.bind_some]
+        simp only [Option.bind_some]
         exact ih qs (by simpa using hlen)
           (fun i hi hj => by
             have := hpair (i+1) (by simpa using hi) (by simpa using hj)
@@ -3290,7 +3277,7 @@ theorem bounded_withReads {we : WEnv} {env : Env} {arr : String}
   by_cases hb : (List.range k).any (fun j => n == s!"__memread_{arr}_{j}")
   · simp only [hb, if_pos]
     exact hph n hb
-  · simp only [hb, if_neg]
+  · simp only [hb]
     exact hbe n
 
 /-- The same lift for the `wof`-indexed bound. -/
@@ -3306,7 +3293,7 @@ theorem bw_withReads {wof : String → Option Nat} {env : Env}
   · simp only [hb, if_pos, Option.some_inj] at hn
     subst hn
     exact hph n hb
-  · simp only [hb, if_neg] at hn
+  · simp only [hb] at hn
     exact hbw n wn hn
 
 /-- `payloadCheck`, unpacked over explicit split components (no `let`
@@ -3390,7 +3377,7 @@ theorem splice_bounded {wof : String → Option Nat} {we : WEnv}
     refine ih _ (fun q hq => hph q (List.mem_cons_of_mem _ hq)) ?_ ?_ spl hs
     · intro n
       by_cases hn : n = p.1
-      · simp only [hn, if_pos rfl, hwph]
+      · simp only [hn, hwph]
         exact Nat.mod_lt _ (Nat.two_pow_pos _)
       · simp only [if_neg hn]; exact hbe n
     · intro n wn hn
@@ -3399,7 +3386,7 @@ theorem splice_bounded {wof : String → Option Nat} {we : WEnv}
         rw [hwofph] at hn
         simp only [Option.some_inj] at hn
         subst hn
-        simp only [if_pos rfl]
+        simp only
         exact Nat.mod_lt _ (Nat.two_pow_pos _)
       · simp only [if_neg hnp]; exact hbw n wn hn
 
@@ -3454,11 +3441,11 @@ theorem payload_agree {wof : String → Option Nat} {we : WEnv}
   unfold evalPayloadSV evalPayload
   rw [hsplitIR, hsplitSV]
   simp only []
-  rw [← splice_agree hbeX hbwX readsIR readsSV hlen hpair env]
+  rw [← splice_agree readsIR readsSV hlen hpair env]
   cases hs : spliceReads (Sparkle.IR.Semantics.weWithReads we arr dw k2)
       mems env arr aw dw readsIR env with
-  | none => simp [hs]
-  | some spl => simp [hs, hval spl hs]
+  | none => simp
+  | some spl => simp [hval spl hs]
 
 /-- Decode a zip-wise `all` into the indexed statement
     `payload_agree`'s `hpair` wants.  Stated over a PAIR predicate,
@@ -3783,7 +3770,7 @@ theorem payloadCheck_eval_isSome {wof : String → Option Nat} {we : WEnv}
   obtain ⟨spl, hspl⟩ := Option.isSome_iff_exists.mp hsp
   unfold evalPayload
   rw [hsplit]
-  simp only [hspl, Option.bind_eq_bind, Option.bind_some]
+  simp only [hspl, Option.bind_some]
   exact sf4_eval_isSome (sf4Check_sound hfr) spl
 
 /-- `emitWritePorts` is total when every port expression emits. -/
@@ -3862,12 +3849,7 @@ theorem memWritePorts_isSome {we : WEnv} {mems0 : MEnv} {env : Env}
 /-- The port lists have equal length once the emission succeeded — one
     of the two list-shape hypotheses `emit_sem_writePortsP` asks for. -/
 theorem ports_agree {wof : String → Option Nat} {we : WEnv}
-    {mems0 : MEnv} {env : Env} {name : String} {aw dw : Nat}
-    (hbe : Bounded we env)
-    (hbw : ∀ n wn, wof n = some wn → env n < 2 ^ wn)
-    -- the placeholder-value condition, per port
-    (hphv : ∀ (k : Nat) n, (List.range k).any
-        (fun j => n == s!"__memread_{name}_{j}") → env n < 2 ^ dw) :
+    {name : String} {aw dw : Nat} :
     ∀ (ports : List (Expr × Expr × Expr))
       (svports : List (SVExpr × SVExpr × SVExpr)),
       emitWritePorts wof ports = some svports →
@@ -3898,10 +3880,7 @@ theorem ports_agree {wof : String → Option Nat} {we : WEnv}
 /-- At each index, the three SV operands ARE the emissions of the three
     IR ones.  This is what lets `payloadCheckC_agree` be applied per
     port to produce the agreement `emit_sem_writePortsP` consumes. -/
-theorem ports_agree_idx {wof : String → Option Nat} {we : WEnv}
-    {mems0 : MEnv} {env : Env} {name : String} {aw dw : Nat}
-    (hbe : Bounded we env)
-    (hbw : ∀ n wn, wof n = some wn → env n < 2 ^ wn) :
+theorem ports_agree_idx {wof : String → Option Nat} :
     ∀ (ports : List (Expr × Expr × Expr))
       (svports : List (SVExpr × SVExpr × SVExpr)),
       emitWritePorts wof ports = some svports →
@@ -3970,15 +3949,15 @@ theorem emit_sem_writePortsP {wof : String → Option Nat} {we : WEnv}
       simp only [memWritePortsSVP, memWritePorts, hA, hD, hE,
         Option.bind_eq_bind]
       cases hev : evalPayload we mems0 env name aw dw p.2.2 with
-      | none => simp [hev]
+      | none => simp
       | some ev =>
       cases hav : evalPayload we mems0 env name aw dw p.1 with
-      | none => simp [hev, hav]
+      | none => simp
       | some av =>
       cases hdv : evalPayload we mems0 env name aw dw p.2.1 with
-      | none => simp [hev, hav, hdv]
+      | none => simp
       | some dv =>
-      simp only [hev, hav, hdv, Option.bind_some]
+      simp only [Option.bind_some]
       -- the emitter's list decomposes
       simp only [emitWritePorts, Option.bind_eq_bind] at hemit
       obtain ⟨sa, hsa, hemit⟩ := Option.bind_eq_some_iff.mp hemit
@@ -4350,8 +4329,7 @@ theorem emit_sem_memNexts {wof : String → Option Nat} {we : WEnv} :
         (emitWritePorts_length _ _ hemitW)
         (fun i hi hj => by
           obtain ⟨hE1, hE2, hE3⟩ :=
-            ports_agree_idx (mems0 := mems) (name := nm) (aw := aw)
-              (dw := dw) hbe hbw ((wa, wd, wen) :: ew) svports
+            ports_agree_idx ((wa, wd, wen) :: ew) svports
               hemitW i hi hj
           have hp := hwp _ (List.getElem_mem hi)
           rcases hs1 : Sparkle.IR.Semantics.extractReads nm

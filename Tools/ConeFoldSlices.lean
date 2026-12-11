@@ -200,7 +200,7 @@ theorem go_append (we : WEnv) :
   | [], ys, va, vb, hva, _ => by
     have : va = [] := List.length_eq_zero_iff.mp (by simpa using hva)
     subst this
-    simp [evalExpr.go, widthOf.go, Nat.zero_shiftLeft]
+    simp [evalExpr.go, Nat.zero_shiftLeft]
   | x :: xs', ys, va, vb, hva, hvb => by
     cases va with
     | nil => simp at hva
@@ -460,8 +460,8 @@ theorem widthOf_op_shape (we : WEnv) {args args' : List Expr} (o : Operator)
          | nil => simp [widthOf, h1, h2]
          | cons h3 hrest3 =>
            cases hrest3 with
-           | nil => simp [widthOf, h1, h2, h3]
-           | cons h4 hrest4 => simp [widthOf, h1, h2, h3])
+           | nil => simp [widthOf, h2]
+           | cons h4 hrest4 => simp [widthOf])
 
 /-- Slice resolution preserves `widthOf` (under a width table that
     agrees with the semantic width environment). -/
@@ -1580,8 +1580,7 @@ theorem widthOf_we_congr (we we' : WEnv) :
            | nil => simp [widthOf, hl a1 (by simp), hl a2 (by simp)]
            | cons a3 t3 =>
              cases t3 with
-             | nil => simp [widthOf, hl a1 (by simp), hl a2 (by simp),
-                 hl a3 (by simp)]
+             | nil => simp [widthOf, hl a2 (by simp)]
              | cons a4 t4 => simp [widthOf])
   | .concat args, h => by
     simp only [widthOf]
@@ -1618,6 +1617,7 @@ theorem zipFoldW_we_congr (we we' : WEnv) :
       exact zipFoldW_we_congr we we' as' (fun b hb => h b (by simp [hb]))
         vs' _
 
+set_option maxHeartbeats 1000000 in
 theorem evalOp_we_congr (we we' : WEnv) (o : Operator) :
     ∀ (args : List Expr),
       (∀ a ∈ args, widthOf we a = widthOf we' a) →
@@ -1650,7 +1650,7 @@ theorem evalOp_we_congr (we we' : WEnv) (o : Operator) :
              | nil => simp_all [evalOp]
              | cons v2 u2 =>
                cases u2 with
-               | nil => simp_all [evalOp]
+               | nil => simp_all [evalOp, -evalOp.eq_13]
                | cons v3 u3 =>
                  cases u3 with
                  | nil => simp_all [evalOp]
@@ -2265,7 +2265,7 @@ theorem evalOp_isSome (we : WEnv) (o : Operator) (args : List Expr)
                    cases t3 with
                    | nil => simp_all [evalOp]
                    | cons => simp_all
-                 | cons a4 s4 => simp_all [evalOp, arityOk])
+                 | cons a4 s4 => simp_all)
 mutual
 def evalOk : Expr → Bool
   | .const _ _ => true

@@ -138,9 +138,9 @@ def checkOn (kind : Kind) (decl : Name) (m : Sparkle.IR.AST.Module) (d : Design)
       catch e => Tools.VedU1Entry.refuse decl "table" e.toMessageData
     Tools.VedMemEntry.checkMemE decl decl stmt m (packed := true)
   | .u1Hier => liftTermElabM do
-    let (stmt, nDom) ← try Tools.VedU1Contract.specialiseDomain decl
+    let (stmt, _) ← try Tools.VedU1Contract.specialiseDomain decl
       catch e => Tools.VedU1Entry.refuse decl "table" e.toMessageData
-    let (thm, _, _) ← Tools.VedU1HierEntry.checkU1H decl stmt nDom m d
+    let (thm, _, _) ← Tools.VedU1HierEntry.checkU1H decl stmt m d
     return thm
   | .u2Hier =>
     let (stmt, nDom) ← liftTermElabM <| try Tools.VedU1Contract.specialiseDomain decl

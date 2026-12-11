@@ -331,8 +331,8 @@ partial def dfsOmega (fuel : Nat) : TacticM Unit := do
   for g' in gs do
     setGoals [g']
     try
-      if i == 0 then evalTactic (← `(tactic| set_option linter.deprecated false in simp only [if_pos $hc:ident] at *))
-      else evalTactic (← `(tactic| set_option linter.deprecated false in simp only [if_neg $hc:ident] at *))
+      if i == 0 then evalTactic (← `(tactic| simp only [if_pos $hc:ident] at *))
+      else evalTactic (← `(tactic| simp only [if_neg $hc:ident] at *))
     catch _ => pure ()
     i := i + 1
     dfsOmega (fuel - 1)

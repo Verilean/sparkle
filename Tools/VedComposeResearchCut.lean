@@ -350,7 +350,7 @@ theorem refs_bnS (we : WEnv) (hi lo : Nat) (e : Expr) (x : String) (hx : x ∈ r
       cases ha : alignedIdx we names hi lo with
       | none => simpa [hm, ha, refs] using hx
       | some k =>
-        simp only [hm, ha, refs, refsL, List.append_nil, List.mem_singleton] at hx
+        simp only [hm, ha, refs, List.mem_singleton] at hx
         obtain ⟨hk, _⟩ := alignedIdx_spec we names hi lo k ha
         have hes := refNames_eq es names hm
         subst hes
@@ -363,11 +363,11 @@ theorem refs_bnS (we : WEnv) (hi lo : Nat) (e : Expr) (x : String) (hx : x ∈ r
     split at hx
     · exact hx
     · simpa [refs] using hx
-  | const _ _ => simpa [bnS, refs] using hx
-  | op _ _ => simpa [bnS, refs] using hx
-  | slice _ _ _ => simpa [bnS, refs] using hx
-  | sliceDim _ _ _ => simpa [bnS, refs] using hx
-  | index _ _ => simpa [bnS, refs] using hx
+  | const _ _ => simp [bnS, refs] at hx
+  | op _ _ => simp [bnS, refs] at hx; exact hx
+  | slice _ _ _ => simp [bnS, refs] at hx; exact hx
+  | sliceDim _ _ _ => simp [bnS, refs] at hx
+  | index _ _ => simp [bnS, refs] at hx
 
 theorem refs_bn (we : WEnv) : ∀ n e x, x ∈ refs (bn we n e) → x ∈ refs e := by
   intro n

@@ -562,11 +562,11 @@ theorem inlineConeT_eq_G (dm : Sparkle.IR.Optimize.DefMap)
     · simp only [hs, if_pos]
     · simp only [hs, Bool.false_eq_true, if_false]
       cases fuel with
-      | zero => cases hg : dm.get? n <;> simp only [hg]
+      | zero => cases hg : dm.get? n <;> simp only
       | succ f =>
         cases hg : dm.get? n with
-        | none => simp only [hg]
-        | some rhs => simp only [hg]; exact inlineConeT_eq_G dm stopAt f rhs
+        | none => simp only
+        | some rhs => simp only; exact inlineConeT_eq_G dm stopAt f rhs
   | fuel, .op o args => by
     simp only [inlineConeT, inlineConeG, inlineConeTL_eq_GL dm stopAt fuel args]
   | fuel, .concat args => by

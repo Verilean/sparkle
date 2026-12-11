@@ -187,7 +187,7 @@ elab "ved_ss_wiresimp " h:ident " [" ls:Lean.Parser.Tactic.simpLemma,* "]" : tac
   let rhs' := mkApp4 rhs.getAppFn (rhs.getArg! 0) (rhs.getArg! 1) sig2 s
   let tyNew ← mkEq lhs rhs'
   let g1 ← st.g.assert h.getId tyNew (mkFVar d.fvarId)
-  let (hNew, g2) ← g1.intro1P
+  let (_, g2) ← g1.intro1P
   let g3 ← g2.clear d.fvarId
   logF s!"VED WIRES {h.getId}: cuts={st.cuts.size} K={K} maxHeight={st.maxH} (applyIns unfolded={!(sig1 == sig)}) {t1 - t0}ms"
   replaceMainGoal [g3]

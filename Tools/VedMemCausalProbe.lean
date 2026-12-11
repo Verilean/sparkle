@@ -99,7 +99,7 @@ def kernelCheck (g : MVarId) (cap : Nat) (say : String → IO Unit) : TacticM Un
       let sv ← saveState
       let lms := (collectLevelMVars {} pf).result ++ (collectLevelMVars {} ty).result
       for m in lms do
-        if !(← isLevelMVarAssigned m) then assignLevelMVar m levelOne
+        if !(← isLevelMVarAssigned m) then assignLevelMVar m Lean.Level.one
       let ty ← instantiateMVars ty
       let pf ← instantiateMVars pf
       let dag := (Tools.VedU1WireShare.collectDag (fun _ => true) pf).size

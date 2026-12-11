@@ -41,7 +41,7 @@ theorem compl_val {dom : Sparkle.Core.Domain.DomainConfig} {n : Nat}
 
 /-- `Operator.and/or/xor` on in-range operands (any width). -/
 theorem evalOp_and_lit (we : WEnv) (xs : List Sparkle.IR.AST.Expr) (a b w : Nat)
-    (ha : a < 2 ^ w) (hb : b < 2 ^ w) : evalOp we .and xs [a, b] w = some (a &&& b) := by
+    (hb : b < 2 ^ w) : evalOp we .and xs [a, b] w = some (a &&& b) := by
   simp only [evalOp, mask]
   rw [Nat.mod_eq_of_lt (Nat.and_lt_two_pow _ hb)]
 

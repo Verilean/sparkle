@@ -145,13 +145,13 @@ partial def substMarks (ids : Array FVarId) (fns : Array Lean.Expr) (e : Lean.Ex
     else none
 
 def mkTuple (es : Array Lean.Expr) : MetaM Lean.Expr := do
-  let mut r := Lean.mkConst ``PUnit.unit [levelOne]
+  let mut r := Lean.mkConst ``PUnit.unit [Lean.Level.one]
   for e in es.reverse do
     r ← mkAppM ``Prod.mk #[e, r]
   return r
 
 def tupleTy (ts : Array Lean.Expr) : MetaM Lean.Expr := do
-  let mut r := Lean.mkConst ``PUnit [levelOne]
+  let mut r := Lean.mkConst ``PUnit [Lean.Level.one]
   for t in ts.reverse do
     r ← mkAppM ``Prod #[t, r]
   return r
@@ -693,7 +693,7 @@ def outerRun (kids : Array Kid) (dom body0 : Lean.Expr) : MetaM (Option (Lean.Ex
   let cs ← innerRuns (kids.map (·.decl)) v #[]
   if cs.isEmpty then return none
   let ρ ← inferType v
-  let nilL := mkApp (Lean.mkConst ``List.nil [levelOne]) (mkSort levelOne)
+  let nilL := mkApp (Lean.mkConst ``List.nil [Lean.Level.one]) (mkSort Lean.Level.one)
   let lbl {α} (what : String) (x : MetaM α) : MetaM α := try x catch e => throwError "multiCircuit outer run ({what}): {e.toMessageData}"
   let instH ← lbl "HasDomain" <| synthInstance (← mkAppM ``Sparkle.Core.HasDomain #[ρ, dom])
   let instW ← lbl "HListWireable" <| synthInstance (← mkAppOptM ``Sparkle.Core.HListWireable #[some nilL])
@@ -752,7 +752,7 @@ def genOpenMulti (decl : Name) (stmt : Lean.Expr) (nDom : Nat) (tbl : DeclTable)
         match ← findRun body0 24 multi with
         | some (r, w) =>
           -- a wrapper that itself holds closed circuits (`a.x + b.y`: only the last operand was found) is a wiring top
-          if multi && !(← innerRuns (kids.map (·.decl)) (w (mkSort levelZero)) #[]).isEmpty then
+          if multi && !(← innerRuns (kids.map (·.decl)) (w (mkSort Lean.Level.zero)) #[]).isEmpty then
             pure ((← outerRun kids dflt body0).orElse fun _ => some (r, w))
           else pure (some (r, w))
         | none => if multi then outerRun kids dflt body0 else pure none)
@@ -1102,7 +1102,7 @@ def genOpenMulti (decl : Name) (stmt : Lean.Expr) (nDom : Nat) (tbl : DeclTable)
           let openApp := wrap (mkAppN (Lean.mkConst openName) (xs ++ osQ))
           let eqTy ← mkForallFVars xs (← mkEq lhs openApp)
           let A ← withLocalDeclD `L liveTy fun L => do
-            mkLambdaFVars #[L] (wrap (← mkAppOptM ``outFOf ((pre.map some) ++ #[some inits, some bodyStar, some L])))
+            mkLambdaFVars #[L] (wrap (← mkAppOptM ``outFOf ((pre.map some) ++ #[some bodyStar, some L])))
           let hQP ← mkAppM ``Tools.VedU2HierMulti.signal_ext #[hknot]
           let pfBody ← mkAppM ``congrArg #[A, hQP]
           let pf ← match fuseEq? with

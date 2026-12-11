@@ -327,9 +327,9 @@ theorem instEvalS_succ {d : Design} {m : Module} (arr : Module → List Stmt) (s
   unfold instEvalS
   simp only [hf, hinok, if_true]
   have : childRunS arr we c cs env (st [i]) = some E' := by
-    simp only [childRunS, childSeedS, he, Option.map_some, Option.bind_some]
+    simp only [childRunS, childSeedS, he, Option.map_some]
     exact hE'
-  simp only [this, Option.bind_some]
+  simp only [this]
   exact hl
 
 theorem leafBody_iff : ∀ b : List Stmt, leafBody b = true ↔
@@ -376,7 +376,7 @@ theorem childRun_succ (arr : Module → List Stmt) (we : WEnv) (c : Module) (cs 
     (fun n => if (regOuts (arr c)).contains n && !(inNames c).contains n then stc n else e n)
   obtain ⟨nx', hnx'⟩ := regNexts_succ_leaf _ _ _ E0 nx0 hleaf hN0 E'
   refine ⟨E', nx', ?_, hnx'⟩
-  simp only [childRunS, childSeedS, he, Option.map_some, Option.bind_some]
+  simp only [childRunS, childSeedS, he, Option.map_some]
   exact hE'
 
 theorem evalAssignsI_succ_S (m : Module) (ie : InstEval) :
@@ -518,9 +518,9 @@ theorem find_ups : ∀ (ups : Ups), (ups.map (·.1)).Nodup → ∀ u ∈ ups,
     intro hnd u hu
     rw [List.map_cons, List.nodup_cons] at hnd
     rcases List.mem_cons.mp hu with rfl | hm
-    · simp [List.find?_cons]
+    · simp
     · have hne : y.1 ≠ u.1 := fun e => hnd.1 (List.mem_map.mpr ⟨u, hm, e.symm⟩)
-      simp [List.find?_cons, hne, ih hnd.2 u hm]
+      simp [hne, ih hnd.2 u hm]
 
 theorem applyH_at (st : HSt) (ups : Ups) (hnd : (ups.map (·.1)).Nodup) (u : Path × List (String × Nat))
     (hu : u ∈ ups) : applyH st ups u.1 = applyNexts (st u.1) u.2 := by
@@ -619,7 +619,7 @@ theorem evalAssigns_keeps (we : WEnv) (mems : MEnv) (n : String) :
       cases hv : evalExpr we env r with
       | none => simp [hv] at h
       | some v =>
-        simp only [hv, Option.bind_some] at h
+        simp only [hv] at h
         have := ih _ E (fun s hs => hw s (List.mem_cons_of_mem _ hs)) hl h
         rw [this]
         have hne := hw _ (List.mem_cons_self ..) l r rfl
@@ -841,7 +841,7 @@ theorem runHS_proj_aux (d : Design) (arr : Module → List Stmt) (m : Module)
         obtain ⟨nx, hnx, hyeq⟩ : ∃ nx, regNexts (declWidth c') (fun _ _ => 0) (arr c') envC = some nx ∧
             y = ([i], nx) := by
           unfold childNexts at hyc
-          simp only [hf, hinok, if_true, hrunC, Option.bind_some] at hyc
+          simp only [hf, hinok, if_true, hrunC] at hyc
           cases hn : regNexts (declWidth c') (fun _ _ => 0) (arr c') envC with
           | none => simp [hn] at hyc
           | some nx => simp [hn] at hyc; exact ⟨nx, rfl, hyc.symm⟩
@@ -1039,17 +1039,17 @@ theorem instPair_tie (d : Design) (m : Module) (hok : clkRstOk d m = true)
     unfold designClkRst
     cases hrc : regClkRst m.body with
     | some q =>
-      simp only [hrc]
+      simp only
       have : (regsOf m.body).isEmpty = false := by
         cases hr2 : regsOf m.body with
         | nil => simp [regClkRst, hr2] at hrc
         | cons _ _ => rfl
       simp only [this, Bool.false_or, Bool.and_eq_true, hrc] at hpar
       have := List.all_eq_true.mp hpar.2 _ hpm
-      simp only [hpair, hrc, beq_iff_eq, Option.some.injEq] at this
+      simp only [hpair, beq_iff_eq, Option.some.injEq] at this
       rw [this]
     | none =>
-      simp only [hrc]
+      simp only
       have : (regsOf m.body).isEmpty = true := by
         cases hr2 : regsOf m.body with
         | nil => rfl

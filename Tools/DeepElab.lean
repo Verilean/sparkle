@@ -165,7 +165,7 @@ theorem CExpr.compile_width {Γ w} (names : Fin Γ.length → String)
   | sub a b iha ihb =>
     simp [CExpr.compile, Sparkle.IR.Semantics.widthOf, iha, ihb]
   | mux c t e ihc iht ihe =>
-    simp [CExpr.compile, Sparkle.IR.Semantics.widthOf, iht, ihe]
+    simp [CExpr.compile, Sparkle.IR.Semantics.widthOf, iht]
   | eq a b iha ihb =>
     simp [CExpr.compile, Sparkle.IR.Semantics.widthOf]
   | and a b iha ihb =>
@@ -211,9 +211,9 @@ theorem CExpr.compile_correct {Γ w} (names : Fin Γ.length → String)
   induction e with
   | const w v =>
     simp only [CExpr.compile, CExpr.denote, evalExpr, mask,
-      BitVec.toNat_ofNat, Int.add_emod_right, ← Int.natCast_pow,
+      BitVec.toNat_ofNat, Int.add_emod_right,
       ← Int.natCast_emod, Int.ofNat_eq_natCast, Int.toNat_natCast,
-      Option.some_inj, Nat.mod_mod_of_dvd _ (Nat.dvd_refl _)]
+      Nat.mod_mod_of_dvd _ (Nat.dvd_refl _)]
   | var i =>
     simp [CExpr.compile, CExpr.denote, evalExpr, hv]
   | add a b iha ihb =>
@@ -238,8 +238,7 @@ theorem CExpr.compile_correct {Γ w} (names : Fin Γ.length → String)
       simp [hc, h0]
   | eq a b iha ihb =>
     simp [CExpr.compile, CExpr.denote, evalExpr, evalList, evalOp,
-      iha, ihb, Sparkle.IR.Semantics.widthOf, mask,
-      CExpr.compile_width names we hw]
+      iha, ihb, Sparkle.IR.Semantics.widthOf, mask]
     by_cases he : denote ρ a = denote ρ b
     · simp [he]
     · have hne : (denote ρ a).toNat ≠ (denote ρ b).toNat := fun h =>
@@ -271,8 +270,7 @@ theorem CExpr.compile_correct {Γ w} (names : Fin Γ.length → String)
       BitVec.toNat_ushiftRight, CExpr.compile_width names we hw]
   | lt a b iha ihb =>
     simp [CExpr.compile, CExpr.denote, evalExpr, evalList, evalOp,
-      iha, ihb, Sparkle.IR.Semantics.widthOf, mask,
-      CExpr.compile_width names we hw]
+      iha, ihb, Sparkle.IR.Semantics.widthOf, mask]
     by_cases hlt : denote ρ a < denote ρ b
     · simp [hlt, BitVec.lt_def.mp hlt]
     · have : ¬ (denote ρ a).toNat < (denote ρ b).toNat := fun h =>
@@ -280,8 +278,7 @@ theorem CExpr.compile_correct {Γ w} (names : Fin Γ.length → String)
       simp [hlt, this]
   | le a b iha ihb =>
     simp [CExpr.compile, CExpr.denote, evalExpr, evalList, evalOp,
-      iha, ihb, Sparkle.IR.Semantics.widthOf, mask,
-      CExpr.compile_width names we hw]
+      iha, ihb, Sparkle.IR.Semantics.widthOf, mask]
     by_cases hle : denote ρ a ≤ denote ρ b
     · simp [hle, BitVec.le_def.mp hle]
     · have : ¬ (denote ρ a).toNat ≤ (denote ρ b).toNat := fun h =>
@@ -307,13 +304,12 @@ theorem CExpr.compile_correct {Γ w} (names : Fin Γ.length → String)
     · simp [hle]
     · simp [hle]
   | slice a hi lo iha =>
-    simp [CExpr.compile, CExpr.denote, evalExpr, evalList, iha,
-      mask, BitVec.extractLsb'_toNat, Nat.shiftRight_eq_div_pow]
+    simp [CExpr.compile, CExpr.denote, evalExpr, iha, mask, BitVec.extractLsb'_toNat, Nat.shiftRight_eq_div_pow]
   | not a iha =>
     simp [CExpr.compile, CExpr.denote, evalExpr, evalList, evalOp,
       iha, Sparkle.IR.Semantics.widthOf, mask,
       CExpr.compile_width names we hw, toNat_not_xor,
-      BitVec.toNat_mod_cancel, BitVec.toNat_not]
+      BitVec.toNat_not]
     exact Nat.mod_eq_of_lt (by have := Nat.two_pow_pos w; omega)
   | neg a iha =>
     simp [CExpr.compile, CExpr.denote, evalExpr, evalList, evalOp,
@@ -427,7 +423,7 @@ theorem chainMap_lookup {n : Nat} (names : Fin n → String)
       subst this
       simp [chainMap]
     · have hne : i ≠ j := fun h => by subst h; simp at hj
-      simp only [chainMap, hj, if_neg (by simpa using hj)]
+      simp only [chainMap, hj]
       exact ih i (by
         rcases List.mem_cons.mp hi with h | h
         · exact absurd h.symm (fun h => hne h.symm)
@@ -3066,7 +3062,7 @@ elab "#verify_elab_deep" id:ident : command =>
         -- constants
         liftCoreM <| addAndCompile <| .defnDecl {
           name := bodyId.getId, levelParams := []
-          type := mkApp (mkConst ``List [levelZero]) (mkConst ``Sparkle.IR.AST.Stmt)
+          type := mkApp (mkConst ``List [Lean.Level.zero]) (mkConst ``Sparkle.IR.AST.Stmt)
           value := toExpr bodyO, hints := .abbrev, safety := .safe }
         liftCoreM <| Lean.enableRealizationsForConst bodyId.getId
         let weBody ← do
@@ -3077,8 +3073,8 @@ elab "#verify_elab_deep" id:ident : command =>
         elabSyncS (← `(def $weMId : Sparkle.IR.Semantics.WEnv := fun n => $weBody))
         liftCoreM <| addAndCompile <| .defnDecl {
           name := wtLId.getId, levelParams := []
-          type := mkApp (mkConst ``List [levelZero])
-            (mkApp2 (mkConst ``Prod [levelZero, levelZero]) (mkConst ``String) (mkConst ``Nat))
+          type := mkApp (mkConst ``List [Lean.Level.zero])
+            (mkApp2 (mkConst ``Prod [Lean.Level.zero, Lean.Level.zero]) (mkConst ``String) (mkConst ``Nat))
           value := toExpr wt.toList, hints := .abbrev, safety := .safe }
         liftCoreM <| Lean.enableRealizationsForConst wtLId.getId
         elabSyncS (← `(def $wtMId : Std.HashMap String Nat :=
@@ -3402,7 +3398,7 @@ elab "#verify_elab_deep" id:ident : command =>
           if masked then
             liftCoreM <| addAndCompile <| .defnDecl {
               name := bodyXId.getId, levelParams := []
-              type := mkApp (mkConst ``List [levelZero]) (mkConst ``Sparkle.IR.AST.Stmt)
+              type := mkApp (mkConst ``List [Lean.Level.zero]) (mkConst ``Sparkle.IR.AST.Stmt)
               value := toExpr bodyX, hints := .abbrev, safety := .safe }
             liftCoreM <| Lean.enableRealizationsForConst bodyXId.getId
             let dmX := Sparkle.IR.Optimize.buildDefMap bodyX
@@ -4151,7 +4147,7 @@ elab "#verify_elab_deep" id:ident : command =>
     let addStmtList (id : Ident) (l : List Sparkle.IR.AST.Stmt) : CommandElabM Unit := do
       liftCoreM <| addAndCompile <| .defnDecl {
         name := id.getId, levelParams := []
-        type := mkApp (mkConst ``List [levelZero]) (mkConst ``Sparkle.IR.AST.Stmt)
+        type := mkApp (mkConst ``List [Lean.Level.zero]) (mkConst ``Sparkle.IR.AST.Stmt)
         value := toExpr l, hints := .abbrev, safety := .safe }
       liftCoreM <| Lean.enableRealizationsForConst id.getId
     let outT0 : Term ← if hasMem then `(CdoM.out $deepId) else `(Cdo.out $deepId)
@@ -4215,7 +4211,7 @@ elab "#verify_elab_deep" id:ident : command =>
         fun n => $weBody))
       liftCoreM <| addAndCompile <| .defnDecl {
         name := bodyId.getId, levelParams := []
-        type := mkApp (mkConst ``List [levelZero])
+        type := mkApp (mkConst ``List [Lean.Level.zero])
           (mkConst ``Sparkle.IR.AST.Stmt)
         value := toExpr (deepOrderBody m.body),
         hints := .abbrev, safety := .safe }
@@ -4230,15 +4226,15 @@ elab "#verify_elab_deep" id:ident : command =>
         ++ (combos.map (·.2.1))
       liftCoreM <| addAndCompile <| .defnDecl {
         name := stopLId.getId, levelParams := []
-        type := mkApp (mkConst ``List [levelZero]) (mkConst ``String)
+        type := mkApp (mkConst ``List [Lean.Level.zero]) (mkConst ``String)
         value := toExpr stopL, hints := .abbrev, safety := .safe }
       liftCoreM <| Lean.enableRealizationsForConst stopLId.getId
       elabSync (← `(def $stopAtMId : Std.HashMap String Bool :=
         ($stopLId).foldl (fun h n => h.insert n true) {}))
       liftCoreM <| addAndCompile <| .defnDecl {
         name := wtLId.getId, levelParams := []
-        type := mkApp (mkConst ``List [levelZero])
-          (mkApp2 (mkConst ``Prod [levelZero, levelZero])
+        type := mkApp (mkConst ``List [Lean.Level.zero])
+          (mkApp2 (mkConst ``Prod [Lean.Level.zero, Lean.Level.zero])
             (mkConst ``String) (mkConst ``Nat))
         value := toExpr wt.toList, hints := .abbrev, safety := .safe }
       liftCoreM <| Lean.enableRealizationsForConst wtLId.getId
@@ -5707,9 +5703,9 @@ elab "#verify_elab_deep" id:ident : command =>
             | _ => `(tactic| (simp only [CdoM.irReads]; exact BitVec.isLt _))
           bndTacs := bndTacs.push (← `(tactic| by_cases $hId:ident : $predT:term))
           bndTacs := bndTacs.push (← `(tactic| rotate_left))
-          bndTacs := bndTacs.push (← `(tactic| set_option linter.deprecated false in rw [if_neg $hId:ident]))
+          bndTacs := bndTacs.push (← `(tactic| rw [if_neg $hId:ident]))
           bndTacs := bndTacs.push (← `(tactic| rotate_left))
-          bndTacs := bndTacs.push (← `(tactic| set_option linter.deprecated false in rw [if_pos $hId:ident, beq_iff_eq.mp $hId:ident, $wRfl:term]))
+          bndTacs := bndTacs.push (← `(tactic| rw [if_pos $hId:ident, beq_iff_eq.mp $hId:ident, $wRfl:term]))
           bndTacs := bndTacs.push closer
         bndTacs := bndTacs.push (← `(tactic| exact Nat.two_pow_pos _))
         elabSync (← `(theorem $dEnvStBndId $paramBinders* (t : Nat)
