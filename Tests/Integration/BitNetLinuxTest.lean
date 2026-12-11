@@ -101,6 +101,15 @@ def main (args : List String) : IO UInt32 := do
   let uartBytesRef ← IO.mkRef (#[] : Array UInt8)
   let uartLineRef  ← IO.mkRef ("" : String)
   let registeredRef ← IO.mkRef false
+  -- Three sources print "BITNET PASS"/"BITNET FAIL": the boot ROM selftest
+  -- (boot.S, before OpenSBI), the driver's probe selftest (after
+  -- "registered"), and the userspace /init (after "BITNET TEST:").  Only
+  -- the userspace marker ends the run; the earlier ones are recorded.  (The
+  -- run used to stop at the boot ROM's line, before Linux booted.)
+  let romPassRef ← IO.mkRef false
+  let romFailRef ← IO.mkRef false
+  let drvFailRef ← IO.mkRef false
+  let userRef ← IO.mkRef false
   let passRef ← IO.mkRef false
   let failRef ← IO.mkRef false
   -- Trap / SATP / PTW tracer (mirrors verilator/tb_soc.cpp visibility).
@@ -126,10 +135,19 @@ def main (args : List String) : IO UInt32 := do
           if (line.splitOn "sparkle-bitnet").length > 1 &&
              (line.splitOn "registered").length > 1 then
             registeredRef.set true
-          if (line.splitOn "BITNET PASS").length > 1 then
-            passRef.set true
-          if (line.splitOn "BITNET FAIL").length > 1 then
-            failRef.set true
+          if (line.splitOn "BITNET TEST:").length > 1 then
+            userRef.set true
+          let isPass := (line.splitOn "BITNET PASS").length > 1
+          let isFail := (line.splitOn "BITNET FAIL").length > 1
+          if isPass || isFail then
+            if ← userRef.get then
+              if isPass then passRef.set true
+              if isFail then failRef.set true
+            else if ← registeredRef.get then
+              if isFail then drvFailRef.set true
+            else
+              if isPass then romPassRef.set true
+              if isFail then romFailRef.set true
           uartLineRef.set ""
         else
           uartLineRef.modify (·.push ch)
@@ -146,13 +164,18 @@ def main (args : List String) : IO UInt32 := do
   let registered ← registeredRef.get
   let pass ← passRef.get
   let fail ← failRef.get
+  let romPass ← romPassRef.get
+  let romFail ← romFailRef.get
+  let drvFail ← drvFailRef.get
 
   let rem ← uartLineRef.get
   if !rem.isEmpty then IO.println rem
 
   let yn (b : Bool) : String := if b then "YES" else "no"
   IO.println "\n─────────────────────────────────────────────────────────"
+  IO.println s!"  boot ROM selftest:    {if romFail then "FAIL" else if romPass then "PASS" else "not seen"}"
   IO.println s!"  driver registered:    {yn registered}"
+  IO.println s!"  driver selftest FAIL: {yn drvFail}"
   IO.println s!"  userspace BITNET PASS: {yn pass}"
   IO.println s!"  userspace BITNET FAIL: {yn fail}"
   IO.println s!"  wall-clock:           {elapsedMs} ms"
@@ -160,11 +183,15 @@ def main (args : List String) : IO UInt32 := do
 
   JIT.destroy handle
 
-  if pass && registered then
+  if pass && registered && romPass && !romFail && !drvFail then
     IO.println "\n✅ BitNet Linux driver test: PASS"
     return 0
   else
     IO.eprintln "\n❌ BitNet Linux driver test: FAIL"
+    if !romPass || romFail then
+      IO.eprintln "    boot ROM selftest did not pass"
+    if drvFail then
+      IO.eprintln "    driver probe selftest printed 'BITNET FAIL'"
     if !registered then
       IO.eprintln "    missing  'sparkle-bitnet … registered'  marker"
     if !pass then
