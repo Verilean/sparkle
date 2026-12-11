@@ -280,6 +280,25 @@ private def wideAddSubInto (isAdd : Bool) (dst aS bS : String) (nWords : Nat) : 
         s!"          \{ uint64_t __bi = (uint64_t){bS}[{j}] + __brw; {dst}[{j}] = (uint32_t)((uint64_t){aS}[{j}] - __bi); __brw = ((uint64_t){aS}[{j}] < __bi) ? 1 : 0; }")
     ++ ["        }"]
 
+/-- Emit the C lines for a wide (>64-bit) multiply written DIRECTLY into
+    `dst`: schoolbook product of the word arrays `aS` (`aWords` words)
+    and `bS` (`bWords`), truncated to `nWords` words, i.e. the product
+    mod 2^(32·nWords) as in the RTL (the caller masks the top word).
+    Replaces the expression form for statements, which had two faults:
+    it returned a compound literal from a statement-expression, whose
+    storage is dead before the caller reads it (at -O1 and above GCC read
+    zeros: the BitNet FFN's 80-bit scale products came out 0, so its
+    output was its input), and it multiplied only the low 64 bits of each
+    operand (a 384-bit × 32-bit product came out wrong).  The product goes
+    to a temp first, so `dst` may alias an operand. -/
+private def wideMulInto (dst aS bS : String) (nWords aWords bWords : Nat) : List String :=
+  [ s!"        \{ uint32_t __m[{nWords}]; memset(__m, 0, sizeof(__m));"
+  , s!"          for (int __i = 0; __i < {min aWords nWords}; __i++) \{ uint64_t __c = 0;"
+  , s!"            for (int __k = 0; __i + __k < {nWords}; __k++) \{"
+  , s!"              uint64_t __t = __c + (uint64_t)__m[__i + __k] + (__k < {bWords} ? (uint64_t){aS}[__i] * (uint64_t){bS}[__k] : 0);"
+  , s!"              __m[__i + __k] = (uint32_t)__t; __c = __t >> 32; } }"
+  , s!"          memcpy({dst}, __m, sizeof(__m)); }" ]
+
 /-- Wide (>64-bit) unsigned compare as a most-significant-word-first
     nested ternary.  Returns `a < b` when `strict`, else `a <= b`.
     Without this, wide `<`/`<=`/… fell through to the scalar arm and
@@ -1262,6 +1281,13 @@ partial def emitStmt (stmt : Stmt) (typeMap : TypeMap)
       -- can be read per-word (needed when a shift/bitwise op is NESTED inside
       -- another op — `emitExpr` of a wide op is not a valid C expression, e.g.
       -- HMAC's `(key ⊕ c36) ++ c36` produced an invalid `array ^ array`).
+      -- Word count of `matWide e`: a wide ref / memory row keeps its own
+      -- words; everything else is boxed or materialised at `nWords`.
+      let matWords (e : Expr) : Nat :=
+        let w := inferExprWidth typeMap e
+        match e with
+        | .ref _ | .index _ _ => if w > 64 then wordsOf w else nWords
+        | _ => nWords
       let rec matWide (label : String) (e : Expr) : List String × String :=
         -- A NARROW (≤64-bit) operand inside a wide op is a C scalar —
         -- indexing it `[j]` is invalid (FMA's borrow chain fed
@@ -1398,6 +1424,11 @@ partial def emitStmt (stmt : Stmt) (typeMap : TypeMap)
           let tmp := s!"__{label}_{sn}"
           (da ++ db ++ (s!"        uint32_t {tmp}[{nWords}];"
             :: wideAddSubInto false tmp sa sb nWords), tmp)
+        | .op .mul [a, b] =>
+          let (da, sa) := matWide s!"{label}a" a; let (db, sb) := matWide s!"{label}b" b
+          let tmp := s!"__{label}_{sn}"
+          (da ++ db ++ (s!"        uint32_t {tmp}[{nWords}];"
+            :: wideMulInto tmp sa sb nWords (matWords a) (matWords b)), tmp)
         | .op .asr [a, b] =>
           let (da, aS) := matWide s!"{label}s" a
           let tmp := s!"__{label}_{sn}"
@@ -1461,24 +1492,14 @@ partial def emitStmt (stmt : Stmt) (typeMap : TypeMap)
           let tmp := s!"__{label}_{sn}"; let init := emitExpr typeMap e
           ([s!"        uint32_t {tmp}[{nWords}]; memcpy({tmp}, {init}, sizeof({tmp}));"], tmp)
       let parts := match rhs with
-      | .op .mul _ =>
-        -- The wide-mul __int128 IIFE returns a `(uint32_t[3])`
-        -- compound literal. C will not let us assign that to a
-        -- `uint32_t[3]` lvalue, so memcpy slot-by-slot.
-        let expr := emitExpr typeMap rhs
-        let mulSlots := 3
-        let body : List String :=
-          [s!"        \{ uint32_t __mul_tmp[{mulSlots}]; uint32_t (*__src)[{mulSlots}] = (uint32_t(*)[{mulSlots}]){expr}; memcpy(__mul_tmp, __src, sizeof(__mul_tmp));"]
-          ++
-          (List.range nWords).map (fun j =>
-            if j < mulSlots then s!"          {sn}[{j}] = __mul_tmp[{j}];"
-            else s!"          {sn}[{j}] = 0;")
-          ++ ["        }"]
+      | .op .mul [a, b] =>
+        -- Wide mul: product written DIRECTLY into the destination words
+        -- (see `wideMulInto`; the old memcpy from the expression form read
+        -- dead storage and gave 0 under -O1 and above).
+        let (da, sa) := matWide "mula" a; let (db, sb) := matWide "mulb" b
         { declarations := []
-        , evalBody := body
-        , tickBody := []
-        , resetBody := []
-        , evalTickLocals := [] }
+        , evalBody := da ++ db ++ wideMulInto sn sa sb nWords (matWords a) (matWords b)
+        , tickBody := [], resetBody := [], evalTickLocals := [] }
       | .concat cargs =>
         -- Wide concat whose ARGUMENTS may themselves be wide OPS
         -- (XiangShan CSA4to2: `{…, ((a&b)|(a&c)|(b&c))[…], …}` — a
