@@ -19,6 +19,12 @@ work.
 
 ## Verification
 
+- [`PublicAPI.md`](PublicAPI.md) — what a downstream project may depend
+  on in verified synthesis: public / experimental / internal imports,
+  commands and generated names, the exact meaning of the `#ved_u1`
+  theorem, compatibility promises. Current circuit-shape support:
+  [`../VED.md`](../VED.md).
+
 - [`Verification_Framework.md`](Verification_Framework.md) — the
   proof framework.  Safety (mutex, buffer overflow), liveness
   (starvation-freedom, deadlock), efficiency, and the

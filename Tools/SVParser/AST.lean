@@ -77,11 +77,6 @@ inductive SVStmt where
 /-- Sensitivity list for always blocks -/
 inductive SVSensitivity where
   | posedge (signal : String)
-  /-- `@(posedge clk or posedge rst …)`: the clock plus the other edge
-      signals, which make a reset tested in the body ASYNCHRONOUS.  A
-      plain `@(posedge clk)` block is `posedge`, and a reset tested in it
-      is synchronous. -/
-  | posedgeAsync (clock : String) (asyncSignals : List String)
   | negedge (signal : String)
   | star
   deriving Repr, BEq
@@ -134,7 +129,8 @@ inductive SVModuleItem where
   | integerDecl   (name : String)                         -- integer i;
   | paramDecl     (param : SVParam)                       -- parameter/localparam
   | contAssign    (lhs rhs : SVExpr)                      -- assign lhs = rhs;
-  | alwaysBlock   (sensitivity : SVSensitivity) (body : List SVStmt)
+  | alwaysBlock   (sensitivity : List SVSensitivity) (body : List SVStmt)
+                  -- whole sensitivity list in source order; `[.star]` for `@*`
   | generateBlock (cond : SVExpr) (body : List SVModuleItem)
                   (elseBody : List SVModuleItem)          -- generate if (...) ... endgenerate
   | instantiation (moduleName instName : String)

@@ -30,7 +30,7 @@ def preprocess (input : String) : String := Id.run do
   let mut ifdefDepth : Nat := 0
   let mut skipDepth : Nat := 0  -- depth at which we started skipping (0 = not skipping)
   for line in lines do
-    let trimmed := line.trimLeft
+    let trimmed := line.trimAsciiStart.toString
     if trimmed.startsWith "`ifdef" then
       ifdefDepth := ifdefDepth + 1
       if skipDepth == 0 then
@@ -688,28 +688,21 @@ partial def parseAlwaysBlock : P SVModuleItem := do
     | some _ =>
       -- always @* — try begin/end or single statement
       let body ← parseAlwaysBody
-      pure (SVModuleItem.alwaysBlock .star body)
+      pure (SVModuleItem.alwaysBlock [.star] body)
     | none =>
-      lparen; let first ← parseSensitivity
-      -- `or` or `,` separates entries; keep them — an edge on a reset
-      -- signal is what makes that reset asynchronous.
-      let extra ← many (do
+      lparen; let sens ← parseSensitivity
+      -- Keep every event, in source order.  Both `or` and `,` separate events.
+      let rest ← many (do
         match ← attempt (keyword "or") with
-        | some _ => pure ()
-        | none => comma
-        parseSensitivity)
+        | some _ => parseSensitivity
+        | none => do comma; parseSensitivity)
       rparen
-      let extraNames := extra.toList.filterMap fun e => match e with
-        | .posedge n | .negedge n => some n | _ => none
-      let sens := match first with
-        | .posedge clk => if extraNames.isEmpty then first else .posedgeAsync clk extraNames
-        | _ => first
       let body ← parseAlwaysBody
-      pure (SVModuleItem.alwaysBlock sens body)
+      pure (SVModuleItem.alwaysBlock (sens :: rest.toList) body)
   | none =>
     -- always @* shorthand (without @)
     let body ← parseAlwaysBody
-    pure (SVModuleItem.alwaysBlock .star body)
+    pure (SVModuleItem.alwaysBlock [.star] body)
 where
   parseAlwaysBody : P (List SVStmt) := do
     match ← attempt (keyword "begin") with
@@ -900,6 +893,22 @@ partial def parseModuleItems : P (List SVModuleItem) := do
         semi
         return markSigned isSigned [SVModuleItem.packedArrayDecl n dims init]
       let n ← identifier
+      -- Unpacked array dimension: `logic [w-1:0] Mem [0:N];` — Sparkle's
+      -- OWN memory emission.  Only the `reg` arm accepted this, so the
+      -- parser could not re-parse its own emitted memories (firtool
+      -- writes `reg`, which is why the corpus never noticed; the metric
+      -- recorded rtNodes=0 "not measured" and the gap stayed silent).
+      match ← attempt (do
+        let _ ← lbracket
+        let lo ← token digits
+        colon
+        let hi ← token digits
+        rbracket
+        pure (hi.toNat! - lo.toNat! + 1)) with
+      | some size =>
+        semi
+        pure [SVModuleItem.regDecl n w (some size)]
+      | none =>
       match ← attempt eqSign with
       | some _ => let e ← parseExpr; semi; pure (markSigned isSigned [SVModuleItem.wireDecl n w (some e)])
       | none =>

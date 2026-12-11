@@ -497,7 +497,7 @@ def runCosim (dir rtDir workDir name : String) (cycles : Nat)
   let cmain := emitCMain design m.name ports stim cycles hasClock
   let wd := System.FilePath.mk workDir
   IO.FS.createDirAll wd
-  let base := name.dropRight 3
+  let base := (name.dropEnd 3).toString
   IO.FS.writeFile (wd / s!"{base}_tb.v") tb
   -- Per-side zero-init modules (the two sides declare different state:
   -- the re-emitted Verilog already initializes its registers and drops

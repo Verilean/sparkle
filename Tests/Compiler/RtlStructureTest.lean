@@ -92,7 +92,7 @@ def splitModules (verilog : String) : List (String × String) :=
         let acc' := match cur with
           | some (n, body) => acc ++ [(n, String.intercalate "\n" body.reverse)]
           | none => acc
-        go rest (some (name.trim, [l])) acc'
+        go rest (some (name.trimAscii.toString, [l])) acc'
       else
         match cur with
         | some (n, body) =>
@@ -124,7 +124,7 @@ def identsIn (body : String) : List String :=
 def boundNames (body : String) : List String := Id.run do
   let mut out : List String := []
   for line in body.splitOn "\n" do
-    let t := line.trim
+    let t := line.trimAscii.toString
     -- `logic [7:0] name;`  /  `logic name;`  /  `logic [7:0] name = 8'h0;`
     -- (register declarations now carry the IR initial value)
     if t.startsWith "logic " then
@@ -132,15 +132,15 @@ def boundNames (body : String) : List String := Id.run do
         if containsSubstr t "]" then (t.splitOn "]").getLast!
         else String.mk (t.toList.drop 6)
       let beforeSemi := (afterBracket.splitOn ";").head!
-      let nm := ((beforeSemi.splitOn "=").head!).trim
+      let nm := ((beforeSemi.splitOn "=").head!).trimAscii.toString
       if nm != "" then out := nm :: out
     -- ports: `input logic [..] name,` / `output logic name`
     if t.startsWith "input " || t.startsWith "output " then
       let afterBracket :=
         if containsSubstr t "]" then (t.splitOn "]").getLast!
         else t
-      let cleaned := ((afterBracket.replace "," "").replace ")" "").trim
-      let nm := ((cleaned.splitOn " ").getLast!).trim
+      let cleaned := ((afterBracket.replace "," "").replace ")" "").trimAscii.toString
+      let nm := ((cleaned.splitOn " ").getLast!).trimAscii.toString
       if nm != "" then out := nm :: out
     -- instance line: `Child _tmp_inst_x (.a(b), .c(d));`
     -- bind the instance name AND every `.label(` (child-side port names).
@@ -149,7 +149,7 @@ def boundNames (body : String) : List String := Id.run do
         if tok.startsWith "_tmp_inst_" then out := tok :: out
     for seg in t.splitOn "." do
       if containsSubstr seg "(" then
-        let lbl := (seg.splitOn "(").head!.trim
+        let lbl := (seg.splitOn "(").head!.trimAscii.toString
         if lbl != "" then out := lbl :: out
   return out.eraseDups
 
@@ -162,11 +162,11 @@ def undeclaredWires (body : String) : List String :=
 def outputPorts (body : String) : List String := Id.run do
   let mut out : List String := []
   for line in body.splitOn "\n" do
-    let t := line.trim
+    let t := line.trimAscii.toString
     if t.startsWith "output " then
       let afterBracket := if containsSubstr t "]" then (t.splitOn "]").getLast! else t
-      let cleaned := ((afterBracket.replace "," "").replace ")" "").trim
-      let nm := ((cleaned.splitOn " ").getLast!).trim
+      let cleaned := ((afterBracket.replace "," "").replace ")" "").trimAscii.toString
+      let nm := ((cleaned.splitOn " ").getLast!).trimAscii.toString
       if nm != "" then out := nm :: out
   return out.eraseDups
 
@@ -690,12 +690,13 @@ run_meta do
     let undriven := undrivenOutputs body
     unless undriven.isEmpty do
       throwError s!"RTL structure: sponge module {mname} undriven outputs {undriven}"
-  -- 59 registers / 1 permutation instance / 2 round-constant ROM instances.
+  -- 57 registers / 1 permutation instance / 1 round-constant ROM instance.
   --
   -- These counts are DIGEST-VERIFIED: with them, `keccak256-sponge-jit-test`
-  -- reproduces the reference hashes for `empty` and `abc`.  (The 136B/200B
-  -- multi-block fixtures fail identically on `main` — a separate,
-  -- pre-existing bug, not covered by these pins.)
+  -- reproduces the reference hashes for all four fixtures (empty, abc, 136B, 200B).
+  --
+  -- Was 59 while `kfDonePrev <~ kf.done` reached the raw `.proj` path, which inlined
+  -- a second copy of `wKeccakF`'s round counter (and its ROM); it now reads the instance's `done` port.
   --
   -- Was 84 before the Phase-4.5 output-reachability prune removed the
   -- unreachable duplicate register banks.
@@ -704,18 +705,18 @@ run_meta do
   -- silently miscompiling wide records: field `idx ≥ 1` of an N>2-field
   -- record underflowed `(1 - idx)` in `Nat` and sliced the LOW bits of field
   -- 0, so `kf.done` (field 26 of 27) became `lane0 & 1`.  That aliasing is
-  -- what made the register count look smaller.  Don't "restore" 57 — it
-  -- encodes the bug.
-  unless total == 59 do
-    throwError s!"RTL structure: sponge register count = {total} (pinned 59). \
+  -- what made the register count look smaller.  The current 57 is a different
+  -- design (1 ROM instance, `kf.done` wired to the port), not that one.
+  unless total == 57 do
+    throwError s!"RTL structure: sponge register count = {total} (pinned 57). \
 The sponge is the design that breaks when `runCircuitH` is restructured — \
 run `lake exe keccak256-sponge-jit-test` and confirm the `empty`/`abc` \
 digests before repinning."
   unless kfInst == 1 do
     throwError s!"RTL structure: sponge has {kfInst} wKeccakF instances (want 1)"
-  unless rcInst == 2 do
+  unless rcInst == 1 do
     throwError s!"RTL structure: sponge has {rcInst} keccakRcHW ROM instances \
-(want 2)."
+(want 1)."
   IO.println s!"[rtl-structure] sponge: regs={total}, wKeccakF={kfInst}, \
 keccakRcHW={rcInst} (pinned)"
 
@@ -751,12 +752,12 @@ def unreachableRegisters (body : String) : List String := Id.run do
   let mut defOf : List (String × String) := []
   let mut regs : List String := []
   for l in lines do
-    let t := l.trim
+    let t := l.trimAscii.toString
     if containsSubstr t "<=" then
       -- first `<=` only, same reason as the `assign` case below
-      let lhs := ((t.splitOn "<=").head!).trim
+      let lhs := ((t.splitOn "<=").head!).trimAscii.toString
       let rhs := match t.splitOn "<=" with
-        | _ :: rest@(_ :: _) => (String.intercalate "<=" rest).trim
+        | _ :: rest@(_ :: _) => (String.intercalate "<=" rest).trimAscii.toString
         | _ => ""
       -- the reset arm (`x <= 8'd0;`) carries no dependency, so it simply
       -- contributes no idents
@@ -770,13 +771,13 @@ def unreachableRegisters (body : String) : List String := Id.run do
       -- the real dependencies and makes everything look reachable.
       match body'.splitOn "=" with
       | lhs :: rest@(_ :: _) =>
-        defOf := (lhs.trim, (String.intercalate "=" rest).trim) :: defOf
+        defOf := (lhs.trimAscii.toString, (String.intercalate "=" rest).trimAscii.toString) :: defOf
       | _ => pure ()
   -- seeds: output ports, plus everything feeding an instance port (an
   -- instance connection is an observable side effect from this module's view)
   let mut work : List String := outputPorts body
   for l in lines do
-    let t := l.trim
+    let t := l.trimAscii.toString
     if containsSubstr t "_tmp_inst_" then
       work := work ++ identsIn t
   -- fixed point

@@ -1,0 +1,60 @@
+name: Supported Lean versions
+
+# Sparkle is pinned to one toolchain (`lean-toolchain`) and also supports the
+# older versions listed in README.md ("Supported Lean versions").  This
+# workflow builds every pull request and every push to main on each of those
+# older versions, so a change that only works on the pin fails here.
+# The pinned toolchain itself is covered by the other workflows (Build, VED,
+# IP Tests, Downstream).  Newer, not-yet-supported toolchains are in
+# lean-compat.yml (informational).
+#
+# The whole VED check set runs on each of these versions in ved.yml (only on
+# pull requests that touch the proof code); this workflow runs on every pull
+# request.  Per version it builds the default targets and two VED checks:
+# Tests.Ved.U1EntryCheck (the generated proofs; the 4.35 port-type
+# reducibility break showed up there) and Tests.Ved.StrictAuditCheck (the
+# axiom audit, whose fixtures depend on the version).
+
+on:
+  pull_request:
+    branches: [ main, master ]
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: build (${{ matrix.toolchain }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        toolchain: [ 'leanprover/lean4:v4.32.1', 'leanprover/lean4:v4.35.0' ]
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Install Elan
+      run: |
+        for i in 1 2 3 4 5; do
+          curl --retry 3 -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y && break
+          sleep $((i * 20))
+        done
+        test -x "$HOME/.elan/bin/elan"
+        echo "$HOME/.elan/bin" >> $GITHUB_PATH
+
+    - name: Select toolchain
+      run: |
+        echo "${{ matrix.toolchain }}" > lean-toolchain
+        for i in 1 2 3 4 5; do elan default "$(cat lean-toolchain)" && lean --version && break; sleep $((i * 30)); done
+        lean --version | grep -F "$(echo '${{ matrix.toolchain }}' | sed 's/.*:v//')"
+
+    - name: lake build (default targets)
+      run: lake build
+
+    - name: lake build (VED checks)
+      run: lake build Tests.Ved.U1EntryCheck Tests.Ved.StrictAuditCheck
