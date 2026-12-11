@@ -83,6 +83,8 @@ import Tests.TestSmt
 import Tests.DRCTest
 import Tests.CudaTutorialTest
 import Tests.Compiler.MultiInstanceTest
+import Tests.Compiler.SynthAttrTest
+import Tests.Compiler.ListArgEvalTest
 import Tests.RV32.TestFlow
 import Tests.Library.TestSyncFIFO
 import Tests.Video.CAVLCTest

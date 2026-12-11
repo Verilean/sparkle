@@ -32,7 +32,7 @@ open Sparkle.Core.Signal
 
     Mirrors `circuitStmt` from `Signal.lean` so the macro
     flattener logic transfers verbatim, but lowering emits
-    `Circuit.next` calls inside a v2 `Circuit dom S _`
+    `Circuit.next` calls inside a v2 `Circuit S _`
     expression instead of macro-managed `bundleAll!` rows. -/
 
 declare_syntax_cat cdoStmt

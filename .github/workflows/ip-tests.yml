@@ -25,6 +25,7 @@ on:
       - 'Sparkle/**'
       - 'Tests/**'
       - 'Examples/**'
+      - 'c_src/**'
       - 'lakefile.lean'
       - 'lake-manifest.json'
       - 'lean-toolchain'
@@ -36,6 +37,7 @@ on:
       - 'Sparkle/**'
       - 'Tests/**'
       - 'Examples/**'
+      - 'c_src/**'
       - 'lakefile.lean'
       - 'lake-manifest.json'
       - 'lean-toolchain'
@@ -60,7 +62,10 @@ jobs:
               signal-loop-test circuit-do-test circuit-sim-test
               run-circuit-h-test sim-runner-test cdc-multi-clock-test
               svparser-test multi-output-submodule-hang-repro
+              proj-register-input-test silent-wire-regression-test
               cuda-sim-test cuda-intra-cosim smt-bmc-test
+              shl-width-test
+              map-not-eq-test
 
           - group: bus
             exes: >-
@@ -77,14 +82,15 @@ jobs:
             # trajectory sanity for FSMs) and ships a
             # `#synthesizeVerilog` check inside its Test file.
             exes: >-
-              lin-hw-test i2c-hw-test spi-hw-test
+              lin-hw-test i2c-hw-test i2c-hw-jit-test spi-hw-test spi-hw-jit-test
               sbus-hw-test crsf-hw-test mil1553-hw-test
-              canopen-hw-test dronecan-hw-test
+              canopen-hw-test dronecan-hw-test can-family-hw-jit-test
+              bus-framing-hw-jit-test
 
           - group: ethernet
             exes: >-
               crc32-test ethernet-test ethernet-tx-test
-              arp-test ipv4-test icmp-test
+              arp-test arp-hw-jit-test ipv4-test icmp-test icmp-hw-jit-test ethernet-hw-jit-test ipv4-hw-jit-test tcp-hw-jit-test http-hw-jit-test
               tcp-header-test tcp-state-test tcp-loopback-test
               http-test hft-strategy-test hft-quote-test
 
@@ -99,7 +105,7 @@ jobs:
             # which exercises the same end-to-end coverage via the
             # `#sim` flow at hardware speed.
             exes: >-
-              uart-test slip-test usb-webserver-jit-test
+              uart-test uart-hw-jit-test uart-rx-framing-error-hw-jit-test slip-test slip-hw-jit-test usb-webserver-jit-test usb-webserver-hw-jit-test
 
           - group: memcached
             # `memcached-server-test` has the same O(t)
@@ -110,11 +116,13 @@ jobs:
             # ("STORED\r\n", "VALUE…hello…END\r\n"), runs in
             # ~3 s instead of past the per-IP timeout.
             exes: >-
-              memcached-oracle-test memcached-hw-test memcached-server-jit-test
+              memcached-oracle-test memcached-hw-test memcached-hw-jit-test memcached-hw-busy-start-probe memcached-server-jit-test memcached-server-hw-jit-test
 
           - group: crypto
             exes: >-
-              sha256-test sha512-check keccak256-test rlp-test
+              sha256-test sha256-jit-test sha512-check keccak256-test rlp-test
+              sha256-stream-jit-test hmac-sha256-jit-test
+              rfc6979-jit-test
               eip1559-tx-test erc20-abi-test bip39-test bip32-test
               eth-wallet-test
               aes-test aes-gcm-test ghash-test ghash-hw-test
@@ -133,6 +141,32 @@ jobs:
               rlp-hw-test merkle-hw-test hkdf-hw-test
               sha512-hw-test aes-hw-test aes-gcm-hw-test
               keccak256-hw-test
+              ecdsa-sign-hw-jit-test p256-sign-hw-jit-test
+              ecdsa-sign-demo-hw-jit-test uart-hw-jit-harness-test
+              policy-sign-demo-hw-jit-test policy-sign-demo-m2-hw-jit-test
+              fido2-demo-hw-jit-test
+              done-hw-jit-harness-test sha256-block-done-hw-jit-test
+              sha256-stream-done-hw-jit-test hmac-sha256-done-hw-jit-test
+              keccak256-sponge-done-hw-jit-test rfc6979-done-hw-jit-test
+
+          # Cycle-accurate JIT co-sim of the remaining crypto cores (batch 3).
+          # NOT in CI: fp381-mont-hw-jit-probe (JIT wide-multiply limitation), g2-point-hw-jit-test
+          # (passes, 173 s incl. build: over the ~2 min budget), and every
+          # *-busy-start-probe / ghash-hw-*-probe / merkle-hw-overflow-probe /
+          # gcm-tag-acc-stale-done-probe (see notes/ip/hw-cosim-coverage.md).
+          - group: crypto-cosim
+            exes: >-
+              rlp-hw-jit-test eip1559-envelope-hw-jit-test
+              goldilocks-hw-jit-test keccakf-hw-jit-test
+              mod-inv-hw-jit-test merkle-hw-jit-test hkdf-hw-jit-test
+              ghash-full-hw-jit-test aes-gcm-hw-jit-test
+              sha512-block-hw-jit-test gmul-hw-jit-test
+              hmac-sha512-hw-jit-test bip32-ckd-hw-jit-test
+
+          - group: crypto-curve-cosim
+            exes: >-
+              curve-mul-hw-jit-test secp256k1-jac-hw-jit-test
+              p256-jac-hw-jit-test ed25519-point-hw-jit-test
 
           - group: zk
             exes: >-

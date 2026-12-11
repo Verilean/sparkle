@@ -8,6 +8,7 @@ import Notebooks.Gen.Ch05_Verilog
 import Notebooks.Gen.Ch06_LTL
 import Notebooks.Gen.Ch07_Equivalence
 import Notebooks.Gen.Ch07b_FpQuantEquivalence
+import Notebooks.Gen.Ch07c_VerifiedSynthesis
 import Notebooks.Gen.Ch08_Yosys
 import Notebooks.Gen.Ch08b_Simulation
 import Notebooks.Gen.Ch08c_Silicon
@@ -16,6 +17,8 @@ import Notebooks.Gen.Ch09b_DRC_Debugging
 import Notebooks.Gen.Ch10_Architecture
 import Notebooks.Gen.Ch11_Web3Signer
 import Notebooks.Gen.Ch12_ControlPrecision
+import Notebooks.Gen.Ch13_GpuSimulation
+import Notebooks.Gen.Ch14_HftMarketMaking
 import Display
 import Notebooks.Solutions.Ch02
 import Notebooks.Solutions.Ch03

@@ -16,9 +16,15 @@ import Sparkle.Backend.CSim
 import Sparkle.Backend.CudaSim
 import Sparkle.Backend.CudaIntra
 import Sparkle.IR.Optimize
+import Sparkle.IR.Semantics
+import Sparkle.IR.ZeroWidth
+import Sparkle.IR.RegDedup
 import Sparkle.Compiler.DRC
 import Sparkle.Compiler.InlineAttr
+import Sparkle.Compiler.SynthAttrAttr
+import Sparkle.Compiler.ListArgEval
 import Sparkle.Core.Signal
+import Sparkle.Core.SynthAttr
 import Sparkle.Core.Vector
 import Sparkle.Core.CircuitMonad
 import Sparkle.Display.Mime
@@ -38,7 +44,7 @@ instance : Inhabited Sparkle.IR.AST.Port := ⟨{ name := "default", ty := .bit }
 
 /-- Compiler state tracking variable mappings and context -/
 structure CompilerState where
-  varMap : List (FVarId × String) := []  -- Map Lean variables to wire names
+  varMap : Std.HashMap FVarId String := {}  -- Map Lean variables to wire names
   dimVarMap : List (FVarId × DimExpr) := [] -- Retained Nat binders to symbolic dimensions
   clockWire : Option String := none       -- Name of clock wire (if any)
   symbolicMode : Bool := false -- Fail closed even when no binder was retained
@@ -103,7 +109,7 @@ namespace CompilerM
     `sparkleFvarWireMap` IORef. -/
 def lookupVar (fvarId : FVarId) : CompilerM (Option String) := do
   let s ← getCompilerState
-  match s.varMap.lookup fvarId with
+  match s.varMap.get? fvarId with
   | some w => return some w
   | none =>
     let m ← liftMetaM (sparkleFvarWireMap.get : IO _)
@@ -124,7 +130,7 @@ def withDimVarMapping {α : Type} (fvarId : FVarId) (dimension : DimExpr)
 /-- Execute an action with an additional variable mapping in scope -/
 def withVarMapping {α : Type} (fvarId : FVarId) (wireName : String) (k : CompilerM α) : CompilerM α := do
   let oldState ← getCompilerState
-  let newState := { oldState with varMap := (fvarId, wireName) :: oldState.varMap }
+  let newState := { oldState with varMap := oldState.varMap.insert fvarId wireName }
   withReader (fun _ => newState) k
 
 /-- Execute an action with a new local declaration in MetaM scope -/
@@ -185,7 +191,28 @@ def freshName (hint : String) (named : Bool := false) : CompilerM String := do
   set cs'
   return name
 
+/-- Elaborated (Signal / BitVec) shifts are fixed-width: `x <<< k` keeps the
+    width of `x`, which `IR.Semantics` models by masking.  Backends size a
+    bare `.op .shl` from its context instead (Verilog-parsed IR relies on
+    that, so `x << k` may grow to `width(x) + k`), so state the truncation
+    explicitly, as a slice to the shifted operand's width.  `we` gives the
+    width of a wire. -/
+private partial def fixShlWidths (we : String → Nat) :
+    Sparkle.IR.AST.Expr → Sparkle.IR.AST.Expr
+  | .op .shl [a, b] =>
+    let a' := fixShlWidths we a
+    let b' := fixShlWidths we b
+    let wa := Sparkle.IR.Semantics.widthOf we a'
+    let e := Sparkle.IR.AST.Expr.op .shl [a', b']
+    if wa == 0 then e else .slice e (wa - 1) 0
+  | .op o args => .op o (args.map (fixShlWidths we))
+  | .concat args => .concat (args.map (fixShlWidths we))
+  | .slice e hi lo => .slice (fixShlWidths we e) hi lo
+  | e => e
+
 def emitAssign (lhs : String) (rhs : Sparkle.IR.AST.Expr) : CompilerM Unit := do
+  let cache ← liftMetaM (sparkleWireWidthCache.get : IO _)
+  let rhs := fixShlWidths (fun n => cache.getD n 0) rhs
   let cs ← get
   let ((), cs') := CircuitM.emitAssign lhs rhs cs
   set cs'
@@ -230,7 +257,8 @@ def getWireWidth (wireName : String) : CompilerM Nat := do
             s!"Wire '{wireName}' has a symbolic width; this operation requires a concrete width"
       liftMetaM (sparkleWireWidthCache.modify (·.insert wireName w))
       return w
-    | none => return 8
+    | none => liftMetaM $ throwError
+        s!"getWireWidth: wire '{wireName}' is not declared as a wire, input or output of the module being built"
 
 def emitRegister (hint : String) (clk : String) (rst : String)
     (input : Sparkle.IR.AST.Expr) (initVal : Nat) (ty : HWType)
@@ -348,6 +376,13 @@ def isPrimitive (name : Name) : Bool :=
 
 def getOperator (name : Name) : Option Operator :=
   primitiveRegistry.lookup name
+
+/-- A lambda body `op p` whose operand is the lambda parameter itself
+    (`.bvar 0`).  The unary-primitive shortcuts may only lower such a body
+    as `op wire`; `!(c == 0#7)` also has head `not`, but its operand is a
+    compound term the shortcut would otherwise drop. -/
+def isUnaryOfParam (body : Lean.Expr) : Bool :=
+  body.getAppArgs.back? == some (.bvar 0)
 
 partial def inferHWType (type : Lean.Expr) : MetaM (Option HWType) := do
   -- Use `.all` transparency so reducible defs like `HList`
@@ -476,8 +511,18 @@ where
         else if fnConst.isConstOf ``HMul.hMul then return a * b
         else return a ^ b
       else
-        return 8
-    | _ => return 8
+        widthStuck e
+    | _ => widthStuck e
+  /-- The width did not reduce at default transparency: retry once at `.all`
+      (so an `@[irreducible]` constant still resolves), otherwise refuse.  A
+      guessed 8 would silently build a wrong-width port. -/
+  widthStuck (e : Lean.Expr) : MetaM Nat := do
+    let e' ← withTransparency TransparencyMode.all $ whnf e
+    if e' != e then extractWidth e'
+    else throwError
+      "cannot determine the width of `{e}`: it is neither a literal nor closed Nat \
+       arithmetic.  Write the width as a numeric literal, use a reducible constant, or \
+       synthesise through the parameterized API so the binder is retained."
 
 /-- Preserve a retained top-level Nat binder as a closed symbolic dimension. -/
 partial def extractDimExpr (expr : Lean.Expr) : CompilerM DimExpr := do
@@ -604,7 +649,6 @@ private initialize sparkleHWInferCalls : IO.Ref Nat ← IO.mkRef 0
 private initialize sparkleHWInferMs    : IO.Ref Nat ← IO.mkRef 0
 
 def inferHWTypeFromSignal (signalType : Lean.Expr) : CompilerM HWType := do
-  let t0 ← CompilerM.liftMetaM IO.monoMsNow
   let signalType ← CompilerM.liftMetaM (whnf signalType)
   match signalType with
   | .app (.app signalConstr _dom) innerType =>
@@ -821,6 +865,44 @@ private initialize sparkleFvarValueMap : IO.Ref (Std.HashMap Lean.Name Lean.Expr
     top-level synth alongside the other caches. -/
 private initialize sparkleLetWireCache : IO.Ref (Std.HashMap String String) ← IO.mkRef {}
 
+/-- `Signal.loop` expression cache, keyed like `sparkleLetWireCache` (the loop
+    lambda's structure plus the wires its free variables denote).
+
+    `runCircuitH` evaluates the user's body TWICE — once inside its own
+    `Signal.loop` for the register next-state, once outside for the returned
+    value — and `@[reducible]` unfolding zeta-reduces its `let`s, so a NESTED
+    circuit's `Signal.loop` reaches the loop handler as a bare expression in
+    each pass, and the hardware-`let` cache never sees it.  Without this
+    cache every nested `circuit do` was emitted twice (measured: 3 registers
+    for a 2-register design, 5 for `closedLoopCircuit`'s 3), the second copy
+    read only by the returned value.  The two passes differ only in how they
+    name the enclosing loop's live signal — the loop binder's fvar versus the
+    `let stateLoop := Signal.loop …` binder — which `sparkleWireCanon`
+    identifies, so the canonical keys coincide and the second pass reuses
+    the first pass's wire.  Reset per synth alongside the other caches. -/
+private initialize sparkleLoopWireCache : IO.Ref (Std.HashMap String String) ← IO.mkRef {}
+
+/-- Wire aliases for canonical-key purposes: a `Signal.loop`'s result wire
+    is the same hardware as the loop wire its body binder denotes
+    (`assign loopWire = resultWire`), so keys built from either name must
+    agree.  Maps `resultWire ↦ loopWire`. -/
+private initialize sparkleWireCanon : IO.Ref (Std.HashMap String String) ← IO.mkRef {}
+
+/-- Options key: duplicate merging (`RegDedup.mergeDuplicates`) keeps
+    copies with different synthesis attributes apart.  Absent (false) in the
+    default synthesis, so generic output does not depend on attributes.
+    `synthesizeHierarchicalFor` sets it for one vendor synthesis (and clears
+    it for `.generic`) with `withOptions`; every nested
+    `synthesizeCombinational` (sub-modules, their sub-modules) reads it from
+    its own Meta context, so a synthesis cannot see the mode of another one.
+    Not a registered option: `set_option` cannot turn it on for the default
+    commands. -/
+def dedupAttrAwareKey : Lean.Name := `sparkle.internal.dedupAttrAware
+
+/-- Whether this synthesis merges duplicates attribute-aware. -/
+def dedupAttrAware : MetaM Bool :=
+  return (← getOptions).getBool dedupAttrAwareKey false
+
 /-- Cache of previously-synthesised sub-modules.  Without this,
     the multi-output sub-module projection shortcut would re-
     invoke `synthesizeCombinational` once per `<call>.<field>`
@@ -974,16 +1056,395 @@ private def profHandler {α} (_idx : Nat) (k : CompilerM α) : CompilerM α := d
     the correct INSTANCE identity for multi-output sub-modules: calls with
     different argument wires get different keys (issue #120), while repeated
     projections of one `let engine := …` binder share one key (issue #71). -/
-def canonHardwareKey (value : Lean.Expr) : CompilerM String := do
+partial def canonHardwareExpr (value : Lean.Expr) : CompilerM Lean.Expr := do
+  let canon ← CompilerM.liftMetaM (sparkleWireCanon.get : IO _)
+  let canonOf (w : String) : String := Id.run do
+    let mut w := w
+    -- a loop's result wire and its loop wire are one piece of hardware
+    for _ in [0:8] do
+      match canon.get? w with
+      | some w' => w := w'
+      | none => break
+    return w
+  -- Logic `let`s (`runCircuitH`'s `idRead`/`idLift`, a `circuit do`'s
+  -- non-hardware bindings) are opened as let-bound fvars, FRESH per
+  -- traversal, with no wire.  Left in the key they would make the two
+  -- evaluations of one body hash differently; substitute their values.
+  let mut value := value
+  for _ in [0:16] do
+    let mut repl : Std.HashMap Lean.Name Lean.Expr := {}
+    for fv in (Lean.collectFVars {} value).fvarIds do
+      if (← CompilerM.lookupVar fv).isSome then continue
+      if let some decl ← CompilerM.liftMetaM fv.findDecl? then
+        if let some v := decl.value? then repl := repl.insert fv.name v
+    if repl.isEmpty then break
+    value := value.replace fun sub =>
+      match sub with
+      | .fvar fid => repl.get? fid.name
+      | _ => none
+  -- An enclosing loop's live signal reaches the two evaluations of a body
+  -- as the loop binder's fvar (mapped to the loop wire) in one and as the
+  -- `Signal.loop …` expression itself (zeta-reduced `stateLoop`) in the
+  -- other.  Every already-translated `Signal.loop` sub-expression is
+  -- therefore replaced by the wire it denotes, canonicalised — the key
+  -- then agrees with the fvar form.  (Proper sub-expressions only; the
+  -- loop handler keys the loop expression itself.)
+  let loops : Array Lean.Expr := Id.run do
+    let mut acc : Array Lean.Expr := #[]
+    let mut seen : Std.HashSet Lean.Expr := {}
+    let mut work : List Lean.Expr := [value]
+    let mut fuel := 200000
+    while fuel > 0 do
+      fuel := fuel - 1
+      match work with
+      | [] => break
+      | e :: rest =>
+        work := rest
+        if seen.contains e then continue
+        seen := seen.insert e
+        if e != value && e.isAppOf ``Sparkle.Core.Signal.Signal.loop
+            && e.getAppNumArgs ≥ 1 then
+          acc := acc.push e
+          continue
+        match e with
+        | .app f a => work := f :: a :: work
+        | .lam _ t b _ | .forallE _ t b _ => work := t :: b :: work
+        | .letE _ t v b _ => work := t :: v :: b :: work
+        | .mdata _ b | .proj _ _ b => work := b :: work
+        | _ => pure ()
+    return acc
+  if !loops.isEmpty then
+    let cache ← CompilerM.liftMetaM (sparkleLoopWireCache.get : IO _)
+    let mut loopRepl : Std.HashMap Lean.Expr Lean.Expr := {}
+    for l in loops do
+      let k := toString (← canonHardwareExpr l).hash
+      if let some w := cache.get? k then
+        loopRepl := loopRepl.insert l
+          (Lean.mkConst (Lean.Name.mkSimple s!"«wire:{canonOf w}»"))
+    if !loopRepl.isEmpty then
+      value := value.replace fun sub => loopRepl.get? sub
   let mut repl : Std.HashMap Lean.Name Lean.Expr := {}
   for fv in (Lean.collectFVars {} value).fvarIds do
-    let w := (← CompilerM.lookupVar fv).getD s!"?{fv.name}"
+    let w := canonOf ((← CompilerM.lookupVar fv).getD s!"?{fv.name}")
     repl := repl.insert fv.name (Lean.mkConst (Lean.Name.mkSimple s!"«wire:{w}»"))
-  let abstracted := value.replace fun sub =>
+  return value.replace fun sub =>
     match sub with
     | .fvar fid => repl.get? fid.name
     | _ => none
-  return toString abstracted.hash
+
+/-- `fun x y => g … y x`: the two-parameter lambda applies its head to the
+    parameters in swapped order (last application args are `bvar 0, bvar 1`).
+    The wire-level lowering below takes the head operator from the lambda body
+    and applies it to `[a, b]`; without this check the parameter order was
+    ignored (`(fun x y => y ++ x) <$> a <*> b` lowered as `a ++ b`). -/
+def lamSwapsArgs : Lean.Expr → Bool
+  | .lam _ _ (.lam _ _ body _) _ =>
+    let bargs := body.getAppArgs
+    bargs.size >= 2 && bargs[bargs.size-2]! == .bvar 0 && bargs[bargs.size-1]! == .bvar 1
+  | _ => false
+
+/-- Operators whose result does not depend on operand order; for these the
+    original `[a, b]` operand order is kept so emitted output is unchanged. -/
+def isCommutativeOp : Operator → Bool
+  | .and | .or | .xor | .add | .mul | .eq => true
+  | _ => false
+
+/-- Arity of the operand block of the overloaded (type-class) operators whose
+    meaning depends on an instance argument.  All other registry heads
+    (`BitVec.add`, `Bool.and`, `BitVec.sshiftRight`, …) are fixed constants. -/
+def overloadedOpArity? (nm : Name) : Option Nat :=
+  if nm == ``HAnd.hAnd || nm == ``HOr.hOr || nm == ``HXor.hXor
+      || nm == ``HAdd.hAdd || nm == ``HSub.hSub || nm == ``HMul.hMul
+      || nm == ``HAppend.hAppend || nm == ``HShiftLeft.hShiftLeft
+      || nm == ``HShiftRight.hShiftRight || nm == ``ShiftLeft.shiftLeft
+      || nm == ``ShiftRight.shiftRight || nm == ``BEq.beq
+      || nm == ``LT.lt || nm == ``LE.le then some 2
+  else if nm == ``Neg.neg || nm == ``Complement.complement then some 1
+  else none
+
+/-- The FIXED meaning of an overloaded operator on operands `xs` (fresh
+    fvars): a term built only from non-overloaded constants. -/
+def canonicalStdOp (nm : Name) (xs : Array Lean.Expr) : MetaM (Option Lean.Expr) := do
+  let a := xs[0]!
+  let ty ← whnfR (← inferType a)
+  let isBV := ty.isAppOf ``BitVec
+  let isBool := ty.isConstOf ``Bool
+  let mk (c : Name) (as : Array Lean.Expr := xs) : MetaM (Option Lean.Expr) :=
+    try return some (← mkAppM c as) catch _ => return none
+  let natOf (x : Lean.Expr) : MetaM Lean.Expr := mkAppM ``BitVec.toNat #[x]
+  if nm == ``HAnd.hAnd then (if isBV then mk ``BitVec.and else if isBool then mk ``and else pure none)
+  else if nm == ``HOr.hOr then (if isBV then mk ``BitVec.or else if isBool then mk ``or else pure none)
+  else if nm == ``HXor.hXor then (if isBV then mk ``BitVec.xor else if isBool then mk ``xor else pure none)
+  else if nm == ``HAdd.hAdd then (if isBV then mk ``BitVec.add else pure none)
+  else if nm == ``HSub.hSub then (if isBV then mk ``BitVec.sub else pure none)
+  else if nm == ``HMul.hMul then (if isBV then mk ``BitVec.mul else pure none)
+  else if nm == ``HAppend.hAppend then (if isBV then mk ``BitVec.append else pure none)
+  else if nm == ``Neg.neg then (if isBV then mk ``BitVec.neg else pure none)
+  else if nm == ``Complement.complement then
+    (if isBV then mk ``BitVec.not else if isBool then mk ``not else pure none)
+  else if nm == ``HShiftLeft.hShiftLeft || nm == ``ShiftLeft.shiftLeft then
+    (if isBV && xs.size == 2 then do let n ← natOf xs[1]!; mk ``BitVec.shiftLeft #[xs[0]!, n] else pure none)
+  else if nm == ``HShiftRight.hShiftRight || nm == ``ShiftRight.shiftRight then
+    (if isBV && xs.size == 2 then do let n ← natOf xs[1]!; mk ``BitVec.ushiftRight #[xs[0]!, n] else pure none)
+  else if nm == ``LT.lt then
+    (if isBV && xs.size == 2 then
+      try return some (← mkAppM ``LT.lt #[← natOf xs[0]!, ← natOf xs[1]!]) catch _ => pure none
+     else pure none)
+  else if nm == ``LE.le then
+    (if isBV && xs.size == 2 then
+      try return some (← mkAppM ``LE.le #[← natOf xs[0]!, ← natOf xs[1]!]) catch _ => pure none
+     else pure none)
+  else if nm == ``BEq.beq then
+    -- `a == b` on BitVec / Bool is `decide (a = b)` via the core decidable-equality instances
+    try
+      if isBV then
+        let d ← mkAppM ``instDecidableEqBitVec xs
+        return some (mkApp2 (mkConst ``Decidable.decide) (← mkEq xs[0]! xs[1]!) d)
+      else if isBool then
+        let d ← mkAppM ``instDecidableEqBool xs
+        return some (mkApp2 (mkConst ``Decidable.decide) (← mkEq xs[0]! xs[1]!) d)
+      else return none
+    catch _ => return none
+  else return none
+
+/-- `none` when the application `fn args` is acceptable: either `fn` is not
+    an overloaded operator, or its instance/type arguments are closed and the
+    application on fresh operands is definitionally equal, at `instances`
+    transparency, to the fixed meaning.  `some msg` for a non-standard
+    instance (the caller refuses).  Operands are replaced by fresh fvars, so
+    nothing is unfolded at the operand widths. -/
+def nonStandardOpMsg? (fn : Lean.Expr) (args : Array Lean.Expr) : MetaM (Option String) := do
+  let .const nm _ := fn | return none
+  let some k := overloadedOpArity? nm | return none
+  let bad := some s!"non-standard instance for {nm}"
+  if args.size < k then return bad
+  let others := args.extract 0 (args.size - k)
+  if others.any (·.hasLooseBVars) then return bad
+  withNewMCtxDepth do
+    let head := mkAppN fn others
+    let ty ← inferType head
+    forallBoundedTelescope ty (some k) fun xs _ => do
+      if xs.size != k then return bad
+      let app := mkAppN head xs
+      match ← canonicalStdOp nm xs with
+      | none => return bad
+      | some canon =>
+        if ← withTransparency .instances (isDefEq app canon) then return none else return bad
+
+def throwNonStandard (msg : String) (f : Lean.Expr) : MetaM α :=
+  throwError "Unsupported 2-argument lambda in `<$> … <*> …`: {msg} (the operator \
+    must use the standard instance; lambda: {f})"
+
+/-- Check that the lambda body of `f` (`exact` shape, or the outer/inner
+    operators of `!(x OP y)`) uses only standard operators. -/
+def checkLamBodyStd (f : Lean.Expr) (inner : Bool := false) : MetaM Unit := do
+  let .lam _ _ (.lam _ _ body _) _ := f | return
+  let chk (e : Lean.Expr) : MetaM Unit := do
+    if let some m ← nonStandardOpMsg? e.getAppFn e.getAppArgs then throwNonStandard m f
+  chk body
+  if inner then
+    let nargs := body.getAppArgs
+    if nargs.size >= 1 then chk nargs[nargs.size-1]!
+
+/-- Shape of the function argument of a 2-argument `Seq.seq`/`Signal.ap`
+    lowering.  The "head operator applied to the two wires" shortcut is only
+    sound for `exact`: `fun x y => op … x y` / `op … y x` where the last two
+    arguments are the two parameters and every other argument is closed
+    (types, instances, widths). -/
+inductive Lam2Shape where
+  | exact (swapped : Bool)
+  | general
+  | notLam2
+
+def lam2Shape : Lean.Expr → Lam2Shape
+  | .lam _ _ (.lam _ _ body _) _ =>
+    let bargs := body.getAppArgs
+    match body.getAppFn with
+    | .const _ _ =>
+      if bargs.size >= 2 then
+        let p := bargs[bargs.size-2]!
+        let q := bargs[bargs.size-1]!
+        let others := bargs.extract 0 (bargs.size-2)
+        if others.all (fun a => !a.hasLooseBVars) then
+          if p == .bvar 1 && q == .bvar 0 then .exact false
+          else if p == .bvar 0 && q == .bvar 1 then .exact true
+          else if body.getAppFn.isConstOf ``BitVec.sshiftRight then
+            -- `fun x y => BitVec.sshiftRight n x y.toNat`: the shift amount
+            -- is the second wire (handled as `asr`).
+            let isToNat (a : Lean.Expr) (i : Nat) :=
+              a.getAppFn.isConstOf ``BitVec.toNat && a.getAppNumArgs == 2
+                && a.appArg! == .bvar i
+            if p == .bvar 1 && isToNat q 0 then .exact false
+            else if p == .bvar 0 && isToNat q 1 then .exact true
+            else .general
+          else .general
+        else .general
+      else .general
+    | _ => .general
+  | _ => .notLam2
+
+/-- For `!(x OP y)` bodies: the inner operands must be the two distinct
+    parameters; `some true` when they are `y, x`. -/
+def bvarPair? (iargs : Array Lean.Expr) : Option Bool :=
+  if iargs.size < 2 then none
+  else
+    let p := iargs[iargs.size-2]!
+    let q := iargs[iargs.size-1]!
+    if p == .bvar 1 && q == .bvar 0 then some false
+    else if p == .bvar 0 && q == .bvar 1 then some true
+    else none
+
+/-- Lower a non-`exact` 2-parameter lambda body over the two input wires
+    (`bvar 1` = first parameter → `wa`, `bvar 0` → `wb`).  Supports
+    parameters, BitVec literals, `++`, `& | ^ + - *`, `==`, `~~~`, `-x`.
+    Anything else is refused: the head-operator shortcut would silently
+    miscompile it. -/
+def lowerLam2General (f : Lean.Expr) (wa wb : String) :
+    CompilerM (Option Sparkle.IR.AST.Expr) := do
+  let .lam _ _ (.lam _ _ body _) _ := f | return none
+  let rec go (fuel : Nat) (e : Lean.Expr) : CompilerM (Option Sparkle.IR.AST.Expr) := do
+    match fuel with
+    | 0 => return none
+    | fuel + 1 =>
+    match e with
+    | .bvar 1 => return some (.ref wa)
+    | .bvar 0 => return some (.ref wb)
+    | .mdata _ b => go fuel b
+    | .app .. =>
+      let args := e.getAppArgs
+      let .const nm _ := e.getAppFn | return none
+      if let some m ← CompilerM.liftMetaM (nonStandardOpMsg? e.getAppFn args) then
+        CompilerM.liftMetaM (throwNonStandard m f)
+      if nm == ``OfNat.ofNat || nm == ``BitVec.ofNat then
+        if e.hasLooseBVars then return none
+        try
+          let (v, w) ← extractBitVecLiteral e
+          return some (.const (Int.ofNat v) w)
+        catch _ => return none
+      else if (nm == ``HAppend.hAppend || nm == ``BitVec.append) && args.size >= 2 then
+        match (← go fuel args[args.size-2]!), (← go fuel args[args.size-1]!) with
+        | some x, some y => return some (.concat [x, y])
+        | _, _ => return none
+      else match getOperator nm with
+        | some op =>
+          if op == .not || op == .neg then
+            if args.size < 1 then return none
+            match (← go fuel args[args.size-1]!) with
+            | some x => return some (.op op [x])
+            | none => return none
+          else if op == .and || op == .or || op == .xor || op == .add || op == .sub
+              || op == .mul || op == .eq then
+            if args.size < 2 then return none
+            match (← go fuel args[args.size-2]!), (← go fuel args[args.size-1]!) with
+            | some x, some y => return some (.op op [x, y])
+            | _, _ => return none
+          else return none
+        | none => return none
+    | _ => return none
+  go 64 body
+
+/-- Handle a 2-parameter lambda whose body is NOT the exact `op … x y` shape
+    by lowering the whole body over the two wires; refuse (compile error)
+    when it is outside the supported fragment.  Returns `none` for the exact
+    / non-lambda shapes, which keep the head-operator path. -/
+def lowerNonExactLam2 (e f : Lean.Expr) (wa wb hint : String) (isNamed : Bool) :
+    CompilerM (Option String) := do
+  match lam2Shape f with
+  | .exact _ =>
+    CompilerM.liftMetaM (checkLamBodyStd f)
+    return none
+  | .notLam2 => return none
+  | .general =>
+    match (← lowerLam2General f wa wb) with
+    | some ir =>
+      let exprType ← cachedInferType e
+      let hwType ← inferHWTypeFromSignal exprType
+      let resWire ← CompilerM.makeWire hint hwType (named := isNamed)
+      CompilerM.emitAssign resWire ir
+      return some resWire
+    | none =>
+      CompilerM.liftMetaM $ throwError
+        "Unsupported 2-argument lambda in `<$> … <*> …`: the body is not a single \
+         binary operator applied to the two parameters, and it uses constructs the \
+         wire lowering cannot translate (supported: parameters, BitVec literals, \
+         ++, &&&, |||, ^^^, +, -, *, ==, ~~~, unary -). Lambda: {f}"
+
+def canonHardwareKey (value : Lean.Expr) : CompilerM String := do
+  return toString (← canonHardwareExpr value).hash
+
+/-- The Sparkle `Signal` primitives the lowering recognises by name.  Matching
+    the exact constant (not a `.mux` / `.register` suffix) keeps a user def such
+    as `Mine.mux` compiled from its body instead of being taken for the primitive. -/
+def isSignalPrim (n : Lean.Name) (prim : String) : Bool :=
+  n == Lean.Name.str `Sparkle.Core.Signal.Signal prim
+
+/-- `Sparkle.IP.BitNet.SignalHelpers.lutMuxTree` (IP is not imported here). -/
+def lutMuxTreeName : Lean.Name := `Sparkle.IP.BitNet.SignalHelpers.lutMuxTree
+
+/-- Output-port wire named `port` of the sub-module instance that was emitted
+    for the call `call`.  The instance is keyed by the call actually translated,
+    which can sit behind transparent wrappers (`id (m x)`), so unfold the head
+    step by step until a key hits the port map.  `none` when no emitted
+    instance has that port (the caller must refuse, never guess a slice). -/
+def instancePortOfCall (call : Lean.Expr) (port : String) : CompilerM (Option String) := do
+  let mut cur := call
+  for _ in [0:8] do
+    let portMap ← CompilerM.liftMetaM (sparkleSubInstanceOutputs.get : IO _)
+    if let some w := portMap.get? (hash (← canonHardwareKey cur), port) then return some w
+    match ← CompilerM.liftMetaM (Lean.Meta.unfoldDefinition? cur) with
+    | some next => cur := next.headBeta
+    | none => break
+  return none
+
+/-- One structure-projection step: raw `.proj S i x`, or an application of a
+    projection function (`Wide.toTwoOut w`).  Returns `(S, i, x)`. -/
+def projStep? (env : Lean.Environment) : Lean.Expr → Option (Lean.Name × Nat × Lean.Expr)
+  | .proj s i x => some (s, i, x)
+  | e => match e.getAppFn.constName? with
+    | some c => match env.getProjectionFnInfo? c, env.getProjectionStructureName? c with
+      | some info, some s =>
+        if e.getAppNumArgs == info.numParams + 1 then some (s, info.i, e.appArg!) else none
+      | _, _ => none
+    | none => none
+
+/-- Slice guard for `Prod.fst/snd` and `Signal.fst/snd`: the emitted wire's width must equal
+    the width derived from the Prod type.  A mismatch means an upstream wire has the wrong
+    width, so refuse instead of clamping the slice onto it. -/
+def checkProjWireWidth (what wireName : String) (wireWidth typeTotal : Nat) : CompilerM Unit := do
+  if wireWidth != typeTotal then
+    CompilerM.liftMetaM $ throwError
+      s!"{what}: wire '{wireName}' is {wireWidth} bits wide but its Prod type is {typeTotal} bits; refusing to clamp the slice"
+
+/-- `(hi, lo)` of field `idx` in a genuine packed two-field product held in a
+    wire of width `wireW` (field 0 high, field 1 low).  Throws unless the
+    record has exactly two fields, both widths are known, and they add up to
+    `wireW`: a wider record or a port placeholder must not be sliced. -/
+def packedFieldSlice (sName : Lean.Name) (idx : Nat) (eStruct : Lean.Expr)
+    (wireW : Nat) : CompilerM (Nat × Nat) := do
+  let fail (why : String) : CompilerM (Nat × Nat) := CompilerM.liftMetaM $ throwError
+    s!"Cannot project field {idx} of `{sName}` by bit-slicing: {why}.  Call the \
+       `@[hardware_module]` def (or the plain def) directly, e.g. `let m := f …; m.field`, \
+       so the sub-module's named output port is used."
+  let env ← CompilerM.liftMetaM Lean.getEnv
+  let numFields ← match env.find? sName with
+    | some (.inductInfo iv) => match iv.ctors with
+      | [c] => match env.find? c with
+        | some (.ctorInfo ci) => pure ci.numFields
+        | _ => CompilerM.liftMetaM $ throwError s!"packedFieldSlice: constructor `{c}` of `{sName}` is not in the environment"
+      | _ => CompilerM.liftMetaM $ throwError s!"packedFieldSlice: `{sName}` does not have exactly one constructor"
+    | _ => CompilerM.liftMetaM $ throwError s!"packedFieldSlice: `{sName}` is not an inductive type in the environment"
+  if numFields != 2 then
+    return ← fail s!"the packed-product slice only covers 2-field bundles, this record has {numFields} fields"
+  let mut ws : Array Nat := #[]
+  for i in [0:2] do
+    let ty ← CompilerM.liftMetaM (Lean.Meta.inferType (Lean.Expr.proj sName i eStruct))
+    match (← inferHWTypeFromSignal ty).bitWidth? with
+    | some w => ws := ws.push w
+    | none => return ← fail s!"the width of field {i} is not known"
+  if ws[0]! + ws[1]! != wireW then
+    return ← fail s!"the field widths {ws[0]!}+{ws[1]!} do not add up to the record's wire width {wireW}"
+  let lo := if idx == 0 then ws[1]! else 0
+  return (lo + ws[idx]! - 1, lo)
 
 /-- The fix hint for a "not inlinable" failure, chosen from the constant the
     inner failure names ("Cannot instantiate X: …").  Falls back to the list
@@ -1165,7 +1626,7 @@ mutual
             | some decl => return s!"{decl.userName}"
             | none => return "not_in_lctx"
           let st ← CompilerM.getCompilerState
-          let known := st.varMap.map (fun (k,_) => k.name)
+          let known := st.varMap.toList.map (fun (k,_) => k.name)
           CompilerM.liftMetaM $ throwError s!"Unbound variable: {fvarId.name} (userName={userName})\n  type: {tyPP}\n  hint: {hint}\n  known: {known}"
 
     let fn := e.getAppFn
@@ -1364,7 +1825,8 @@ mutual
                -- Issue #67 step 2: clamp slice to wire's
                -- declared width (see the matching comment in
                -- `handleTupleProjections`).
-               let totalWidth := min wireWidth typeTotal
+               checkProjWireWidth "Signal.map Prod.fst" wireS wireWidth typeTotal
+               let totalWidth := wireWidth
                let lo : Nat := if totalWidth ≥ width then totalWidth - width else 0
                let hi : Nat := if totalWidth ≥ 1 then totalWidth - 1 else 0
                CompilerM.emitAssign resWire (.slice (.ref wireS) hi lo)
@@ -1376,7 +1838,11 @@ mutual
                let hwType ← inferHWTypeFromSignal exprType
                let resWire ← CompilerM.makeWire hint hwType (named := isNamed)
                let width := match hwType with | .bitVector w => w | .bit => 1 | _ => 8
-               let actualWidth := min width wireWidth
+               let sTypeSnd ← cachedInferType s
+               let sHWTypeSnd ← inferHWTypeFromSignal sTypeSnd
+               let typeTotalSnd := match sHWTypeSnd with | .bitVector w => w | .bit => 1 | _ => 8
+               checkProjWireWidth "Signal.map Prod.snd" wireS wireWidth typeTotalSnd
+               let actualWidth := width
                let hi : Nat := if actualWidth ≥ 1 then actualWidth - 1 else 0
                CompilerM.emitAssign resWire (.slice (.ref wireS) hi 0)
                return resWire
@@ -1449,7 +1915,7 @@ mutual
                -- through to the composite-body path below
                -- (Issue #73).
                if let some op := getOperator opName then
-                 let isUnary := op == .not || op == .neg
+                 let isUnary := (op == .not || op == .neg) && isUnaryOfParam body
                  if isUnary then
                    let wireS ← translateExprToWire s "s" (isTopLevel := false)
                    let exprType ← cachedInferType e
@@ -1496,7 +1962,17 @@ mutual
                        return none
                    let fn := e.getAppFn
                    let args := e.getAppArgs
-                   if let .const opNm _ := fn then
+                   if let .const opNm lvls := fn then
+                     -- Only the standard BitVec/Bool instances of the
+                     -- overloaded operators (`==`, `!=`, `~~~`, `-`, `+`, …)
+                     -- have the meaning the IR gives them; refuse others.
+                     -- `bne a b` is checked as `a == b` with the same
+                     -- `BEq` instance (same argument layout).
+                     let chkFn := if opNm == ``bne then Lean.mkConst ``BEq.beq lvls else fn
+                     if let some m ← CompilerM.liftMetaM (nonStandardOpMsg? chkFn args) then
+                       CompilerM.liftMetaM <| throwError
+                         "Unsupported lambda in unary `<$>`/`Signal.map`: {m} (the operator \
+                          must use the standard instance; lambda: {f})"
                      -- BitVec literal (`OfNat.ofNat n k` or
                      -- `BitVec.ofNat w n`).
                      if opNm == ``OfNat.ofNat ∨ opNm == ``BitVec.ofNat then
@@ -1512,6 +1988,22 @@ mutual
                        match (← toIR a), (← toIR b) with
                        | some ea, some eb => return some (.concat [ea, eb])
                        | _, _ => return none
+                     -- Bool literals.
+                     if opNm == ``Bool.true ∧ args.isEmpty then
+                       return some (.const 1 1)
+                     if opNm == ``Bool.false ∧ args.isEmpty then
+                       return some (.const 0 1)
+                     -- `a != b` is `!(a == b)`.
+                     if opNm == ``bne ∧ args.size ≥ 4 then
+                       match (← toIR args[args.size - 2]!), (← toIR args[args.size - 1]!) with
+                       | some ea, some eb => return some (.op .not [.op .eq [ea, eb]])
+                       | _, _ => return none
+                     -- Unary primitive (`!x`, `~~~x`, `-x`) over a compound term.
+                     if let some op := getOperator opNm then
+                       if (op == .not || op == .neg) && args.size ≥ 1 then
+                         match (← toIR args[args.size - 1]!) with
+                         | some ea => return some (.op op [ea])
+                         | none => return none
                      -- Binary primitive op (HOr / HAnd / ...).
                      if let some op := getOperator opNm then
                        if args.size ≥ 2 then
@@ -1570,9 +2062,9 @@ mutual
               -- Infer component types from the continuation lambda types
               let (ty1, ty2) ← match cont with
                 | .lam _ t1 (.lam _ t2 _ _) _ => pure (t1, t2)
-                | .lam _ t1 _ _ =>
-                  -- Single lambda, need to infer second type from first lambda body
-                  pure (t1, t1) -- Fallback: assume same types
+                | .lam _ _ _ _ =>
+                  CompilerM.liftMetaM $ throwError
+                    "Expected a two-binder continuation in Prod.rec, found a single lambda: the type of the second component is not known"
                 | _ => CompilerM.liftMetaM $ throwError "Expected lambda in Prod.rec continuation"
 
               let hwType1 ← inferHWTypeFromSignal ty1
@@ -1670,7 +2162,7 @@ mutual
                 -- `/* ERROR: not requires 1 argument */`.  This is the
                 -- bit-serial engines' `busy = !(isIdle || isFinish)`.
                 -- Emit the correct nested `not (a OP b)` instead.
-                if let some innerOp := (
+                if let some (innerOp, innerSw) := (
                     match f with
                     | .lam _ _ (.lam _ _ notBody _) _ =>
                       let nfn := notBody.getAppFn
@@ -1682,30 +2174,38 @@ mutual
                         match inner.getAppFn with
                         | .const iname _ =>
                           let iargs := inner.getAppArgs
-                          if iargs.size >= 2 && iargs[iargs.size-2]!.isBVar
-                             && iargs[iargs.size-1]!.isBVar then getOperator iname
-                          else none
+                          match bvarPair? iargs with
+                          | some sw => (getOperator iname).map (·, sw)
+                          | none => none
                         | _ => none
                       else none
                     | _ => none) then
+                  CompilerM.liftMetaM (checkLamBodyStd f (inner := true))
                   let exprType ← cachedInferType e
                   let hwType ← inferHWTypeFromSignal exprType
                   let innerWire ← CompilerM.makeWire s!"{hint}_inner" hwType (named := false)
-                  CompilerM.emitAssign innerWire (.op innerOp [.ref wireA, .ref wireB])
+                  let (il, ir) := if innerSw && !isCommutativeOp innerOp then (wireB, wireA) else (wireA, wireB)
+                  CompilerM.emitAssign innerWire (.op innerOp [.ref il, .ref ir])
                   let resWire ← CompilerM.makeWire hint hwType (named := isNamed)
                   CompilerM.emitAssign resWire (.op .not [.ref innerWire])
                   return resWire
+                -- Non-exact bodies: lower the whole body or refuse
+                if let some w ← lowerNonExactLam2 e f wireA wireB hint isNamed then
+                  return w
                 -- Get op name from lambda body
                 let opName ← getPrimitiveNameFromLambda f
+                let swapped := match lam2Shape f with | .exact s => s | _ => lamSwapsArgs f
                 match getOperator opName with
                 | some op =>
                    -- Infer result type from the expression type
                    let exprType ← cachedInferType e
                    let hwType ← inferHWTypeFromSignal exprType
                    let resWire ← CompilerM.makeWire hint hwType (named := isNamed)
-                   CompilerM.emitAssign resWire (.op op [.ref wireA, .ref wireB])
+                   let (wl, wr) := if swapped && !isCommutativeOp op then (wireB, wireA) else (wireA, wireB)
+                   CompilerM.emitAssign resWire (.op op [.ref wl, .ref wr])
                    return resWire
                 | none =>
+                   let (wireA, wireB) := if swapped then (wireB, wireA) else (wireA, wireB)
                    -- Special: BitVec.append / HAppend → concat
                    if opName == ``HAppend.hAppend || opName == ``BitVec.append then
                      let exprType ← cachedInferType e
@@ -1756,7 +2256,7 @@ mutual
                      return ← lowerZeroExtendWire hint wireA targetWidth (isNamed := isNamed)
 
                  if let some op := getOperator opName then
-                   if op == .not || op == .neg then
+                   if (op == .not || op == .neg) && isUnaryOfParam bodyApp then
                      let wireA ← translateExprToWire a "a" (isTopLevel := false)
                      let exprType ← cachedInferType e
                      let hwType ← inferHWTypeFromSignal exprType
@@ -1796,7 +2296,8 @@ mutual
                          CompilerM.emitAssign resWire (.concat [.ref constWire, .ref wireA])
                          return resWire
                      -- Other binary primitives (add, sub, and, or, xor, etc.)
-                     if let some op := getOperator opName then
+                     -- (NOT/NEG are unary: their leading args are type/instance.)
+                     if let some op := (getOperator opName).filter (fun o => o != .not && o != .neg) then
                        let exprType ← cachedInferType e
                        let hwType ← inferHWTypeFromSignal exprType
                        if arg1HasBVar then
@@ -1821,7 +2322,10 @@ mutual
                    let bodyArgs := bodyApp.getAppArgs
                    -- Only if the body has exactly 1 loose-bvar arg (the lambda param)
                    let numBVarArgs := bodyArgs.toList.filter (·.hasLooseBVars) |>.length
-                   if numBVarArgs ≤ 1 then
+                   -- NOT/NEG over a compound operand (`!(c == 0#7)`) is not
+                   -- `op wire`: leave it to the Signal.map body lowering.
+                   let compoundUnary := (op == .not || op == .neg) && !isUnaryOfParam bodyApp
+                   if numBVarArgs ≤ 1 && !compoundUnary then
                      let wireA ← translateExprToWire a "a" (isTopLevel := false)
                      let exprType ← cachedInferType e
                      let hwType ← inferHWTypeFromSignal exprType
@@ -1835,7 +2339,7 @@ mutual
     let varMap ← CompilerM.getCompilerState
     let hasMappedFvar := e.find? (fun sub =>
       match sub with
-      | .fvar fid => varMap.varMap.any (fun (vid, _) => vid == fid)
+      | .fvar fid => varMap.varMap.contains fid
       | _ => false
     ) |>.isSome
 
@@ -1879,7 +2383,24 @@ mutual
             if e' != e then translateExprToWire e' hint (isTopLevel := isTopLevel) (isNamed := isNamed)
             else translateExprToWireApp e hint isNamed
 
-    | .proj _ idx eStruct => do
+    | .proj sName idx eStruct => do
+      -- A raw `.proj` of a `@[hardware_module]` call (e.g. `r <~ m.done`) must use the
+      -- sub-module's port map; the packed-product slice below would read its first port.
+      let mut recArg := eStruct
+      if recArg.isFVar then
+        let fvarMap ← CompilerM.liftMetaM (sparkleFvarValueMap.get : IO _)
+        match fvarMap.get? recArg.fvarId!.name with
+        | some v => recArg := v
+        | none =>
+          if let some v ← CompilerM.liftMetaM (do
+              return (← getLCtx).find? recArg.fvarId! >>= (·.value?)) then
+            recArg := v
+      if let some recName := recArg.getAppFn.constName? then
+        let env ← CompilerM.liftMetaM getEnv
+        let fields := Lean.getStructureFields env sName
+        if Sparkle.Compiler.isHardwareModule env recName ∧ idx < fields.size then
+          let projApp ← CompilerM.liftMetaM (Lean.Meta.mkProjection eStruct fields[idx]!)
+          return ← translateExprToWire projApp hint (isTopLevel := isTopLevel) (isNamed := isNamed)
       -- Try iota reduction first: if `eStruct` reduces to a
       -- `Prod.mk a b`, replace `.proj idx (Prod.mk a b)` with
       -- the chosen component.  Without this, value-level Prods
@@ -1930,40 +2451,46 @@ mutual
       --
       -- Refuse the guess instead: a >2-field record must be projected
       -- through the multi-output sub-module port map.
-      -- Only fields 0 and 1 can be correct under the 2-field slice, so
-      -- `idx ≤ 1` needs no check at all.  Guarding on that first keeps the
-      -- `inferType`+`whnf` off the hot path — running it on every `.proj`
-      -- blew the 200k-heartbeat budget on the BLS12-381 Fp12 records.
-      let numFields ← if idx <= 1 then pure 2 else CompilerM.liftMetaM do
-        let sTy ← Lean.Meta.inferType eStruct
-        let sTy ← Lean.Meta.whnf sTy
-        match sTy.getAppFn.constName? with
-        | some sName =>
-          match (← Lean.getEnv).find? sName with
-          | some (.inductInfo iv) =>
-            match iv.ctors with
-            | [c] =>
-              match (← Lean.getEnv).find? c with
-              | some (.ctorInfo ci) => pure (ci.numFields)
-              | _ => pure 2
-            | _ => pure 2
-          | _ => pure 2
-        | none => pure 2
-      if numFields > 2 then
-        CompilerM.liftMetaM $ throwError
-          s!"Cannot project field {idx} of a {numFields}-field record by bit-slicing: \
-             the packed-product slice only covers 2-field bundles.  Project through \
-             the sub-module's named output ports instead (call the \
-             `@[hardware_module]` def directly, e.g. `let kf := wKeccakF …; kf.done`, \
-             so the multi-output port map resolves the field by name)."
+      -- A field of an `extends` record read through its parent chain
+      -- (`w.done` is `.proj TwoOut 1 (.proj Wide 0 w)`): the instance's ports
+      -- carry the flattened path (`toTwoOut_done`), so resolve by that name.
+      let env0 ← CompilerM.liftMetaM getEnv
+      if (projStep? env0 eStruct).isSome then
+        let env := env0
+        let mut cur := eStruct
+        let mut path : List String := [(Lean.getStructureFields env sName)[idx]!.toString]
+        while true do
+          let some (pS, pI, inner) := projStep? env cur | break
+          let pFields := Lean.getStructureFields env pS
+          unless pI < pFields.size ∧ (Lean.isSubobjectField? env pS pFields[pI]!).isSome do break
+          path := pFields[pI]!.toString :: path
+          cur := inner
+        if cur.isFVar then
+          let fvarMap ← CompilerM.liftMetaM (sparkleFvarValueMap.get : IO _)
+          if let some v := fvarMap.get? cur.fvarId!.name then cur := v
+          else if let some v ← CompilerM.liftMetaM (do
+              return (← getLCtx).find? cur.fvarId! >>= (·.value?)) then cur := v
+        if path.length > 1 ∧ cur.getAppFn.isConst then
+          let _ ← translateExprToWire cur "sub_call"
+          match ← instancePortOfCall cur ("_".intercalate path) with
+          | some w => return w
+          | none => CompilerM.liftMetaM $ throwError
+              s!"Cannot resolve field `{"_".intercalate path}` of an `extends` record: the \
+                 sub-module instance has no such output port.  Read the field from the \
+                 `@[hardware_module]` call result directly."
+      -- The packed slice below is only exact for a genuine two-field product
+      -- (`bundle2`/`Prod`) in one wire.  A call to a sub-module (even behind a
+      -- non-constant head such as `id`) is read through the port map of the
+      -- instance that was actually emitted.
       let wireS ← translateExprToWire eStruct "s"
-      -- Infer result type from the expression type
+      let fields := Lean.getStructureFields (← CompilerM.liftMetaM getEnv) sName
+      if idx < fields.size then
+        if let some w ← instancePortOfCall recArg fields[idx]!.toString then
+          return w
+      let (hi, lo) ← packedFieldSlice sName idx eStruct (← CompilerM.getWireWidth wireS)
       let exprType ← cachedInferType e
       let hwType ← inferHWTypeFromSignal exprType
       let resWire ← CompilerM.makeWire hint hwType (named := isNamed)
-      let width := match hwType with | .bitVector w => w | .bit => 1 | _ => 8
-      let lo := (1 - idx) * width
-      let hi := lo + width - 1
       CompilerM.emitAssign resWire (.slice (.ref wireS) hi lo)
       return resWire
 
@@ -1981,7 +2508,7 @@ mutual
       | some wireName => return wireName
       | none =>
         let st ← CompilerM.getCompilerState
-        let known := st.varMap.map (fun (k,_) => k.name)
+        let known := st.varMap.toList.map (fun (k,_) => k.name)
         CompilerM.liftMetaM $ throwError s!"Unbound variable: {fvarId.name}. Known: {known}"
 
     | .letE name type value body _ => do
@@ -2197,7 +2724,8 @@ mutual
       let sType ← cachedInferType s
       let sHWType ← inferHWTypeFromSignal sType
       let typeTotal := match sHWType with | .bitVector w => w | .bit => 1 | _ => 8
-      let totalWidth := min wireWidth typeTotal
+      checkProjWireWidth "Signal.fst" wireS wireWidth typeTotal
+      let totalWidth := wireWidth
       let lo : Nat := if totalWidth ≥ width then totalWidth - width else 0
       let hi : Nat := if totalWidth ≥ 1 then totalWidth - 1 else 0
       CompilerM.emitAssign resWire (.slice (.ref wireS) hi lo)
@@ -2214,7 +2742,11 @@ mutual
       let resWire ← CompilerM.makeWire hint hwType (named := isNamed)
       let width := match hwType with | .bitVector w => w | .bit => 1 | _ => 8
       -- snd takes lower `width` bits, clamped to wire's declared width.
-      let actualWidth := min width wireWidth
+      let sTypeSnd ← cachedInferType s
+      let sHWTypeSnd ← inferHWTypeFromSignal sTypeSnd
+      let typeTotalSnd := match sHWTypeSnd with | .bitVector w => w | .bit => 1 | _ => 8
+      checkProjWireWidth "Signal.snd" wireS wireWidth typeTotalSnd
+      let actualWidth := width
       let hi : Nat := if actualWidth ≥ 1 then actualWidth - 1 else 0
       CompilerM.emitAssign resWire (.slice (.ref wireS) hi 0)
       return some resWire
@@ -2256,7 +2788,8 @@ mutual
         -- below the Prod-type-implied total — slicing
         -- `[typeTotal-1:typeTotal-width]` then points past
         -- the wire's last bit.
-        let totalWidth := min wireWidth typeTotal
+        checkProjWireWidth "Signal.map Prod.fst" wireS wireWidth typeTotal
+        let totalWidth := wireWidth
         let lo : Nat := if totalWidth ≥ width then totalWidth - width else 0
         let hi : Nat := if totalWidth ≥ 1 then totalWidth - 1 else 0
         CompilerM.emitAssign resWire (.slice (.ref wireS) hi lo)
@@ -2269,7 +2802,11 @@ mutual
         let hwType ← inferHWTypeFromSignal exprType
         let resWire ← CompilerM.makeWire hint hwType (named := isNamed)
         let width := match hwType with | .bitVector w => w | .bit => 1 | _ => 8
-        let actualWidth := min width wireWidth
+        let sTypeSnd ← cachedInferType s
+        let sHWTypeSnd ← inferHWTypeFromSignal sTypeSnd
+        let typeTotalSnd := match sHWTypeSnd with | .bitVector w => w | .bit => 1 | _ => 8
+        checkProjWireWidth "Signal.map Prod.snd" wireS wireWidth typeTotalSnd
+        let actualWidth := width
         let hi : Nat := if actualWidth ≥ 1 then actualWidth - 1 else 0
         CompilerM.emitAssign resWire (.slice (.ref wireS) hi 0)
         return some resWire
@@ -2363,7 +2900,7 @@ mutual
         -- `/* ERROR: not requires 1 argument */`.  Recognise this exact
         -- shape (the bit-serial engines' `busy = !(isIdle || isFinish)`)
         -- and emit the correct nested `not (a OP b)`.
-        let compoundNot? : Option Operator :=
+        let compoundNot? : Option (Operator × Bool) :=
           match f with
           | .lam _ _ (.lam _ _ notBody _) _ =>
             let nfn := notBody.getAppFn
@@ -2378,32 +2915,38 @@ mutual
               -- …applied to a single binary op on the two bound vars.
               match ifn with
               | .const iname _ =>
-                if iargs.size >= 2 && iargs[iargs.size-2]!.isBVar
-                   && iargs[iargs.size-1]!.isBVar then
-                  getOperator iname
-                else none
+                match bvarPair? iargs with
+                | some sw => (getOperator iname).map (·, sw)
+                | none => none
               | _ => none
             else none
           | _ => none
         match compoundNot? with
-        | some innerOp =>
+        | some (innerOp, innerSw) =>
+          CompilerM.liftMetaM (checkLamBodyStd f (inner := true))
           let exprType ← cachedInferType e
           let hwType ← inferHWTypeFromSignal exprType
           let innerWire ← CompilerM.makeWire s!"{hint}_inner" hwType (named := false)
-          CompilerM.emitAssign innerWire (.op innerOp [.ref wireA, .ref wireB])
+          let (il, ir) := if innerSw && !isCommutativeOp innerOp then (wireB, wireA) else (wireA, wireB)
+          CompilerM.emitAssign innerWire (.op innerOp [.ref il, .ref ir])
           let resWire ← CompilerM.makeWire hint hwType (named := isNamed)
           CompilerM.emitAssign resWire (.op .not [.ref innerWire])
           return some resWire
         | none => pure ()
+        if let some w ← lowerNonExactLam2 e f wireA wireB hint isNamed then
+          return some w
         let opName ← getPrimitiveNameFromLambda f
+        let swapped := match lam2Shape f with | .exact s => s | _ => lamSwapsArgs f
         match getOperator opName with
         | some op =>
           let exprType ← cachedInferType e
           let hwType ← inferHWTypeFromSignal exprType
           let resWire ← CompilerM.makeWire hint hwType (named := isNamed)
-          CompilerM.emitAssign resWire (.op op [.ref wireA, .ref wireB])
+          let (wl, wr) := if swapped && !isCommutativeOp op then (wireB, wireA) else (wireA, wireB)
+          CompilerM.emitAssign resWire (.op op [.ref wl, .ref wr])
           return some resWire
         | none =>
+          let (wireA, wireB) := if swapped then (wireB, wireA) else (wireA, wireB)
           -- Special: BitVec.append / HAppend → concat
           if opName == ``HAppend.hAppend || opName == ``BitVec.append then
             let exprType ← cachedInferType e
@@ -2499,7 +3042,7 @@ mutual
 
   /-- Handle Signal.register, Signal.registerWithEnable -/
   partial def handleRegister (e : Lean.Expr) (name : Name) (args : Array Lean.Expr) (hint : String) (isNamed : Bool) : CompilerM (Option String) := do
-    if name.toString.endsWith ".register" && args.size >= 2 then
+    if isSignalPrim name "register" && args.size >= 2 then
       trace[sparkle.compiler] "→ register"
       let init := args[args.size-2]!
       let input := args[args.size-1]!
@@ -2513,7 +3056,7 @@ mutual
       return some w
 
     -- Signal.registerWithEnable: register with conditional update
-    if name.toString.endsWith ".registerWithEnable" && args.size >= 3 then
+    if isSignalPrim name "registerWithEnable" && args.size >= 3 then
       trace[sparkle.compiler] "→ registerWithEnable"
       let init := args[args.size-3]!
       let en := args[args.size-2]!
@@ -2535,7 +3078,7 @@ mutual
   /-- Handle Signal.mux, lutMuxTree -/
   partial def handleMux (e : Lean.Expr) (name : Name) (args : Array Lean.Expr) (hint : String) (isNamed : Bool) : CompilerM (Option String) := do
     -- lutMuxTree: generate mux chain from concrete lookup table
-    if name.toString.endsWith ".lutMuxTree" && args.size >= 5 then
+    if name == lutMuxTreeName && args.size >= 5 then
       trace[sparkle.compiler] "→ lutMuxTree"
       let tableArg := args[args.size-2]!
       let indexArg := args[args.size-1]!
@@ -2560,7 +3103,7 @@ mutual
         return some resultWire
 
     -- Signal.mux
-    if name.toString.endsWith ".mux" && args.size >= 3 then
+    if isSignalPrim name "mux" && args.size >= 3 then
       trace[sparkle.compiler] "→ mux"
       let cond := args[args.size-3]!
       let thenSig := args[args.size-2]!
@@ -2577,9 +3120,9 @@ mutual
     return none
 
   /-- Handle Signal.memory, Signal.memoryComboRead -/
-  partial def handleMemory (e : Lean.Expr) (name : Name) (args : Array Lean.Expr) (hint : String) (isNamed : Bool) : CompilerM (Option String) := do
+  partial def handleMemory (name : Name) (args : Array Lean.Expr) (hint : String) (isNamed : Bool) : CompilerM (Option String) := do
     -- Signal.memory: synchronous RAM/BRAM
-    if name.toString.endsWith ".memory" && !name.toString.endsWith ".memoryComboRead" && args.size >= 4 then
+    if isSignalPrim name "memory" && args.size >= 4 then
       trace[sparkle.compiler] "→ memory (sync)"
       -- Memory dedupe: a `Signal.memory ...` expression should
       -- emit ONE BRAM per synth pass, not one per
@@ -2631,7 +3174,7 @@ mutual
         return some w
 
     -- Signal.memoryComboRead: memory with combinational (same-cycle) read
-    if name.toString.endsWith ".memoryComboRead" && args.size >= 4 then
+    if isSignalPrim name "memoryComboRead" && args.size >= 4 then
       trace[sparkle.compiler] "→ memory (combo read)"
       let addrWidthArg := args[args.size-6]!
       let dataWidthArg := args[args.size-5]!
@@ -2685,7 +3228,7 @@ mutual
     -- (the Signal.loop handler that introduced the BVar will
     -- see the memoize chain after its own bind, where the BVar
     -- is replaced with a real wire).
-    if name.toString.endsWith ".memoize" && args.size >= 1 then
+    if isSignalPrim name "memoize" && args.size >= 1 then
       -- Peel ALL nested Signal.memoize wrappers iteratively.
       -- Each peel checks the head: if the application's head is
       -- ".memoize", pull the last arg as new "inner" and repeat.
@@ -2697,7 +3240,7 @@ mutual
         let exFn := ex.getAppFn
         match exFn with
         | .const constName _ =>
-          if constName.toString.endsWith ".memoize" then
+          if isSignalPrim constName "memoize" then
             let exArgs := ex.getAppArgs
             if exArgs.size >= 1 then
               peelMemoize exArgs[exArgs.size - 1]!
@@ -2720,7 +3263,7 @@ mutual
       return some (← translateExprToWire inner "memoize_passthrough")
 
     -- Signal.loop
-    if name.toString.endsWith ".loop" && args.size >= 1 then
+    if isSignalPrim name "loop" && args.size >= 1 then
       trace[sparkle.compiler] "→ loop"
       let f := args.back!
       let fReduced ← match f with
@@ -2728,6 +3271,16 @@ mutual
         | _ => CompilerM.liftMetaM (Lean.Meta.whnf f)
       match fReduced with
       | .lam binderName binderType body _ =>
+        -- one `Signal.loop` per distinct hardware: the second evaluation
+        -- of a `runCircuitH` body (see `sparkleLoopWireCache`) reaches
+        -- the same loop expression modulo the enclosing live signal's
+        -- name; canonicalised, it is a cache hit and NOT a second copy
+        -- of the nested circuit's registers
+        let loopKey ← canonHardwareKey e
+        if (← IO.getEnv "SPARKLE_NO_LOOPCACHE").isNone then
+         if let some w := (← CompilerM.liftMetaM (sparkleLoopWireCache.get : IO _)).get? loopKey then
+          trace[sparkle.compiler] "→ loop (cache hit: {w})"
+          return some w
         let exprType ← cachedInferType e
         let hwType ← inferHWTypeFromSignal exprType
         let loopWire ← CompilerM.makeWire "loop" hwType
@@ -2747,6 +3300,9 @@ mutual
           CompilerM.withVarMapping fvar.fvarId! loopWire do
             translateExprToWire bodyInst "loop_body"
         CompilerM.emitAssign loopWire (.ref resultWire)
+        CompilerM.liftMetaM do
+          sparkleWireCanon.modify (·.insert resultWire loopWire)
+          sparkleLoopWireCache.modify (·.insert loopKey resultWire)
         return some resultWire
       | _ => CompilerM.liftMetaM $ throwError "Signal.loop argument must be a lambda"
 
@@ -3052,6 +3608,10 @@ mutual
     -- which only runs when we actually throw.
     let lastInlineFail : IO.Ref (Option Lean.Exception) ← IO.mkRef none
     let tryInline : CompilerM (Option String) := do
+      -- List arguments are reduced once, call-by-value, before the
+      -- body is inlined (see `ListArgEval`): recursion over a list of
+      -- signals otherwise re-reduces the list term at every step.
+      let e ← CompilerM.liftMetaM (Sparkle.Compiler.ListArgEval.evalListArgs e)
       let eReduced ← CompilerM.liftMetaM do
         match ← Lean.Meta.unfoldDefinition? e with
           | some e' => return e'
@@ -3312,6 +3872,16 @@ mutual
 
       profHandler 0 (handleErrorPatterns e name args hint isNamed)  -- throws or returns ()
 
+      -- `Signal.synthAttr a s` / `Signal.synthAttrs as s`: `s`, with the
+      -- synthesis attributes recorded on the wire that carries it.
+      if (name == ``Sparkle.Core.Signal.Signal.synthAttr ||
+          name == ``Sparkle.Core.Signal.Signal.synthAttrs) && args.size == 4 then
+        let w ← translateExprToWire args[3]! hint (isNamed := isNamed)
+        let attrs ← CompilerM.liftMetaM (Sparkle.Compiler.evalSynthAttrs args[2]!)
+        modify fun cs => { cs with module := { cs.module with
+          signalAttributes := cs.module.signalAttributes ++ [(w, attrs)] } }
+        return w
+
       -- `Circuit.SigList`'s chain terminator carries no data, so it lowers
       -- to a 0-width constant rather than a module instantiation.  It shows
       -- up either bare (`PUnit.unit`, which carries a universe argument and
@@ -3380,7 +3950,7 @@ mutual
       if let some w ← profHandler 4 (handleBitVecOps e name args hint isNamed) then return w
       if let some w ← profHandler 5 (handleRegister e name args hint isNamed) then return w
       if let some w ← profHandler 6 (handleMux e name args hint isNamed) then return w
-      if let some w ← profHandler 7 (handleMemory e name args hint isNamed) then return w
+      if let some w ← profHandler 7 (handleMemory name args hint isNamed) then return w
       if let some w ← profHandler 8 (handleLoop e name args hint isNamed) then return w
       if let some w ← profHandler 9 (handleDefinitionUnfold e name args hint isNamed) then return w
       -- Not a valid module - throw error with debug info
@@ -3668,7 +4238,7 @@ mutual
     let fn := e'.getAppFn
     match fn with
     | .const constName _ =>
-        if constName.toString.endsWith ".memoize" then
+        if isSignalPrim constName "memoize" then
           let cArgs := e'.getAppArgs
           if cArgs.size >= 1 then
             return cArgs[cArgs.size - 1]!
@@ -3751,6 +4321,21 @@ mutual
     let savedWireWidthCache ←
       if depth == 0 then pure ({} : Std.HashMap String Nat)
       else sparkleWireWidthCache.get
+    -- The hardware-`let`, `Signal.loop` and wire-canonicalisation caches
+    -- map keys to wire NAMES of the module being synthesised, so they are
+    -- per-module too: a nested synth starts them empty and the parent's
+    -- are restored afterwards.  Without the restore the parent continued
+    -- with the CHILD's entries and could reuse a child wire name that, in
+    -- the parent module, is another wire (or none).
+    let savedLetWireCache ←
+      if depth == 0 then pure ({} : Std.HashMap String String)
+      else sparkleLetWireCache.get
+    let savedLoopWireCache ←
+      if depth == 0 then pure ({} : Std.HashMap String String)
+      else sparkleLoopWireCache.get
+    let savedWireCanon ←
+      if depth == 0 then pure ({} : Std.HashMap String String)
+      else sparkleWireCanon.get
     if depth == 0 then
       sparkleTypeCache.set {}
       sparkleTypeCacheHits.set 0
@@ -3762,6 +4347,8 @@ mutual
       sparkleFvarWireMap.set {}
       sparkleWireWidthCache.set {}
       sparkleLetWireCache.set {}
+      sparkleLoopWireCache.set {}
+      sparkleWireCanon.set {}
     else
       -- Nested synth: fresh fvar map (the parent's fvars are
       -- scoped to the parent's body and can't be visible
@@ -3771,6 +4358,8 @@ mutual
       sparkleFvarWireMap.set {}
       sparkleWireWidthCache.set {}
       sparkleLetWireCache.set {}
+      sparkleLoopWireCache.set {}
+      sparkleWireCanon.set {}
     sparkleSynthDepth.set (depth + 1)
     -- Extract the body into a local closure so `try ... finally`
     -- can wrap the entire synthesis path (including the
@@ -3900,19 +4489,20 @@ mutual
                 CompilerM.liftMetaM (cacheRef.modify (·.insert ⟨leafExpr⟩ leafWire))
               let cs ← get
               let wireDecl := cs.module.wires.find? (fun (p : Port) => p.name == leafWire)
-              let outputType := match wireDecl with
-                | some decl => decl.ty
+              let outputType ← match wireDecl with
+                | some decl => pure decl.ty
                 | none =>
                   match cs.module.inputs.find? (fun p => p.name == leafWire) with
-                  | some inputPort => inputPort.ty
-                  | none => .bitVector 8
+                  | some inputPort => pure inputPort.ty
+                  | none => CompilerM.liftMetaM $ throwError
+                      s!"output port '{portName}': leaf wire '{leafWire}' is not declared as a wire or input, so its type is unknown"
               CompilerM.addOutput portName outputType
               CompilerM.emitAssign portName (.ref leafWire)
             return firstWire.getD "out"
           let compiler := buildEnv 0 compilerBody
           let circuitState := CircuitM.init declName.toString
           let compilerState : CompilerState :=
-            { varMap := [], dimVarMap := [], symbolicMode := symbolicMode
+            { varMap := {}, dimVarMap := [], symbolicMode := symbolicMode
             , clockWire := none, resetWire := none
             , exprCache := some cacheRef }
           let (_, finalCircuitState) ← (compiler.run compilerState).run circuitState
@@ -3948,6 +4538,9 @@ mutual
           -- synth loop; `finalize` reverses each list once so
           -- downstream consumers (Verilog backend, CppSim, etc.)
           -- see the natural forward order they always did.
+          let modAttrs := Sparkle.Compiler.synthAttrsOf (← getEnv) declName
+          if !modAttrs.isEmpty then
+            module := { module with attributes := module.attributes ++ modAttrs }
           let result := (module.finalize, finalCircuitState.design)
           -- Issue #67: cache the result by declName for reuse by
           -- later projections/instantiations within this synth.
@@ -3965,14 +4558,32 @@ mutual
         sparkleFvarValueMap.set savedFvarMap
         sparkleFvarWireMap.set savedFvarWireMap
         sparkleWireWidthCache.set savedWireWidthCache
+        sparkleLetWireCache.set savedLetWireCache
+        sparkleLoopWireCache.set savedLoopWireCache
+        sparkleWireCanon.set savedWireCanon
   partial def synthesizeCombinational (declName : Name) :
-      MetaM (Sparkle.IR.AST.Module × Sparkle.IR.AST.Design) :=
-    synthesizeCombinationalCore declName [] false
+      MetaM (Sparkle.IR.AST.Module × Sparkle.IR.AST.Design) := do
+    let (m, d) ← synthesizeCombinationalCore declName [] false
+    -- zero-width cleanup, then merge the duplicate hardware the two-pass
+    -- body evaluation leaves behind (see Sparkle/IR/RegDedup.lean)
+    -- (`SPARKLE_NO_REGDEDUP=1` skips the merge, for A/B diagnosis)
+    let m := Sparkle.IR.ZeroWidth.dropZeroWidthModule m
+    let d := Sparkle.IR.ZeroWidth.dropZeroWidthDesign d
+    if (← IO.getEnv "SPARKLE_NO_REGDEDUP").isSome then return (m, d)
+    let attrAware ← dedupAttrAware
+    return (Sparkle.IR.RegDedup.mergeDuplicates m attrAware,
+      Sparkle.IR.RegDedup.mergeDuplicatesDesign d attrAware)
 
   partial def synthesizeCombinationalWithParameters (declName : Name)
       (parameters : List (String × Nat)) :
-      MetaM (Sparkle.IR.AST.Module × Sparkle.IR.AST.Design) :=
-    synthesizeCombinationalCore declName parameters true
+      MetaM (Sparkle.IR.AST.Module × Sparkle.IR.AST.Design) := do
+    let (m, d) ← synthesizeCombinationalCore declName parameters true
+    let m := Sparkle.IR.ZeroWidth.dropZeroWidthModule m
+    let d := Sparkle.IR.ZeroWidth.dropZeroWidthDesign d
+    if (← IO.getEnv "SPARKLE_NO_REGDEDUP").isSome then return (m, d)
+    let attrAware ← dedupAttrAware
+    return (Sparkle.IR.RegDedup.mergeDuplicates m attrAware,
+      Sparkle.IR.RegDedup.mergeDuplicatesDesign d attrAware)
 end
 
 def printModule (m : Sparkle.IR.AST.Module) : MetaM Unit := do
@@ -4447,9 +5058,23 @@ elab "#sim" id:ident : command => do
       outputs.map fun p => s!"  {simLeanIdent p.name} : BitVec {p.ty.bitWidth}"
     elabSimStr s!"structure SimOutput where\n{fields}\n  deriving Repr, BEq, Inhabited"
   elabSimStr "structure Simulator where\n  handle : JITHandle"
-  let inputsIdx := (List.range userInputs.length).zip userInputs
-  let setCalls := inputsIdx.map fun (idx, p) =>
-    s!"  JIT.setInput sim.handle {idx} i.{simLeanIdent p.name}.toNat.toUInt64"
+  -- The C `set_input` numbers a > 64-bit input as ⌈w/32⌉ consecutive
+  -- 32-bit slots (low word first), like the output side below.  Indexing
+  -- one slot per port set only the low 64 bits of a wide input and shifted
+  -- every later port's index (e.g. `sha256Block`'s `first` landed on a
+  -- `blockIn` word).
+  let (setCalls, _) := userInputs.foldl
+    (fun (acc : List String × Nat) (p : Port) =>
+      let w := p.ty.bitWidth
+      let nm := simLeanIdent p.name
+      if w ≤ 64 then
+        (acc.1 ++ [s!"  JIT.setInput sim.handle {acc.2} i.{nm}.toNat.toUInt64"], acc.2 + 1)
+      else
+        let nWords := (w + 31) / 32
+        let calls := (List.range nWords).map fun j =>
+          s!"  JIT.setInput sim.handle {acc.2 + j} ((i.{nm}.toNat >>> {32 * j}) &&& 0xFFFFFFFF).toUInt64"
+        (acc.1 ++ calls, acc.2 + nWords))
+    ([], 0)
   let stepBody := String.intercalate "\n" setCalls
   elabSimStr s!"def Simulator.step (sim : Simulator) (i : SimInput) : IO Unit := do\n{stepBody}\n  JIT.evalTick sim.handle"
   -- For each output port: when the port width is > 64 bits,

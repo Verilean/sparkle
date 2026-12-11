@@ -6,6 +6,7 @@
 -/
 
 import Sparkle.IR.Type
+import Sparkle.IR.SynthAttr
 
 namespace Sparkle.IR.AST
 
@@ -237,6 +238,11 @@ structure Module where
   body        : List Stmt    -- Logic (ignored for primitives)
   assertions  : List (String × Expr) := []  -- Formal assertions (name, condition)
   isPrimitive : Bool := false  -- True for vendor-provided blackbox modules
+  /-- Synthesis attributes on the module itself (`@[synth_attr ...]`). Printed
+      only by vendor-specific emission (`Sparkle.Backend.Verilog.toVerilogDesignFor`). -/
+  attributes  : List Sparkle.IR.SynthAttr.SynthAttr := []
+  /-- Synthesis attributes on named ports and wires (`Signal.synthAttr`). -/
+  signalAttributes : List (String × List Sparkle.IR.SynthAttr.SynthAttr) := []
   deriving Repr, BEq
 
 namespace Module

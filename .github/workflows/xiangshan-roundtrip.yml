@@ -63,6 +63,9 @@ jobs:
         uses: YosysHQ/setup-oss-cad-suite@v3
         with:
           osscadsuite-version: '2024-11-01'
+          # Without a token the action queries the releases API unauthenticated and
+          # hits the shared per-IP rate limit ("Unable to get download URL").
+          github-token: ${{ github.token }}
 
       - name: Build roundtrip + co-sim harnesses
         run: |

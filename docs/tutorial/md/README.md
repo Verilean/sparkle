@@ -35,7 +35,8 @@ After editing, regenerate the `.lean` and `.ipynb` artefacts:
 bash docs/tutorial/build-from-md.sh
 ```
 
-Then typecheck every code cell:
+Then typecheck the Lean cells of every chapter (the cells `xlean-convert`
+puts into `Notebooks/Gen/`):
 
 ```bash
 lake build TutorialNotebooks
@@ -48,8 +49,11 @@ commands.
 
 Two non-negotiable rules govern every ` ```lean ` cell:
 
-1. **Synthesis-safe by default.**  Every ` ```lean ` block must
-   compile via `#synthesizeVerilog`.  See
+1. **Synthesis-safe by default.**  Every ` ```lean ` block that
+   defines hardware (a `Signal` function meant to be synthesised)
+   must compile via `#synthesizeVerilog`.  Cells that only state or
+   prove theorems, set up imports and namespaces, or run `#eval` /
+   `#guard` checks are not synthesised.  See
    `docs/reference/Troubleshooting_Synthesis.md` for the canonical
    list (no `if-then-else` over `Signal dom Bool`, no `unbundle2`
    destructuring, no `Signal.loopMemo`).
