@@ -1,4 +1,3 @@
-import Tools.LintCompat
 import Tools.VedU2HierDbg
 import Tools.VedH3ChildEntry
 import Tools.VedU2HierClose
@@ -967,7 +966,7 @@ def scriptTextR (nm : HNames) (F : Name) (nDom : Nat) (tbl : DeclTable) (opn : O
       L := L.push s!"      subst ho"
       L := L.push s!"      show E {sq "out"} = _"
       L := L.push s!"      rw [{(rootFact "out").getD "?"}]"
-      L := L.push s!"      try rw [Tools.LintCompat.ifPos rfl]"
+      L := L.push s!"      try rw [if_pos rfl]"
       L := L.push s!"      ved_clear_env"
       L := L.push s!"      all_goals simp {outCfg}[Tools.VedU1Contract.srcOf, Tools.VedU1Contract.contractOf, Tools.VedU1Contract.applyIns, {P.contract}, Tools.VedU1Contract.OTy.obs, Tools.VedU1Contract.PTy.obs, {OE}, Tools.VedU1Contract.PTy.sig]"
       L := L.push s!"      all_goals rw [{OTrace}]"
@@ -1004,7 +1003,7 @@ def scriptTextR (nm : HNames) (F : Name) (nDom : Nat) (tbl : DeclTable) (opn : O
   L := L.push s!"    simp (config := \{ maxSteps := 4000000, implicitDefEqProofs := false }) [hout, {P.outs}, Tools.VedU1Hier.evalAssignsI, Tools.VedU1Hier.cellVals, {T2}.oracleIE, {hOl}, {P.body}, Sparkle.IR.Semantics.regNexts, {T2}.regOuts, Tools.VedU1Contract.regsOf, {T2}.restrictTo, Tools.VedU1Contract.seedIn, {P.mod}, Tools.VedU1Contract.declWidth, Sparkle.IR.Semantics.evalExpr, Sparkle.IR.Semantics.evalExpr.go, Sparkle.IR.Semantics.evalList, Sparkle.IR.Semantics.evalOp, Sparkle.IR.Semantics.widthOf, Sparkle.IR.Semantics.widthOf.go, Tools.VedU1Hier.upd, Sparkle.IR.Semantics.mask, Sparkle.IR.Semantics.applyNexts, Tools.VedU1Entry.or_mod _ _ _ _ rfl, Nat.shiftRight_eq_div_pow, hrst]"
   L := L.push s!"    constructor"
   -- the output
-  L := L.push s!"    · try rw [Tools.LintCompat.ifPos rfl]"
+  L := L.push s!"    · try rw [if_pos rfl]"
   if st && opn.knot.isNone then
     -- H2c-state: the declaration IS the call on its closed argument; the output is the oracle value
     -- (`{CEq}` is the kernel equation `decl xs = g a`; the conversion itself is left to the kernel)

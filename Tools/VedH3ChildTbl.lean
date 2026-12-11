@@ -1,4 +1,3 @@
-import Tools.LintCompat
 import Tools.VedU1TableGen
 
 /-!

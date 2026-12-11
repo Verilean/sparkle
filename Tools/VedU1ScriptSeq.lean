@@ -1,4 +1,3 @@
-import Tools.LintCompat
 import Sparkle.IR.ReorderInvariance
 import Sparkle.IR.Semantics
 import Tools.VedU1Lemmas
@@ -282,7 +281,7 @@ theorem applyNexts_nextsOf (we : WEnv) (E : Env) (st : String → Nat) :
     | register out c rr e i =>
       by_cases h : out = n
       · subst h; simp [applyNexts, nextsOf, regOf]
-      · simp only [nextsOf, regOf, h, Tools.LintCompat.ifFalse]
+      · simp only [nextsOf, regOf, h, if_false]
         rw [← ih]
         simp [applyNexts, h]
     | assign l r => simpa [nextsOf, regOf] using ih
@@ -292,7 +291,7 @@ theorem applyNexts_nextsOf (we : WEnv) (E : Env) (st : String → Nat) :
 
 theorem seedIn_input (m : Module) (ins : Nat → String → Nat) (s : Nat) (st : String → Nat) (n : String)
     (h : (m.inputs.map (·.name)).contains n = true) : Tools.VedU1Contract.seedIn m ins s st n = ins s n := by
-  unfold Tools.VedU1Contract.seedIn; rw [Tools.LintCompat.ifPos h]
+  unfold Tools.VedU1Contract.seedIn; rw [if_pos h]
 
 theorem seedIn_state (m : Module) (ins : Nat → String → Nat) (s : Nat) (st : String → Nat) (n : String)
     (h : (m.inputs.map (·.name)).contains n = false) : Tools.VedU1Contract.seedIn m ins s st n = st n := by

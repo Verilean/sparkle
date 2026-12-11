@@ -1,4 +1,3 @@
-import Tools.LintCompat
 import Tools.VedU2HierNet
 import Tools.VedU2HierState
 
@@ -227,11 +226,11 @@ theorem kid_step (d : Design) (arr : Module → List Stmt) (m : Module)
     funext n
     simp only [seedFwd]
     by_cases hn : (c.inputs.map (·.name)).contains n = true
-    · rw [Tools.LintCompat.ifPos hn, Tools.LintCompat.ifPos hn]
+    · rw [if_pos hn, if_pos hn]
       have h : K - 1 - (K - 1 - t) = t := by omega
       rw [h]
       exact (hpre n (List.contains_iff_mem.mp hn)).symm
-    · rw [Tools.LintCompat.ifNeg hn, Tools.LintCompat.ifNeg hn]
+    · rw [if_neg hn, if_neg hn]
   obtain ⟨envs', hrun', hall⟩ := hout (arr c) hperm.1 hperm.2 (netIn ck cs ins F) hok' K
   rw [← hst0] at hrun'
   have hloc := runModule_asg_local (declWidth c) (arr c) hasg

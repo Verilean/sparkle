@@ -1,4 +1,3 @@
-import Tools.LintCompat
 import Tools.VedU1Hier
 
 /-!
@@ -293,7 +292,7 @@ theorem instEvalS_some {d : Design} {arr : Module → List Stmt} {st : HSt} {we 
   | some c =>
     simp only [hf] at h
     by_cases hok : instOkS c cs = true
-    · simp only [hok, Tools.LintCompat.ifTrue] at h
+    · simp only [hok, if_true] at h
       cases hr : childRunS arr we c cs env (st [i]) with
       | none => simp [hr] at h
       | some envC =>
@@ -478,7 +477,7 @@ theorem stepHS_leaf (d : Design) (arr : Module → List Stmt) (m : Module) (st :
     stepHS d arr m st env0 =
       (stepModule (declWidth m) (arr m) env0 (fun _ _ => 0)).map fun r => (r.1, [([], r.2.1)]) := by
   unfold stepHS
-  rw [Tools.LintCompat.ifPos hclk]
+  rw [if_pos hclk]
   rw [evalAssignsI_leaf _ _ (fun _ _ => 0) _ _ h, instDecls_leaf _ h]
   unfold stepModule
   cases hv : evalAssigns (declWidth m) (fun _ _ => 0) (arr m) env0 with
@@ -515,7 +514,7 @@ theorem runHS_leaf (d : Design) (arr : Module → List Stmt) (m : Module)
       have hN' : ∀ n, n ∉ regOuts (arr m) → applyH st [([], nx)] [] n = 0 := by
         intro n hn
         rw [applyH_root]
-        simp only [Tools.LintCompat.ifTrue]
+        simp only [if_true]
         have : nx.find? (fun p => p.1 == n) = none := by
           rw [List.find?_eq_none]
           intro p hp
@@ -740,10 +739,10 @@ theorem instEvalS_eq_instEval {d : Design} {arr : Module → List Stmt} (st : HS
   have hrun : ∀ seed, runAt d arr (fuelOf d) c seed = evalAssigns (declWidth c) (fun _ _ => 0) (arr c) seed := by
     intro seed
     rw [hk]
-    simp only [runAt, assignOnly_comb _ hass, Tools.LintCompat.ifTrue]
+    simp only [runAt, assignOnly_comb _ hass, if_true]
     exact evalAssignsI_leaf _ _ (fun _ _ => 0) _ _ hleaf
   unfold instEvalS instEval
-  simp only [hf, hok, hprim, hall, Tools.LintCompat.ifTrue, Bool.false_eq_true, Tools.LintCompat.ifFalse]
+  simp only [hf, hok, hprim, hall, if_true, Bool.false_eq_true, if_false]
   have hseed : childSeedS c cs we env (regOuts (arr c)) (st [i]) = childSeed c cs we env := by
     simp [childSeedS, hreg]
   simp only [childRunS, hseed, hrun]
@@ -764,7 +763,7 @@ theorem stepHS_stateless (d : Design) (arr : Module → List Stmt) (m : Module) 
     obtain ⟨c, hf, hp, ha, hall⟩ := hier_inst_child hH (hmem _ hin)
     exact instEvalS_eq_instEval st _ mn i cs e c hf hp ha hall (hA.2.2 c (findMod_mem hf)).1
   unfold stepHS stepH
-  rw [Tools.LintCompat.ifPos hclk, hcong]
+  rw [if_pos hclk, hcong]
   cases hfold : evalAssignsI (declWidth m) (instEval d (runAt d arr (fuelOf d)) (declWidth m)) (arr m) env0 with
   | none => simp
   | some E =>

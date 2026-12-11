@@ -1,4 +1,3 @@
-import Tools.LintCompat
 import Lean
 import Tools.VedU2HierState
 import Tools.VedU2HierProj
@@ -79,7 +78,7 @@ theorem step_local (c : Contract) (m : Module) (d : Design) (f : c.table.Ty)
     rw [hG.1 x (fun h => hwi x h hx)]
     have h1 : (m.inputs.map (·.name)).contains x = true := List.contains_iff_mem.mpr hx
     unfold seedIn
-    rw [Tools.LintCompat.ifPos h1]
+    rw [if_pos h1]
   have hEreg : ∀ r ∈ regOuts b0, E r = p r := by
     intro r hr
     rw [hG.1 r (fun h => hwr r h hr)]
@@ -89,7 +88,7 @@ theorem step_local (c : Contract) (m : Module) (d : Design) (f : c.table.Ty)
       · exact absurd (List.contains_iff_mem.mp h) (hri r hr)
     have h2 : (regOuts b0).contains r = true := List.contains_iff_mem.mpr hr
     unfold seedIn restrictTo
-    rw [Tools.LintCompat.ifNeg (by rw [h1]; simp), Tools.LintCompat.ifPos h2]
+    rw [if_neg (by rw [h1]; simp), if_pos h2]
   have hEorc : ∀ mn i cs, Stmt.inst mn i cs ∈ b0 → ∀ y ∈ instOuts d mn cs, E y = Ow ins y t := by
     intro mn i cs hin y hy
     obtain ⟨l, hl, hlE⟩ := hG.2 _ hin

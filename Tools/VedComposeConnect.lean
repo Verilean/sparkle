@@ -1,4 +1,3 @@
-import Tools.LintCompat
 import Lean
 import Tools.VedComposeResearchCut
 import Tools.DeepElab
@@ -239,7 +238,7 @@ theorem cone_deep_eval {n : Nat} (nm : Fin n → String) (hinj : ∀ i j, nm i =
   intro x hx
   obtain ⟨j, hj, hl, hw⟩ := hW x hx
   have hτ : tauOf nm tab x = nm ⟨j, hj⟩ := by
-    simp only [tauOf, hl, Tools.LintCompat.ditePos hj]
+    simp only [tauOf, hl, dif_pos hj]
   rw [hτ, weOfC_names nm Γget hinj ⟨j, hj⟩, envOfC_names nm V hinj ⟨j, hj⟩]
   exact ⟨hw.symm, (hV (x, j) (lookup_mem tab x j hl) hj).symm⟩
 
@@ -283,7 +282,7 @@ theorem slc_sound (we : WEnv) (E : Env) (hi lo : Nat) (e : Expr) :
   cases e with
   | slice e h1 l1 =>
     by_cases hc : lo ≤ hi ∧ hi + l1 ≤ h1
-    · have hslc : slc hi lo (.slice e h1 l1) = .slice e (l1 + hi) (l1 + lo) := by simp only [slc]; rw [Tools.LintCompat.ifPos hc]
+    · have hslc : slc hi lo (.slice e h1 l1) = .slice e (l1 + hi) (l1 + lo) := by simp only [slc]; rw [if_pos hc]
       rw [hslc]
       refine ⟨?_, by simp only [widthOf]; omega⟩
       simp only [evalExpr]
@@ -293,7 +292,7 @@ theorem slc_sound (we : WEnv) (E : Env) (hi lo : Nat) (e : Expr) :
         simp only [Bind.bind, Option.bind]
         have : l1 + hi - (l1 + lo) = hi - lo := by omega
         rw [this, slice_slice_val v l1 (h1 - l1 + 1) hi lo hc.1 (by omega)]
-    · have hslc : slc hi lo (.slice e h1 l1) = .slice (.slice e h1 l1) hi lo := by simp only [slc]; rw [Tools.LintCompat.ifNeg hc]
+    · have hslc : slc hi lo (.slice e h1 l1) = .slice (.slice e h1 l1) hi lo := by simp only [slc]; rw [if_neg hc]
       rw [hslc]
       exact ⟨rfl, rfl⟩
   | const _ _ => exact ⟨rfl, rfl⟩
@@ -307,10 +306,10 @@ theorem refs_slc (hi lo : Nat) (e : Expr) (x : String) (hx : x ∈ refs (slc hi 
   cases e with
   | slice e h1 l1 =>
     by_cases hc : lo ≤ hi ∧ hi + l1 ≤ h1
-    · have hslc : slc hi lo (.slice e h1 l1) = .slice e (l1 + hi) (l1 + lo) := by simp only [slc]; rw [Tools.LintCompat.ifPos hc]
+    · have hslc : slc hi lo (.slice e h1 l1) = .slice e (l1 + hi) (l1 + lo) := by simp only [slc]; rw [if_pos hc]
       rw [hslc] at hx
       simpa [refs] using hx
-    · have hslc : slc hi lo (.slice e h1 l1) = .slice (.slice e h1 l1) hi lo := by simp only [slc]; rw [Tools.LintCompat.ifNeg hc]
+    · have hslc : slc hi lo (.slice e h1 l1) = .slice (.slice e h1 l1) hi lo := by simp only [slc]; rw [if_neg hc]
       rw [hslc] at hx
       simpa [refs] using hx
   | const _ _ => simp [slc, refs] at hx
@@ -438,11 +437,11 @@ theorem cone_connect_bnf (d : Design) (m : Module) (b0 : List Stmt)
   simp only [cutNames, List.mem_append] at hcut
   unfold leafEnv
   rcases hcut with (h | h) | h
-  · rw [Tools.LintCompat.ifPos h]; exact hEin x h
-  · rw [Tools.LintCompat.ifNeg (hri x h), Tools.LintCompat.ifPos h]; exact hEreg x h
+  · rw [if_pos h]; exact hEin x h
+  · rw [if_neg (hri x h), if_pos h]; exact hEreg x h
   · obtain ⟨mn, i, cs, hi, hy⟩ := mem_instOutsOf d b0 x h
     have hw := instOutsOf_sub_wrsH d b0 x h
-    rw [Tools.LintCompat.ifNeg (hwi x hw), Tools.LintCompat.ifNeg (hwr x hw)]
+    rw [if_neg (hwi x hw), if_neg (hwr x hw)]
     exact hEorc mn i cs hi x hy
 
 /-! ## F: the connection -/
@@ -680,17 +679,17 @@ theorem regs_spec {Γr Γi : List Nat} {wOut : Nat} (deep : Cdo Γr Γi wOut) (n
 theorem leafEnv_reg {m : Module} {b0 : List Stmt} {ins : Nat → String → Nat} {t : Nat} {p : String → Nat}
     {Ow : (Nat → String → Nat) → String → Nat → Nat} {x : String} (hx : x ∈ regOuts b0) (hn : x ∉ inNames m) :
     leafEnv m b0 ins t p Ow x = p x := by
-  unfold leafEnv; rw [Tools.LintCompat.ifNeg hn, Tools.LintCompat.ifPos hx]
+  unfold leafEnv; rw [if_neg hn, if_pos hx]
 
 theorem leafEnv_in {m : Module} {b0 : List Stmt} {ins : Nat → String → Nat} {t : Nat} {p : String → Nat}
     {Ow : (Nat → String → Nat) → String → Nat → Nat} {x : String} (hx : x ∈ inNames m) :
     leafEnv m b0 ins t p Ow x = ins t x := by
-  unfold leafEnv; rw [Tools.LintCompat.ifPos hx]
+  unfold leafEnv; rw [if_pos hx]
 
 theorem leafEnv_orc {m : Module} {b0 : List Stmt} {ins : Nat → String → Nat} {t : Nat} {p : String → Nat}
     {Ow : (Nat → String → Nat) → String → Nat → Nat} {x : String} (hn : x ∉ inNames m) (hr : x ∉ regOuts b0) :
     leafEnv m b0 ins t p Ow x = Ow ins x t := by
-  unfold leafEnv; rw [Tools.LintCompat.ifNeg hn, Tools.LintCompat.ifNeg hr]
+  unfold leafEnv; rw [if_neg hn, if_neg hr]
 
 theorem mask_next {w a v : Nat} (h : v = a) (hlt : v < 2 ^ w) : mask w a = v := by
   subst h; exact Nat.mod_eq_of_lt hlt

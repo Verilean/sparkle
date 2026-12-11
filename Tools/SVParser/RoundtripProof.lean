@@ -1,4 +1,3 @@
-import Tools.LintCompat
 /-
   Certified-roundtrip spike: `lower (emit x) = x`, proven, for a fragment.
 
@@ -103,7 +102,7 @@ theorem lower_emit_id {e : Expr} (h : Frag e) :
   induction h with
   | ref n => rfl
   | const v w hv =>
-    simp [emitFrag, lowerFrag, Tools.LintCompat.ifPos hv, Int.toNat_of_nonneg hv]
+    simp [emitFrag, lowerFrag, if_pos hv, Int.toNat_of_nonneg hv]
   | and ha hb iha ihb =>
     obtain ⟨ea, hea, hla⟩ := Option.bind_eq_some_iff.mp iha
     obtain ⟨eb, heb, hlb⟩ := Option.bind_eq_some_iff.mp ihb
@@ -430,13 +429,13 @@ theorem xor_top_bit (w : Nat) (hw0 : 0 < w) (v : Nat) (hv : v < 2 ^ w) :
     rw [hq] at hvdm
     rw [h1] at hdm
     have hlt : v < 2 ^ (w - 1) := by omega
-    rw [Tools.LintCompat.ifPos hlt]
+    rw [if_pos hlt]
     omega
   · have h1 : v / 2 ^ (w - 1) ^^^ 1 = 0 := by rw [hq]; rfl
     rw [hq] at hvdm
     rw [h1] at hdm
     have hge : ¬ v < 2 ^ (w - 1) := by omega
-    rw [Tools.LintCompat.ifNeg hge]
+    rw [if_neg hge]
     omega
 
 open Sparkle.IR.Semantics in
@@ -887,13 +886,13 @@ theorem roundtrip_sem {wof : String → Option Nat} {we : WEnv} {env : Env}
     · -- negative: emitted as sized-hex two's complement; semantically
       -- the same constant
       refine ⟨.const (Int.ofNat (Tools.SVParser.EmitAst.encodeConst v w)) w, ?_, rfl, ?_⟩
-      · simp [emitAstExpr, hne, Tools.LintCompat.ifPos h0, lowerT]
+      · simp [emitAstExpr, hne, if_pos h0, lowerT]
       · have henc := encodeConst_lt v w
         rw [eval_const_ofNat we env _ w henc, eval_const_encode,
           mask, Nat.mod_eq_of_lt henc]
     · refine ⟨.const v w, ?_, rfl, rfl⟩
       have h0' : 0 ≤ v := by omega
-      simp [emitAstExpr, hne, Tools.LintCompat.ifNeg h0, lowerT, Int.toNat_of_nonneg h0']
+      simp [emitAstExpr, hne, if_neg h0, lowerT, Int.toNat_of_nonneg h0']
   | binop op hop ha hb iha ihb =>
     rename_i a b
     obtain ⟨a', hea, hwa, hva⟩ := iha
@@ -992,7 +991,7 @@ theorem roundtrip_sem {wof : String → Option Nat} {we : WEnv} {env : Env}
       refine ⟨.concat (.slice (.concat [.const 0 w, a']) (w - 1) 0 :: rls),
         ?_, ?_, ?_⟩
       · have hif : (if w > 0 then SVExpr.sizeCast w ea else ea)
-            = SVExpr.sizeCast w ea := Tools.LintCompat.ifPos hw0
+            = SVExpr.sizeCast w ea := if_pos hw0
         simp [emitAstExpr, emitConcatElems, hea1, hes1, hwT, hif, lowerT,
           lowerTList, hea2, hrls1]
       · simp only [Sparkle.IR.Semantics.widthOf, widthOf.go, hgoW]
@@ -1097,7 +1096,7 @@ theorem roundtrip_sem {wof : String → Option Nat} {we : WEnv} {env : Env}
     refine ⟨.ref n, ?_, ?_, ?_⟩
     · have hb : ((0 : Nat) == 0 && hi + 1 == we n) = true := by
         simp [hexact]
-      simp only [emitAstExpr, hs, hw, hb, Tools.LintCompat.ifTrue]
+      simp only [emitAstExpr, hs, hw, hb, if_true]
       simp [lowerT]
     · simp only [Sparkle.IR.Semantics.widthOf, Nat.sub_zero]; omega
     · simp [evalExpr, mask, Nat.sub_zero, hexact, Nat.mod_eq_of_lt henv]
@@ -1663,8 +1662,8 @@ theorem claimWritesT_inv {ports w0 extraW}
   | p :: rest =>
     simp only [claimWritesT] at h
     by_cases hc : (isConst01 p.2.2 && !rest.isEmpty) = true
-    · rw [Tools.LintCompat.ifPos hc] at h; exact absurd h (by simp)
-    · rw [Tools.LintCompat.ifNeg hc] at h
+    · rw [if_pos hc] at h; exact absurd h (by simp)
+    · rw [if_neg hc] at h
       cases h
       rfl
 
@@ -2351,8 +2350,8 @@ theorem lowerReadPorts_sem_combo {wof : String → Option Nat} {we : WEnv}
     simp only [lowerReadPorts, Option.bind_eq_bind] at h
     by_cases hna : (true && Tools.SVParser.Lower.isArrayName
         (Sparkle.Backend.Verilog.sanitizeName r)) = true
-    · rw [Tools.LintCompat.ifPos hna] at h; exact absurd h (by simp)
-    · rw [Tools.LintCompat.ifNeg hna] at h
+    · rw [if_pos hna] at h; exact absurd h (by simp)
+    · rw [if_neg hna] at h
       cases hA : lowerPort wof a with
       | none => rw [hA] at h; exact absurd h (by simp)
       | some a' =>
@@ -2409,7 +2408,7 @@ theorem lowerReadPorts_sem_sync {wof : String → Option Nat} {we : WEnv}
     obtain ⟨a, r⟩ := p
     have hfp := hf (a, r) (List.mem_cons_self ..)
     simp only [lowerReadPorts, Bool.false_and, Bool.false_eq_true,
-      Tools.LintCompat.ifFalse, Option.bind_eq_bind] at h
+      if_false, Option.bind_eq_bind] at h
     cases hA : lowerPort wof a with
     | none => rw [hA] at h; exact absurd h (by simp)
     | some a' =>
@@ -2621,7 +2620,7 @@ theorem evalAssigns_bounded {wof we wires} (mems : MEnv)
     cases cr with
     | false => exact ih hb h
     | true =>
-      simp only [Tools.LintCompat.ifTrue, Option.bind_eq_bind] at h
+      simp only [if_true, Option.bind_eq_bind] at h
       cases hc : comboReads we mems name aw dw ((ra, rd) :: er) env0 with
       | none => rw [hc] at h; exact absurd h (by simp)
       | some env1 =>
@@ -2727,13 +2726,13 @@ theorem fold_eq {wof we wires} (mems : MEnv)
         cases kind <;> simp [stmtImage, Tools.SVParser.EmitAst.emitAstStmt,
           show Tools.SVParser.EmitAst.regResetWidth wires out = we out from hrw,
           Tools.SVParser.EmitAst.emitAstExpr, hso, hsc, hsr,
-          hex1, hne, Tools.LintCompat.ifPos hneg, lowerTItem, lowerT, hex2,
+          hex1, hne, if_pos hneg, lowerTItem, lowerT, hex2,
           Tools.SVParser.EmitAst.regSensList, hcr] at hImg <;> exact hImg.symm
       · refine ⟨max init 0, ?_⟩
         cases kind <;> simp [stmtImage, Tools.SVParser.EmitAst.emitAstStmt,
           show Tools.SVParser.EmitAst.regResetWidth wires out = we out from hrw,
           Tools.SVParser.EmitAst.emitAstExpr, hso, hsc, hsr,
-          hex1, hne, Tools.LintCompat.ifNeg hneg, lowerTItem, lowerT, hex2,
+          hex1, hne, if_neg hneg, lowerTItem, lowerT, hex2,
           Tools.SVParser.EmitAst.regSensList, hcr] at hImg <;> exact hImg.symm
     subst hivShape
     intro env0 hb0
@@ -2756,10 +2755,10 @@ theorem fold_eq {wof we wires} (mems : MEnv)
     simp only [List.cons_append, List.nil_append, evalAssigns]
     cases cr with
     | false =>
-      simp only [Bool.false_eq_true, Tools.LintCompat.ifFalse]
+      simp only [Bool.false_eq_true, if_false]
       exact ih hRest env0 hb0
     | true =>
-      simp only [Tools.LintCompat.ifTrue, Option.bind_eq_bind,
+      simp only [if_true, Option.bind_eq_bind,
         lowerReadPorts_sem_combo dw _ hR hrp mems name aw env0 hb0]
       cases hc : comboReads we mems name aw dw ((ra, rd) :: er) env0 with
       | none => rfl
@@ -2855,14 +2854,14 @@ theorem regNexts_eq {wof we wires} (mems : MEnv)
         cases kind <;> simp [stmtImage, Tools.SVParser.EmitAst.emitAstStmt,
           show Tools.SVParser.EmitAst.regResetWidth wires out = we out from hrw,
           Tools.SVParser.EmitAst.emitAstExpr, hso, hsc, hsr,
-          hex1, hne, Tools.LintCompat.ifPos hneg, lowerTItem, lowerT, hex2,
+          hex1, hne, if_pos hneg, lowerTItem, lowerT, hex2,
           Tools.SVParser.EmitAst.regSensList, hcr] at hImg <;> exact hImg.symm
       · have hmax : (max init 0 : Int) = init := by omega
         refine ⟨max init 0, ?_, by rw [hmax]⟩
         cases kind <;> simp [stmtImage, Tools.SVParser.EmitAst.emitAstStmt,
           show Tools.SVParser.EmitAst.regResetWidth wires out = we out from hrw,
           Tools.SVParser.EmitAst.emitAstExpr, hso, hsc, hsr,
-          hex1, hne, Tools.LintCompat.ifNeg hneg, lowerTItem, lowerT, hex2,
+          hex1, hne, if_neg hneg, lowerTItem, lowerT, hex2,
           Tools.SVParser.EmitAst.regSensList, hcr] at hImg <;> exact hImg.symm
     subst hivShape
     intro envF hbF
@@ -2894,7 +2893,7 @@ theorem regNexts_eq {wof we wires} (mems : MEnv)
     simp only [List.cons_append, List.nil_append, regNexts]
     cases cr with
     | false =>
-      simp only [Bool.false_eq_true, Tools.LintCompat.ifFalse, Option.bind_eq_bind,
+      simp only [Bool.false_eq_true, if_false, Option.bind_eq_bind,
         lowerReadPorts_sem_sync _ hR
           (fun p hp => ⟨(hrp p hp).1, (hrp p hp).2.1⟩)
           mems name aw dw envF hbF]
@@ -2903,7 +2902,7 @@ theorem regNexts_eq {wof we wires} (mems : MEnv)
       | some latches =>
         simp only [Option.bind_some, ih hRest envF hbF]
     | true =>
-      simp only [Tools.LintCompat.ifTrue]
+      simp only [if_true]
       exact ih hRest envF hbF
   | inst hrest ih =>
     obtain ⟨img, rest', hImg, hRest, rfl⟩ := cons_image_shape hI
@@ -2956,13 +2955,13 @@ theorem memNexts_eq {wof we wires} {body body' : List Sparkle.IR.AST.Stmt}
         cases kind <;> simp [stmtImage, Tools.SVParser.EmitAst.emitAstStmt,
           show Tools.SVParser.EmitAst.regResetWidth wires out = we out from hrw,
           Tools.SVParser.EmitAst.emitAstExpr, hso, hsc, hsr,
-          hex1, hne, Tools.LintCompat.ifPos hneg, lowerTItem, lowerT, hex2,
+          hex1, hne, if_pos hneg, lowerTItem, lowerT, hex2,
           Tools.SVParser.EmitAst.regSensList, hcr] at hImg <;> exact hImg.symm
       · refine ⟨max init 0, ?_⟩
         cases kind <;> simp [stmtImage, Tools.SVParser.EmitAst.emitAstStmt,
           show Tools.SVParser.EmitAst.regResetWidth wires out = we out from hrw,
           Tools.SVParser.EmitAst.emitAstExpr, hso, hsc, hsr,
-          hex1, hne, Tools.LintCompat.ifNeg hneg, lowerTItem, lowerT, hex2,
+          hex1, hne, if_neg hneg, lowerTItem, lowerT, hex2,
           Tools.SVParser.EmitAst.regSensList, hcr] at hImg <;> exact hImg.symm
     subst hivShape
     intro mems envF hbF
@@ -3431,7 +3430,7 @@ theorem sfragCheck_sound (wof : String → Option Nat)
     have ha := h.1.2
     have hb' := h.2
     by_cases hsg : op = .lt_s ∨ op = .le_s ∨ op = .gt_s ∨ op = .ge_s
-    · rw [Tools.LintCompat.ifPos hsg] at hop
+    · rw [if_pos hsg] at hop
       cases hwa : Tools.SVParser.EmitAst.exprWidthT wof a with
       | none => rw [hwa] at hop; cases hop
       | some w =>
@@ -3452,7 +3451,7 @@ theorem sfragCheck_sound (wof : String → Option Nat)
           have := sfrag_eval_bounded hfb hbe v hv
           rwa [hwsb] at this)
         hfa hfb
-    · rw [Tools.LintCompat.ifNeg hsg] at hop
+    · rw [if_neg hsg] at hop
       exact SFrag.binop op hop (iha ha env hbe) (ihb hb' env hbe)
   | case8 n hi lo =>
     intro h env hbe
@@ -3495,13 +3494,13 @@ theorem sfragCheck_sound (wof : String → Option Nat)
     have hhi : hi = w - 1 := by omega
     subst hhi
     simp only [sfragCheck] at h
-    rw [Tools.LintCompat.ifPos (by simp [hhw])] at h
+    rw [if_pos (by simp [hhw])] at h
     simp only [Bool.and_eq_true, decide_eq_true_eq] at h
     exact SFrag.castEnc w h.1 (ihy h.2 env hbe)
   | case10 w y hi lo hguard ihc =>
     intro h env hbe
     simp only [sfragCheck] at h
-    rw [Tools.LintCompat.ifNeg hguard] at h
+    rw [if_neg hguard] at h
     simp only [Bool.and_eq_true, decide_eq_true_eq] at h
     refine SFrag.sliceCompound hi lo h.1.1.1 h.1.1.2 h.1.2
       (fun _ hEq => nomatch hEq)

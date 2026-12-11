@@ -1,4 +1,3 @@
-import Tools.LintCompat
 import Tools.VedU1HierSem
 import Sparkle.Core.Signal
 
@@ -589,7 +588,7 @@ theorem instEval_leaf (d : Design) (arr : Module → List Stmt) (we : WEnv) (mn 
       (instEval d (runAt d arr (fuelOf d - 1)) (declWidth cm)) _ seed0 E0 hleaf hE0' seed
     refine ⟨E', ?_, ?_⟩
     · rw [hk]
-      simp only [runAt, assignOnly_comb _ hass, Tools.LintCompat.ifTrue]
+      simp only [runAt, assignOnly_comb _ hass, if_true]
       rw [hk] at hE'; simpa using hE'
     · rw [← evalAssignsI_leaf (declWidth cm) (instEval d (runAt d arr (fuelOf d - 1)) (declWidth cm))
         (fun _ _ => 0) _ _ hleaf]
@@ -597,7 +596,7 @@ theorem instEval_leaf (d : Design) (arr : Module → List Stmt) (we : WEnv) (mn 
   obtain ⟨envC, hr1, hr2⟩ := hrun (seedOfVals (cm.inputs.map (·.name)) (xs.map env))
   unfold instEval
   simp only [hres, hprim, hall, hseed]
-  simp only [Bool.false_eq_true, Tools.LintCompat.ifFalse, Tools.LintCompat.ifTrue]
+  simp only [Bool.false_eq_true, if_false, if_true]
   change ((runAt d arr (fuelOf d) cm (seedOfVals (cm.inputs.map (·.name)) (xs.map env))).bind
     fun envC => outWrites cm conns envC) = _
   rw [hr1]

@@ -1,4 +1,3 @@
-import Tools.LintCompat
 import Tools.VedU2HierOrder
 
 /-!
@@ -96,18 +95,18 @@ theorem NTree.mem_ins (h h' : Nat) (s s' : Nat) (t : NTree) :
     · subst hk
       by_cases hh : h = h'
       · subst hh
-        simp only [NTree.mem, Tools.LintCompat.ifTrue]
+        simp only [NTree.mem, if_true]
         simp
       · by_cases hlt : h < h' <;> simp [NTree.mem, hh, hlt]
     · by_cases hlt' : h' < k
-      · simp only [hk, hlt', Tools.LintCompat.ifTrue, Tools.LintCompat.ifFalse, NTree.mem]
+      · simp only [hk, hlt', if_true, if_false, NTree.mem]
         by_cases hh : h = k
         · simp [hh, Ne.symm hk]
         · by_cases hlt : h < k
           · simp [hh, hlt, ihl]
           · simp [hh, hlt]
             intro e; omega
-      · simp only [hk, hlt', Tools.LintCompat.ifFalse, NTree.mem]
+      · simp only [hk, hlt', if_false, NTree.mem]
         by_cases hh : h = k
         · simp [hh, Ne.symm hk]
         · by_cases hlt : h < k
@@ -175,7 +174,7 @@ theorem insAll_sound : ∀ (ws : List String) (t t' : NTree), insAll ws t = some
     simp only [insAll] at h
     by_cases hw : has t w = true
     · simp [hw] at h
-    · simp only [hw, Bool.false_eq_true, Tools.LintCompat.ifFalse] at h
+    · simp only [hw, Bool.false_eq_true, if_false] at h
       obtain ⟨hnd, hfresh, hiff⟩ := ih _ _ h
       have hw' : has t w = false := by simpa using hw
       refine ⟨?_, ?_, ?_⟩
@@ -266,7 +265,7 @@ theorem pass_sound (d : Design) : ∀ (b : List Stmt) (t : NTree) (R : List Stri
       rw [hr] at h
       simp only at h
       by_cases hrd1 : (rdH d s).all (has t) = true
-      · rw [Tools.LintCompat.ifPos hrd1] at h
+      · rw [if_pos hrd1] at h
         cases hi : insAll (wrH d s) t with
         | none => rw [hi] at h; simp at h
         | some t1 =>
@@ -319,7 +318,7 @@ theorem pass_sound (d : Design) : ∀ (b : List Stmt) (t : NTree) (R : List Stri
             · rw [regReads_none (d := d) hr] at hn
               exact Or.inl (hmono n (ht1 n (hrd2 n hn)))
             · exact hrd s' hs' n hn
-      · rw [Tools.LintCompat.ifNeg hrd1] at h; simp at h
+      · rw [if_neg hrd1] at h; simp at h
 
 /-- Insert the keys, each of which must be new (so the list has no duplicate). -/
 def insAllK : List Nat → NTree → Option NTree
@@ -339,7 +338,7 @@ theorem insAllK_sound : ∀ (ks : List Nat) (t t' : NTree), insAllK ks t = some 
     simp only [insAllK] at h
     by_cases hw : hasK t w = true
     · simp [hw] at h
-    · simp only [hw, Bool.false_eq_true, Tools.LintCompat.ifFalse] at h
+    · simp only [hw, Bool.false_eq_true, if_false] at h
       obtain ⟨hnd, hfresh, hiff⟩ := ih _ _ h
       have hw' : hasK t w = false := by simpa using hw
       have hin : hasK (insK t w) w = true := (hasK_insK t w w).mpr (Or.inl rfl)
@@ -439,7 +438,7 @@ theorem isPermOf_complete [DecidableEq α] : ∀ {l₁ l₂ : List α}, l₁.Per
   | cons a rest ih =>
     intro l₂ h
     have hmem : a ∈ l₂ := h.subset (List.mem_cons_self)
-    simp only [isPermOf, Tools.LintCompat.ifPos hmem]
+    simp only [isPermOf, if_pos hmem]
     exact ih (List.cons_perm_iff_perm_erase.mp h).2
 
 /-- The fast check: the same verdict as `OrderOkHS` is implied (`orderOkFast_sound`). -/
@@ -639,7 +638,7 @@ theorem widthFast_sound {c : Contract} {m : Module} (h : widthFast c m = true) :
     have := (hasK_foldl _ m.wires .leaf _).mp hhas
     rcases this with ⟨w, hw, hf⟩ | hleaf
     · by_cases hdw : dwOf w.ty < 4294967296
-      · simp only [hdw, Tools.LintCompat.ifTrue, Option.some.injEq] at hf
+      · simp only [hdw, if_true, Option.some.injEq] at hf
         obtain ⟨hk, hv⟩ := pairKey_inj hdw hlt hf
         have hname : w.name = p.name := nameKey_inj hk
         have hfind := find_wire_of_nodup m.wires hnd w hw
@@ -654,7 +653,7 @@ theorem widthFast_sound {c : Contract} {m : Module} (h : widthFast c m = true) :
     have hh := h4 r hr
     rcases (hasK_foldl _ m.wires .leaf _).mp hh with ⟨w, hw, hf⟩ | hleaf
     · by_cases hs : scalar w.ty = true
-      · simp only [hs, Tools.LintCompat.ifTrue, Option.some.injEq] at hf
+      · simp only [hs, if_true, Option.some.injEq] at hf
         exact ⟨w, hw, nameKey_inj hf, hs⟩
       · simp [hs] at hf
     · simp [hasK, NTree.mem] at hleaf

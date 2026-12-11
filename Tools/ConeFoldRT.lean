@@ -1,4 +1,3 @@
-import Tools.LintCompat
 import Tools.ConeFoldOpt
 import Tools.ConeFoldMem
 
@@ -418,7 +417,7 @@ theorem inlineConeT_dm_congr (dm1 dm2 : Sparkle.IR.Optimize.DefMap)
       = inlineConeTL dm2 stopAt fuel args) with
   | case1 fuel n hs =>
     rw [inlineConeT.eq_def, inlineConeT.eq_def]
-    simp only [hs, Tools.LintCompat.ifPos]
+    simp only [hs, if_pos]
   | case2 n hs =>
     rw [inlineConeT.eq_def, inlineConeT.eq_def]
   | case3 fuel n hs hg hf =>
@@ -560,8 +559,8 @@ theorem inlineConeT_eq_G (dm : Sparkle.IR.Optimize.DefMap)
     rw [inlineConeT.eq_def, inlineConeG.eq_def]
     dsimp only
     by_cases hs : stopAt.contains n
-    · simp only [hs, Tools.LintCompat.ifPos]
-    · simp only [hs, Bool.false_eq_true, Tools.LintCompat.ifFalse]
+    · simp only [hs, if_pos]
+    · simp only [hs, Bool.false_eq_true, if_false]
       cases fuel with
       | zero => cases hg : dm.get? n <;> simp only
       | succ f =>
@@ -598,8 +597,8 @@ theorem inlineConeG_congr (g1 g2 : String → Option Expr) (s1 s2 : String → B
     dsimp only
     rw [hs n]
     by_cases h : s2 n
-    · simp only [h, Tools.LintCompat.ifPos]
-    · simp only [h, Bool.false_eq_true, Tools.LintCompat.ifFalse]
+    · simp only [h, if_pos]
+    · simp only [h, Bool.false_eq_true, if_false]
       cases fuel with
       | zero => rw [hg n]
       | succ f =>
@@ -978,8 +977,8 @@ where
     | slice inner ihi ilo =>
       dsimp only
       by_cases hc : ilo + hi ≤ ihi ∧ lo ≤ hi
-      · rw [Tools.LintCompat.ifPos hc, Tools.LintCompat.ifPos hc]; exact ih _
-      · rw [Tools.LintCompat.ifNeg hc, Tools.LintCompat.ifNeg hc]
+      · rw [if_pos hc, if_pos hc]; exact ih _
+      · rw [if_neg hc, if_neg hc]
     | const v w => rfl
     | op o args => rfl
     | sliceDim a b c => rfl

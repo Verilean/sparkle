@@ -1,4 +1,3 @@
-import Tools.LintCompat
 import Lean
 import Sparkle.Core.Signal
 
@@ -33,7 +32,7 @@ theorem loop_val_congr_le {dom : DomainConfig} {α : Type} [Inhabited α]
       apply hS u (by omega)
       intro k hk
       show (if k < u + 1 then Signal.loopGo F k else default) = (if k < u + 1 then Signal.loopGo G k else default)
-      rw [Tools.LintCompat.ifPos (Nat.lt_succ_of_le hk), Tools.LintCompat.ifPos (Nat.lt_succ_of_le hk)]
+      rw [if_pos (Nat.lt_succ_of_le hk), if_pos (Nat.lt_succ_of_le hk)]
       exact ih k (by omega) (by omega)
 
 end Tools.VedMemNest

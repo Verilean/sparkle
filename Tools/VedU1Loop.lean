@@ -1,4 +1,3 @@
-import Tools.LintCompat
 import Lean
 import Sparkle.Core.Signal
 import Tools.VedU1Lemmas
@@ -116,7 +115,7 @@ theorem loop_val_unfold {dom : DomainConfig} {α : Type} [Inhabited α]
   | succ u =>
     apply hS
     show (if u < u + 1 then Signal.loopGo F u else default) = Signal.loopGo F u
-    rw [Tools.LintCompat.ifPos (Nat.lt_succ_self u)]
+    rw [if_pos (Nat.lt_succ_self u)]
 
 /-! ### single-bit logic on `Nat` (gate-level `&&&`, `|||`, `^^^` of one-bit wires)
 

@@ -1,4 +1,3 @@
-import Tools.LintCompat
 import Tools.ConeFold
 import Tools.ConcatNorm
 
@@ -511,7 +510,7 @@ theorem resolveSlicesT_width (wt : Std.HashMap String Nat) (we : WEnv)
   | case8 fuel e hi lo hne n href hguard ih1 =>
     rw [rsT_slice_reduce wt fuel e hi lo (fun ps h => hne ps h), href]
     dsimp only
-    rw [Tools.LintCompat.ifPos hguard]
+    rw [if_pos hguard]
     simp only [Bool.and_eq_true, beq_iff_eq] at hguard
     obtain ⟨hlo0, hwn⟩ := hguard
     subst hlo0
@@ -519,18 +518,18 @@ theorem resolveSlicesT_width (wt : Std.HashMap String Nat) (we : WEnv)
   | case9 fuel e hi lo hne n href hguard ih1 =>
     rw [rsT_slice_reduce wt fuel e hi lo (fun ps h => hne ps h), href]
     dsimp only
-    rw [Tools.LintCompat.ifNeg hguard]
+    rw [if_neg hguard]
     simp [widthOf]
   | case10 fuel e hi lo hne inner ihi ilo hsl hguard ih2 ih1 =>
     rw [rsT_slice_reduce wt fuel e hi lo (fun ps h => hne ps h), hsl]
     dsimp only
-    rw [Tools.LintCompat.ifPos hguard, ih1]
+    rw [if_pos hguard, ih1]
     simp only [widthOf]
     omega
   | case11 fuel e hi lo hne inner ihi ilo hsl hguard ih1 =>
     rw [rsT_slice_reduce wt fuel e hi lo (fun ps h => hne ps h), hsl]
     dsimp only
-    rw [Tools.LintCompat.ifNeg hguard]
+    rw [if_neg hguard]
     simp [widthOf]
   | case12 fuel e hi lo hne hnc hnr hns ih1 =>
     rw [rsT_slice_reduce wt fuel e hi lo (fun ps h => hne ps h)]
@@ -835,7 +834,7 @@ theorem resolveSlicesT_eval (wt : Std.HashMap String Nat) (we : WEnv)
     intro v h
     rw [rsT_slice_reduce wt fuel e hi lo (fun ps hh => hne ps hh), href]
     dsimp only
-    rw [Tools.LintCompat.ifPos hguard]
+    rw [if_pos hguard]
     simp only [Bool.and_eq_true, beq_iff_eq] at hguard
     obtain ⟨hlo0, hwn⟩ := hguard
     subst hlo0
@@ -857,7 +856,7 @@ theorem resolveSlicesT_eval (wt : Std.HashMap String Nat) (we : WEnv)
     intro v h
     rw [rsT_slice_reduce wt fuel e hi lo (fun ps hh => hne ps hh), href]
     dsimp only
-    rw [Tools.LintCompat.ifNeg hguard]
+    rw [if_neg hguard]
     simp only [evalExpr, Option.bind_eq_bind] at h
     cases hE : evalExpr we env e with
     | none => rw [hE] at h; simp at h
@@ -871,7 +870,7 @@ theorem resolveSlicesT_eval (wt : Std.HashMap String Nat) (we : WEnv)
     intro v h
     rw [rsT_slice_reduce wt fuel e hi lo (fun ps hh => hne ps hh), hsl]
     dsimp only
-    rw [Tools.LintCompat.ifPos hguard]
+    rw [if_pos hguard]
     obtain ⟨hcont, hlohi⟩ := hguard
     simp only [evalExpr, Option.bind_eq_bind] at h
     cases hE : evalExpr we env e with
@@ -905,7 +904,7 @@ theorem resolveSlicesT_eval (wt : Std.HashMap String Nat) (we : WEnv)
     intro v h
     rw [rsT_slice_reduce wt fuel e hi lo (fun ps hh => hne ps hh), hsl]
     dsimp only
-    rw [Tools.LintCompat.ifNeg hguard]
+    rw [if_neg hguard]
     simp only [evalExpr, Option.bind_eq_bind] at h
     cases hE : evalExpr we env e with
     | none => rw [hE] at h; simp at h
@@ -1139,7 +1138,7 @@ theorem resolveSlicesT_refs (wt : Std.HashMap String Nat) :
   | case8 fuel e hi lo hne n' href hguard ih1 =>
     rw [rsT_slice_reduce wt fuel e hi lo (fun ps h => hne ps h), href]
     dsimp only
-    rw [Tools.LintCompat.ifPos hguard]
+    rw [if_pos hguard]
     intro n hn
     have h2 : n ∈ refsOf (resolveSlicesT wt fuel e) := by
       rw [href]; exact hn
@@ -1147,7 +1146,7 @@ theorem resolveSlicesT_refs (wt : Std.HashMap String Nat) :
   | case9 fuel e hi lo hne n' href hguard ih1 =>
     rw [rsT_slice_reduce wt fuel e hi lo (fun ps h => hne ps h), href]
     dsimp only
-    rw [Tools.LintCompat.ifNeg hguard]
+    rw [if_neg hguard]
     intro n hn
     simp only [refsOf] at hn ⊢
     have h2 : n ∈ refsOf (resolveSlicesT wt fuel e) := by
@@ -1156,7 +1155,7 @@ theorem resolveSlicesT_refs (wt : Std.HashMap String Nat) :
   | case10 fuel e hi lo hne inner ihi ilo hsl hguard ih2 ih1 =>
     rw [rsT_slice_reduce wt fuel e hi lo (fun ps h => hne ps h), hsl]
     dsimp only
-    rw [Tools.LintCompat.ifPos hguard]
+    rw [if_pos hguard]
     intro n hn
     have h1 := ih1 n hn
     simp only [refsOf] at h1 ⊢
@@ -1166,7 +1165,7 @@ theorem resolveSlicesT_refs (wt : Std.HashMap String Nat) :
   | case11 fuel e hi lo hne inner ihi ilo hsl hguard ih1 =>
     rw [rsT_slice_reduce wt fuel e hi lo (fun ps h => hne ps h), hsl]
     dsimp only
-    rw [Tools.LintCompat.ifNeg hguard]
+    rw [if_neg hguard]
     intro n hn
     simp only [refsOf] at hn ⊢
     have h2 : n ∈ refsOf (resolveSlicesT wt fuel e) := by
@@ -1235,7 +1234,7 @@ theorem inlineConeT_refs (dm : DefMap) (stopAt : Std.HashMap String Bool) :
     intro e' h
     rw [inlineConeT.eq_def] at h
     dsimp only at h
-    simp only [hs, Tools.LintCompat.ifPos] at h
+    simp only [hs, if_pos] at h
     cases h
     intro m hm
     simp only [refsOf, List.mem_singleton] at hm

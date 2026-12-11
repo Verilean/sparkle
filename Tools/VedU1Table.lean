@@ -1,4 +1,3 @@
-import Tools.LintCompat
 import Sparkle.IR.Semantics
 import Sparkle.IR.ReorderInvariance
 import Tools.VedU1Contract
@@ -177,7 +176,7 @@ theorem lutBV_toNat (iw w x : Nat) (hx : x < 2 ^ iw) :
         simp only [BitVec.toNat_ofNat] at this
         rw [Nat.mod_eq_of_lt hx, Nat.mod_eq_of_lt (by omega)] at this
         exact h this
-      simp only [hne, Tools.LintCompat.ifNeg h]
+      simp only [hne, if_neg h]
       exact ih (k + 1) last (by omega)
 
 end Tools.VedU1Table

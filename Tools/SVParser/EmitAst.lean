@@ -1,4 +1,3 @@
-import Tools.LintCompat
 /-
   M0 of the certified-roundtrip track: the emitter, factored through the
   parser's AST.
@@ -310,7 +309,7 @@ theorem emitAst_slice_general {wof : String → Option Nat}
               else some (.sizeCast n
                 (.binary .shr inner (.lit (.decimal none lo))))
           from rfl]
-        rw [Tools.LintCompat.ifNeg (by simp [hng])]
+        rw [if_neg (by simp [hng])]
         exact Eq.trans (by rfl) (hgen _)
       · rw [Tools.SVParser.EmitAst.emitAstExpr.eq_def]
         split <;>

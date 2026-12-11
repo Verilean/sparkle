@@ -1,4 +1,3 @@
-import Tools.LintCompat
 /-
   Seam extension for SYNCHRONOUS single-port memories.
 
@@ -1041,7 +1040,7 @@ theorem evalAssigns_bounded (we : WEnv) (mems : MEnv) :
       intro m
       by_cases hml : m = l
       · subst hml; simpa using hvb
-      · rw [Tools.LintCompat.ifNeg hml]; exact hb m
+      · rw [if_neg hml]; exact hb m
   | .register .. :: rest, env0, env1, hm, hwf, hb, h, n =>
     evalAssigns_bounded we mems rest env0 env1 hm hwf hb h n
   | .memory .. :: _, _, _, hm, _, _, _, _ => (hm : False).elim

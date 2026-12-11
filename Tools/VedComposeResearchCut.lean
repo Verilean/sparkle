@@ -1,4 +1,3 @@
-import Tools.LintCompat
 import Lean
 import Tools.VedComposeStep
 import Tools.VedU2HierMultiBundle
@@ -464,8 +463,8 @@ theorem WOKb_sound (we : WEnv) (m : Module) (b : List Stmt) (h : WOKb we m b = t
   intro l r hr
   unfold Atab at hr
   by_cases hm : (outsOf m).contains l = true
-  · rw [Tools.LintCompat.ifPos hm] at hr; cases hr
-  · rw [Tools.LintCompat.ifNeg hm] at hr
+  · rw [if_pos hm] at hr; cases hr
+  · rw [if_neg hm] at hr
     have hm2 := asgOf_mem hr
     have h3 := List.all_eq_true.mp h _ hm2
     have hc' : (outsOf m).contains l = false := by simpa using hm
@@ -547,11 +546,11 @@ theorem cone_connect (d : Design) (m : Module) (b0 : List Stmt)
   simp only [cutNames, List.mem_append] at hcut
   unfold leafEnv
   rcases hcut with (h | h) | h
-  · rw [Tools.LintCompat.ifPos h]; exact hEin x h
-  · rw [Tools.LintCompat.ifNeg (hri x h), Tools.LintCompat.ifPos h]; exact hEreg x h
+  · rw [if_pos h]; exact hEin x h
+  · rw [if_neg (hri x h), if_pos h]; exact hEreg x h
   · obtain ⟨mn, i, cs, hi, hy⟩ := mem_instOutsOf d b0 x h
     have hw := instOutsOf_sub_wrsH d b0 x h
-    rw [Tools.LintCompat.ifNeg (hwi x hw), Tools.LintCompat.ifNeg (hwr x hw)]
+    rw [if_neg (hwi x hw), if_neg (hwr x hw)]
     exact hEorc mn i cs hi x hy
 
 /-- **THE CONNECTION PROPOSITION WITH BUNDLE SLICES.**  As `cone_connect`, with the narrow normaliser `bn` applied to the
@@ -591,11 +590,11 @@ theorem cone_connect_bn (d : Design) (m : Module) (b0 : List Stmt)
   simp only [cutNames, List.mem_append] at hcut
   unfold leafEnv
   rcases hcut with (h | h) | h
-  · rw [Tools.LintCompat.ifPos h]; exact hEin x h
-  · rw [Tools.LintCompat.ifNeg (hri x h), Tools.LintCompat.ifPos h]; exact hEreg x h
+  · rw [if_pos h]; exact hEin x h
+  · rw [if_neg (hri x h), if_pos h]; exact hEreg x h
   · obtain ⟨mn, i, cs, hi, hy⟩ := mem_instOutsOf d b0 x h
     have hw := instOutsOf_sub_wrsH d b0 x h
-    rw [Tools.LintCompat.ifNeg (hwi x hw), Tools.LintCompat.ifNeg (hwr x hw)]
+    rw [if_neg (hwi x hw), if_neg (hwr x hw)]
     exact hEorc mn i cs hi x hy
 
 end Tools.VedComposeResearch

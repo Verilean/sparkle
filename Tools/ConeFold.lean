@@ -1,4 +1,3 @@
-import Tools.LintCompat
 import Tools.SVParser.VerifyEmit
 import Sparkle.IR.ReorderInvariance
 
@@ -222,7 +221,7 @@ theorem inlineConeT_width (dm : DefMap) (stopAt : Std.HashMap String Bool)
     intro e' h
     rw [inlineConeT.eq_def] at h
     dsimp only at h
-    simp only [hs, Tools.LintCompat.ifPos] at h
+    simp only [hs, if_pos] at h
     cases h; rfl
   | case2 n hs =>
     intro e' h
@@ -348,7 +347,7 @@ theorem inlineConeTL_width (dm : DefMap) (stopAt : Std.HashMap String Bool)
   | case1 fuel n hs e' h =>
     rw [inlineConeT.eq_def] at h
     dsimp only at h
-    simp only [hs, Tools.LintCompat.ifPos] at h
+    simp only [hs, if_pos] at h
     cases h; rfl
   | case2 n hs e' h =>
     rw [inlineConeT.eq_def] at h
@@ -573,7 +572,7 @@ theorem inlineConeT_eval (dm : DefMap) (stopAt : Std.HashMap String Bool)
     intro e' h
     rw [inlineConeT.eq_def] at h
     dsimp only at h
-    simp only [hs, Tools.LintCompat.ifPos] at h
+    simp only [hs, if_pos] at h
     cases h; rfl
   | case2 n hs =>
     intro e' h

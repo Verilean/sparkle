@@ -283,9 +283,6 @@ lean_lib «IP.TLS» where
 lean_lib «IP.Control» where
   roots := #[`IP.Control]
 
-lean_lib «Tools.LintCompat» where
-  roots := #[`Tools.LintCompat]
-
 lean_lib «Tools.SVParser» where
   roots := #[`Tools.SVParser]
   -- The `«Tools.SVParser»:shared` dynlib is a required native dep of

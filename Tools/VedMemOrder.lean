@@ -1,4 +1,3 @@
-import Tools.LintCompat
 import Tools.VedMem
 
 /-!
@@ -419,7 +418,7 @@ theorem isPermOf_complete [DecidableEq α] : ∀ {l₁ l₂ : List α}, l₁.Per
   | cons a rest ih =>
     intro l₂ h
     have hmem : a ∈ l₂ := h.subset (List.mem_cons_self ..)
-    simp only [isPermOf, Tools.LintCompat.ifPos hmem]
+    simp only [isPermOf, if_pos hmem]
     exact ih (List.Perm.cons_inv (h.trans (List.perm_cons_erase hmem)))
 
 /-- the permutation part is `permT b m.body`; the name-table part and the local part are separate so that the entry

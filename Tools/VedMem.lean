@@ -1,4 +1,3 @@
-import Tools.LintCompat
 import Lean
 import Sparkle.Core.Signal
 import Sparkle.IR.Semantics
@@ -208,7 +207,7 @@ theorem loop_val_unfold_strong {dom : DomainConfig} {α : Type} [Inhabited α]
     apply hS u
     intro k hk
     show (if k < u + 1 then Signal.loopGo F k else default) = Signal.loopGo F k
-    rw [Tools.LintCompat.ifPos (Nat.lt_succ_of_le hk)]
+    rw [if_pos (Nat.lt_succ_of_le hk)]
 
 /-- the contents after `t` cycles depend on the write port's signals at the cycles `< t` only -/
 theorem memState_congr {dom : DomainConfig} {aw dw : Nat} (init : BitVec aw → BitVec dw)
@@ -295,17 +294,17 @@ theorem MemInv.write {dom : DomainConfig} {aw dw : Nat} {name : String} {init : 
   subst hav hdv
   by_cases hc : ev ≠ 0
   · have hw : we.val n = true := hev.mp hc
-    rw [Tools.LintCompat.ifPos hc, mask_toNat, mask_toNat]
+    rw [if_pos hc, mask_toNat, mask_toNat]
     by_cases hia : i = (wa.val n).toNat
     · simp [hia, hw]
     · have e : ¬ BitVec.ofNat aw i = wa.val n := fun e => hia ((ofNat_eq_iff i hi _).mp e)
-      simp only [hia, and_false, Tools.LintCompat.ifFalse, hw, Bool.true_and, beq_iff_eq, e]
+      simp only [hia, and_false, if_false, hw, Bool.true_and, beq_iff_eq, e]
       exact h i hi
   · have hw : we.val n = false := by
       cases hb : we.val n
       · rfl
       · exact absurd (hev.mpr hb) hc
-    rw [Tools.LintCompat.ifNeg hc]
+    rw [if_neg hc]
     simp [hw]
     exact h i hi
 
@@ -340,11 +339,11 @@ theorem MemInv.write' {dom : DomainConfig} {aw dw : Nat} {name : String} {init :
   have e2 : mask dw (dv % 2 ^ dw) = dv % 2 ^ dw := Nat.mod_mod _ _
   rw [e1, e2] at this
   by_cases hc : ev = 0
-  · rw [Tools.LintCompat.ifPos hc]
-    simp only [hc, ne_eq, not_true_eq_false, Tools.LintCompat.ifFalse] at this
+  · rw [if_pos hc]
+    simp only [hc, ne_eq, not_true_eq_false, if_false] at this
     exact this
-  · rw [Tools.LintCompat.ifNeg hc]
-    simp only [ne_eq, hc, not_false_eq_true, Tools.LintCompat.ifTrue] at this
+  · rw [if_neg hc]
+    simp only [ne_eq, hc, not_false_eq_true, if_true] at this
     exact this
 
 /-- `MemInv.other` in the same form: a write of another memory, whatever its payload. -/
@@ -356,8 +355,8 @@ theorem MemInv.other' {dom : DomainConfig} {aw dw : Nat} {name other : String} {
       (if ev = 0 then mems
         else fun nm i => if nm = other ∧ i = av % 2 ^ aw' then dv % 2 ^ dw' else mems nm i) := by
   by_cases hc : ev = 0
-  · rw [Tools.LintCompat.ifPos hc]; exact h
-  · rw [Tools.LintCompat.ifNeg hc]
+  · rw [if_pos hc]; exact h
+  · rw [if_neg hc]
     intro i hi
     simp [Ne.symm hne]
     exact h i hi
@@ -384,8 +383,8 @@ theorem MemInv.other'' {dom : DomainConfig} {aw dw : Nat} {name other : String} 
     MemInv name init wa wd we n
       (if ev = 0 then mems else fun nm i => if nm = other ∧ i = av then dv else mems nm i) := by
   by_cases hc : ev = 0
-  · rw [Tools.LintCompat.ifPos hc]; exact h
-  · rw [Tools.LintCompat.ifNeg hc]
+  · rw [if_pos hc]; exact h
+  · rw [if_neg hc]
     intro i hi
     simp [Ne.symm hne]
     exact h i hi
@@ -405,8 +404,8 @@ theorem MemInv.ite {dom : DomainConfig} {aw dw : Nat} {name : String} {init : Bi
     (hT : c → MemInv name init wa wd we n T) (hE : ¬ c → MemInv name init wa wd we n E) :
     MemInv name init wa wd we n (@ite _ c inst T E) := by
   by_cases hc : c
-  · rw [Tools.LintCompat.ifPos hc]; exact hT hc
-  · rw [Tools.LintCompat.ifNeg hc]; exact hE hc
+  · rw [if_pos hc]; exact hT hc
+  · rw [if_neg hc]; exact hE hc
 
 /-- an update of ANOTHER memory (any array name `≠ name`), any payload -/
 theorem MemInv.other_leaf {dom : DomainConfig} {aw dw : Nat} {name other : String} {init : BitVec aw → BitVec dw}
@@ -438,7 +437,7 @@ theorem MemInv.write_leaf {dom : DomainConfig} {aw dw : Nat} {name : String} {in
   by_cases hia : i = (wa.val n).toNat
   · simp [hia, hen]
   · have e : ¬ BitVec.ofNat aw i = wa.val n := fun e => hia ((ofNat_eq_iff i hi _).mp e)
-    simp only [hia, and_false, Tools.LintCompat.ifFalse, hen, Bool.true_and, beq_iff_eq, e]
+    simp only [hia, and_false, if_false, hen, Bool.true_and, beq_iff_eq, e]
     exact h i hi
 
 /-- the read in the form `simp` leaves it in: `mems name (a % 2^aw) % 2^dw` -/
