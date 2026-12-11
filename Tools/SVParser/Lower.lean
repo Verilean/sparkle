@@ -2956,14 +2956,18 @@ def lowerModule (svMod : SVModule) (paramOverrides : List (String × Nat) := [])
   -- uses (simulation-only debug strings).  If it drives a signal that is
   -- read or is an output, the lowered module would silently miss logic.
   let skippedTargets := svMod.items.flatMap fun it => match it with
-    | .skippedAlways ts => ts | _ => []
+    | .skippedAlways ts _ => ts | _ => []
+  for it in svMod.items do
+    if let .skippedAlways ts (some why) := it then
+      throw s!"an always block ({why}) uses an unsupported statement that could not be classified (targets seen: {ts}); refusing it rather than dropping it"
   if !skippedTargets.isEmpty then
+    -- everything a statement reads, including register/memory clocks and resets
     let used : Std.HashSet String := promotedBody.foldl (fun acc st =>
       let es : List Expr := match st with
         | .assign _ rhs => [rhs]
-        | .register _ _ _ input _ => [input]
-        | .memory _ _ _ _ wa wd we ra _ _ ew er =>
-          [wa, wd, we, ra] ++ ew.flatMap (fun (a, d, e) => [a, d, e]) ++ er.map (·.1)
+        | .register _ clk rst input _ => [.ref clk, .ref rst.1, input]
+        | .memory _ _ _ clk wa wd we ra _ _ ew er =>
+          [.ref clk, wa, wd, we, ra] ++ ew.flatMap (fun (a, d, e) => [a, d, e]) ++ er.map (·.1)
         | .inst _ _ conns => conns.map (·.2)
       es.foldl (fun acc e =>
         (Sparkle.IR.Optimize.collectExprRefs e).foldl (·.insert ·) acc) acc)

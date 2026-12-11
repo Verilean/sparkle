@@ -2860,5 +2860,120 @@ endmodule
     else IO.println s!"FAIL: {r} (want [12255453] = 0x00BB00DD)"; failed := failed + 1
   catch e => IO.println s!"FAIL: {e}"; failed := failed + 1
 
+  -- Tests 78-81: the skipped-always check is conservative.
+  let lowers := fun (src : String) => match parseAndLowerHierarchical src with
+    | .ok _ => true | .error _ => false
+  -- Test 78: increments and compound assignments are assignments.
+  IO.print "  Test 78: ++/--/compound assignment in an unparsable block driving a used signal is an error... "
+  try
+    let mk := fun (stmt : String) => s!"
+module bad (input clk, input a, output q);
+  reg [7:0] cnt;
+  always @(posedge clk) begin
+    {stmt}
+    foo bar baz;
+  end
+  assign q = cnt[0];
+endmodule
+"
+    let stmts := ["cnt++;", "cnt--;", "++cnt;", "--cnt;", "cnt += 1;", "cnt -= 1;",
+      "cnt |= 1;", "cnt &= 1;", "cnt ^= 1;", "cnt <<= 1;", "cnt >>= 1;",
+      "cnt <<<= 1;", "cnt >>>= 1;", "cnt[3:0] += 1;", "{cnt} *= 2;"]
+    match stmts.find? (fun st => lowers (mk st)) with
+    | some st => IO.println s!"FAIL: lowered (`{st}` dropped silently)"; failed := failed + 1
+    | none => IO.println "PASS"; passed := passed + 1
+  catch e => IO.println s!"FAIL: {e}"; failed := failed + 1
+
+  -- Test 79: a skipped block that drives only a register's clock or reset.
+  IO.print "  Test 79: skipped block driving only an internal clock/reset is an error... "
+  try
+    let clkMod := fun (stmt : String) => s!"
+module bad (input clk, input d, output reg r);
+  reg ck;
+  always @(posedge clk) begin
+    {stmt}
+    foo bar baz;
+  end
+  always @(posedge ck) r <= d;
+endmodule
+"
+    let rstMod := fun (stmt : String) => s!"
+module bad (input clk, input d, output reg r);
+  reg rstn;
+  always @(posedge clk) begin
+    {stmt}
+    foo bar baz;
+  end
+  always @(posedge clk or negedge rstn)
+    if (!rstn) r <= 1'b0; else r <= d;
+endmodule
+"
+    let a := clkMod "ck++;"
+    let b := clkMod "ck <= ~ck;"
+    let c := rstMod "rstn += 1;"
+    let d := rstMod "rstn <= 1'b1;"
+    match [a, b, c, d].find? lowers with
+    | some src => IO.println s!"FAIL: lowered, dropped silently:{src}"; failed := failed + 1
+    | none => IO.println "PASS"; passed := passed + 1
+  catch e => IO.println s!"FAIL: {e}"; failed := failed + 1
+
+  -- Test 80: debug-only blocks (system tasks, unread names) are accepted and
+  -- leave the module exactly as if the block were absent.
+  IO.print "  Test 80: debug-only skipped block is accepted and the module is unchanged... "
+  try
+    let withDbg := "
+module dbg (input clk, input a, output reg q);
+  reg [7:0] note;
+  integer n;
+  always @(posedge clk) begin
+    q <= a;
+  end
+  always @(posedge clk) begin
+    note++;
+    note += 8'd2;
+    $display(\"q = %d; note <= %d\", q, note);
+    if (a) $write(\"a=1\\n\");
+    foo bar baz;
+  end
+endmodule
+"
+    let without := "
+module dbg (input clk, input a, output reg q);
+  reg [7:0] note;
+  integer n;
+  always @(posedge clk) begin
+    q <= a;
+  end
+endmodule
+"
+    match parseAndLowerHierarchical withDbg, parseAndLowerHierarchical without with
+    | .ok d1, .ok d2 =>
+      if toString (repr d1) == toString (repr d2) then IO.println "PASS"; passed := passed + 1
+      else IO.println "FAIL: the debug-only block changed the module"; failed := failed + 1
+    | .error e, _ => IO.println s!"FAIL: debug-only block rejected: {e}"; failed := failed + 1
+    | _, .error e => IO.println s!"FAIL: control module rejected: {e}"; failed := failed + 1
+  catch e => IO.println s!"FAIL: {e}"; failed := failed + 1
+
+  -- Test 81: a block whose effects cannot be classified is refused even if
+  -- none of the names it visibly assigns is used.
+  IO.print "  Test 81: unclassifiable skipped block is refused... "
+  try
+    let mk := fun (stmt : String) => s!"
+module bad (input clk, input a, output q);
+  reg [7:0] note;
+  always @(posedge clk) begin
+    {stmt}
+    foo bar baz;
+  end
+  assign q = a;
+endmodule
+"
+    let stmts := ["do_something;", "do_something(a);", "$readmemh(\"f.hex\", note);",
+      "force note = 1;", "(a) ++;"]
+    match stmts.find? (fun st => lowers (mk st)) with
+    | some st => IO.println s!"FAIL: accepted `{st}`"; failed := failed + 1
+    | none => IO.println "PASS"; passed := passed + 1
+  catch e => IO.println s!"FAIL: {e}"; failed := failed + 1
+
   IO.println s!"\n=== Results: {passed} passed, {failed} failed ==="
   return if failed == 0 then 0 else 1

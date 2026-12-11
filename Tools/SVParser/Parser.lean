@@ -748,62 +748,207 @@ def parseMultiNames (mkItem : String → SVModuleItem) : P (List SVModuleItem) :
     | none => cont := false
   semi; pure items
 
-/-- Names assigned in the source text `cs[lo:hi]` of a skipped `always`
-    block: the identifier (or the identifiers of a `{…}` concatenation)
-    left of each `=` / `<=`.  Over-approximates (a `<=` comparison counts),
+/-- The text `cs[lo:hi]` with comments and string-literal contents blanked
+    (newlines kept), so `=` / `++` inside a `$display` format string or a
+    comment are not read as code. -/
+def stripNoise (cs : Array Char) (lo hi : Nat) : Array Char := Id.run do
+  let blank := fun (c : Char) => if c == '\n' then '\n' else ' '
+  let mut out : Array Char := #[]
+  let mut i := lo
+  while i < hi do
+    let c := cs[i]!
+    let nx := if i + 1 < hi then cs[i+1]! else ' '
+    if c == '/' && nx == '/' then
+      while i < hi && cs[i]! != '\n' do
+        out := out.push ' '; i := i + 1
+    else if c == '/' && nx == '*' then
+      out := (out.push ' ').push ' '; i := i + 2
+      while i < hi && !(cs[i]! == '*' && i + 1 < hi && cs[i+1]! == '/') do
+        out := out.push (blank cs[i]!); i := i + 1
+      if i < hi then
+        out := (out.push ' ').push ' '; i := i + 2
+    else if c == '"' then
+      out := out.push '"'; i := i + 1
+      while i < hi && cs[i]! != '"' do
+        if cs[i]! == '\\' && i + 1 < hi then
+          out := (out.push ' ').push ' '; i := i + 2
+        else
+          out := out.push (blank cs[i]!); i := i + 1
+      if i < hi then
+        out := out.push '"'; i := i + 1
+    else
+      out := out.push c; i := i + 1
+  return out
+
+/-- System tasks with no effect on design state (simulation output / control). -/
+def benignSysTasks : List String :=
+  ["$display", "$displayb", "$displayh", "$displayo", "$write", "$writeb",
+   "$writeh", "$writeo", "$strobe", "$monitor", "$finish", "$stop", "$fatal",
+   "$error", "$warning", "$info", "$fdisplay", "$fwrite", "$fstrobe",
+   "$fmonitor", "$fflush", "$fclose"]
+
+/-- System functions that only compute a value. -/
+def pureSysFuncs : List String :=
+  ["$signed", "$unsigned", "$clog2", "$time", "$stime", "$realtime", "$bits",
+   "$isunknown", "$onehot", "$onehot0", "$countones", "$rtoi", "$itor",
+   "$test$plusargs"]
+
+/-- Words that may be followed by `(` or `;` without being a task/function call. -/
+def stmtKeywords : List String :=
+  ["if", "else", "for", "while", "repeat", "forever", "wait", "case", "casex",
+   "casez", "endcase", "begin", "end", "always", "always_ff", "always_comb",
+   "always_latch", "posedge", "negedge", "or", "and", "iff", "unique",
+   "unique0", "priority", "return", "disable", "foreach", "do", "default",
+   "fork", "join", "initial", "generate", "endgenerate", "function",
+   "endfunction", "task", "endtask", "integer", "reg", "wire", "logic",
+   "genvar", "signed", "unsigned", "break", "continue"]
+
+/-- Names written by the skipped `always` block `cs[lo:hi]`, and — if some
+    construct could not be classified — a reason.  Targets come from every
+    assignment form: `=`, `<=`, the compound operators (`+=` … `>>>=`) and
+    prefix/postfix `++`/`--`.  Over-approximates (a `<=` comparison counts),
     which only makes the "skipped block drives a used signal" check
-    stricter. -/
-def assignTargets (cs : Array Char) (lo hi : Nat) : List String := Id.run do
+    stricter.  A block is *unclassified* (the caller must refuse it) when
+    an assignment target is not a plain name, it contains `assign`/`force`/
+    `release`, a system task other than simulation output/control, a call
+    to a user task/function, or a `++`/`--` with no operand. -/
+def analyzeSkipped (cs : Array Char) (lo hi : Nat) : List String × Option String := Id.run do
+  let t := stripNoise cs lo hi
+  let n := t.size
   let isId := fun (c : Char) => c.isAlphanum || c == '_' || c == '$'
   let isSp := fun (c : Char) => c == ' ' || c == '\n' || c == '\t' || c == '\r'
-  let isName := fun (n : String) => match n.toList with
+  let isName := fun (w : String) => match w.toList with
     | c :: _ => !c.isDigit
     | [] => false
-  let mut out : List String := []
-  for i in [lo:hi] do
-    if cs[i]! != '=' then continue
-    let prev := if i > lo then cs[i-1]! else ' '
-    let next := if i + 1 < hi then cs[i+1]! else ' '
-    if next == '=' || prev == '=' || prev == '!' || prev == '>' then continue
-    -- position just left of the operator (`=` or `<=`)
-    let mut j := if prev == '<' then i - 1 else i
-    -- skip spaces, then any trailing `[…]` selects
+  let chAt := fun (i : Nat) => if i < n then t[i]! else ' '
+  let baseLine := (cs.extract 0 lo).foldl (fun a c => if c == '\n' then a + 1 else a) 1
+  let lineOf := fun (i : Nat) =>
+    (t.extract 0 i).foldl (fun a c => if c == '\n' then a + 1 else a) baseLine
+  -- position just after the name/`}` left of j, skipping spaces and `[…]` selects
+  let skipBack := fun (j0 : Nat) => Id.run do
+    let mut j := j0
     let mut go := true
     while go do
-      while j > lo && isSp cs[j-1]! do j := j - 1
-      if j > lo && cs[j-1]! == ']' then
+      while j > 0 && isSp t[j-1]! do j := j - 1
+      if j > 0 && t[j-1]! == ']' then
         let mut depth := 0
         let mut k := j
-        while k > lo do
+        while k > 0 do
           k := k - 1
-          if cs[k]! == ']' then depth := depth + 1
-          else if cs[k]! == '[' then
+          if t[k]! == ']' then depth := depth + 1
+          else if t[k]! == '[' then
             depth := depth - 1
             if depth == 0 then break
         j := k
       else go := false
-    if j > lo && cs[j-1]! == '}' then
-      -- concatenation target: every identifier back to the matching `{`
-      let mut depth := 0
-      let mut k := j
-      while k > lo do
-        k := k - 1
-        if cs[k]! == '}' then depth := depth + 1
-        else if cs[k]! == '{' then
-          depth := depth - 1
-          if depth == 0 then break
-      let mut cur := ""
-      for m in [k:j] do
-        if isId cs[m]! then cur := cur.push cs[m]!
+    return j
+  let wordBack := fun (j : Nat) => Id.run do
+    let mut k := j
+    while k > 0 && isId t[k-1]! do k := k - 1
+    return (String.ofList (t.extract k j).toList, k)
+  let wordFwd := fun (k : Nat) => Id.run do
+    let mut j := k
+    while j < n && isId t[j]! do j := j + 1
+    return (String.ofList (t.extract k j).toList, j)
+  let spFwd := fun (k0 : Nat) => Id.run do
+    let mut k := k0
+    while k < n && isSp t[k]! do k := k + 1
+    return k
+  let mut out : List String := []
+  let mut bad : Option String := none
+  let mut i := 0
+  while i < n do
+    let c := t[i]!
+    if c == '=' then
+      let prev := if i > 0 then t[i-1]! else ' '
+      let next := chAt (i + 1)
+      if next == '=' || prev == '=' || prev == '!' then
+        pure ()
+      else
+        -- operator start: `=`, `<=`, `+=`, `<<=`, `>>>=`, …
+        let mut j0 := i
+        if prev == '+' || prev == '-' || prev == '*' || prev == '/' || prev == '%'
+            || prev == '&' || prev == '|' || prev == '^' then
+          j0 := i - 1
+        else if prev == '<' || prev == '>' then
+          let mut r := 1
+          while i > r && t[i-1-r]! == prev do r := r + 1
+          j0 := i - r
+        if (prev == '>' && j0 + 1 == i) then
+          pure ()   -- `>=` comparison
         else
-          if isName cur then out := cur :: out
-          cur := ""
+          let j := skipBack j0
+          if j > 0 && t[j-1]! == '}' then
+            let mut depth := 0
+            let mut k := j
+            while k > 0 do
+              k := k - 1
+              if t[k]! == '}' then depth := depth + 1
+              else if t[k]! == '{' then
+                depth := depth - 1
+                if depth == 0 then break
+            let mut cur := ""
+            for m in [k:j] do
+              if isId t[m]! then cur := cur.push t[m]!
+              else
+                if isName cur then out := cur :: out
+                cur := ""
+            if isName cur then out := cur :: out
+          else if j > 0 && isId t[j-1]! then
+            let (w, _) := wordBack j
+            if isName w then out := w :: out
+          else
+            bad := bad <|> some s!"line {lineOf i}: assignment target is not a plain name"
+      i := i + 1
+    else if (c == '+' || c == '-') && chAt (i + 1) == c then
+      let j := skipBack i
+      let (lw, _) := if j > 0 && isId t[j-1]! then wordBack j else ("", 0)
+      let k := spFwd (i + 2)
+      let (rw, _) := wordFwd k
+      if lw.isEmpty && rw.isEmpty then
+        bad := bad <|> some s!"line {lineOf i}: `{c}{c}` without an operand"
+      else
+        if isName lw then out := lw :: out
+        if isName rw then out := rw :: out
+      i := i + 2
+    else if isId c && (i == 0 || !isId t[i-1]!) then
+      let (w, e) := wordFwd i
+      let before := if i > 0 then t[i-1]! else ' '
+      if before == '\'' || before == '`' then
+        pure ()   -- based-number digits / macro name
+      else if w.startsWith "$" then
+        if !(benignSysTasks.contains w || pureSysFuncs.contains w) then
+          bad := bad <|> some s!"line {lineOf i}: system task `{w}`"
+      else if w == "assign" || w == "force" || w == "deassign" || w == "release" then
+        bad := bad <|> some s!"line {lineOf i}: procedural `{w}`"
+      else if isName w && !stmtKeywords.contains w then
+        let k := spFwd e
+        if chAt k == '(' then
+          bad := bad <|> some s!"line {lineOf i}: call to `{w}`"
+        else if chAt k == ';' then
+          -- `name;` is a task call unless it ends a declaration/assignment
+          let mut p := i
+          while p > 0 && isSp t[p-1]! do p := p - 1
+          let pc := if p > 0 then t[p-1]! else ' '
+          let (pw, _) := wordBack p
+          let ternary := Id.run do
+            let mut q := p
+            let mut found := false
+            while q > 0 && t[q-1]! != ';' do
+              q := q - 1
+              if t[q]! == '?' then found := true
+            return found
+          -- `c ? a : b;` is a ternary, `case: name;` a call
+          let isCall :=
+            if pc == ';' || pc == ')' then true
+            else if pc == ':' then !ternary
+            else pw == "begin" || pw == "else" || pw == "end"
+          if isCall then
+            bad := bad <|> some s!"line {lineOf i}: call to task `{w}`"
+      i := e
     else
-      let mut k := j
-      while k > lo && isId cs[k-1]! do k := k - 1
-      let name := String.ofList (cs.extract k j).toList
-      if isName name then out := name :: out
-  return out.eraseDups
+      i := i + 1
+  return (out.eraseDups, bad)
 
 /-- Tag the names declared by `items` as signed (`wire signed …`): the
     lowering needs it to tell `>>>` (arithmetic only on a signed operand)
@@ -1090,7 +1235,8 @@ partial def parseModuleItems : P (List SVModuleItem) := do
                         | some _ => depth := depth - 1
                         | none => let _ ← nextChar; pure ()
                     let st ← get
-                    pure [SVModuleItem.skippedAlways (assignTargets st.chars startPos st.pos)]
+                    let (targets, bad) := analyzeSkipped st.chars startPos st.pos
+                    pure [SVModuleItem.skippedAlways targets bad]
 
 end  -- mutual
 
