@@ -2426,7 +2426,6 @@ def emitModule (m : Module) (design : Option Design := none)
       allParts.foldl (fun acc (p : StmtParts) => acc ++ p.evalBody) []
     let tickBody := allParts.foldl (fun acc (p : StmtParts) => acc ++ p.tickBody) []
     let resetBody := allParts.foldl (fun acc (p : StmtParts) => acc ++ p.resetBody) []
-    let evalTickLocals := allParts.foldl (fun acc (p : StmtParts) => acc ++ p.evalTickLocals) []
 
     -- ----------------------------------------------------------------
     -- Registers updated IN PLACE by the fused eval_tick.
