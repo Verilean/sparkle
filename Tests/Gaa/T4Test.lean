@@ -9,7 +9,7 @@ open Sparkle.Core.Domain Sparkle.Core.Signal Sparkle.Core
 open Tools.VedU1Contract Tools.VedU1Entry Tools.VedU1Deep
 open Sparkle.Gaa.Lower
 
-/-- The non-native trace closers (`sparkle.deepNoNative`) meet `x.ult y = true` on the
+/- The non-native trace closers (`sparkle.deepNoNative`) meet `x.ult y = true` on the
 Signal side and `x < y` on the IR side; these two lemmas of `Tools/VedU1Lemmas.lean`
 (`BitVec.ult x y = decide (x.toNat < y.toNat)`, same for `ule`) let their `simp_all`
 join the two.  Without them the GCD trace goal is not closed. -/
