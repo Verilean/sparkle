@@ -170,6 +170,9 @@ jobs:
     - name: "Run C backend decision-tree condition JIT test (condition width, exclusive tests)"
       run: lake exe csim-cond-jit-test
 
+    - name: "Build GAA rule core and scheduler theorems (T1-T3) with their tests"
+      run: lake build Sparkle.Gaa Tests.Gaa.CoreTest
+
     # ---- iverilog round-trip ----
     # End-to-end: Sparkle → SystemVerilog → iverilog → vvp → value
     # check.  Catches emitter defects (e.g. `0'd0`, `(a+1)[7:0]`) that
