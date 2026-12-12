@@ -13,6 +13,15 @@
   produced, the loader looks up `jit_vtable` which the wrapper did not
   export, dotted names failed, and wide ports did not compile.
 
+  Both backends are also compared with a small Nat model (registers read
+  before their update), so an error the two backends share is caught.
+
+  Raw drives (`RawPorts`, a hand-written SystemVerilog module): through
+  the raw JIT API a 1-bit port gets 2, a 5-bit port 0x3f and the last word
+  of a 72-bit port 0xffffffff; the wrapper must mask each to its width.
+  The `.sv` path and the build directory are relative, and the directory
+  is built twice (reuse).
+
   Exit 0 on success.  Without `verilator` on PATH the test is skipped
   (exit 0) unless `REQUIRE_VERILATOR=1`, which CI sets.
   Run:  lake exe verilator-sim-test
@@ -42,6 +51,65 @@ def stimulus : List (Bool × Nat × Nat) :=
   [(true, 3, 0), (true, 5, 2 ^ 70 + 7), (false, 9, 2 ^ 71 + 2 ^ 64 + 1),
    (true, 200, 2 ^ 72 - 1), (true, 100, 0x123456789ABCDEF012), (false, 1, 5),
    (true, 255, 2 ^ 65), (true, 1, 2 ^ 63)]
+
+/-- Nat model of `vtop`: outputs after step k are the registers before the
+    k-th update.  Slots: acc, then wr as three 32-bit words. -/
+def model : List (List Nat) := Id.run do
+  let mut acc := 0; let mut wr := 0
+  let mut out : List (List Nat) := []
+  for (en, a, w) in stimulus do
+    out := out ++ [[acc, wr % 2 ^ 32, (wr / 2 ^ 32) % 2 ^ 32, wr / 2 ^ 64]]
+    if en then acc := (acc + a) % 256
+    wr := (w + w) % 2 ^ 72
+  return out
+
+def rawSv : String :=
+  "module RawPorts(input clk, input rst, input en, input [4:0] b, input [71:0] w,\n" ++
+  "                output [4:0] ob, output [71:0] ow, output oen);\n" ++
+  "  reg [4:0] rb; reg [71:0] rw; reg ren;\n" ++
+  "  always @(posedge clk) begin\n" ++
+  "    if (rst) begin rb <= 5'd0; rw <= 72'd0; ren <= 1'b0; end\n" ++
+  "    else begin rb <= b; rw <= w; ren <= en; end\n" ++
+  "  end\n" ++
+  "  assign ob = rb; assign ow = rw; assign oen = ren;\n" ++
+  "endmodule\n"
+
+open Sparkle.Core.JIT in
+/-- Drive `RawPorts` with dirty raw values from a relative directory; the
+    outputs one step later must be the masked values. -/
+def rawRun : IO Bool := do
+  let dir := ".lake/build/verilator-sim-test"
+  IO.FS.createDirAll dir
+  let sv := s!"{dir}/RawPorts.sv"
+  IO.FS.writeFile sv rawSv
+  let ins : List Sparkle.Core.Sim.Verilator.PortSpec :=
+    [{ name := "en", width := 1 }, { name := "b", width := 5 }, { name := "w", width := 72 }]
+  let outs : List Sparkle.Core.Sim.Verilator.PortSpec :=
+    [{ name := "ob", width := 5 }, { name := "ow", width := 72 }, { name := "oen", width := 1 }]
+  let mut ok := true
+  -- build twice into the same relative directory (the second is a reuse)
+  for pass in [0, 1] do
+    let sim ← Sparkle.Core.Sim.Verilator.of sv "RawPorts" ins outs (objDir := s!"{dir}/obj")
+    let h := sim.handle
+    JIT.reset h
+    -- input slots: en 0, b 1, w 2..4 (low word first)
+    let drive (en b w0 w1 w2 : UInt64) : IO Unit := do
+      JIT.setInput h 0 en; JIT.setInput h 1 b
+      JIT.setInput h 2 w0; JIT.setInput h 3 w1; JIT.setInput h 4 w2
+      JIT.evalTick h
+    drive 2 0x3f 0xffffffff 0xffffffff 0xffffffff
+    drive 0 0 0 0 0
+    -- output slots: ob 0, ow 1..3, oen 4; read = registers before this edge
+    let mut got : List Nat := []
+    for i in [:5] do
+      got := got ++ [(← JIT.getOutput h i.toUInt32).toNat]
+    let want := [0x1f, 0xffffffff, 0xffffffff, 0xff, 0]
+    if got != want then
+      ok := false
+      IO.println s!"  FAIL raw drive (build {pass}): got {got} want {want}"
+    JIT.destroy h
+  IO.println s!"{if ok then "ok  " else "FAIL"} raw drives masked to port width, relative build directory reused"
+  return ok
 
 end Sparkle.Tests.VerilatorSim
 
@@ -75,11 +143,13 @@ def main : IO UInt32 := do
     for i in [:4] do
       gj := gj ++ [(← Sparkle.Core.JIT.JIT.getOutput j.handle i.toUInt32).toNat]
       gv := gv ++ [(← Sparkle.Core.JIT.JIT.getOutput v.handle i.toUInt32).toNat]
-    if gj != gv then
+    let want := model[n]!
+    if gj != want || gv != want then
       ok := false
-      IO.println s!"  FAIL cycle {n}: jit {gj} verilator {gv}"
+      IO.println s!"  FAIL cycle {n}: jit {gj} verilator {gv} model {want}"
     n := n + 1
   Sparkle.Core.Sim.Sim.destroy j
   Sparkle.Core.Sim.Sim.destroy vs
-  IO.println s!"{if ok then "ok  " else "FAIL"} verilator == jit: {stimulus.length} cycles"
-  return if ok then 0 else 1
+  IO.println s!"{if ok then "ok  " else "FAIL"} verilator == jit == model: {stimulus.length} cycles"
+  let raw ← rawRun
+  return if ok && raw then 0 else 1

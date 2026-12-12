@@ -803,12 +803,14 @@ lean_exe «tutorial-hierarchy» where
 -- with its `circuit do` equivalent and asserts the cycle-by-
 -- cycle outputs agree, so future macro changes can't silently
 -- drift from the loop semantics they desugar to.
-lean_exe «verilator-sim-test» where
-  root := `Tests.Sim.VerilatorSimTest
-  supportInterpreter := true
-
 lean_exe «signal-loop-test» where
   root := `Tests.Drivers.SignalLoopTestMain
+  supportInterpreter := true
+
+-- Verilator sim backend: loads via jit_vtable and agrees with the JIT and a
+-- Nat model; raw input masking; relative build directory reused.
+lean_exe «verilator-sim-test» where
+  root := `Tests.Sim.VerilatorSimTest
   supportInterpreter := true
 
 -- Sim parity for the `circuit do` macro itself: counter, reset
