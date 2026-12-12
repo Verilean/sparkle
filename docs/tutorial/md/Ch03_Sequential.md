@@ -23,6 +23,7 @@ Both forms produce the same Verilog.
 ```lean
 import Sparkle
 import Sparkle.Compiler.Elab
+import Sparkle.Core.CircuitSeq
 import Display
 
 open Sparkle.Core.Domain
@@ -425,7 +426,8 @@ def fsm {dom : DomainConfig}
 §3.4 spells out the state encoding and every transition by hand.
 When the behaviour is really a *sequence* — wait, then do this for a
 while, then that — `circuit seq do` lets you write the sequence and
-generates the state register for you:
+generates the state register for you. It is not part of `import Sparkle`;
+this chapter imports `Sparkle.Core.CircuitSeq` explicitly at the top.
 
 ```lean
 def fsmSeq {dom : DomainConfig}

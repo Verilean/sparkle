@@ -8,10 +8,18 @@
        FSM (`match` on an explicit state register) gives the same trace.
     3. `#synthesizeVerilog` for every circuit.
     4. Macro errors via `#guard_msgs`.
+    5. Frozen timing, each against a hand-written `circuit do` FSM:
+       multi-state `while` + `pause` + sequence `if` + `halt`; a `while`
+       that runs zero times (leaving takes one cycle); `waitUntil` whose
+       condition is already true at cycle 0.
+    6. `halt` until reset: the JIT model (`#sim`) restarts the program from
+       its first statement after `reset`.
 -/
 
 import Sparkle
 import Sparkle.Compiler.Elab
+import Sparkle.Core.CircuitSeq
+import Sparkle.Core.JIT
 
 open Sparkle.Core.Domain
 open Sparkle.Core.Signal
@@ -101,11 +109,83 @@ def toggleSeq : Signal defaultDomain (BitVec 1) :=
       b <~ 0#1
     return b
 
+/-- `nestedSeq` by hand: 0 loop test, 1 n+1, 2 pause, 3 k+1, 4 if-test,
+    5 n <~ 10, 6 n <~ 0, 7 halt. -/
+def nestedFsm : Signal defaultDomain (BitVec 4) :=
+  circuit do
+    let n ← Signal.reg 0#4
+    let k ← Signal.reg 0#2
+    let st ← Signal.reg 0#3
+    match st with
+    | 0#3 =>
+      if Signal.ult k (Signal.pure 2#2) then
+        st <~ 1#3
+      else
+        st <~ 4#3
+    | 1#3 =>
+      n <~ n + 1#4
+      st <~ 2#3
+    | 2#3 =>
+      st <~ 3#3
+    | 3#3 =>
+      k <~ k + 1#2
+      st <~ 0#3
+    | 4#3 =>
+      if Signal.ult n (Signal.pure 3#4) then
+        st <~ 5#3
+      else
+        st <~ 6#3
+    | 5#3 =>
+      n <~ 10#4
+      st <~ 7#3
+    | 6#3 =>
+      n <~ 0#4
+      st <~ 7#3
+    | _ =>
+      st <~ 7#3
+    return n
+
+/-! ### 4. A `while` whose test is false at once. -/
+
+def zeroIterSeq : Signal defaultDomain (BitVec 4) :=
+  circuit seq do
+    let c ← Signal.reg 0#4
+    while Signal.ult c (Signal.pure 0#4) do
+      step
+        c <~ c + 1#4
+    step
+      c <~ 7#4
+    halt
+    return c
+
+/-- `zeroIterSeq` by hand: 0 loop (test false: leave), 1 c <~ 7, 2 halt. -/
+def zeroIterFsm : Signal defaultDomain (BitVec 4) :=
+  circuit do
+    let c ← Signal.reg 0#4
+    let st ← Signal.reg 0#2
+    match st with
+    | 0#2 =>
+      if Signal.ult c (Signal.pure 0#4) then
+        c <~ c + 1#4
+      else
+        st <~ 1#2
+    | 1#2 =>
+      c <~ 7#4
+      st <~ 2#2
+    | _ =>
+      st <~ 2#2
+    return c
+
+#sim nestedSeq
+
 section SynthesisChecks
 #synthesizeVerilog sum4Seq
 #synthesizeVerilog sum4Fsm
 #synthesizeVerilog nestedSeq
 #synthesizeVerilog toggleSeq
+#synthesizeVerilog nestedFsm
+#synthesizeVerilog zeroIterSeq
+#synthesizeVerilog zeroIterFsm
 end SynthesisChecks
 
 /-! ### 4. Macro errors. -/
@@ -160,6 +240,37 @@ def main : IO Unit := do
   ok := (← check "nestedSeq trace" ((sampleN nestedSeq 16).map (·.toNat)) nestedExpected) && ok
   ok := (← check "toggleSeq restarts"
     ((sampleN toggleSeq 6).map (·.toNat)) [0, 1, 0, 1, 0, 1]) && ok
+  -- 5. frozen timing against hand-written FSMs
+  ok := (← check "nestedSeq == hand-written FSM (16 cycles)"
+    ((sampleN nestedSeq 16).map (·.toNat)) ((sampleN nestedFsm 16).map (·.toNat))) && ok
+  -- t0 test false (leaving takes this cycle), t1 c <~ 7 (visible t2), halt
+  ok := (← check "zeroIterSeq trace" ((sampleN zeroIterSeq 6).map (·.toNat)) [0, 0, 7, 7, 7, 7]) && ok
+  ok := (← check "zeroIterSeq == hand-written FSM (6 cycles)"
+    ((sampleN zeroIterSeq 6).map (·.toNat)) ((sampleN zeroIterFsm 6).map (·.toNat))) && ok
+  -- start already true at t0: waitUntil passes at t0, clear t1, loop t2..t5
+  -- adds 2+3+4+5 = 14, exit test t6, publish t7 (visible t8)
+  let start0 : Signal defaultDomain Bool := ⟨fun t => t == 0⟩
+  let imm := (sampleN (sum4Seq start0 x) 14).map (·.toNat)
+  ok := (← check "sum4Seq waitUntil true at cycle 0" imm (List.replicate 8 0 ++ List.replicate 6 14)) && ok
+  ok := (← check "sum4Seq == hand-written FSM, start at cycle 0 (14 cycles)"
+    imm ((sampleN (sum4Fsm start0 x) 14).map (·.toNat))) && ok
+  -- 6. halt until reset (JIT): 14 cycles, reset, 14 more cycles repeat the trace
+  let sim ← nestedSeq.Sim.load
+  Sparkle.Core.JIT.JIT.reset sim.handle
+  let run14 : IO (List Nat) := do
+    let mut acc : List Nat := []
+    for _ in [:14] do
+      Sparkle.Core.JIT.JIT.evalTick sim.handle
+      acc := acc ++ [(← Sparkle.Core.JIT.JIT.getOutput sim.handle 0).toNat]
+    return acc
+  let first ← run14
+  let afterHalt ← run14
+  Sparkle.Core.JIT.JIT.reset sim.handle
+  let again ← run14
+  Sparkle.Core.JIT.JIT.destroy sim.handle
+  ok := (← check "JIT nestedSeq == Signal trace (14 cycles)" first ((sampleN nestedSeq 14).map (·.toNat))) && ok
+  ok := (← check "JIT nestedSeq stays halted" afterHalt (List.replicate 14 10)) && ok
+  ok := (← check "JIT nestedSeq restarts after reset" again first) && ok
   if !ok then
     IO.println "\nFAIL"
     IO.Process.exit 1
