@@ -69,4 +69,114 @@ theorem gcdSig_val (load : Signal defaultDomain Bool) (ia ib : Signal defaultDom
     (gcdRec load ia ib t).1 ++ (gcdRec load ia ib t).2
   rw [key]
 
+/-! ## Spec side: closed form of `cycle gcdSched` -/
+
+abbrev ra : Fin gcdΓ.length := ⟨0, by decide⟩
+abbrev rb : Fin gcdΓ.length := ⟨1, by decide⟩
+abbrev gi0 : Fin gcdΔ.length := ⟨0, by decide⟩
+abbrev gi1 : Fin gcdΔ.length := ⟨1, by decide⟩
+abbrev gi2 : Fin gcdΔ.length := ⟨2, by decide⟩
+
+def ga (s : St gcdΓ) : BitVec 8 := s ra
+def gb (s : St gcdΓ) : BitVec 8 := s rb
+def gx0 (x : In gcdΔ) : BitVec 1 := x gi0
+def gx1 (x : In gcdΔ) : BitVec 8 := x gi1
+def gx2 (x : In gcdΔ) : BitVec 8 := x gi2
+
+/-- What one GCD cycle computes, written with the rules' guards: `load` first,
+then `subA`, then `subB`, the first enabled one wins. -/
+def gcdSpec (ld : BitVec 1) (xa xb a b : BitVec 8) : BitVec 8 × BitVec 8 :=
+  if ld = 1#1 then (xa, xb)
+  else if b < a ∧ b ≠ 0#8 then (a - b, b)
+  else if a ≤ b ∧ a ≠ 0#8 then (a, b - a)
+  else (a, b)
+
+theorem gcd_guard_load (s : St gcdΓ) (x : In gcdΔ) :
+    gcdLoad.guardV s x = decide (gx0 x = 1#1) := rfl
+
+theorem gcd_guard_subA (s : St gcdΓ) (x : In gcdΔ) :
+    gcdSubA.guardV s x = decide (gb s < ga s ∧ gb s ≠ 0#8) := by
+  simp only [gcdSubA, Rule.guardV, Rule.ofList, E.denote, gA, gB, ga, gb]
+  by_cases h1 : s rb < s ra <;> by_cases h2 : s rb = 0#8 <;>
+    simp only [h1, ite_true, ite_false] <;>
+    simp only [h2, ite_true, ite_false, ne_eq, not_true_eq_false, not_false_eq_true,
+      and_true, and_false, decide_false] <;> decide
+
+theorem gcd_guard_subB (s : St gcdΓ) (x : In gcdΔ) :
+    gcdSubB.guardV s x = decide (ga s ≤ gb s ∧ ga s ≠ 0#8) := by
+  simp only [gcdSubB, Rule.guardV, Rule.ofList, E.denote, gA, gB, ga, gb]
+  by_cases h1 : s ra ≤ s rb <;> by_cases h2 : s ra = 0#8 <;>
+    simp only [h1, ite_true, ite_false] <;>
+    simp only [h2, ite_true, ite_false, ne_eq, not_true_eq_false, not_false_eq_true,
+      and_true, and_false, decide_false] <;> decide
+
+theorem gcd_fired (s : St gcdΓ) (x : In gcdΔ) :
+    fired gcdSched s x =
+      if gcdLoad.guardV s x then [gcdLoad]
+      else if gcdSubA.guardV s x then [gcdSubA]
+      else if gcdSubB.guardV s x then [gcdSubB] else [] := by
+  have hLA : compatible gcdLoad gcdSubA = false := by decide
+  have hLB : compatible gcdLoad gcdSubB = false := by decide
+  have hAB : compatible gcdSubA gcdSubB = false := by decide
+  unfold fired gcdSched
+  simp only [List.foldl]
+  cases h1 : gcdLoad.guardV s x <;> cases h2 : gcdSubA.guardV s x <;>
+    cases h3 : gcdSubB.guardV s x <;> simp [h1, h2, h3, hLA, hLB, hAB]
+
+theorem gcd_cycle_a (s : St gcdΓ) (x : In gcdΔ) :
+    cycle gcdSched s x ra = (gcdSpec (gx0 x) (gx1 x) (gx2 x) (ga s) (gb s)).1 := by
+  have hl : gcdLoad.inW ra = true := by decide
+  have ha : gcdSubA.inW ra = true := by decide
+  have hb : gcdSubB.inW ra = false := by decide
+  unfold cycle
+  rw [gcd_fired]
+  by_cases h1 : gx0 x = 1#1
+  · have g1 : gcdLoad.guardV s x = true := by rw [gcd_guard_load]; exact decide_eq_true h1
+    simp only [g1, h1, ite_true, List.find?, hl, gcdSpec]
+    rfl
+  · have g1 : gcdLoad.guardV s x = false := by rw [gcd_guard_load]; exact decide_eq_false h1
+    by_cases h2 : gb s < ga s ∧ gb s ≠ 0#8
+    · have g2 : gcdSubA.guardV s x = true := by rw [gcd_guard_subA]; exact decide_eq_true h2
+      simp only [g1, g2, eq_false h1, eq_true h2, Bool.false_eq_true, ite_true, ite_false,
+        List.find?, ha, gcdSpec]
+      rfl
+    · have g2 : gcdSubA.guardV s x = false := by rw [gcd_guard_subA]; exact decide_eq_false h2
+      by_cases h3 : ga s ≤ gb s ∧ ga s ≠ 0#8
+      · have g3 : gcdSubB.guardV s x = true := by rw [gcd_guard_subB]; exact decide_eq_true h3
+        simp only [g1, g2, g3, eq_false h1, eq_false h2, eq_true h3, Bool.false_eq_true, ite_true,
+          ite_false, List.find?, hb, gcdSpec]
+        rfl
+      · have g3 : gcdSubB.guardV s x = false := by rw [gcd_guard_subB]; exact decide_eq_false h3
+        simp only [g1, g2, g3, eq_false h1, eq_false h2, eq_false h3, Bool.false_eq_true,
+          ite_false, List.find?, gcdSpec]
+        rfl
+
+theorem gcd_cycle_b (s : St gcdΓ) (x : In gcdΔ) :
+    cycle gcdSched s x rb = (gcdSpec (gx0 x) (gx1 x) (gx2 x) (ga s) (gb s)).2 := by
+  have hl : gcdLoad.inW rb = true := by decide
+  have ha : gcdSubA.inW rb = false := by decide
+  have hb : gcdSubB.inW rb = true := by decide
+  unfold cycle
+  rw [gcd_fired]
+  by_cases h1 : gx0 x = 1#1
+  · have g1 : gcdLoad.guardV s x = true := by rw [gcd_guard_load]; exact decide_eq_true h1
+    simp only [g1, h1, ite_true, List.find?, hl, gcdSpec]
+    rfl
+  · have g1 : gcdLoad.guardV s x = false := by rw [gcd_guard_load]; exact decide_eq_false h1
+    by_cases h2 : gb s < ga s ∧ gb s ≠ 0#8
+    · have g2 : gcdSubA.guardV s x = true := by rw [gcd_guard_subA]; exact decide_eq_true h2
+      simp only [g1, g2, eq_false h1, eq_true h2, Bool.false_eq_true, ite_true, ite_false,
+        List.find?, ha, gcdSpec]
+      rfl
+    · have g2 : gcdSubA.guardV s x = false := by rw [gcd_guard_subA]; exact decide_eq_false h2
+      by_cases h3 : ga s ≤ gb s ∧ ga s ≠ 0#8
+      · have g3 : gcdSubB.guardV s x = true := by rw [gcd_guard_subB]; exact decide_eq_true h3
+        simp only [g1, g2, g3, eq_false h1, eq_false h2, eq_true h3, Bool.false_eq_true, ite_true,
+          ite_false, List.find?, hb, gcdSpec]
+        rfl
+      · have g3 : gcdSubB.guardV s x = false := by rw [gcd_guard_subB]; exact decide_eq_false h3
+        simp only [g1, g2, g3, eq_false h1, eq_false h2, eq_false h3, Bool.false_eq_true,
+          ite_false, List.find?, gcdSpec]
+        rfl
+
 end Sparkle.Gaa.Lower
