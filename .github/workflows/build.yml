@@ -196,6 +196,9 @@ jobs:
     - name: Install Verilator
       run: sudo apt-get install -y verilator
 
+    - name: "Run Verilator sim backend test (loads via jit_vtable, agrees with the JIT cycle by cycle, 72-bit ports)"
+      run: REQUIRE_VERILATOR=1 lake exe verilator-sim-test
+
     - name: Build Verilator simulation
       run: cd verilator && make build
 
