@@ -62,9 +62,12 @@ syntax &"waitUntil " term:max : seqStmt
 syntax &"halt" : seqStmt
 /-- `while c do seq+` — loop while `c` is true. -/
 syntax "while " termBeforeDo " do" withPosition((colGe seqStmt)+) : seqStmt
-/-- `if c then seq* else seq*` — sequence-level branch. -/
-syntax "if " term " then" withPosition((colGe seqStmt)*)
-       "else" withPosition((colGe seqStmt)*) : seqStmt
+/-- `if c then seq* else seq*` — sequence-level branch.  Branch statements
+    are indented further than the `if`; a statement at the `if`'s column
+    follows the `if`.  (Measuring from the first branch statement instead
+    let an empty `else` swallow the next statement of the program.) -/
+syntax withPosition("if " term " then" (colGt seqStmt)*
+       "else" (colGt seqStmt)*) : seqStmt
 
 /-- Top-level items: register declarations, `let`s, the program, `return`. -/
 declare_syntax_cat seqTop (behavior := both)
