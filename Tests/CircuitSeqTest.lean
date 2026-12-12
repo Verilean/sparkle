@@ -14,6 +14,12 @@
        condition is already true at cycle 0.
     6. `halt` until reset: the JIT model (`#sim`) restarts the program from
        its first statement after `reset`.
+    7. The rules of a `circuit do` body hold inside each `step`: a register
+       written twice in one step (also as a single-step `while` body) is
+       refused; exclusive branches and writes in different steps are
+       accepted.  Exactly one `return`, as the last statement.  A sequence
+       `if` whose false branch is empty, and a user register named `seqPc`
+       (the hidden program counter is hygienic).
 -/
 
 import Sparkle
@@ -205,6 +211,74 @@ example : Signal defaultDomain (BitVec 1) :=
     b <~ 1#1
     return b
 
+/-- error: circuit seq do: register `r` is assigned with `<~` more than once in one `step`; merge the assignments into a single `<~` -/
+#guard_msgs in
+example : Signal defaultDomain (BitVec 8) :=
+  circuit seq do
+    let r ← Signal.reg 0#8
+    step
+      r <~ 1#8
+      r <~ 2#8
+    return r
+
+/-- error: circuit seq do: register `r` is assigned with `<~` more than once in one `step`; merge the assignments into a single `<~` -/
+#guard_msgs in
+example (c : Signal defaultDomain Bool) : Signal defaultDomain (BitVec 8) :=
+  circuit seq do
+    let r ← Signal.reg 0#8
+    while c do
+      step
+        r <~ r + 1#8
+        r <~ 2#8
+    return r
+
+/-- error: circuit seq do: `return` must be the last statement (exactly one `return`, after the program) -/
+#guard_msgs in
+example : Signal defaultDomain (BitVec 8) :=
+  circuit seq do
+    let r ← Signal.reg 0#8
+    pause
+    return r
+    return (Signal.pure 9#8)
+
+/-- error: circuit seq do: `return` must be the last statement (exactly one `return`, after the program) -/
+#guard_msgs in
+example : Signal defaultDomain (BitVec 8) :=
+  circuit seq do
+    let r ← Signal.reg 0#8
+    pause
+    return r
+    step
+      r <~ 1#8
+
+/-- Accepted: exclusive branches inside one step write `r` once each. -/
+def exclusiveSeq (c : Signal defaultDomain Bool) : Signal defaultDomain (BitVec 8) :=
+  circuit seq do
+    let r ← Signal.reg 0#8
+    step
+      if c then
+        r <~ 1#8
+      else
+        r <~ 2#8
+    halt
+    return r
+
+/-- Accepted: the same register in different steps; a sequence `if` with an
+    empty false branch; a user register named `seqPc`. -/
+def stepsSeq (c : Signal defaultDomain Bool) : Signal defaultDomain (BitVec 8) :=
+  circuit seq do
+    let seqPc ← Signal.reg 0#8
+    step
+      seqPc <~ 1#8
+    step
+      seqPc <~ seqPc + 10#8
+    if c then
+      step
+        seqPc <~ 100#8
+    else
+    halt
+    return seqPc
+
 /-! ### Simulation driver. -/
 
 def sampleN {α} (s : Signal defaultDomain α) (n : Nat) : List α :=
@@ -254,6 +328,12 @@ def main : IO Unit := do
   ok := (← check "sum4Seq waitUntil true at cycle 0" imm (List.replicate 8 0 ++ List.replicate 6 14)) && ok
   ok := (← check "sum4Seq == hand-written FSM, start at cycle 0 (14 cycles)"
     imm ((sampleN (sum4Fsm start0 x) 14).map (·.toNat))) && ok
+  -- 7. accepted forms
+  ok := (← check "exclusiveSeq, c true" ((sampleN (exclusiveSeq ⟨fun _ => true⟩) 4).map (·.toNat)) [0, 1, 1, 1]) && ok
+  ok := (← check "exclusiveSeq, c false" ((sampleN (exclusiveSeq ⟨fun _ => false⟩) 4).map (·.toNat)) [0, 2, 2, 2]) && ok
+  -- t0 seqPc <~ 1, t1 +10 (11 at t2), t2 if-test, t3 <~ 100 when c (visible t4), else halt from t3
+  ok := (← check "stepsSeq, c true" ((sampleN (stepsSeq ⟨fun _ => true⟩) 6).map (·.toNat)) [0, 1, 11, 11, 100, 100]) && ok
+  ok := (← check "stepsSeq, c false (empty false branch)" ((sampleN (stepsSeq ⟨fun _ => false⟩) 6).map (·.toNat)) [0, 1, 11, 11, 11, 11]) && ok
   -- 6. halt until reset (JIT): 14 cycles, reset, 14 more cycles repeat the trace
   let sim ← nestedSeq.Sim.load
   Sparkle.Core.JIT.JIT.reset sim.handle

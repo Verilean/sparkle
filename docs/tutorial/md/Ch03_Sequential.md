@@ -421,9 +421,13 @@ def fsm {dom : DomainConfig}
     return state
 
 ```
-## 3.4b The same FSM as a program — `circuit seq do`
+## 3.4b An FSM written as a program — `circuit seq do`
 
 §3.4 spells out the state encoding and every transition by hand.
+The program below has the same phases, but not the same cycle timing:
+leaving the `while` and each `step` of the program take cycles of their
+own, so compare traces, not just the description, when one replaces the
+other.
 When the behaviour is really a *sequence* — wait, then do this for a
 while, then that — `circuit seq do` lets you write the sequence and
 generates the state register for you. It is not part of `import Sparkle`;
