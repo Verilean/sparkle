@@ -1684,6 +1684,12 @@ lean_exe «wide-mul-jit-test» where
   root := `Tests.Compiler.WideMulJITTest
   supportInterpreter := true
 
+-- C backend decision trees through the JIT: conditions tested at their own
+-- width, `b` / `~b` grouped only on 1-bit tests (default and fused-local).
+lean_exe «csim-cond-jit-test» where
+  root := `Tests.Compiler.CSimCondJITTest
+  supportInterpreter := true
+
 lean_exe «verilog-sim-le» where
   root := `Examples.SVParser.VerilogSim
   supportInterpreter := true

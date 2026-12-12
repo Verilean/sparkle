@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Round-trip and 3-way co-simulate every corpus under <dest>/split.
 # usage: run.sh <dest> [jobs=4]
+# SV_COSIM_FLAGS=--fused-local (or --fused) drives the JIT side through
+# eval_tick, the fused fast path, instead of eval + tick.
 # Run it under a memory limit, e.g.
 #   systemd-run --user --scope -p MemoryMax=60G -p MemorySwapMax=0 bench/cpus/run.sh <dest>
 # SV_ROUNDTRIP_BIN / SV_COSIM_BIN override the binaries (used by
@@ -28,9 +30,9 @@ corpora=("$dest"/split/*)
 for d in "${corpora[@]}"; do n=$(basename "$d")
   (cd "$dest/logs" && "$rt_bin" "$d" --jobs "$jobs" --emit "$dest/rt/$n" > "$n.rt" 2>&1)
   rc=$?; [ $rc -eq 0 ] || gate "$n: sv-roundtrip exit $rc"
-  "$cosim_bin" "$d" "$dest/rt/$n" --jobs "$jobs" --cycles 300 --max-kb 4096 --zero-init > "$dest/logs/$n.leaf" 2>&1
+  "$cosim_bin" "$d" "$dest/rt/$n" --jobs "$jobs" --cycles 300 --max-kb 4096 --zero-init ${SV_COSIM_FLAGS:-} > "$dest/logs/$n.leaf" 2>&1
   rc=$?; [ $rc -eq 0 ] || gate "$n: sv-cosim (leaf) exit $rc"
-  "$cosim_bin" "$d" "$dest/rt/$n" --jobs "$jobs" --cycles 300 --max-kb 4096 --hier --zero-init > "$dest/logs/$n.hier" 2>&1
+  "$cosim_bin" "$d" "$dest/rt/$n" --jobs "$jobs" --cycles 300 --max-kb 4096 --hier --zero-init ${SV_COSIM_FLAGS:-} > "$dest/logs/$n.hier" 2>&1
   rc=$?; [ $rc -eq 0 ] || gate "$n: sv-cosim (hier) exit $rc"
   row() { echo "$(count "$1" OK)/$(count "$1" 'RT mismatch')/$(count "$1" 'JIT mismatch')/$(count "$1" skipped)"; }
   nfiles=$(ls "$d" | wc -l)
