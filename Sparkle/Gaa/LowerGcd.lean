@@ -5,6 +5,11 @@ namespace Sparkle.Gaa.Lower
 open Sparkle.Core.Domain Sparkle.Core.Signal Sparkle.Core
 open Sparkle.Gaa.Examples
 
+/-- Lowering recipe, by hand (stage (b) choice): per rule `r` in schedule order,
+`WILL_FIRE_r = guard_r ∧ ⋀_{q earlier, ¬compatible q r} ¬WILL_FIRE_q`; per register
+`x`, `x <~ mux WILL_FIRE_r1 v_r1 (mux WILL_FIRE_r2 v_r2 … x)` over the rules writing `x`.
+Comparisons are spelled `(BitVec.ult · ·) <$> a <*> b`, not `Signal.ult a b`: the
+deep proof of `#verify_elab_deep` cannot see through the `Signal.ult` definition. -/
 def gcdSig (load : Signal defaultDomain Bool) (ia ib : Signal defaultDomain (BitVec 8)) :
     Signal defaultDomain (BitVec 16) :=
   circuit do
@@ -13,9 +18,9 @@ def gcdSig (load : Signal defaultDomain Bool) (ia ib : Signal defaultDomain (Bit
     let aS := (a : Signal defaultDomain (BitVec 8))
     let bS := (b : Signal defaultDomain (BitVec 8))
     let wfLoad := load
-    let gSubA := Signal.ult bS aS &&& ~~~(bS === (0#8 : Signal defaultDomain (BitVec 8)))
+    let gSubA := ((BitVec.ult · ·) <$> bS <*> aS) &&& ~~~(bS === (0#8 : Signal defaultDomain (BitVec 8)))
     let wfSubA := gSubA &&& ~~~wfLoad
-    let gSubB := Signal.ule aS bS &&& ~~~(aS === (0#8 : Signal defaultDomain (BitVec 8)))
+    let gSubB := ((BitVec.ule · ·) <$> aS <*> bS) &&& ~~~(aS === (0#8 : Signal defaultDomain (BitVec 8)))
     let wfSubB := gSubB &&& ~~~wfLoad &&& ~~~wfSubA
     a <~ Signal.mux wfLoad ia (Signal.mux wfSubA (aS - bS) aS)
     b <~ Signal.mux wfLoad ib (Signal.mux wfSubB (bS - aS) bS)
@@ -28,9 +33,9 @@ def gcdBody (load : Signal defaultDomain Bool) (ia ib : Signal defaultDomain (Bi
   let aS : Signal defaultDomain (BitVec 8) := Signal.map Prod.fst live
   let bS : Signal defaultDomain (BitVec 8) := Signal.map Prod.fst (Signal.map Prod.snd live)
   let wfLoad := load
-  let gSubA := Signal.ult bS aS &&& ~~~(bS === (Signal.pure 0#8 : Signal defaultDomain (BitVec 8)))
+  let gSubA := ((BitVec.ult · ·) <$> bS <*> aS) &&& ~~~(bS === (Signal.pure 0#8 : Signal defaultDomain (BitVec 8)))
   let wfSubA := gSubA &&& ~~~wfLoad
-  let gSubB := Signal.ule aS bS &&& ~~~(aS === (Signal.pure 0#8 : Signal defaultDomain (BitVec 8)))
+  let gSubB := ((BitVec.ule · ·) <$> aS <*> bS) &&& ~~~(aS === (Signal.pure 0#8 : Signal defaultDomain (BitVec 8)))
   let wfSubB := gSubB &&& ~~~wfLoad &&& ~~~wfSubA
   bundle2
     (Signal.register 0#8 (Signal.mux wfLoad ia (Signal.mux wfSubA (aS - bS) aS)))
@@ -232,15 +237,19 @@ theorem gcdState_b (load : Signal defaultDomain Bool) (ia ib : Signal defaultDom
   show ((gcdSig load ia ib).val t).extractLsb' 0 8 = _
   rw [gcdSig_val, append_extract_lo]
 
-/-- **T4 for the GCD.**  As `counter_T4`; the output is `a ++ b` (`gcdOut`). -/
-theorem gcd_T4 (load : Signal defaultDomain Bool) (ia ib : Signal defaultDomain (BitVec 8)) :
+/-- **T4 statement for the GCD.**  As `CounterT4`; the output is `a ++ b` (`gcdOut`). -/
+def GcdT4 (load : Signal defaultDomain Bool) (ia ib : Signal defaultDomain (BitVec 8)) : Prop :=
     gcdState load ia ib 0 = gcdInit ∧
     (∀ t, gcdState load ia ib (t + 1) =
       cycle gcdSched (gcdState load ia ib t) (gcdIn load ia ib t)) ∧
     (∀ t, fired gcdSched (gcdState load ia ib t) (gcdIn load ia ib t) = [] →
       gcdState load ia ib (t + 1) = gcdState load ia ib t) ∧
     (∀ t, (gcdSig load ia ib).val t =
-      gcdOut.denote (gcdState load ia ib t) (gcdIn load ia ib t)) := by
+      gcdOut.denote (gcdState load ia ib t) (gcdIn load ia ib t))
+
+theorem gcd_T4 (load : Signal defaultDomain Bool) (ia ib : Signal defaultDomain (BitVec 8)) :
+    GcdT4 load ia ib := by
+  unfold GcdT4
   have hstep : ∀ t, gcdState load ia ib (t + 1) =
       cycle gcdSched (gcdState load ia ib t) (gcdIn load ia ib t) := by
     intro t

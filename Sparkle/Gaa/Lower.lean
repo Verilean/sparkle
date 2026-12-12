@@ -120,18 +120,21 @@ theorem fired_nil_hold (sched : List (Rule Γ Δ)) (s : St Γ) (x : In Δ)
   funext i
   simp [cycle, h]
 
-/-- **T4 for the counter.**  The register tuple of the generated Signal is the
-stage (a) `cycle` iterate of `counterSched` from `counterInit`; every register holds
-when no rule fires; the output at cycle `t` is the return expression `cntE` on the
-state and input of cycle `t`. -/
-theorem counter_T4 (inc dec : Signal defaultDomain Bool) :
+/-- **T4 statement for the counter.**  The register tuple of the generated Signal is
+the stage (a) `cycle` iterate of `counterSched` from `counterInit`; every register
+holds when no rule fires; the output at cycle `t` is the return expression `cntE` on
+the state and input of cycle `t`. -/
+def CounterT4 (inc dec : Signal defaultDomain Bool) : Prop :=
     counterState inc dec 0 = counterInit ∧
     (∀ t, counterState inc dec (t + 1) =
       cycle counterSched (counterState inc dec t) (counterIn inc dec t)) ∧
     (∀ t, fired counterSched (counterState inc dec t) (counterIn inc dec t) = [] →
       counterState inc dec (t + 1) = counterState inc dec t) ∧
     (∀ t, (counterSig inc dec).val t =
-      cntE.denote (counterState inc dec t) (counterIn inc dec t)) := by
+      cntE.denote (counterState inc dec t) (counterIn inc dec t))
+
+theorem counter_T4 (inc dec : Signal defaultDomain Bool) : CounterT4 inc dec := by
+  unfold CounterT4
   have hstep : ∀ t, counterState inc dec (t + 1) =
       cycle counterSched (counterState inc dec t) (counterIn inc dec t) := by
     intro t
