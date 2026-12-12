@@ -2362,3 +2362,11 @@ lean_lib «Sparkle.Gaa» where
 
 lean_lib «Tests.Gaa.CoreTest» where
   roots := #[`Tests.Gaa.CoreTest]
+
+-- GAA stage (b): example rule systems, generated circuits, per-design T4
+lean_lib «Sparkle.Gaa.Lower» where
+  roots := #[`Sparkle.Gaa.Examples, `Sparkle.Gaa.Lower, `Sparkle.Gaa.LowerGcd]
+
+-- T4 plus the #verify_elab_deep endpoint check on the returned IR
+lean_lib «Tests.Gaa.T4Test» where
+  roots := #[`Tests.Gaa.T4Test]
