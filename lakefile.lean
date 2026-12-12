@@ -1412,6 +1412,10 @@ lean_exe «ecdsa-sign-small-jit» where
   root := `Tests.Drivers.EcdsaSignSmallJIT
   supportInterpreter := true
 
+lean_exe «mul-mod-ws-timing-hw-jit-test» where
+  root := `Tests.Drivers.MulModWSTimingHWJITTestMain
+  supportInterpreter := true
+
 lean_exe «policy-sign-demo-m2-test» where
   root := `Tests.Drivers.PolicySignDemoM2TestMain
   supportInterpreter := true
