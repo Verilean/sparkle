@@ -104,6 +104,14 @@ structure Rule (Γ Δ : List Nat) where
   guard : E Γ Δ 1
   writes : ∀ i : Fin Γ.length, Option (E Γ Δ (Γ.get i))
 
+/-- Build a rule from a list of writes; for a register written twice the first
+write wins.  (The `writes` field itself allows one write per register by
+construction.) -/
+def Rule.ofList (guard : E Γ Δ 1) (ws : List (Σ i : Fin Γ.length, E Γ Δ (Γ.get i))) :
+    Rule Γ Δ where
+  guard := guard
+  writes := fun i => ws.findSome? fun w => if h : w.1 = i then some (h ▸ w.2) else none
+
 /-- `i` is written by the rule. -/
 def Rule.inW (r : Rule Γ Δ) (i : Fin Γ.length) : Bool := (r.writes i).isSome
 
