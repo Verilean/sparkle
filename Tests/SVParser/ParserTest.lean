@@ -3275,10 +3275,10 @@ module am (input clk, input rst, input [7:0] d, output [7:0] o);
   assign o = q;
 endmodule
 "
-    -- inputs: clk 0, rst 1, en 2, d 3
-    let held ← jitRun syncV (fun h => do JIT.setInput h 1 0; JIT.setInput h 2 0) 2
+    -- input ports (the clock is not one): rst 0, en 1, d 2
+    let held ← jitRun syncV (fun h => do JIT.setInput h 0 0; JIT.setInput h 1 0) 2
       (fun h => do return [← JIT.getOutput h 0])
-    let reset ← jitRun syncV (fun h => do JIT.setInput h 1 1; JIT.setInput h 2 0) 1
+    let reset ← jitRun syncV (fun h => do JIT.setInput h 0 1; JIT.setInput h 1 0) 2
       (fun h => do return [← JIT.getOutput h 0])
     let asyncKind : Option Sparkle.IR.Type.ResetKind :=
       match parseAndLowerFlat (asyncV "8'd0") with

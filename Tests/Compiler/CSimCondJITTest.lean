@@ -103,10 +103,11 @@ def runOne (fused : Bool) : IO Bool := do
   JIT.reset h
   let mut ok := true
   for ((x, y, b2, b1), want, cyc) in stimulus.zip (expected.zip (List.range stimulus.length)) do
-    JIT.setInput h 1 x.toUInt64
-    JIT.setInput h 2 y.toUInt64
-    JIT.setInput h 3 b2.toUInt64
-    JIT.setInput h 4 b1.toUInt64
+    -- the clock is not an input port: x 0, y 1, b2 2, b1 3
+    JIT.setInput h 0 x.toUInt64
+    JIT.setInput h 1 y.toUInt64
+    JIT.setInput h 2 b2.toUInt64
+    JIT.setInput h 3 b1.toUInt64
     JIT.evalTick h
     JIT.eval h
     let mut got : List Nat := []
