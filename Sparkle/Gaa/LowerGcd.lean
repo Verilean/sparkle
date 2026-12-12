@@ -179,4 +179,95 @@ theorem gcd_cycle_b (s : St gcdΓ) (x : In gcdΔ) :
           ite_false, List.find?, gcdSpec]
         rfl
 
+/-! ## T4 for the GCD -/
+
+theorem gcdNext_eq_spec (ld : Bool) (xa xb a b : BitVec 8) :
+    gcdNext ld xa xb a b = gcdSpec (bitOf ld) xa xb a b := by
+  cases ld <;>
+    simp [gcdNext, gcdSpec, bitOf, BitVec.ult, BitVec.ule, BitVec.lt_def, BitVec.le_def]
+  by_cases hb : b = 0#8 <;> by_cases ha : a = 0#8 <;> by_cases h1 : b.toNat < a.toNat <;>
+    by_cases h2 : a.toNat ≤ b.toNat <;> simp [h1, h2, ha, hb] <;> first | omega | (by_cases hz : a.toNat = 0 <;> simp [hz]) | (by_cases hz : b.toNat = 0 <;> simp [hz])
+
+theorem append_extract_hi (a b : BitVec 8) : (a ++ b).extractLsb' 8 8 = a := by
+  ext i hi
+  simp only [BitVec.getElem_extractLsb']
+  rw [BitVec.getLsbD_append]
+  simp [hi]
+
+theorem append_extract_lo (a b : BitVec 8) : (a ++ b).extractLsb' 0 8 = b := by
+  ext i hi
+  simp only [BitVec.getElem_extractLsb']
+  rw [BitVec.getLsbD_append]
+  simp [hi]
+
+/-- The per-cycle input valuation of the GCD circuit. -/
+def gcdIn (load : Signal defaultDomain Bool) (ia ib : Signal defaultDomain (BitVec 8))
+    (t : Nat) : In gcdΔ := fun j =>
+  match j with
+  | ⟨0, _⟩ => bitOf (load.val t)
+  | ⟨1, _⟩ => ia.val t
+  | ⟨2, _⟩ => ib.val t
+
+/-- Register tuple of the GCD circuit at cycle `t`, read off its output `a ++ b`. -/
+def gcdState (load : Signal defaultDomain Bool) (ia ib : Signal defaultDomain (BitVec 8))
+    (t : Nat) : St gcdΓ := fun i =>
+  match i with
+  | ⟨0, _⟩ => ((gcdSig load ia ib).val t).extractLsb' 8 8
+  | ⟨1, _⟩ => ((gcdSig load ia ib).val t).extractLsb' 0 8
+
+theorem gcdΓ_fin (i : Fin gcdΓ.length) : i = ra ∨ i = rb := by
+  obtain ⟨k, hk⟩ := i
+  have : k = 0 ∨ k = 1 := by simp [gcdΓ] at hk; omega
+  rcases this with rfl | rfl
+  · exact Or.inl rfl
+  · exact Or.inr rfl
+
+theorem gcdState_a (load : Signal defaultDomain Bool) (ia ib : Signal defaultDomain (BitVec 8))
+    (t : Nat) : ga (gcdState load ia ib t) = (gcdRec load ia ib t).1 := by
+  show ((gcdSig load ia ib).val t).extractLsb' 8 8 = _
+  rw [gcdSig_val, append_extract_hi]
+
+theorem gcdState_b (load : Signal defaultDomain Bool) (ia ib : Signal defaultDomain (BitVec 8))
+    (t : Nat) : gb (gcdState load ia ib t) = (gcdRec load ia ib t).2 := by
+  show ((gcdSig load ia ib).val t).extractLsb' 0 8 = _
+  rw [gcdSig_val, append_extract_lo]
+
+/-- **T4 for the GCD.**  As `counter_T4`; the output is `a ++ b` (`gcdOut`). -/
+theorem gcd_T4 (load : Signal defaultDomain Bool) (ia ib : Signal defaultDomain (BitVec 8)) :
+    gcdState load ia ib 0 = gcdInit ∧
+    (∀ t, gcdState load ia ib (t + 1) =
+      cycle gcdSched (gcdState load ia ib t) (gcdIn load ia ib t)) ∧
+    (∀ t, fired gcdSched (gcdState load ia ib t) (gcdIn load ia ib t) = [] →
+      gcdState load ia ib (t + 1) = gcdState load ia ib t) ∧
+    (∀ t, (gcdSig load ia ib).val t =
+      gcdOut.denote (gcdState load ia ib t) (gcdIn load ia ib t)) := by
+  have hstep : ∀ t, gcdState load ia ib (t + 1) =
+      cycle gcdSched (gcdState load ia ib t) (gcdIn load ia ib t) := by
+    intro t
+    have hr : gcdRec load ia ib (t + 1) =
+        gcdSpec (bitOf (load.val t)) (ia.val t) (ib.val t)
+          (gcdRec load ia ib t).1 (gcdRec load ia ib t).2 := by
+      show gcdNext _ _ _ _ _ = _
+      rw [gcdNext_eq_spec]
+    funext i
+    rcases gcdΓ_fin i with rfl | rfl
+    · rw [gcd_cycle_a]
+      show ga (gcdState load ia ib (t + 1)) = _
+      rw [gcdState_a, hr, gcdState_a, gcdState_b]
+      rfl
+    · rw [gcd_cycle_b]
+      show gb (gcdState load ia ib (t + 1)) = _
+      rw [gcdState_b, hr, gcdState_a, gcdState_b]
+      rfl
+  refine ⟨?_, hstep, ?_, ?_⟩
+  · funext i
+    rcases gcdΓ_fin i with rfl | rfl
+    · exact (gcdState_a load ia ib 0)
+    · exact (gcdState_b load ia ib 0)
+  · intro t h
+    rw [hstep, fired_nil_hold _ _ _ h]
+  · intro t
+    show (gcdSig load ia ib).val t = ga (gcdState load ia ib t) ++ gb (gcdState load ia ib t)
+    rw [gcdState_a, gcdState_b, gcdSig_val]
+
 end Sparkle.Gaa.Lower
