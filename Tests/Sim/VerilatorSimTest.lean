@@ -6,8 +6,8 @@
   ports are sanitized), has a registered 8-bit accumulator with an enable
   (outputs are compared in the same cycle on both backends: `read` after
   `step` shows the values before the clock edge), a 72-bit input, and a
-  72-bit registered output (wider than 64 bits: ⌈72/32⌉ = 3 slots on both
-  sides).
+  72-bit registered output.  `#sim` packs the pair into one 80-bit output
+  port, `{acc, wr}` (acc in bits 79..72), read as ⌈80/32⌉ = 3 slots.
 
   Before the repair the backend could not be used at all: no `.so` was
   produced, the loader looks up `jit_vtable` which the wrapper did not
@@ -53,12 +53,13 @@ def stimulus : List (Bool × Nat × Nat) :=
    (true, 255, 2 ^ 65), (true, 1, 2 ^ 63)]
 
 /-- Nat model of `vtop`: outputs after step k are the registers before the
-    k-th update.  Slots: acc, then wr as three 32-bit words. -/
+    k-th update.  Slots of the packed 80-bit port `{acc, wr}`, low word first. -/
 def model : List (List Nat) := Id.run do
   let mut acc := 0; let mut wr := 0
   let mut out : List (List Nat) := []
   for (en, a, w) in stimulus do
-    out := out ++ [[acc, wr % 2 ^ 32, (wr / 2 ^ 32) % 2 ^ 32, wr / 2 ^ 64]]
+    let v := acc * 2 ^ 72 + wr
+    out := out ++ [[v % 2 ^ 32, (v / 2 ^ 32) % 2 ^ 32, v / 2 ^ 64]]
     if en then acc := (acc + a) % 256
     wr := (w + w) % 2 ^ 72
   return out
@@ -87,27 +88,34 @@ def rawRun : IO Bool := do
   let outs : List Sparkle.Core.Sim.Verilator.PortSpec :=
     [{ name := "ob", width := 5 }, { name := "ow", width := 72 }, { name := "oen", width := 1 }]
   let mut ok := true
-  -- build twice into the same relative directory (the second is a reuse)
-  for pass in [0, 1] do
-    let sim ← Sparkle.Core.Sim.Verilator.of sv "RawPorts" ins outs (objDir := s!"{dir}/obj")
-    let h := sim.handle
-    JIT.reset h
-    -- input slots: en 0, b 1, w 2..4 (low word first)
-    let drive (en b w0 w1 w2 : UInt64) : IO Unit := do
-      JIT.setInput h 0 en; JIT.setInput h 1 b
-      JIT.setInput h 2 w0; JIT.setInput h 3 w1; JIT.setInput h 4 w2
-      JIT.evalTick h
-    drive 2 0x3f 0xffffffff 0xffffffff 0xffffffff
-    drive 0 0 0 0 0
-    -- output slots: ob 0, ow 1..3, oen 4; read = registers before this edge
-    let mut got : List Nat := []
-    for i in [:5] do
-      got := got ++ [(← JIT.getOutput h i.toUInt32).toNat]
-    let want := [0x1f, 0xffffffff, 0xffffffff, 0xff, 0]
-    if got != want then
+  -- build 0: absolute build directory (checks only the masking);
+  -- builds 1 and 2: the same relative directory, the second a reuse
+  let absDir := (← IO.FS.realPath dir).toString
+  for (pass, objDir) in [(0, s!"{absDir}/obj-abs"), (1, s!"{dir}/obj"), (2, s!"{dir}/obj")] do
+    let r ← (Sparkle.Core.Sim.Verilator.of sv "RawPorts" ins outs (objDir := objDir)).toBaseIO
+    match r with
+    | .error e =>
       ok := false
-      IO.println s!"  FAIL raw drive (build {pass}): got {got} want {want}"
-    JIT.destroy h
+      IO.println s!"  FAIL build {pass} ({objDir}): {(toString e).take 200}"
+    | .ok sim =>
+      let h := sim.handle
+      JIT.reset h
+      -- input slots: en 0, b 1, w 2..4 (low word first)
+      let drive (en b w0 w1 w2 : UInt64) : IO Unit := do
+        JIT.setInput h 0 en; JIT.setInput h 1 b
+        JIT.setInput h 2 w0; JIT.setInput h 3 w1; JIT.setInput h 4 w2
+        JIT.evalTick h
+      drive 2 0x3f 0xffffffff 0xffffffff 0xffffffff
+      drive 0 0 0 0 0
+      -- output slots: ob 0, ow 1..3, oen 4; read = registers before this edge
+      let mut got : List Nat := []
+      for i in [:5] do
+        got := got ++ [(← JIT.getOutput h i.toUInt32).toNat]
+      let want := [0x1f, 0xffffffff, 0xffffffff, 0xff, 0]
+      if got != want then
+        ok := false
+        IO.println s!"  FAIL raw drive (build {pass}): got {got} want {want}"
+      JIT.destroy h
   IO.println s!"{if ok then "ok  " else "FAIL"} raw drives masked to port width, relative build directory reused"
   return ok
 
@@ -137,10 +145,10 @@ def main : IO UInt32 := do
                           _gen_w := BitVec.ofNat 72 w }
     Sparkle.Core.Sim.Sim.step j inp
     Sparkle.Core.Sim.Sim.step vs inp
-    -- compare the raw output slots: acc (1 slot) and wr (72 bits: 3 slots)
+    -- compare the raw output slots of the packed 80-bit port
     let mut gj : List Nat := []
     let mut gv : List Nat := []
-    for i in [:4] do
+    for i in [:3] do
       gj := gj ++ [(← Sparkle.Core.JIT.JIT.getOutput j.handle i.toUInt32).toNat]
       gv := gv ++ [(← Sparkle.Core.JIT.JIT.getOutput v.handle i.toUInt32).toNat]
     let want := model[n]!
