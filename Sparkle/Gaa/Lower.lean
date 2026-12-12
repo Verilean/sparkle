@@ -106,4 +106,49 @@ theorem counter_cycle (s : St counterΓ) (x : In counterΔ) :
     · simp only [counter_guard_up, counter_guard_down, decide_eq_true_eq, h1, h2, ite_false,
         List.find?, counterNext, cnt0]
 
+/-- Register tuple of the counter circuit at cycle `t`. -/
+def counterState (inc dec : Signal defaultDomain Bool) (t : Nat) : St counterΓ :=
+  fun i => match i with | ⟨0, _⟩ => (counterSig inc dec).val t
+
+theorem counterΓ_fin (i : Fin counterΓ.length) : i = r0 := by
+  obtain ⟨k, hk⟩ := i
+  have : k = 0 := by simp [counterΓ] at hk; omega
+  subst this; rfl
+
+theorem fired_nil_hold (sched : List (Rule Γ Δ)) (s : St Γ) (x : In Δ)
+    (h : fired sched s x = []) : cycle sched s x = s := by
+  funext i
+  simp [cycle, h]
+
+/-- **T4 for the counter.**  The register tuple of the generated Signal is the
+stage (a) `cycle` iterate of `counterSched` from `counterInit`; every register holds
+when no rule fires; the output at cycle `t` is the return expression `cntE` on the
+state and input of cycle `t`. -/
+theorem counter_T4 (inc dec : Signal defaultDomain Bool) :
+    counterState inc dec 0 = counterInit ∧
+    (∀ t, counterState inc dec (t + 1) =
+      cycle counterSched (counterState inc dec t) (counterIn inc dec t)) ∧
+    (∀ t, fired counterSched (counterState inc dec t) (counterIn inc dec t) = [] →
+      counterState inc dec (t + 1) = counterState inc dec t) ∧
+    (∀ t, (counterSig inc dec).val t =
+      cntE.denote (counterState inc dec t) (counterIn inc dec t)) := by
+  have hstep : ∀ t, counterState inc dec (t + 1) =
+      cycle counterSched (counterState inc dec t) (counterIn inc dec t) := by
+    intro t
+    funext i
+    rw [counterΓ_fin i, counter_cycle]
+    show (counterSig inc dec).val (t + 1) = _
+    rw [counterSig_val]
+    simp only [counterRec, counterNext, counterIn, cnt0, counterState, bitOf, counterSig_val]
+    cases inc.val t <;> cases dec.val t <;> simp [i0, i1, r0]
+  refine ⟨?_, hstep, ?_, ?_⟩
+  · funext i
+    rw [counterΓ_fin i]
+    show (counterSig inc dec).val 0 = _
+    rw [counterSig_val]; rfl
+  · intro t h
+    rw [hstep, fired_nil_hold _ _ _ h]
+  · intro t
+    rfl
+
 end Sparkle.Gaa.Lower
