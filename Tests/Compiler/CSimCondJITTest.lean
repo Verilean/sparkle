@@ -16,6 +16,12 @@
     `b2 = 1`: `~b2 = 2` is also non-zero, so BOTH registers update.
     Grouped as `if (b2) … else …` one of them was lost.
     Control: the same on the 1-bit `b1`, where exactly one updates.
+  * Memory ports.  Four 4×4-bit memories, each with one port expression
+    that wraps at its width: the write enable `s + t` (2 bits), the write
+    address `p + q`, the write data `d + d` (4 bits), and a synchronous
+    read address `p + q`.  The other ports are plain inputs (`ra`, `d`,
+    the 1-bit `w1`).  Four write cycles, then four read cycles whose
+    outputs are compared.
 
   Exit 0 on success.   Run:  lake exe csim-cond-jit-test
 -/
@@ -126,10 +132,84 @@ def runOne (fused : Bool) : IO Bool := do
   IO.println s!"{if ok then "ok  " else "FAIL"} {label}: {stimulus.length} cycles × {outs.length} outputs"
   return ok
 
+/-! ## Memory ports at their own widths -/
+
+def memOuts : List String := ["o_e", "o_a", "o_d", "o_l"]
+
+def memModule : Module :=
+  let r (n : String) := Expr.ref n
+  let pq := Expr.op .add [r "p", r "q"]           -- 2 bits, wraps
+  let st := Expr.op .add [r "s", r "t"]           -- 2 bits, wraps
+  let dd := Expr.op .add [r "d", r "d"]           -- 4 bits, wraps
+  { name := "MemPorts"
+    inputs := [⟨"clk", .bit⟩, ⟨"p", bv 2⟩, ⟨"q", bv 2⟩, ⟨"s", bv 2⟩, ⟨"t", bv 2⟩,
+               ⟨"d", bv 4⟩, ⟨"ra", bv 2⟩, ⟨"w1", .bit⟩]
+    outputs := memOuts.map (⟨·, bv 4⟩)
+    wires := [⟨"rd_e", bv 4⟩, ⟨"rd_a", bv 4⟩, ⟨"rd_d", bv 4⟩, ⟨"rd_l", bv 4⟩]
+    body :=
+      [ .memory "mE" 2 4 "clk" (r "ra") (r "d") st (r "ra") "rd_e" (comboRead := true)
+      , .memory "mA" 2 4 "clk" pq (r "d") (r "w1") (r "ra") "rd_a" (comboRead := true)
+      , .memory "mD" 2 4 "clk" (r "ra") dd (r "w1") (r "ra") "rd_d" (comboRead := true)
+      , .memory "mL" 2 4 "clk" (r "ra") (r "d") (r "w1") pq "rd_l"
+      , .assign "o_e" (r "rd_e"), .assign "o_a" (r "rd_a")
+      , .assign "o_d" (r "rd_d"), .assign "o_l" (r "rd_l") ] }
+
+def memDesign : Design := { topModule := "MemPorts", modules := [memModule] }
+
+/-- Inputs per cycle: (p, q, s, t, d, ra, w1).  Writes, then reads. -/
+def memWrites : List (Nat × Nat × Nat × Nat × Nat × Nat × Nat) :=
+  [(1, 3, 1, 3, 5, 0, 1), (2, 3, 1, 0, 7, 1, 1), (1, 1, 2, 0, 9, 2, 1), (0, 0, 2, 2, 12, 3, 1)]
+def memReads : List (Nat × Nat × Nat × Nat × Nat × Nat × Nat) :=
+  [(2, 3, 0, 0, 0, 0, 0), (3, 3, 0, 0, 0, 1, 0), (1, 3, 0, 0, 0, 2, 0), (3, 0, 0, 0, 0, 3, 0)]
+
+/-- Outputs after each read cycle: the rows written in the write cycles. -/
+def memExpected : List (List Nat) := Id.run do
+  let mut mE := #[0, 0, 0, 0]; let mut mA := #[0, 0, 0, 0]
+  let mut mD := #[0, 0, 0, 0]; let mut mL := #[0, 0, 0, 0]
+  for (p, q, s, t, d, ra, w1) in memWrites do
+    if (s + t) % 4 != 0 then mE := mE.set! ra d
+    if w1 != 0 then
+      mA := mA.set! ((p + q) % 4) d
+      mD := mD.set! ra ((d + d) % 16)
+      mL := mL.set! ra d
+  return memReads.map fun (p, q, _, _, _, ra, _) =>
+    [mE[ra]!, mA[ra]!, mD[ra]!, mL[(p + q) % 4]!]
+
+def runMem (fused : Bool) : IO Bool := do
+  let label := if fused then "fused-local" else "default"
+  let dir := ".lake/build/csim-cond-jit"
+  IO.FS.createDirAll dir
+  let path := s!"{dir}/mem-{label}_jit.c"
+  IO.FS.writeFile path (Sparkle.Backend.CSim.toCJIT memDesign (fusedLocalWires := fused))
+  let h ← JIT.compileAndLoad path
+  JIT.reset h
+  let step (v : Nat × Nat × Nat × Nat × Nat × Nat × Nat) : IO Unit := do
+    let (p, q, s, t, d, ra, w1) := v
+    -- the clock is not an input port: p 0 … w1 6
+    for (x, i) in [p, q, s, t, d, ra, w1].zipIdx do
+      JIT.setInput h i.toUInt32 x.toUInt64
+    JIT.evalTick h
+    JIT.eval h
+  for v in memWrites do step v
+  let mut ok := true
+  for (v, want, cyc) in memReads.zip (memExpected.zip (List.range memReads.length)) do
+    step v
+    let mut got : List Nat := []
+    for i in [:memOuts.length] do
+      got := got ++ [(← JIT.getOutput h i.toUInt32).toNat]
+    if got != want then
+      ok := false
+      IO.println s!"  FAIL mem {label} read cycle {cyc} {v}: {memOuts.zip got} want {want}"
+  JIT.destroy h
+  IO.println s!"{if ok then "ok  " else "FAIL"} mem {label}: {memReads.length} read cycles × {memOuts.length} outputs"
+  return ok
+
 end Sparkle.Test.CSimCondJIT
 
 open Sparkle.Test.CSimCondJIT in
 def main : IO UInt32 := do
   let d ← runOne false
   let f ← runOne true
-  return if d && f then 0 else 1
+  let md ← runMem false
+  let mf ← runMem true
+  return if d && f && md && mf then 0 else 1
