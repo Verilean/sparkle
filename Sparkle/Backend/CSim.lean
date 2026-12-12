@@ -852,6 +852,14 @@ partial def emitExpr (typeMap : TypeMap) (e : Expr) : String :=
         s!"({emitExpr typeMap arg1} {emitCOperator operator} {emitExpr typeMap arg2})"
     | _ => s!"/* ERROR: operator with wrong arity */"
 
+/-- A condition as C: its truth value at its OWN width.  Every `if`, `&&`
+    and `?:` built from an IR condition goes through here, as the `.mux`
+    arm of `emitExpr` does: a 4-bit `x+y` with x=15, y=1 is 0 in hardware
+    but 16 in the C scalar, so the raw `emitExpr` text takes the wrong
+    branch. -/
+def emitCond (typeMap : TypeMap) (c : Expr) : String :=
+  maskOperandExact typeMap (inferExprWidth typeMap c) c (emitExpr typeMap c)
+
 /-- A scalar register's update for the fused eval_tick.  A register whose
     next value is a chain that ends in "keep the current value" is given
     as its arms, so that several registers can share the tests they have
@@ -1063,13 +1071,13 @@ private partial def muxTreeLines (typeMap : TypeMap) (lhsName : String)
     let run := (arms.takeWhile fun (c, _) => c.head? == some p)
     let others := arms.drop run.length
     if run.length ≤ 1 then
-      let cond := String.intercalate " && " ((p :: ps).map (emitExpr typeMap))
+      let cond := String.intercalate " && " ((p :: ps).map (emitCond typeMap))
       (match take indent v with
         | .inl one => [s!"{indent}if ({cond}) \{ {one} }"]
         | .inr ls => [s!"{indent}if ({cond}) \{"] ++ ls ++ [s!"{indent}}"]) ++
         muxTreeLines typeMap lhsName maskFn hold indent rest
     else
-      [s!"{indent}if ({emitExpr typeMap p}) \{"] ++
+      [s!"{indent}if ({emitCond typeMap p}) \{"] ++
         muxTreeLines typeMap lhsName maskFn hold (indent ++ "  ") (run.map fun (c, v) => (c.drop 1, v)) ++
         [s!"{indent}}"] ++
         muxTreeLines typeMap lhsName maskFn hold indent others
@@ -1119,8 +1127,12 @@ private def GuardFamily.has (fam : GuardFamily) (lead : Expr) : Bool :=
     | .op .eq [y, .const c _] => y == x && c ≥ 0
     | _ => false
 
-/-- The family the leading tests of one register's arms belong to. -/
-private def guardFamilyOf (leads : List Expr) : Option GuardFamily :=
+/-- The family the leading tests of one register's arms belong to.
+
+    `b` / `!b` is exclusive only when `b` is a C boolean (0 or 1): for a
+    multi-bit `b`, `.op .not [b]` is the bitwise complement, and b = 1 at
+    2 bits makes both `b` and `~b` (= 2) true. -/
+private def guardFamilyOf (typeMap : TypeMap) (leads : List Expr) : Option GuardFamily :=
   match leads with
   | [] => none
   | l :: _ =>
@@ -1133,7 +1145,8 @@ private def guardFamilyOf (leads : List Expr) : Option GuardFamily :=
     | some f => some f
     | none =>
       let b := match l with | .op .not [q] => q | q => q
-      if leads.all ((GuardFamily.bool b).has ·) then some (.bool b) else none
+      if isCBool typeMap b && leads.all ((GuardFamily.bool b).has ·) then some (.bool b)
+      else none
 
 private structure ClusterItem where
   name  : String
@@ -1151,8 +1164,8 @@ private def ClusterItem.leads (it : ClusterItem) : Option (List Expr) :=
     | some l, some ls => some (l :: ls)
     | _, _ => none) (some [])
 
-private def ClusterItem.family (it : ClusterItem) : Option GuardFamily :=
-  it.leads.bind guardFamilyOf
+private def ClusterItem.family (typeMap : TypeMap) (it : ClusterItem) : Option GuardFamily :=
+  it.leads.bind (guardFamilyOf typeMap)
 
 private def ClusterItem.inFamily (it : ClusterItem) (fam : GuardFamily) : Bool :=
   match it.leads with
@@ -1199,7 +1212,7 @@ private partial def clusterLines (typeMap : TypeMap) (indent : String)
     let first := (ready.head?).getD remaining.head!
     -- the family that the most ready registers belong to
     let best : Option (GuardFamily × Nat) := ready.foldl (fun best it =>
-      match it.family with
+      match it.family typeMap with
       | none => best
       | some fam =>
         let n := (ready.filter (·.inFamily fam)).length
@@ -1238,9 +1251,9 @@ private partial def clusterLines (typeMap : TypeMap) (indent : String)
       let complement (a b : Expr) : Bool := a == .op .not [b] || b == .op .not [a]
       for ((m, body), i) in blocks.zip (List.range blocks.length) do
         let head :=
-          if i == 0 then s!"{indent}if ({emitExpr typeMap m}) \{"
+          if i == 0 then s!"{indent}if ({emitCond typeMap m}) \{"
           else if blocks.length == 2 && complement m (blocks.head!.1) then s!"{indent}} else \{"
-          else s!"{indent}} else if ({emitExpr typeMap m}) \{"
+          else s!"{indent}} else if ({emitCond typeMap m}) \{"
         out := (out.push head) ++ body.toArray
       out := out.push s!"{indent}}"
   -- (fuel exhausted cannot happen; emit what is left rather than lose it)
@@ -1387,7 +1400,7 @@ partial def emitStmt (stmt : Stmt) (typeMap : TypeMap)
           -- a C ternary over arrays — invalid C (caught by the memcached
           -- CI job after the flat pending-writes rework changed which
           -- expressions stay inline instead of getting their own wires).
-          let condS := emitExpr typeMap c
+          let condS := emitCond typeMap c
           let (dt, tS) := matWide s!"{label}t" t
           let (df, fS) := matWide s!"{label}e" f
           let tmp := s!"__{label}_{sn}"
@@ -1569,7 +1582,7 @@ partial def emitStmt (stmt : Stmt) (typeMap : TypeMap)
         -- a branch is a `.const` we materialise it to a
         -- temporary first (compound literal slot indexing
         -- isn't valid in C without parens).
-        let condS := emitExpr typeMap cond
+        let condS := emitCond typeMap cond
         -- Both branches materialised through `matWide`, which handles ref /
         -- shift / bitwise / add / sub / compound-literal shapes uniformly.
         let (thenDecl, thenSym) := matWide "muxt" thenVal
@@ -2639,7 +2652,7 @@ def emitModule (m : Module) (design : Option Design := none)
       return guards
     -- `common && (rest1 || rest2 || …)`
     let lazyCond (terms : UseTerms) : String :=
-      let conj (cs : List Expr) : String := String.intercalate " && " (cs.map (emitExpr typeMap))
+      let conj (cs : List Expr) : String := String.intercalate " && " (cs.map (emitCond typeMap))
       match terms with
       | [t] => conj t
       | t0 :: _ =>

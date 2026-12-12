@@ -22,7 +22,8 @@
   operand were multiplied, so q80 and p416 were wrong as well.
 
   Both the raw design and the optimized one (`optimizeDesign`, as
-  `#writeDesign` does) are checked.  Exit 0 on success.
+  `#writeDesign` does) are checked, and the raw one again in the fast
+  configuration (`fusedLocalWires := true`).  Exit 0 on success.
 
   Run:  lake exe wide-mul-jit-test
 -/
@@ -106,11 +107,11 @@ def cases : List (Nat × Nat) :=
   [(0x10000, 0x1000000), (0xFFFFFFFF, 0xFFFFFFFF), (0x12345678, 0x9ABCDEF0),
    (0x80000001, 3), (0, 0xDEADBEEF), (1, 1)]
 
-def runOne (label : String) (d : Design) : IO Bool := do
+def runOne (label : String) (d : Design) (fused : Bool := false) : IO Bool := do
   let dir := ".lake/build/wide-mul-jit"
   IO.FS.createDirAll dir
   let path := s!"{dir}/{label}_jit.c"
-  IO.FS.writeFile path (Sparkle.Backend.CSim.toCJIT d)
+  IO.FS.writeFile path (Sparkle.Backend.CSim.toCJIT d (fusedLocalWires := fused))
   let h ← JIT.compileAndLoad path
   let mut ok := true
   for (a, b) in cases do
@@ -134,4 +135,5 @@ open Sparkle.Test.WideMulJIT in
 def main : IO UInt32 := do
   let raw ← runOne "raw" wideMulDesign
   let opt ← runOne "optimized" (Sparkle.IR.Optimize.optimizeDesign wideMulDesign)
-  return if raw && opt then 0 else 1
+  let fused ← runOne "fused-local" wideMulDesign (fused := true)
+  return if raw && opt && fused then 0 else 1

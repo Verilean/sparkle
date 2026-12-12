@@ -167,6 +167,9 @@ jobs:
     - name: "Run C backend wide-multiply JIT test (80/416-bit products at -O2)"
       run: lake exe wide-mul-jit-test
 
+    - name: "Run C backend decision-tree condition JIT test (condition width, exclusive tests)"
+      run: lake exe csim-cond-jit-test
+
     # ---- iverilog round-trip ----
     # End-to-end: Sparkle → SystemVerilog → iverilog → vvp → value
     # check.  Catches emitter defects (e.g. `0'd0`, `(a+1)[7:0]`) that

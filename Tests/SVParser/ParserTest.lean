@@ -3249,5 +3249,58 @@ endmodule
     else IO.println s!"FAIL: default {slow.drop 100} vs fast {fast.drop 100}"; failed := failed + 1
   catch e => IO.println s!"FAIL: {e}"; failed := failed + 1
 
+  -- Test 90: a declaration initializer that differs from the reset value.
+  -- The IR register has one init value.  With a SYNCHRONOUS reset the
+  -- register keeps the declared power-on value and its reset arm stays in
+  -- the data mux.  With an ASYNCHRONOUS reset that would make the reset
+  -- wait for `clk`, so it is refused; a matching initializer keeps the
+  -- asynchronous register as it is.
+  IO.print "  Test 90: declaration initializer vs reset value (sync kept, async match kept, async mismatch refused)... "
+  try
+    let syncV := "
+module sm (input clk, input rst, input en, input [7:0] d, output [7:0] o);
+  reg [7:0] q = 8'd1;
+  always @(posedge clk)
+    if (rst) q <= 8'd0;
+    else if (en) q <= d;
+  assign o = q;
+endmodule
+"
+    let asyncV (init : String) := s!"
+module am (input clk, input rst, input [7:0] d, output [7:0] o);
+  reg [7:0] q = {init};
+  always @(posedge clk or posedge rst)
+    if (rst) q <= 8'd0;
+    else q <= d;
+  assign o = q;
+endmodule
+"
+    -- inputs: clk 0, rst 1, en 2, d 3
+    let held ← jitRun syncV (fun h => do JIT.setInput h 1 0; JIT.setInput h 2 0) 2
+      (fun h => do return [← JIT.getOutput h 0])
+    let reset ← jitRun syncV (fun h => do JIT.setInput h 1 1; JIT.setInput h 2 0) 1
+      (fun h => do return [← JIT.getOutput h 0])
+    let asyncKind : Option Sparkle.IR.Type.ResetKind :=
+      match parseAndLowerFlat (asyncV "8'd0") with
+      | .ok d => (d.modules.flatMap (·.body)).findSome? fun st => match st with
+        | .register "q" _ (_, k) _ _ => some k
+        | _ => none
+      | .error _ => none
+    let refused := match parseAndLowerFlat (asyncV "8'd1") with
+      | .ok _ => none
+      | .error e => some e
+    if held != [1] then
+      IO.println s!"FAIL: sync power-on value {held} (want [1])"; failed := failed + 1
+    else if reset != [0] then
+      IO.println s!"FAIL: sync reset {reset} (want [0])"; failed := failed + 1
+    else if asyncKind != some .asynchronous then
+      IO.println s!"FAIL: matching async register lowered as {repr asyncKind}"; failed := failed + 1
+    else match refused with
+      | none => IO.println "FAIL: async reset with a different initializer was accepted"; failed := failed + 1
+      | some e =>
+        if (e.splitOn "asynchronous reset value").length ≥ 2 then IO.println "PASS"; passed := passed + 1
+        else IO.println s!"FAIL: wrong error: {e}"; failed := failed + 1
+  catch e => IO.println s!"FAIL: {e}"; failed := failed + 1
+
   IO.println s!"\n=== Results: {passed} passed, {failed} failed ==="
   return if failed == 0 then 0 else 1

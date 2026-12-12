@@ -2711,6 +2711,13 @@ def lowerModule (svMod : SVModule) (paramOverrides : List (String × Nat) := [])
           if declInit.isNone || declInit == some initVal then
             let dataExpr := stripResetMux resetName initVal rawData
             body := body.push (.register regName clock (resetName, resetKind) dataExpr initVal)
+          else if resetKind == .asynchronous then
+            -- An asynchronous reset acts without a clock edge.  Moving its
+            -- arm into the data mux (below) would make it wait for `clk`,
+            -- and the IR's one init value cannot hold both the power-on
+            -- value and a different reset value.  Refuse rather than
+            -- emit a different circuit.
+            throw s!"register `{regName}`: declaration initializer {declInit.getD 0} differs from its asynchronous reset value {initVal}; one IR register cannot keep both"
           else
             -- the reset arm stays in the data (`rawData`): the register
             -- loses its own reset, so stripping it would drop the reset
