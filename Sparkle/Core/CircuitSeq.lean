@@ -101,6 +101,25 @@ def SeqCtx.lit (ctx : SeqCtx) (k : Nat) : Lean.MacroM (Lean.TSyntax `term) :=
 def SeqCtx.goto (ctx : SeqCtx) (k : Nat) : Lean.MacroM (Lean.TSyntax `cdoStmt) := do
   `(cdoStmt| $ctx.pc:ident <~ $(← ctx.lit k))
 
+/-- The body of one `step` follows the rules of a top-level `circuit do`
+    body: after its `if`/`match` branches are flattened, a register may be
+    written at most once.  The check runs here, before the step is put
+    inside a generated `match` arm or `if`: there, the ordinary branch
+    flattening keeps only the last of two writes, and `r <~ 1; r <~ 2` would
+    silently become last-write-wins. -/
+def seqCheckStep (ss : Array (Lean.TSyntax `cdoStmt)) : Lean.MacroM Unit := do
+  let flat ← flattenCdoStmts ss
+  let mut seen : Array Lean.Name := #[]
+  for s in flat do
+    match s with
+    | `(cdoStmt| $n:ident <~ $_)
+    | `(cdoStmt| $n:ident <~ $_ ;) =>
+      if seen.contains n.getId then
+        Lean.Macro.throwError
+          s!"circuit seq do: register `{n.getId}` is assigned with `<~` more than once in one `step`; merge the assignments into a single `<~`"
+      seen := seen.push n.getId
+    | _ => pure ()
+
 mutual
 /-- Compile a statement sequence whose first state is `base`; control
     leaves to state `after`.  Returns `(state, statements)` arms. -/
@@ -120,7 +139,9 @@ partial def seqCompile (ctx : SeqCtx) (stmts : Array (Lean.TSyntax `seqStmt))
 partial def seqCompileOne (ctx : SeqCtx) (s : Lean.TSyntax `seqStmt) (p next : Nat) :
     Lean.MacroM (Array (Nat × Array (Lean.TSyntax `cdoStmt))) := do
   match s with
-  | `(seqStmt| step $ss*) => return #[(p, ss.push (← ctx.goto next))]
+  | `(seqStmt| step $ss*) =>
+    seqCheckStep ss
+    return #[(p, ss.push (← ctx.goto next))]
   | `(seqStmt| pause) => return #[(p, #[← ctx.goto next])]
   | `(seqStmt| halt) => return #[(p, #[])]
   | `(seqStmt| waitUntil $c) =>
@@ -132,6 +153,7 @@ partial def seqCompileOne (ctx : SeqCtx) (s : Lean.TSyntax `seqStmt) (p next : N
       -- Test and body share one state: run the body and stay while `c`.
       match body[0]! with
       | `(seqStmt| step $ss*) =>
+        seqCheckStep ss
         return #[(p, #[← `(cdoStmt| if $c then $ss* else $g:cdoStmt)])]
       | _ => Lean.Macro.throwUnsupported
     else
@@ -162,10 +184,12 @@ macro_rules
     let mut program : Array (Lean.TSyntax `seqStmt) := #[]
     let mut retStmt : Option (Lean.TSyntax `cdoStmt) := none
     for item in items do
+      -- `return` is the last statement: nothing, not even a second
+      -- `return`, may follow it.
+      if retStmt.isSome then
+        Lean.Macro.throwError "circuit seq do: `return` must be the last statement (exactly one `return`, after the program)"
       match item with
       | `(seqTop| $s:seqStmt) =>
-        if retStmt.isSome then
-          Lean.Macro.throwError "circuit seq do: `return` must come after the program"
         program := program.push s
       | `(seqTop| $s:cdoStmt) =>
         match s with
