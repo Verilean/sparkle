@@ -2355,3 +2355,10 @@ lean_exe «ed25519-point-hw-busy-start-probe» where
 lean_exe «g2-point-hw-busy-start-probe» where
   root := `Tests.Drivers.G2PointHWBusyStartProbeMain
   supportInterpreter := true
+
+-- GAA stage (a): typed rule core and scheduler theorems (notes/gaa/design.md)
+lean_lib «Sparkle.Gaa» where
+  roots := #[`Sparkle.Gaa.Core, `Sparkle.Gaa.Theorems]
+
+lean_lib «Tests.Gaa.CoreTest» where
+  roots := #[`Tests.Gaa.CoreTest]
