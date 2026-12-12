@@ -1913,30 +1913,36 @@ partial def emitStmt (stmt : Stmt) (typeMap : TypeMap)
     -- read-modify-write that firtool's byte-enable SRAMs generate lands
     -- exactly there.  Materialise such data into a temp array first, one
     -- 32-bit slot at a time, then memcpy the temp into the row.
+    -- Ports are tested and indexed at their own widths: an enable `x + y`
+    -- that wraps to 0, or an address that wraps past 2^addrWidth, is
+    -- wider in its C scalar (and an unmasked address writes outside the
+    -- array).  Narrow write data is stored at the row's width.
+    let addrC := fun (a : Expr) => maskOperandExact typeMap addrWidth a (emitExpr typeMap a)
     let writeLines := (writePorts.zipIdx).flatMap fun ((a, d, en), pi) =>
+      let en' := emitCond typeMap en
       match en with
       | .const 0 _ => []   -- dead port
       | _ =>
         if dataWidth > 64 then
           match d with
           | .ref _ =>
-            [s!"        if ({emitExpr typeMap en}) memcpy({memName}[{emitExpr typeMap a}], {emitExpr typeMap d}, sizeof({memName}[0]));"]
+            [s!"        if ({en'}) memcpy({memName}[{addrC a}], {emitExpr typeMap d}, sizeof({memName}[0]));"]
           | _ =>
             let tmp := s!"__mw{pi}_{memName}"
             let nWords := (dataWidth + 31) / 32
             [ s!"        \{ uint32_t {tmp}[{nWords}];"
             , s!"          memcpy({tmp}, {emitExpr typeMap d}, sizeof({tmp}));"
-            , s!"          if ({emitExpr typeMap en}) memcpy({memName}[{emitExpr typeMap a}], {tmp}, sizeof({tmp})); }" ]
+            , s!"          if ({en'}) memcpy({memName}[{addrC a}], {tmp}, sizeof({tmp})); }" ]
         else
-          [s!"        if ({emitExpr typeMap en}) {memName}[{emitExpr typeMap a}] = {emitExpr typeMap d};"]
+          [s!"        if ({en'}) {memName}[{addrC a}] = {maskOperandExact typeMap dataWidth d (emitExpr typeMap d)};"]
     let zeroLine := s!"        memset({memName}, 0, sizeof({memName}));"
     if comboRead then
       let readLines := readPorts.map fun (a, rd) =>
         let rdName := sanitizeName rd
         if dataWidth > 64 then
-          s!"        memcpy({rdName}, {memName}[{emitExpr typeMap a}], sizeof({rdName}));"
+          s!"        memcpy({rdName}, {memName}[{addrC a}], sizeof({rdName}));"
         else
-          s!"        {rdName} = {memName}[{emitExpr typeMap a}];"
+          s!"        {rdName} = {memName}[{addrC a}];"
       { declarations := [memDecl] ++ rdDecls
       , evalBody := readLines
       , tickBody := writeLines
@@ -1949,7 +1955,7 @@ partial def emitStmt (stmt : Stmt) (typeMap : TypeMap)
       let latchDecls := (readPorts.zipIdx).map fun (_, i) =>
         s!"    {addrType} {latchName i};"
       let latchSets := (readPorts.zipIdx).map fun ((a, _), i) =>
-        s!"        {latchName i} = {emitExpr typeMap a};"
+        s!"        {latchName i} = {addrC a};"
       let readTickLines := (readPorts.zipIdx).map fun ((_, rd), i) =>
         let rdName := sanitizeName rd
         if dataWidth > 64 then

@@ -23,7 +23,9 @@
 
   Both the raw design and the optimized one (`optimizeDesign`, as
   `#writeDesign` does) are checked, and the raw one again in the fast
-  configuration (`fusedLocalWires := true`).  Exit 0 on success.
+  configuration (`fusedLocalWires := true`), where the step that runs is
+  `eval_tick` and the outputs are compared right after it.  Exit 0 on
+  success.
 
   Run:  lake exe wide-mul-jit-test
 -/
@@ -117,7 +119,8 @@ def runOne (label : String) (d : Design) (fused : Bool := false) : IO Bool := do
   for (a, b) in cases do
     JIT.setInput h 0 a.toUInt64
     JIT.setInput h 1 b.toUInt64
-    JIT.eval h
+    -- the fast configuration's step is the fused `eval_tick`
+    if fused then JIT.evalTick h else JIT.eval h
     let want := expected a b
     for ((p, k, _), i) in outWords.zipIdx do
       let got := (← JIT.getOutput h i.toUInt32).toNat
