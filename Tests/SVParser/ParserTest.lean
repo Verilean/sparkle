@@ -1234,7 +1234,7 @@ endmodule
       -- Dump generated C++ snippet for debugging
       let lines := cpp.splitOn "\n"
       let memLines := lines.filter fun l => (l.splitOn "memory[").length > 1
-      for l in memLines.take 5 do IO.println s!"  {l.trim}"
+      for l in memLines.take 5 do IO.println s!"  {l.trimAscii.toString}"
       failed := failed + 1
   catch e => IO.println s!"FAIL: {e}"; failed := failed + 1
   -- Tests multi-bit replication used by PicoRV32: {2{reg_op2[15:0]}}
@@ -2492,6 +2492,814 @@ endmodule
     else
       IO.println s!"FAIL: {r} (want [1]; 0 = the amount was read as a pointer)"
       failed := failed + 1
+  catch e => IO.println s!"FAIL: {e}"; failed := failed + 1
+
+  -- Tests 64–76: found by round-tripping PicoRV32 and VexRiscv
+  -- (bench/cpus).  Each is the minimal form of one miscompile or parse
+  -- failure those cores exposed.
+
+  -- Test 64 (VexRiscv, every file): `always @(*) begin` on one line.  The
+  -- `(* … *)` attribute stripper read the `(*` of `@(*)` as an attribute
+  -- opener and deleted the rest of the line.
+  IO.print "  Test 64: always @(*) survives attribute stripping... "
+  try
+    let v := "
+module ac (input [7:0] a, input s, output reg [7:0] y);
+  always @(*) begin
+    y = a;
+    if (s) begin
+      y = 8'h55;
+    end
+  end
+endmodule
+"
+    let r ← jitRun v (fun h => do JIT.setInput h 0 3; JIT.setInput h 1 1) 1
+      (fun h => do return [← JIT.getOutput h 0])
+    if r == [0x55] then IO.println "PASS"; passed := passed + 1
+    else IO.println s!"FAIL: {r} (want [85])"; failed := failed + 1
+  catch e => IO.println s!"FAIL: {e}"; failed := failed + 1
+
+  -- Test 65 (VexRiscv MulPlugin): `<<<` is a left shift.
+  IO.print "  Test 65: <<< parses as a left shift... "
+  try
+    let v := "
+module asl (input [7:0] a, output [15:0] y);
+  assign y = ({8'd0, a} <<< 4'd4);
+endmodule
+"
+    let r ← jitRun v (fun h => do JIT.setInput h 0 0x12) 1
+      (fun h => do return [← JIT.getOutput h 0])
+    if r == [0x120] then IO.println "PASS"; passed := passed + 1
+    else IO.println s!"FAIL: {r} (want [288])"; failed := failed + 1
+  catch e => IO.println s!"FAIL: {e}"; failed := failed + 1
+
+  -- Test 66 (VexRiscv InstructionCache `banks_0`): `x[i]` is a memory
+  -- read when the module DECLARES `x` as an unpacked array, whatever its
+  -- name.  The name heuristic alone lowered it as a bit-select.
+  IO.print "  Test 66: declared arrays are memories regardless of name... "
+  try
+    let v := "
+module mrd (input clk, input we, input [3:0] wa, input [7:0] wd, input [3:0] ra, output [7:0] q);
+  reg [7:0] banks_0 [0:15];
+  reg [7:0] r;
+  always @(posedge clk) begin
+    if (we) begin
+      banks_0[wa] <= wd;
+    end
+  end
+  always @(posedge clk) begin
+    r <= banks_0[ra];
+  end
+  assign q = r;
+endmodule
+"
+    let r ← jitRun v
+      (fun h => do JIT.setInput h 0 1; JIT.setInput h 1 5; JIT.setInput h 2 0xab; JIT.setInput h 3 5) 4
+      (fun h => do return [← JIT.getOutput h 0])
+    if r == [0xab] then IO.println "PASS"; passed := passed + 1
+    else IO.println s!"FAIL: {r} (want [171])"; failed := failed + 1
+  catch e => IO.println s!"FAIL: {e}"; failed := failed + 1
+
+  -- Test 67 (VexRiscv DataCache `tagsWriteLastCmd_*`): a register nothing
+  -- reads kept its `always_ff` but lost its declaration, so the emitted
+  -- Verilog did not compile.  (The undriven output keeps dead registers
+  -- alive: the optimizer's reachability pruning is fail-safe there.)
+  IO.print "  Test 67: a kept register keeps its declaration... "
+  try
+    let v := "
+module ur (input clk, input [7:0] d, output [7:0] q, output nc);
+  reg [7:0] seen;
+  reg [7:0] r;
+  always @(posedge clk) begin
+    seen <= d;
+    r <= d;
+  end
+  assign q = r;
+endmodule
+"
+    match parseAndLowerHierarchical v with
+    | .error e => IO.println s!"FAIL: lower error {e}"; failed := failed + 1
+    | .ok design =>
+      let sv := toVerilogDesign design
+      if containsSubstr sv "seen <=" && !containsSubstr sv "logic [7:0] seen" then
+        IO.println "FAIL: `seen` is assigned but not declared"; failed := failed + 1
+      else IO.println "PASS"; passed := passed + 1
+  catch e => IO.println s!"FAIL: {e}"; failed := failed + 1
+
+  -- Test 68 (VexRiscv DataCache `io_mem_cmd_payload_address[4:0] = 0`): a
+  -- part-select write in `always @*` replaces only its field.
+  IO.print "  Test 68: blocking part-select write keeps the other bits... "
+  try
+    let v := "
+module pb (input [31:0] a, input c, output reg [31:0] y);
+  always @(*) begin
+    y = a;
+    if (c) begin
+      y[4:0] = 5'h00;
+    end
+  end
+endmodule
+"
+    let r ← jitRun v (fun h => do JIT.setInput h 0 0xdeadbeef; JIT.setInput h 1 1) 1
+      (fun h => do return [← JIT.getOutput h 0])
+    if r == [0xdeadbee0] then IO.println "PASS"; passed := passed + 1
+    else IO.println s!"FAIL: {r} (want [3735928544]; 0 = the whole vector was replaced)"; failed := failed + 1
+  catch e => IO.println s!"FAIL: {e}"; failed := failed + 1
+
+  -- Test 69 (VexRiscv DataCache flusher): `c <= c + 1; c[7] <= 1'b1` in a
+  -- clocked block sets one bit on top of the earlier write.
+  IO.print "  Test 69: non-blocking part-select write layers on earlier writes... "
+  try
+    let v := "
+module pn (input clk, input reset, input a, input b, output [7:0] q);
+  reg [7:0] c;
+  always @(posedge clk) begin
+    if (reset) begin
+      c <= 8'h00;
+    end else begin
+      if (a) begin
+        c <= (c + 8'h01);
+        if (b) begin
+          c[7] <= 1'b1;
+        end
+      end
+    end
+  end
+  assign q = c;
+endmodule
+"
+    let r ← jitRun v
+      (fun h => do
+        JIT.setInput h 0 1; JIT.evalTick h
+        JIT.setInput h 0 0; JIT.setInput h 1 1; JIT.setInput h 2 1) 3
+      (fun h => do return [← JIT.getOutput h 0])
+    -- outputs are those of the last evaluation: the state after 2 ticks
+    if r == [0x82] then IO.println "PASS"; passed := passed + 1
+    else IO.println s!"FAIL: {r} (want [130]; 1 = the bit write replaced the register)"; failed := failed + 1
+  catch e => IO.println s!"FAIL: {e}"; failed := failed + 1
+
+  -- Test 70 (PicoRV32): a reset tested in a plain `@(posedge clk)` block is
+  -- synchronous; it is asynchronous only when the sensitivity list names it.
+  IO.print "  Test 70: reset kind follows the sensitivity list... "
+  try
+    let v := "
+module rs (input clk, input resetn, input rst_n, input d, output q1, output q2);
+  reg a;
+  reg b;
+  always @(posedge clk) begin
+    if (!resetn) a <= 1'b0;
+    else a <= d;
+  end
+  always @(posedge clk or negedge rst_n) begin
+    if (!rst_n) b <= 1'b0;
+    else b <= d;
+  end
+  assign q1 = a;
+  assign q2 = b;
+endmodule
+"
+    match parseAndLowerHierarchical v with
+    | .error e => IO.println s!"FAIL: lower error {e}"; failed := failed + 1
+    | .ok design =>
+      let sv := toVerilogDesign design
+      if containsSubstr sv "or posedge _rst_resetn_inv" then
+        IO.println "FAIL: the synchronous reset became asynchronous"; failed := failed + 1
+      else if !containsSubstr sv "or posedge _rst_rst_n_inv" then
+        IO.println "FAIL: the asynchronous reset lost its edge"; failed := failed + 1
+      else IO.println "PASS"; passed := passed + 1
+  catch e => IO.println s!"FAIL: {e}"; failed := failed + 1
+
+  -- Test 71 (VexRiscv `pc >>> 2'd2`): `>>>` is arithmetic only on a signed
+  -- left operand.
+  IO.print "  Test 71: >>> is logical on unsigned, arithmetic on signed... "
+  try
+    let v := "
+module sh (input [31:0] a, input signed [31:0] b, output [31:0] y1, output [31:0] y2);
+  assign y1 = (a >>> 2'd2);
+  assign y2 = (b >>> 2'd2);
+endmodule
+"
+    let r ← jitRun v (fun h => do JIT.setInput h 0 0x80000000; JIT.setInput h 1 0x80000000) 1
+      (fun h => do return [← JIT.getOutput h 0, ← JIT.getOutput h 1])
+    -- The emitted arithmetic shift must be self-determined: inside a mux
+    -- with an unsigned arm, Verilog would otherwise make it logical.
+    let sv := match parseAndLowerHierarchical v with
+      | .ok design => toVerilogDesign design
+      | .error _ => ""
+    if r != [0x20000000, 0xe0000000] then
+      IO.println s!"FAIL: {r} (want [536870912, 3758096384])"; failed := failed + 1
+    else if !containsSubstr sv "$unsigned($signed(b) >>>" then
+      IO.println "FAIL: emitted >>> is not wrapped in $unsigned(...)"; failed := failed + 1
+    else IO.println "PASS"; passed := passed + 1
+  catch e => IO.println s!"FAIL: {e}"; failed := failed + 1
+
+  -- Test 72 (VexRiscv StreamFifoLowLatency): `.q(w[7:0])` selecting the
+  -- whole of `w` is a plain connection to `w`.  As a slice, the child's
+  -- output was never copied back in the C simulation.
+  IO.print "  Test 72: whole-range instance connection is a plain reference... "
+  try
+    let v := "
+module wc_child (input [7:0] d, output [7:0] q);
+  assign q = d + 8'd1;
+endmodule
+module wc (input [7:0] x, output [7:0] y);
+  wire [7:0] w;
+  wc_child c (.d(x[7:0]), .q(w[7:0]));
+  assign y = w;
+endmodule
+"
+    match parseAndLowerHierarchical v with
+    | .error e => IO.println s!"FAIL: lower error {e}"; failed := failed + 1
+    | .ok design =>
+      let plain := design.modules.any fun m => m.body.any fun st => match st with
+        | .inst _ _ conns => conns.any fun c => match c with
+          | ("q", .ref "w") => true
+          | _ => false
+        | _ => false
+      if plain then IO.println "PASS"; passed := passed + 1
+      else IO.println "FAIL: the output connection is not `.ref w`"; failed := failed + 1
+  catch e => IO.println s!"FAIL: {e}"; failed := failed + 1
+
+  -- Test 73 (PicoRV32 branch/JAL offsets): `r <= $signed({…})` in one
+  -- branch of an `if`.  The lowering turns the `if` into a mux; the sign
+  -- extension must not depend on where a shift truncates or on the
+  -- signedness of the mux's other arm, so it is `(zext ^ m) - m` at an
+  -- explicit 32-bit width.
+  IO.print "  Test 73: $signed concat sign-extends inside a lowered mux... "
+  try
+    let v := "
+module se (input clk, input [3:0] a, input s, output [31:0] y);
+  reg [31:0] r;
+  always @(posedge clk) begin
+    if (s) r <= $signed({a[3:0], 1'b0});
+    else r <= 32'd7;
+  end
+  assign y = r;
+endmodule
+"
+    let r ← jitRun v (fun h => do JIT.setInput h 0 8; JIT.setInput h 1 1) 2
+      (fun h => do return [← JIT.getOutput h 0])
+    let sv := match parseAndLowerHierarchical v with
+      | .ok design => toVerilogDesign design
+      | .error _ => ""
+    if r != [0xfffffff0] then
+      IO.println s!"FAIL: {r} (want [4294967280])"; failed := failed + 1
+    else if !containsSubstr sv "{27'd0, " || containsSubstr sv ">>>" then
+      IO.println "FAIL: sign extension is not the 32-bit xor/sub form"; failed := failed + 1
+    else IO.println "PASS"; passed := passed + 1
+  catch e => IO.println s!"FAIL: {e}"; failed := failed + 1
+
+  -- Test 74 (VexRiscv DataCache): `$display` inside an `if` made the
+  -- enclosing statement unparsable; the recovery then flattened the
+  -- `if (reset) … else …`, and the data write overrode the reset.
+  IO.print "  Test 74: a system task does not flatten the enclosing if... "
+  try
+    let v := "
+module dsp (input clk, input reset, input d, output q);
+  reg r;
+  always @(posedge clk) begin
+    if (reset) begin
+      r <= 1'b1;
+    end else begin
+      r <= d;
+      if (!d) begin
+        $display(\"d is low (%d)\", d);
+      end
+    end
+  end
+  assign q = r;
+endmodule
+"
+    let r ← jitRun v (fun h => do JIT.setInput h 0 1; JIT.setInput h 1 0) 1
+      (fun h => do return [← JIT.getOutput h 0])
+    if r == [1] then IO.println "PASS"; passed := passed + 1
+    else IO.println s!"FAIL: {r} (want [1]; 0 = the data write escaped its else branch)"; failed := failed + 1
+  catch e => IO.println s!"FAIL: {e}"; failed := failed + 1
+
+  -- Test 75: an always block the parser cannot read is rejected when it
+  -- drives a signal that is used; it is dropped only when it drives
+  -- nothing that is read (simulation-only debug registers).
+  IO.print "  Test 75: unparsable always block driving a used signal is an error... "
+  try
+    let bad := "
+module bad (input clk, input a, output reg q);
+  always @(posedge clk) begin
+    if (a) begin
+      q <= 1'b1;
+      foo bar baz;
+    end
+  end
+endmodule
+"
+    let harmless := "
+module dbg (input clk, input a, output q);
+  reg [7:0] note;
+  always @(posedge clk) begin
+    if (a) begin
+      note <= 8'd1;
+      foo bar baz;
+    end
+  end
+  assign q = a;
+endmodule
+"
+    match parseAndLowerHierarchical bad, parseAndLowerHierarchical harmless with
+    | .ok _, _ =>
+      IO.println "FAIL: lowered (the block driving `q` was dropped silently)"; failed := failed + 1
+    | .error _, .error e =>
+      IO.println s!"FAIL: the debug-only block was rejected: {e}"; failed := failed + 1
+    | .error _, .ok _ => IO.println "PASS"; passed := passed + 1
+  catch e => IO.println s!"FAIL: {e}"; failed := failed + 1
+
+  -- Test 76 (PicoRV32): many part-select writes to one register stay
+  -- linear.  The guarded read-modify-write used to mention the running
+  -- value twice — 40 writes meant a 2^40-node expression (out of memory).
+  IO.print "  Test 76: 40 part-select writes to one register stay linear... "
+  try
+    let writes := String.join ((List.range 40).map fun i =>
+      s!"    if (en[{i}]) r[{i}] <= d[{i}];\n")
+    let v := "
+module many (input clk, input [39:0] en, input [39:0] d, output [39:0] q);
+  reg [39:0] r;
+  always @(posedge clk) begin
+" ++ writes ++ "  end
+  assign q = r;
+endmodule
+"
+    let r ← jitRun v (fun h => do JIT.setInput h 0 0xffffffffff; JIT.setInput h 1 0xa5a5a5a5a5) 2
+      (fun h => do return [← JIT.getOutput h 0])
+    if r == [0xa5a5a5a5a5] then IO.println "PASS"; passed := passed + 1
+    else IO.println s!"FAIL: {r} (want [711573677477])"; failed := failed + 1
+  catch e => IO.println s!"FAIL: {e}"; failed := failed + 1
+
+  -- Test 77 (LiteX): a byte-enable memory written in a named block that
+  -- declares its loop variable locally.  Making unparsable statements an
+  -- error (Test 75) rejected this whole block — `integer we_index;` was
+  -- not a statement the parser knew — and with it every LiteX SoC.
+  IO.print "  Test 77: block-local `integer` in a byte-enable memory write (LiteX)... "
+  try
+    let v := "
+module bemem (input clk, input [3:0] adr, input [3:0] we, input [31:0] dat_w, output [31:0] dat_r);
+  reg [31:0] sram[0:15];
+  reg [3:0] sram_adr0;
+  always @(posedge clk) begin : mem_write_block
+    integer we_index;
+    for (we_index = 0; we_index < 4; we_index = we_index + 1)
+      if (we[we_index])
+        sram[adr][we_index*8 +: 8] <= dat_w[we_index*8 +: 8];
+    sram_adr0 <= adr;
+  end
+  assign dat_r = sram[sram_adr0];
+endmodule
+"
+    -- write byte lanes 0 and 2 of word 5; the other two lanes keep 0
+    let r ← jitRun v (fun h => do
+        JIT.setInput h 0 5; JIT.setInput h 1 0b0101; JIT.setInput h 2 0xAABBCCDD) 3
+      (fun h => do return [← JIT.getOutput h 0])
+    if r == [0x00BB00DD] then IO.println "PASS"; passed := passed + 1
+    else IO.println s!"FAIL: {r} (want [12255453] = 0x00BB00DD)"; failed := failed + 1
+  catch e => IO.println s!"FAIL: {e}"; failed := failed + 1
+
+  -- Tests 78-81: the skipped-always check is conservative.
+  let lowers := fun (src : String) => match parseAndLowerHierarchical src with
+    | .ok _ => true | .error _ => false
+  -- Test 78: increments and compound assignments are assignments.
+  IO.print "  Test 78: ++/--/compound assignment in an unparsable block driving a used signal is an error... "
+  try
+    let mk := fun (stmt : String) => s!"
+module bad (input clk, input a, output q);
+  reg [7:0] cnt;
+  always @(posedge clk) begin
+    {stmt}
+    foo bar baz;
+  end
+  assign q = cnt[0];
+endmodule
+"
+    let stmts := ["cnt++;", "cnt--;", "++cnt;", "--cnt;", "cnt += 1;", "cnt -= 1;",
+      "cnt |= 1;", "cnt &= 1;", "cnt ^= 1;", "cnt <<= 1;", "cnt >>= 1;",
+      "cnt <<<= 1;", "cnt >>>= 1;", "cnt[3:0] += 1;", "{cnt} *= 2;"]
+    match stmts.find? (fun st => lowers (mk st)) with
+    | some st => IO.println s!"FAIL: lowered (`{st}` dropped silently)"; failed := failed + 1
+    | none => IO.println "PASS"; passed := passed + 1
+  catch e => IO.println s!"FAIL: {e}"; failed := failed + 1
+
+  -- Test 79: a skipped block that drives only a register's clock or reset.
+  IO.print "  Test 79: skipped block driving only an internal clock/reset is an error... "
+  try
+    let clkMod := fun (stmt : String) => s!"
+module bad (input clk, input d, output reg r);
+  reg ck;
+  always @(posedge clk) begin
+    {stmt}
+    foo bar baz;
+  end
+  always @(posedge ck) r <= d;
+endmodule
+"
+    let rstMod := fun (stmt : String) => s!"
+module bad (input clk, input d, output reg r);
+  reg rstn;
+  always @(posedge clk) begin
+    {stmt}
+    foo bar baz;
+  end
+  always @(posedge clk or negedge rstn)
+    if (!rstn) r <= 1'b0; else r <= d;
+endmodule
+"
+    let a := clkMod "ck++;"
+    let b := clkMod "ck <= ~ck;"
+    let c := rstMod "rstn += 1;"
+    let d := rstMod "rstn <= 1'b1;"
+    match [a, b, c, d].find? lowers with
+    | some src => IO.println s!"FAIL: lowered, dropped silently:{src}"; failed := failed + 1
+    | none => IO.println "PASS"; passed := passed + 1
+  catch e => IO.println s!"FAIL: {e}"; failed := failed + 1
+
+  -- Test 80: debug-only blocks (system tasks, unread names) are accepted and
+  -- leave the module exactly as if the block were absent.
+  IO.print "  Test 80: debug-only skipped block is accepted and the module is unchanged... "
+  try
+    let withDbg := "
+module dbg (input clk, input a, output reg q);
+  reg [7:0] note;
+  integer n;
+  always @(posedge clk) begin
+    q <= a;
+  end
+  always @(posedge clk) begin
+    note++;
+    note += 8'd2;
+    $display(\"q = %d; note <= %d\", q, note);
+    if (a) $write(\"a=1\\n\");
+    foo bar baz;
+  end
+endmodule
+"
+    let without := "
+module dbg (input clk, input a, output reg q);
+  reg [7:0] note;
+  integer n;
+  always @(posedge clk) begin
+    q <= a;
+  end
+endmodule
+"
+    match parseAndLowerHierarchical withDbg, parseAndLowerHierarchical without with
+    | .ok d1, .ok d2 =>
+      if toString (repr d1) == toString (repr d2) then IO.println "PASS"; passed := passed + 1
+      else IO.println "FAIL: the debug-only block changed the module"; failed := failed + 1
+    | .error e, _ => IO.println s!"FAIL: debug-only block rejected: {e}"; failed := failed + 1
+    | _, .error e => IO.println s!"FAIL: control module rejected: {e}"; failed := failed + 1
+  catch e => IO.println s!"FAIL: {e}"; failed := failed + 1
+
+  -- Test 81: a block whose effects cannot be classified is refused even if
+  -- none of the names it visibly assigns is used.
+  IO.print "  Test 81: unclassifiable skipped block is refused... "
+  try
+    let mk := fun (stmt : String) => s!"
+module bad (input clk, input a, output q);
+  reg [7:0] note;
+  always @(posedge clk) begin
+    {stmt}
+    foo bar baz;
+  end
+  assign q = a;
+endmodule
+"
+    let stmts := ["do_something;", "do_something(a);", "$readmemh(\"f.hex\", note);",
+      "force note = 1;", "(a) ++;"]
+    match stmts.find? (fun st => lowers (mk st)) with
+    | some st => IO.println s!"FAIL: accepted `{st}`"; failed := failed + 1
+    | none => IO.println "PASS"; passed := passed + 1
+  catch e => IO.println s!"FAIL: {e}"; failed := failed + 1
+
+  -- Test 83: a VALID always block (it parses) with a state-changing or
+  -- unknown system task is refused; the normal statement parser used to
+  -- accept every `$task` as an empty statement, so `$readmemh` vanished
+  -- without reaching the skipped-block check.  `$display` stays accepted.
+  IO.print "  Test 83: state-changing system tasks in a parsable block are refused... "
+  try
+    let mk := fun (stmt : String) => s!"
+module tasks (input clk, input a, output q);
+  reg [7:0] note;
+  always @(posedge clk) begin
+    {stmt}
+  end
+  assign q = a;
+endmodule
+"
+    let refused := ["$readmemh(\"f.hex\", note);", "$readmemb(\"f.bin\", note);",
+      "$mytask(note);", "$mytask;"]
+    let accepted := ["$display(\"x=%d\", a);", "$finish;", "$write(\"(\");"]
+    match refused.find? (fun st => lowers (mk st)), accepted.find? (fun st => !lowers (mk st)) with
+    | some st, _ => IO.println s!"FAIL: accepted `{st}`"; failed := failed + 1
+    | none, some st => IO.println s!"FAIL: refused `{st}`"; failed := failed + 1
+    | none, none => IO.println "PASS"; passed := passed + 1
+  catch e => IO.println s!"FAIL: {e}"; failed := failed + 1
+
+  -- Test 82: CSE must not drop a wire that a register names in its reset
+  -- (or clock) field.  VexRiscv's `pcReg <= externalResetVector` is lowered
+  -- with the synthesized reset wire `_no_rst = 1'b0`; CSE merged that assign
+  -- into an earlier 1-bit zero assign, but the reset is a String field that
+  -- the rename never reaches, so CSim guarded the register with an undriven
+  -- local (garbage -> the register was forced to its init value).
+  IO.print "  Test 82: CSE keeps the driver of a register's reset wire... "
+  try
+    let m : Module :=
+      { name := "rv"
+        inputs := [⟨"clk", .bit⟩, ⟨"vec", .bitVector 8⟩]
+        outputs := [⟨"q", .bitVector 8⟩, ⟨"z", .bit⟩]
+        wires := [⟨"_no_rst", .bit⟩, ⟨"pc", .bitVector 8⟩]
+        body := [ .assign "z" (.const 0 1)
+                , .assign "_no_rst" (.const 0 1)
+                , .register "pc" "clk" ("_no_rst", .synchronous)
+                    (.op .mux [.ref "_no_rst", .ref "vec", .op .add [.ref "pc", .const 1 8]]) 0
+                , .assign "q" (.ref "pc") ] }
+    let d := Sparkle.IR.Optimize.optimizeDesign { topModule := "rv", modules := [m] }
+    match d.modules.head? with
+    | none => IO.println "FAIL: no module"; failed := failed + 1
+    | some o =>
+      let driven := o.body.any fun st => match st with
+        | .assign l _ => l == "_no_rst" | _ => false
+      let regKept := o.body.any fun st => match st with
+        | .register _ _ (r, _) _ _ => r == "_no_rst" | _ => false
+      if !regKept then IO.println "FAIL: register lost its reset"; failed := failed + 1
+      else if !driven then
+        IO.println "FAIL: `_no_rst` has no driver after optimization"; failed := failed + 1
+      else if (toCDesign d |>.splitOn "_no_rst = ").length < 2 then
+        IO.println "FAIL: C never assigns _no_rst"; failed := failed + 1
+      else IO.println "PASS"; passed := passed + 1
+  catch e => IO.println s!"FAIL: {e}"; failed := failed + 1
+
+  -- Test 84 (PicoRV32 PCPI timeout): `if (x)` with a multi-bit `x` means
+  -- `x != 0`.  The path guard was ANDed with `x` bitwise, so only bit 0
+  -- decided: the 4-bit down-counter went 15 → 14 and stopped, and the
+  -- else branch (bitwise NOT) fired on every even value.
+  IO.print "  Test 84: multi-bit `if` condition is `!= 0` (PicoRV32 pcpi_timeout_counter)... "
+  try
+    let v := "
+module cntdn (input clk, output [3:0] q, output [3:0] z);
+  reg started;
+  reg [3:0] c;
+  reg [3:0] zc;
+  always @(posedge clk) begin
+    started <= 1;
+    if (!started)
+      c <= 4'hF;
+    else begin
+      if (c)
+        c <= c - 1;
+    end
+    if (started) begin
+      if (c)
+        zc <= zc;
+      else
+        zc <= zc + 1;
+    end
+  end
+  assign q = c;
+  assign z = zc;
+endmodule
+"
+    -- tick 1 loads 15; the outputs after 10 ticks show the state before
+    -- the 10th edge: 8 decrements → 7, and `zc` never counted.
+    let r ← jitRun v (fun _ => pure ()) 10
+      (fun h => do return [← JIT.getOutput h 0, ← JIT.getOutput h 1])
+    if r == [7, 0] then IO.println "PASS"; passed := passed + 1
+    else IO.println s!"FAIL: {r} (want [7, 0])"; failed := failed + 1
+  catch e => IO.println s!"FAIL: {e}"; failed := failed + 1
+
+  -- Test 85 (LiteX power-on reset): `reg x = v;` is the power-on value.
+  -- The initializer was parsed and discarded, so `crg_int_rst = 1'd1`
+  -- started at 0 and the SoC never saw its reset.
+  IO.print "  Test 85: `reg x = v;` declaration initializer is the power-on value (LiteX crg_int_rst)... "
+  try
+    let v := "
+module por (input clk, output [7:0] q, output r);
+  reg int_rst = 1'd1;
+  reg [7:0] count = 8'd200, seen = 8'd0;
+  always @(posedge clk) begin
+    int_rst <= 1'd0;
+    if (int_rst)
+      seen <= count;
+    count <= count + 1;
+  end
+  assign q = seen;
+  assign r = int_rst;
+endmodule
+"
+    -- the one reset cycle captures the initial count; the reset is gone after it
+    let r ← jitRun v (fun _ => pure ()) 4
+      (fun h => do return [← JIT.getOutput h 0, ← JIT.getOutput h 1])
+    if r == [200, 0] then IO.println "PASS"; passed := passed + 1
+    else IO.println s!"FAIL: {r} (want [200, 0])"; failed := failed + 1
+  catch e => IO.println s!"FAIL: {e}"; failed := failed + 1
+
+  -- Test 86 (LiteX RAMs): a memory read into an INTERNAL wire.  Flat
+  -- lowering renames internal wires to `_gen_<name>` but left the
+  -- memory's read-data name alone, so the readers saw an undriven wire
+  -- and every such RAM read back 0.
+  IO.print "  Test 86: memory read into an internal wire survives flat lowering (LiteX sram/main_ram)... "
+  try
+    let v := "
+module ramq (input clk, input [3:0] adr, input we, input [31:0] dat_w, output [31:0] dat_r);
+  reg [31:0] ram[0:15];
+  reg [3:0] adr_q;
+  wire [31:0] q;
+  always @(posedge clk) begin
+    if (we)
+      ram[adr] <= dat_w;
+    adr_q <= adr;
+  end
+  assign q = ram[adr_q];
+  assign dat_r = q + 32'd1;
+endmodule
+"
+    let r ← jitRun v (fun h => do
+        JIT.setInput h 0 9; JIT.setInput h 1 1; JIT.setInput h 2 0x1234) 3
+      (fun h => do return [← JIT.getOutput h 0])
+    if r == [0x1235] then IO.println "PASS"; passed := passed + 1
+    else IO.println s!"FAIL: {r} (want [4661] = 0x1235)"; failed := failed + 1
+  catch e => IO.println s!"FAIL: {e}"; failed := failed + 1
+
+  -- Test 87 (PicoRV32 reg_sh): a narrow register loaded from a wider
+  -- wire is truncated to ITS width.  CSim took every `.ref` as already
+  -- masked, so a chain made only of references got no mask at all and
+  -- the 5-bit register kept bits 5-7 of its uint8 container.
+  IO.print "  Test 87: narrow register loaded from a wider wire is truncated (PicoRV32 reg_sh)... "
+  try
+    let v := "
+module trunc (input clk, input en, input [31:0] v, output [7:0] q);
+  reg [4:0] sh;
+  always @(posedge clk) begin
+    if (en)
+      sh <= v;
+  end
+  assign q = {3'b000, sh} + 8'd0;
+endmodule
+"
+    let r ← jitRun v (fun h => do JIT.setInput h 0 1; JIT.setInput h 1 0xFF) 3
+      (fun h => do return [← JIT.getOutput h 0])
+    if r == [31] then IO.println "PASS"; passed := passed + 1
+    else IO.println s!"FAIL: {r} (want [31])"; failed := failed + 1
+  catch e => IO.println s!"FAIL: {e}"; failed := failed + 1
+
+  -- Test 88 (CSim decision trees + in-place registers).  The JIT emits a
+  -- priority chain as nested `if`s and writes a register in place when
+  -- nothing later needs its old value.  Three things that go wrong if
+  -- that is done carelessly:
+  --   * a guard group whose inner arms all miss must FALL THROUGH to the
+  --     lower-priority arms (`r` gets 55 from the first statement even
+  --     though `if (s[0])` is entered and assigns nothing);
+  --   * registers that read each other (`a <= b; b <= a`) cannot both be
+  --     written in place;
+  --   * a shift chain must be written from the far end backwards.
+  IO.print "  Test 88: decision-tree fall-through, swap and shift chain keep non-blocking semantics... "
+  try
+    let v := "
+module pri (input clk, input [3:0] s, output [7:0] q, output [7:0] ab, output [7:0] d1, output [7:0] d2);
+  reg [7:0] r;
+  reg [7:0] a = 8'd1, b = 8'd2;
+  reg [7:0] s0 = 8'd5, s1, s2;
+  always @(posedge clk) begin
+    if (s[2] | s[3])
+      r <= 8'd55;
+    if (s[0]) begin
+      if (s[1])
+        r <= 8'd11;
+      else if (s[2])
+        r <= 8'd22;
+    end else if (s[3])
+      r <= 8'd33;
+    a <= b;
+    b <= a;
+    s0 <= s0 + 8'd1;
+    s1 <= s0;
+    s2 <= s1;
+  end
+  assign q = r;
+  assign ab = a + b + (a == b ? 8'd100 : 8'd0);
+  assign d1 = s0 - s1;
+  assign d2 = s1 - s2;
+endmodule
+"
+    -- s = 4'b1001: only the first statement assigns r.  a + b stays 3
+    -- (103 would mean both took the same value); the chain keeps a
+    -- distance of one between its stages.
+    let r ← jitRun v (fun h => JIT.setInput h 0 0b1001) 6
+      (fun h => do return [← JIT.getOutput h 0, ← JIT.getOutput h 1,
+                           ← JIT.getOutput h 2, ← JIT.getOutput h 3])
+    if r == [55, 3, 1, 1] then IO.println "PASS"; passed := passed + 1
+    else IO.println s!"FAIL: {r} (want [55, 3, 1, 1])"; failed := failed + 1
+  catch e => IO.println s!"FAIL: {e}"; failed := failed + 1
+
+  -- Test 89 (CSim fast configuration): `toCJIT (fusedLocalWires := true)`
+  -- keeps wires on the stack inside eval_tick and computes a wire only
+  -- under the conditions all its readers share.  `big` is read in two
+  -- states by two registers (a disjunctive guard), `chain2` only through
+  -- `chain3`; the registers must end up exactly as in the default
+  -- configuration.
+  IO.print "  Test 89: fused-local eval_tick (lazy wires, in-place registers) matches the default configuration... "
+  try
+    let v := "
+module lazyw (input clk, input [7:0] a, input [7:0] b, output [15:0] o1, output [15:0] o2, output [15:0] o3);
+  reg [1:0] st;
+  reg [15:0] r1, r2, r3;
+  wire [15:0] big = ((a * 8'd3) + (b ^ 8'h5a) + {8'd0, a} + {b, 8'd0}) ^ {r1[7:0], r2[7:0]};
+  wire [15:0] chain1 = r3 + {8'd0, a} + 16'd7;
+  wire [15:0] chain2 = (chain1 << 1) ^ {8'd0, b} ^ 16'h1234;
+  wire [15:0] chain3 = chain2 + (chain2 >> 3) + r1;
+  always @(posedge clk) begin
+    st <= st + 2'd1;
+    case (st)
+      2'd0: r1 <= r1 + 16'd1;
+      2'd1: r1 <= big;
+      2'd2: r2 <= big + r1;
+      default: begin
+        if (a[0])
+          r3 <= chain3;
+      end
+    endcase
+  end
+  assign o1 = r1;
+  assign o2 = r2;
+  assign o3 = r3;
+endmodule
+"
+    let run := fun (fast : Bool) => do
+      let design ← IO.ofExcept (parseAndLowerFlat v)
+      IO.FS.writeFile "/tmp/sparkle_pair_test.c" (toCJIT design (fusedLocalWires := fast))
+      let h ← JIT.compileAndLoad "/tmp/sparkle_pair_test.c"
+      JIT.reset h
+      let mut trace : List UInt64 := []
+      for c in [:40] do
+        JIT.setInput h 0 (UInt64.ofNat ((c * 37 + 11) % 256))
+        JIT.setInput h 1 (UInt64.ofNat ((c * 101 + 3) % 256))
+        JIT.evalTick h
+        JIT.eval h
+        trace := trace ++ [← JIT.getOutput h 0, ← JIT.getOutput h 1, ← JIT.getOutput h 2]
+      JIT.destroy h
+      return trace
+    let slow ← run false
+    let fast ← run true
+    let nonTrivial := slow.any (· > 255)
+    if slow == fast && nonTrivial then IO.println "PASS"; passed := passed + 1
+    else IO.println s!"FAIL: default {slow.drop 100} vs fast {fast.drop 100}"; failed := failed + 1
+  catch e => IO.println s!"FAIL: {e}"; failed := failed + 1
+
+  -- Test 90: a declaration initializer that differs from the reset value.
+  -- The IR register has one init value.  With a SYNCHRONOUS reset the
+  -- register keeps the declared power-on value and its reset arm stays in
+  -- the data mux.  With an ASYNCHRONOUS reset that would make the reset
+  -- wait for `clk`, so it is refused; a matching initializer keeps the
+  -- asynchronous register as it is.
+  IO.print "  Test 90: declaration initializer vs reset value (sync kept, async match kept, async mismatch refused)... "
+  try
+    let syncV := "
+module sm (input clk, input rst, input en, input [7:0] d, output [7:0] o);
+  reg [7:0] q = 8'd1;
+  always @(posedge clk)
+    if (rst) q <= 8'd0;
+    else if (en) q <= d;
+  assign o = q;
+endmodule
+"
+    let asyncV (init : String) := s!"
+module am (input clk, input rst, input [7:0] d, output [7:0] o);
+  reg [7:0] q = {init};
+  always @(posedge clk or posedge rst)
+    if (rst) q <= 8'd0;
+    else q <= d;
+  assign o = q;
+endmodule
+"
+    -- input ports (the clock is not one): rst 0, en 1, d 2
+    let held ← jitRun syncV (fun h => do JIT.setInput h 0 0; JIT.setInput h 1 0) 2
+      (fun h => do return [← JIT.getOutput h 0])
+    let reset ← jitRun syncV (fun h => do JIT.setInput h 0 1; JIT.setInput h 1 0) 2
+      (fun h => do return [← JIT.getOutput h 0])
+    let asyncKind : Option Sparkle.IR.Type.ResetKind :=
+      match parseAndLowerFlat (asyncV "8'd0") with
+      | .ok d => (d.modules.flatMap (·.body)).findSome? fun st => match st with
+        | .register "q" _ (_, k) _ _ => some k
+        | _ => none
+      | .error _ => none
+    let refused := match parseAndLowerFlat (asyncV "8'd1") with
+      | .ok _ => none
+      | .error e => some e
+    if held != [1] then
+      IO.println s!"FAIL: sync power-on value {held} (want [1])"; failed := failed + 1
+    else if reset != [0] then
+      IO.println s!"FAIL: sync reset {reset} (want [0])"; failed := failed + 1
+    else if asyncKind != some .asynchronous then
+      IO.println s!"FAIL: matching async register lowered as {repr asyncKind}"; failed := failed + 1
+    else match refused with
+      | none => IO.println "FAIL: async reset with a different initializer was accepted"; failed := failed + 1
+      | some e =>
+        if (e.splitOn "asynchronous reset value").length ≥ 2 then IO.println "PASS"; passed := passed + 1
+        else IO.println s!"FAIL: wrong error: {e}"; failed := failed + 1
   catch e => IO.println s!"FAIL: {e}"; failed := failed + 1
 
   IO.println s!"\n=== Results: {passed} passed, {failed} failed ==="

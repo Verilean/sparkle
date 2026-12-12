@@ -81,8 +81,12 @@ import Tests.RunCircuitHTest
 import Tests.TestCppSim
 import Tests.TestCudaSim
 import Tests.TestSmt
+import Tests.DRCTest
+import Tests.DRCEntryTest
 import Tests.CudaTutorialTest
 import Tests.Compiler.MultiInstanceTest
+import Tests.Compiler.SynthAttrTest
+import Tests.Compiler.ListArgEvalTest
 import Tests.RV32.TestFlow
 import Tests.Library.TestSyncFIFO
 import Tests.Video.CAVLCTest
@@ -795,7 +799,8 @@ def main : IO UInt32 := do
     yolov8ActivationTests ++
     yolov8MaxPoolTests ++
     yolov8Conv2DTests ++
-    yolov8UpsampleTests
+    yolov8UpsampleTests ++
+    Sparkle.Tests.DRCTest.tests
 
   -- Golden value tests (IO-based, run separately)
   IO.println ""

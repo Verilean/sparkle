@@ -219,6 +219,7 @@ def sha512BlockHW {dom : DomainConfig}
     -- rotate/shift helpers.  For a right-rotate by n we also need
     -- the complementary left-shift by (64 - n).
     let c1  := (Signal.pure 1#64 : Signal dom (BitVec 64))
+    let c3  := (Signal.pure 3#64 : Signal dom (BitVec 64))
     let c6  := (Signal.pure 6#64 : Signal dom (BitVec 64))
     let c7  := (Signal.pure 7#64 : Signal dom (BitVec 64))
     let c8  := (Signal.pure 8#64 : Signal dom (BitVec 64))
@@ -237,6 +238,7 @@ def sha512BlockHW {dom : DomainConfig}
     let c46 := (Signal.pure 46#64 : Signal dom (BitVec 64))
     let c50 := (Signal.pure 50#64 : Signal dom (BitVec 64))
     let c56 := (Signal.pure 56#64 : Signal dom (BitVec 64))
+    let c61 := (Signal.pure 61#64 : Signal dom (BitVec 64))
     let c63 := (Signal.pure 63#64 : Signal dom (BitVec 64))
 
     -- Σ1(e) = ROTR14 ⊕ ROTR18 ⊕ ROTR41  (complements 50, 46, 23)
@@ -261,7 +263,7 @@ def sha512BlockHW {dom : DomainConfig}
 
     -- Message-schedule next word: σ1(w14) + w9 + σ0(w1) + w0.
     -- σ1(x) = ROTR19 ⊕ ROTR61 ⊕ SHR6   (61 → left-shift 3)
-    let sig1w14 := xor64 (xor64 (rotr w14 c19 c45) (rotr w14 c63 c1)) (shr w14 c6)
+    let sig1w14 := xor64 (xor64 (rotr w14 c19 c45) (rotr w14 c61 c3)) (shr w14 c6)
     -- σ0(x) = ROTR1 ⊕ ROTR8 ⊕ SHR7     (1 → left 63, 8 → left 56)
     let sig0w1  := xor64 (xor64 (rotr w1 c1 c63) (rotr w1 c8 c56)) (shr w1 c7)
     let msA := add64 sig1w14 w9

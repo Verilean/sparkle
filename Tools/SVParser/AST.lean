@@ -126,10 +126,16 @@ inductive SVModuleItem where
                     (initExpr : Option SVExpr)            -- wire [A:B][C:D] x (= e)?;
   | regDecl       (name : String) (width : Option (Nat × Nat))
                   (arraySize : Option Nat)                -- reg [w] x [0:N];
+  /-- `reg x = value;` — the power-on value of `x`, kept next to its
+      `regDecl`.  It used to be parsed and thrown away, so every such
+      register started at 0: LiteX's `reg crg_int_rst = 1'd1` never
+      asserted and the SoC ran without ever being reset. -/
+  | regInit       (name : String) (value : SVExpr)
   | integerDecl   (name : String)                         -- integer i;
   | paramDecl     (param : SVParam)                       -- parameter/localparam
   | contAssign    (lhs rhs : SVExpr)                      -- assign lhs = rhs;
-  | alwaysBlock   (sensitivity : SVSensitivity) (body : List SVStmt)
+  | alwaysBlock   (sensitivity : List SVSensitivity) (body : List SVStmt)
+                  -- whole sensitivity list in source order; `[.star]` for `@*`
   | generateBlock (cond : SVExpr) (body : List SVModuleItem)
                   (elseBody : List SVModuleItem)          -- generate if (...) ... endgenerate
   | instantiation (moduleName instName : String)
@@ -137,6 +143,14 @@ inductive SVModuleItem where
                   (paramOverrides : List (String × SVExpr) := [])
   | taskDecl      (name : String) (body : List SVStmt)    -- task ... endtask
   | readmemh      (filename : String) (memName : String)  -- $readmemh("file", mem)
+  | signedDecl    (name : String)                         -- `wire/reg signed … name`
+  /-- An `always` block the parser could not read and skipped, with the
+      names it assigns.  Lowering rejects the module if any of them is
+      used; a block that only drives unread names (simulation-only debug
+      strings) is dropped.  `unclassified` is `some reason` when some
+      construct of the block could not be classified (so the target list
+      may be incomplete): lowering then always rejects the module. -/
+  | skippedAlways (targets : List String) (unclassified : Option String := none)
   deriving Repr, BEq
 
 /-- A parsed Verilog module -/

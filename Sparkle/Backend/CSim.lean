@@ -144,28 +144,6 @@ def applyMask (expr : String) (w : Nat) : String :=
   if mask.isEmpty then expr
   else s!"(({expr}) & {mask})"
 
-/-- Check if an IR expression produces a result that is already correctly masked.
-    Invariant: every assignment applies a mask, so .ref reads yield masked values. -/
-partial def exprIsMasked (w : Nat) : Expr → Bool
-  -- A constant is only "already masked" if its DECLARED width fits the
-  -- target width.  `.const (-1) 32` (the SVParser's bitwise-NOT mask)
-  -- feeding a 1-bit wire used to pass here unconditionally, so the xor
-  -- arm below skipped the store mask and a `~x` landed as 0xff in a
-  -- 1-bit uint8 field (XiangShan ICacheMshr.io_wfi_wfiSafe, 14 modules).
-  | .const _ cw => cw ≤ w
-  | .ref _ => true
-  | .op .eq _ | .op .lt_u _ | .op .lt_s _ | .op .le_u _
-  | .op .le_s _ | .op .gt_u _ | .op .gt_s _ | .op .ge_u _
-  | .op .ge_s _ => w == 1
-  | .slice _ hi lo => (hi - lo + 1) == w
-  | .op .mux [_, t, e] => exprIsMasked w t && exprIsMasked w e
-  | .op .and [a, b] => exprIsMasked w a || exprIsMasked w b
-  | .op .or [a, b] => exprIsMasked w a && exprIsMasked w b
-  | .op .xor [a, b] => exprIsMasked w a && exprIsMasked w b
-  | .op .shr _ => true
-  | .op .asr _ => true
-  | _ => !needsMask w
-
 /-- Convert Operator to C operator symbol -/
 def emitCOperator (op : Operator) : String :=
   match op with
@@ -225,8 +203,15 @@ partial def inferExprWidth (typeMap : TypeMap) : Expr → Nat
   -- only) truncated firtool's byte-lane writes — lane 4 of a 128-bit
   -- SRAM is `(wdata >> 16) << 48`, computed in a uint64 scalar, so
   -- every bit destined for words 2-3 was silently dropped.
+  --
+  -- A fixed-width shift (`Signal.<<<`, `BitVec <<<`) states its
+  -- truncation as an explicit `.slice` (Elab `fixShlWidths`), so a bare
+  -- `.shl` here is context-sized (Verilog-parsed IR) and grows.
   | .op .shl [a, .const k _] =>
     inferExprWidth typeMap a + (if k ≥ 0 then k.toNat else 0)
+  -- A right shift only drops bits: the amount's width must not leak
+  -- into the value's (twin of the formal `widthOf` rule).
+  | .op .shr [a, _] => inferExprWidth typeMap a
   | .op _ args =>
     match args with
     -- A binary op is as wide as its WIDEST operand — taking only the
@@ -295,6 +280,25 @@ private def wideAddSubInto (isAdd : Bool) (dst aS bS : String) (nWords : Nat) : 
         s!"          \{ uint64_t __bi = (uint64_t){bS}[{j}] + __brw; {dst}[{j}] = (uint32_t)((uint64_t){aS}[{j}] - __bi); __brw = ((uint64_t){aS}[{j}] < __bi) ? 1 : 0; }")
     ++ ["        }"]
 
+/-- Emit the C lines for a wide (>64-bit) multiply written DIRECTLY into
+    `dst`: schoolbook product of the word arrays `aS` (`aWords` words)
+    and `bS` (`bWords`), truncated to `nWords` words, i.e. the product
+    mod 2^(32·nWords) as in the RTL (the caller masks the top word).
+    Replaces the expression form for statements, which had two faults:
+    it returned a compound literal from a statement-expression, whose
+    storage is dead before the caller reads it (at -O1 and above GCC read
+    zeros: the BitNet FFN's 80-bit scale products came out 0, so its
+    output was its input), and it multiplied only the low 64 bits of each
+    operand (a 384-bit × 32-bit product came out wrong).  The product goes
+    to a temp first, so `dst` may alias an operand. -/
+private def wideMulInto (dst aS bS : String) (nWords aWords bWords : Nat) : List String :=
+  [ s!"        \{ uint32_t __m[{nWords}]; memset(__m, 0, sizeof(__m));"
+  , s!"          for (int __i = 0; __i < {min aWords nWords}; __i++) \{ uint64_t __c = 0;"
+  , s!"            for (int __k = 0; __i + __k < {nWords}; __k++) \{"
+  , s!"              uint64_t __t = __c + (uint64_t)__m[__i + __k] + (__k < {bWords} ? (uint64_t){aS}[__i] * (uint64_t){bS}[__k] : 0);"
+  , s!"              __m[__i + __k] = (uint32_t)__t; __c = __t >> 32; } }"
+  , s!"          memcpy({dst}, __m, sizeof(__m)); }" ]
+
 /-- Wide (>64-bit) unsigned compare as a most-significant-word-first
     nested ternary.  Returns `a < b` when `strict`, else `a <= b`.
     Without this, wide `<`/`<=`/… fell through to the scalar arm and
@@ -341,6 +345,60 @@ private def wideCmpSlots (strict : Bool) (a b : Nat → String) (nWords : Nat) :
     "(" ++ a i ++ " < " ++ b i ++ " ? 1 : (" ++ a i ++ " > " ++ b i ++ " ? 0 : " ++ rest ++ "))")
     base
   "(" ++ expr ++ ")"
+
+/-- Check if an IR expression produces a result that is already correctly
+    masked to `w` bits.  `atStore` says whether the value is about to be
+    written into a C field of exactly `w` bits' container — there (and
+    ONLY there) a container-width value (w = 8/16/32/64) is truncated by
+    the store itself, so the default arm may answer "masked".  In an
+    OPERAND position (compare/shift/truthiness/index) the value lives in
+    a uint64 expression and no such truncation happens — callers must
+    pass `atStore := false`, and the default arm answers "not masked".
+
+    A constant is only "already masked" if its DECLARED width fits the
+    target width.  `.const (-1) 32` (the SVParser's bitwise-NOT mask)
+    feeding a 1-bit wire used to pass here unconditionally, so the xor
+    arm below skipped the store mask and a `~x` landed as 0xff in a
+    1-bit uint8 field (XiangShan ICacheMshr.io_wfi_wfiSafe, 14 modules).
+
+    `.shr` is masked only up to its VALUE operand's width (the shifted
+    value is emitted exact, see the shift arm of `emitExpr`), and `.asr`
+    is never masked — sign extension deliberately sets bits above the
+    value width inside the container. -/
+partial def exprIsMasked (typeMap : TypeMap) (w : Nat) (atStore : Bool) : Expr → Bool
+  | .const _ cw => cw ≤ w
+  | .ref name => lookupWidth typeMap name ≤ w
+  | .op .eq _ | .op .lt_u _ | .op .lt_s _ | .op .le_u _
+  | .op .le_s _ | .op .gt_u _ | .op .gt_s _ | .op .ge_u _
+  | .op .ge_s _ => 1 ≤ w
+  | .slice _ hi lo => (hi - lo + 1) ≤ w
+  | .op .mux [_, t, e] => exprIsMasked typeMap w atStore t && exprIsMasked typeMap w atStore e
+  | .op .and [a, b] => exprIsMasked typeMap w atStore a || exprIsMasked typeMap w atStore b
+  | .op .or [a, b] => exprIsMasked typeMap w atStore a && exprIsMasked typeMap w atStore b
+  | .op .xor [a, b] => exprIsMasked typeMap w atStore a && exprIsMasked typeMap w atStore b
+  | .op .shr (a :: _) => inferExprWidth typeMap a ≤ w
+  | .op .asr _ => false
+  | _ => atStore && !needsMask w
+
+/-- Mask an already-emitted operand string to the operand's own width,
+    unless the expression is provably already masked.  For consumers
+    that need the EXACT value — compare operands, shift arguments,
+    mux/`!` truthiness, memory indices — not one that a later
+    store-mask will clean up.  The store-mask invariant only covers
+    `.ref` reads: an unmasked intermediate keeps its carry in the C
+    scalar (`x+y` at 4 bits holds 16), so `((x+y) == 4'h0)` compared
+    16, not 0, and diverged from the RTL.  Congruence makes one mask
+    at the consumer sufficient: `+ - * & | ^ ~ neg` all preserve
+    values mod 2^w, so bits above w in sub-operands never affect the
+    masked top value.  At w = 64 the uint64 container itself wraps
+    mod 2^64, so no mask is needed (unlike `applyMask`, w = 8/16/32
+    DO get a mask here — there is no store truncation in an operand
+    position). -/
+private def maskOperandExact (typeMap : TypeMap) (w : Nat) (arg : Expr) (s : String) : String :=
+  if w ≥ 64 then s
+  else if exprIsMasked typeMap w false arg then s
+  else if w == 1 then s!"(({s}) & 1)"
+  else s!"(({s}) & 0x{Nat.toDigits 16 (2 ^ w - 1) |> String.ofList}ULL)"
 
 /-- Convert IR expression to C expression.
 
@@ -552,12 +610,18 @@ partial def emitExpr (typeMap : TypeMap) (e : Expr) : String :=
   | .sliceDim _ _ _ =>
     "SPARKLE_UNSUPPORTED_SYMBOLIC_SLICE"
   | .index arr idx =>
-    s!"{emitExpr typeMap arr}[{emitExpr typeMap idx}]"
+    -- The address must be exact: an unmasked `(i+1)` walks past the
+    -- C array (UB), where the RTL wraps at the address width.
+    s!"{emitExpr typeMap arr}[{maskOperandExact typeMap (inferExprWidth typeMap idx) idx (emitExpr typeMap idx)}]"
 
   | .op .mux args =>
     match args with
     | [cond, thenVal, elseVal] =>
-      s!"({emitExpr typeMap cond} ? {emitExpr typeMap thenVal} : {emitExpr typeMap elseVal})"
+      -- Truthiness is width-sensitive: `(x+y)` with x=15,y=1 is 16 in
+      -- the C scalar but 0 at 4 bits, so the unmasked condition took
+      -- the wrong arm.  The ARMS stay lazy — congruence + store-mask
+      -- (or the consumer's own operand mask) covers them.
+      s!"({maskOperandExact typeMap (inferExprWidth typeMap cond) cond (emitExpr typeMap cond)} ? {emitExpr typeMap thenVal} : {emitExpr typeMap elseVal})"
     | _ => "/* ERROR: mux requires 3 arguments */"
 
   | .op .not args =>
@@ -568,7 +632,7 @@ partial def emitExpr (typeMap : TypeMap) (e : Expr) : String :=
     -- Ch became `!e`, silently corrupting every hash).
     | [arg] =>
       let w := inferExprWidth typeMap arg
-      if w ≤ 1 then s!"(!{emitExpr typeMap arg})"
+      if w ≤ 1 then s!"(!{maskOperandExact typeMap (inferExprWidth typeMap arg) arg (emitExpr typeMap arg)})"
       else s!"((~{emitExpr typeMap arg}) & {(1 <<< w) - 1}ULL)"
     | _ => "/* ERROR: not requires 1 argument */"
 
@@ -616,18 +680,22 @@ partial def emitExpr (typeMap : TypeMap) (e : Expr) : String :=
           -- scalar context has no meaningful ≤64-bit reading — leave the
           -- (non-compiling) raw form so it fails loudly.
           if operator == .shr then
-            s!"sparkle_wide_shr64({emitExpr typeMap arg1}, {wordsOf w1}u, (unsigned)({emitExpr typeMap arg2}))"
+            s!"sparkle_wide_shr64({emitExpr typeMap arg1}, {wordsOf w1}u, (unsigned)({maskOperandExact typeMap (inferExprWidth typeMap arg2) arg2 (emitExpr typeMap arg2)}))"
           else
             s!"({emitExpr typeMap arg1} {emitCOperator operator} {emitExpr typeMap arg2})"
         else
           let cop := if operator == .shr then ">>" else "<<"
+          -- Both arguments need exact values: a phantom carry in the
+          -- VALUE shifts down into live bits under `>>` (and past the
+          -- store-mask under `<<`); an unmasked AMOUNT shifts by the
+          -- wrong count entirely.
           match arg2 with
           | .const v _ =>
             if v ≥ 64 then "0ULL"
-            else s!"((uint64_t){emitExpr typeMap arg1} {cop} {v})"
+            else s!"((uint64_t){maskOperandExact typeMap (inferExprWidth typeMap arg1) arg1 (emitExpr typeMap arg1)} {cop} {v})"
           | _ =>
-            let aS := emitExpr typeMap arg1
-            let bS := emitExpr typeMap arg2
+            let aS := maskOperandExact typeMap (inferExprWidth typeMap arg1) arg1 (emitExpr typeMap arg1)
+            let bS := maskOperandExact typeMap (inferExprWidth typeMap arg2) arg2 (emitExpr typeMap arg2)
             s!"((uint64_t)({bS}) >= 64 ? 0ULL : ((uint64_t){aS} {cop} ({bS})))"
       | .asr =>
         let w := max (inferExprWidth typeMap arg1) 32
@@ -651,7 +719,7 @@ partial def emitExpr (typeMap : TypeMap) (e : Expr) : String :=
           -- against a 64-bit input; the old code subscripted the input.)
           let slot (e : Expr) (j : Nat) : String :=
             let we := inferExprWidth typeMap e
-            let es := emitExpr typeMap e
+            let es := maskOperandExact typeMap we e (emitExpr typeMap e)
             if we > 64 then s!"{es}[{j}]"
             else if j == 0 then s!"((uint32_t)({es}))"
             else if j == 1 && we > 32 then s!"((uint32_t)((uint64_t)({es}) >> 32))"
@@ -667,10 +735,37 @@ partial def emitExpr (typeMap : TypeMap) (e : Expr) : String :=
           | .const 0 _, _ => s!"(({mkTerms arg2 arg1}) ? 1 : 0)"
           | _, _          => s!"(({mkTerms arg1 arg2}) ? 1 : 0)"
         else
+        -- `{a, b, c, …} == 0` is `(a | b | c | …) == 0`: no need to shift
+        -- every part into its position first.  PicoRV32's `instr_trap`
+        -- (`!{instr_lui, instr_auipc, …}`, 48 one-bit parts) was 10 % of
+        -- the instructions LiteX executes per cycle.
+        let zeroTest (x : Expr) : String :=
+          let exactX := maskOperandExact typeMap (inferExprWidth typeMap x) x (emitExpr typeMap x)
+          match x with
+          | .concat parts =>
+            let terms := parts.filterMap fun part =>
+              let pw := inferExprWidth typeMap part
+              if pw == 0 then none
+              else
+                let ps := emitExpr typeMap part
+                -- Only a value that is canonical AS AN EXPRESSION may go
+                -- unmasked (there is no store to truncate it here).
+                let canonical := match part with
+                  | .ref n => lookupWidth typeMap n ≤ pw
+                  | .const _ _ | .slice _ _ _ => true
+                  | .op .eq _ | .op .lt_u _ | .op .lt_s _ | .op .le_u _
+                  | .op .le_s _ | .op .gt_u _ | .op .gt_s _ | .op .ge_u _
+                  | .op .ge_s _ => true
+                  | _ => false
+                some (if canonical || pw ≥ 64 then ps
+                  else s!"((uint64_t)({ps}) & 0x{String.ofList (Nat.toDigits 16 (2 ^ pw - 1))}ULL)")
+            if terms.length < 2 then s!"(!({exactX}) ? 1 : 0)"
+            else s!"(!({String.intercalate " | " terms}) ? 1 : 0)"
+          | _ => s!"(!({exactX}) ? 1 : 0)"
         match arg1, arg2 with
-        | _, .const 0 _ => s!"(!({emitExpr typeMap arg1}) ? 1 : 0)"
-        | .const 0 _, _ => s!"(!({emitExpr typeMap arg2}) ? 1 : 0)"
-        | _, _ => s!"({emitExpr typeMap arg1} == {emitExpr typeMap arg2} ? 1 : 0)"
+        | _, .const 0 _ => zeroTest arg1
+        | .const 0 _, _ => zeroTest arg2
+        | _, _ => s!"({maskOperandExact typeMap (inferExprWidth typeMap arg1) arg1 (emitExpr typeMap arg1)} == {maskOperandExact typeMap (inferExprWidth typeMap arg2) arg2 (emitExpr typeMap arg2)} ? 1 : 0)"
       | .lt_u | .le_u | .gt_u | .ge_u =>
         let w := max (inferExprWidth typeMap arg1) (inferExprWidth typeMap arg2)
         if w > 64 then
@@ -681,7 +776,7 @@ partial def emitExpr (typeMap : TypeMap) (e : Expr) : String :=
           -- subscripted the constant).
           let slotOf (e : Expr) : Nat → String := fun j =>
             let we := inferExprWidth typeMap e
-            let es := emitExpr typeMap e
+            let es := maskOperandExact typeMap we e (emitExpr typeMap e)
             if we > 64 then s!"(uint32_t)({es})[{j}]"
             else if j == 0 then s!"((uint32_t)({es}))"
             else if j == 1 && we > 32 then s!"((uint32_t)((uint64_t)({es}) >> 32))"
@@ -697,7 +792,7 @@ partial def emitExpr (typeMap : TypeMap) (e : Expr) : String :=
           | .gt_u => wideCmpSlots true  b a n
           | _     => wideCmpSlots false b a n   -- .ge_u
         else
-          s!"({emitExpr typeMap arg1} {emitCOperator operator} {emitExpr typeMap arg2} ? 1 : 0)"
+          s!"({maskOperandExact typeMap (inferExprWidth typeMap arg1) arg1 (emitExpr typeMap arg1)} {emitCOperator operator} {maskOperandExact typeMap (inferExprWidth typeMap arg2) arg2 (emitExpr typeMap arg2)} ? 1 : 0)"
       | .mul =>
         -- Wide-multiply codegen.  Same algorithm as CppSim's
         -- C++ port: project both wide operands to int64_t (low
@@ -757,6 +852,33 @@ partial def emitExpr (typeMap : TypeMap) (e : Expr) : String :=
         s!"({emitExpr typeMap arg1} {emitCOperator operator} {emitExpr typeMap arg2})"
     | _ => s!"/* ERROR: operator with wrong arity */"
 
+/-- A condition as C: its truth value at its OWN width.  Every `if`, `&&`
+    and `?:` built from an IR condition goes through here, as the `.mux`
+    arm of `emitExpr` does: a 4-bit `x+y` with x=15, y=1 is 0 in hardware
+    but 16 in the C scalar, so the raw `emitExpr` text takes the wrong
+    branch. -/
+def emitCond (typeMap : TypeMap) (c : Expr) : String :=
+  maskOperandExact typeMap (inferExprWidth typeMap c) c (emitExpr typeMap c)
+
+/-- A scalar register's update for the fused eval_tick.  A register whose
+    next value is a chain that ends in "keep the current value" is given
+    as its arms, so that several registers can share the tests they have
+    in common (`clusterLines`); any other register as finished lines. -/
+structure FusedReg where
+  /-- (conjuncts, value) in priority order; `[]` if not a hold chain -/
+  arms  : List (List Expr × Expr) := []
+  /-- the lines that try some of the arms, in order, at an indent; a
+      store is followed by `break` -/
+  emit  : String → List (List Expr × Expr) → List String := fun _ _ => []
+  /-- the complete statement when `arms` is empty -/
+  plain : List String := []
+  deriving Inhabited
+
+/-- The register as a statement of its own. -/
+def FusedReg.lines (f : FusedReg) : List String :=
+  if f.arms.isEmpty then f.plain
+  else ["        do {"] ++ f.emit "          " f.arms ++ ["        } while (0);"]
+
 /-- Parts of a C struct + helper-set generated from a single statement -/
 structure StmtParts where
   declarations    : List String
@@ -764,6 +886,12 @@ structure StmtParts where
   tickBody        : List String
   resetBody       : List String
   evalTickLocals  : List String
+  /-- A scalar register only, for the fused eval_tick: the lines that
+      update it with nothing emitted on the paths where it holds —
+      `true`: IN PLACE (`reg = …`), when no later statement still needs
+      its old value; `false`: into its `_next` local, which starts out as
+      the current value. -/
+  inPlace         : Option (Bool → FusedReg) := none
   deriving Inhabited
 
 instance : Append StmtParts where
@@ -813,28 +941,324 @@ private partial def flattenMuxChain (e : Expr) : List (Expr × Expr) × Expr :=
     ((cond, thenVal) :: rest, default_)
   | _ => ([], e)
 
-/-- Count the depth of a MUX chain (number of nested ternary operators) -/
-private partial def muxChainDepth : Expr → Nat
-  | .op .mux [_, _, elseVal] => 1 + muxChainDepth elseVal
-  | _ => 0
+/-- Remove an `& mask` around a value stored into `w` bits when the mask
+    keeps all `w` of them (the store truncates anyway).  The lowering of a
+    full-width part-select write leaves such masks around the whole next-
+    state expression, which hid the chain underneath: PicoRV32's
+    `reg_next_pc`, `reg_pc` and `mem_rdata_q` were recomputed in full on
+    every cycle. -/
+partial def stripStoreMask (w : Nat) : Expr → Expr
+  | .op .and [e, .const k kw] =>
+    if k ≥ 0 && w > 0 && w ≤ 64 && k.toNat % (2 ^ w) == 2 ^ w - 1 then stripStoreMask w e
+    else .op .and [e, .const k kw]
+  | .op .and [.const k kw, e] =>
+    if k ≥ 0 && w > 0 && w ≤ 64 && k.toNat % (2 ^ w) == 2 ^ w - 1 then stripStoreMask w e
+    else .op .and [.const k kw, e]
+  | e => e
 
-/-- Emit a MUX chain as if-else block for better branch prediction. -/
-def emitMuxAsIfElse (typeMap : TypeMap)
-    (lhsName : String) (width : Nat) (rhs : Expr)
-    (minArms : Nat := 4) : List String :=
-  let (arms, default_) := flattenMuxChain rhs
-  if arms.length < minArms then []
+/-- Is `e` rendered as a C value that is exactly 0 or 1?  Only then may a
+    bitwise `a & b` used as a condition be evaluated as `a && b`. -/
+private partial def isCBool (typeMap : TypeMap) : Expr → Bool
+  | .const v 1 => v == 0 || v == 1
+  | .ref n => lookupWidth typeMap n == 1
+  | .slice e hi lo => hi == lo && inferExprWidth typeMap e ≤ 64
+  | .op .eq _ | .op .lt_u _ | .op .lt_s _ | .op .le_u _
+  | .op .le_s _ | .op .gt_u _ | .op .gt_s _ | .op .ge_u _
+  | .op .ge_s _ => true
+  | .op .not [a] => inferExprWidth typeMap a ≤ 1
+  | .op .and [a, b] | .op .or [a, b] => isCBool typeMap a && isCBool typeMap b
+  | _ => false
+
+/-- The conjuncts of a condition, outermost guard first.  `a & b` is split
+    only when both sides are C booleans. -/
+private partial def condConjuncts (typeMap : TypeMap) : Expr → List Expr
+  | .op .and [a, b] =>
+    if isCBool typeMap a && isCBool typeMap b then
+      condConjuncts typeMap a ++ condConjuncts typeMap b
+    else [.op .and [a, b]]
+  | e => [e]
+
+/-- The constants of an OR of `x == c` tests on one `x`, if `e` is one. -/
+private partial def eqConstLeaves : Expr → Option (Expr × List Int)
+  | .op .eq [x, .const c _] => if c ≥ 0 then some (x, [c]) else none
+  | .op .or [a, b] =>
+    match eqConstLeaves a, eqConstLeaves b with
+    | some (x, cs), some (y, ds) => if x == y then some (x, cs ++ ds) else none
+    | _, _ => none
+  | _ => none
+
+/-- Drop the conjuncts another conjunct already implies.  A `case` arm is
+    lowered as "none of the earlier labels, and this label":
+    `!(s == A | s == B | …) && s == C`.  With `s == C` in the same
+    conjunction and `C` different from every earlier label the negation
+    is always true; on a one-hot state register it was the larger half
+    of every arm's test. -/
+private def dropImpliedConjuncts (cs : List Expr) : List Expr :=
+  let eqs : List (Expr × Int) := cs.filterMap fun c => match c with
+    | .op .eq [x, .const k _] => if k ≥ 0 then some (x, k) else none
+    | _ => none
+  if eqs.isEmpty then cs
+  else cs.filter fun c => match c with
+    | .op .not [d] =>
+      match eqConstLeaves d with
+      | some (x, ks) => !(eqs.any fun (y, k) => y == x && !ks.contains k)
+      | none => true
+    | _ => true
+
+/-- The conjuncts of an arm's condition as the emitters use them.
+
+    (Splitting `!(a1 | a2) && a3` into `!a1 && !a2 && a3`, so that an
+    `if … else if …` cascade regroups, was tried: 3 % fewer instructions
+    on LiteX and 3.5 % MORE time — more taken branches.  Not done.) -/
+private def armConjuncts (typeMap : TypeMap) (c : Expr) : List Expr :=
+  dropImpliedConjuncts (condConjuncts typeMap c)
+
+/- Lines of a priority chain as a short-circuit decision tree.
+
+    A chain `c1 ? v1 : c2 ? v2 : … : d` whose conditions are path guards
+    (`resetn & state == S & …`, one conjunction per source branch) costs,
+    as one C expression, every guard and every value on every cycle.
+    Here consecutive arms that share their leading conjunct are grouped
+    under one `if`, the remaining conjuncts are tested with `&&`, and a
+    value is computed only in the arm that is taken:
+
+        do {
+          if (g) {
+            if (a && b) { x = v1; break; }
+            if (c)      { x = v2; break; }
+          }
+          if (h) { x = v3; break; }
+          x = d;
+        } while (0);
+
+    The arms are tried in the chain's own order and a group whose inner
+    arms all miss falls through to the arms after it, so the first arm
+    whose full condition holds is the one taken — exactly the chain. -/
+mutual
+/-- `lhs = e;` — as a nested decision tree when `e` is itself a chain. -/
+private partial def muxAssignLines (typeMap : TypeMap) (lhsName : String)
+    (maskFn : Expr → String) (hold : Option String) (indent : String) (e : Expr) : List String :=
+  let (arms, default_) := flattenMuxChain e
+  if arms.isEmpty then
+    -- `hold`: the target already has this value (an in-place register
+    -- keeping its state), so there is nothing to store.
+    if hold.isSome && e == .ref (hold.getD "") then []
+    else [s!"{indent}{lhsName} = {maskFn e};"]
+  else
+    [s!"{indent}do \{"] ++
+      muxTreeLines typeMap lhsName maskFn hold (indent ++ "  ")
+        (arms.map fun (c, v) => (armConjuncts typeMap c, v)) ++
+      muxAssignLines typeMap lhsName maskFn hold (indent ++ "  ") default_ ++
+      [s!"{indent}} while (0);"]
+
+private partial def muxTreeLines (typeMap : TypeMap) (lhsName : String)
+    (maskFn : Expr → String) (hold : Option String) (indent : String)
+    (arms : List (List Expr × Expr)) : List String :=
+  -- the taken arm: assign (its value may be a chain of its own), then leave
+  let take (ind : String) (v : Expr) : Sum String (List String) :=
+    if (flattenMuxChain v).1.isEmpty then
+      if hold.isSome && v == .ref (hold.getD "") then .inl "break;"
+      else .inl s!"{lhsName} = {maskFn v}; break;"
+    else
+      .inr (muxAssignLines typeMap lhsName maskFn hold (ind ++ "  ") v ++ [s!"{ind}  break;"])
+  match arms with
+  | [] => []
+  | ([], v) :: _ =>
+    match take indent v with
+    | .inl one => [s!"{indent}{one}"]
+    | .inr ls => [s!"{indent}\{"] ++ ls ++ [s!"{indent}}"]
+  | (p :: ps, v) :: rest =>
+    let run := (arms.takeWhile fun (c, _) => c.head? == some p)
+    let others := arms.drop run.length
+    if run.length ≤ 1 then
+      let cond := String.intercalate " && " ((p :: ps).map (emitCond typeMap))
+      (match take indent v with
+        | .inl one => [s!"{indent}if ({cond}) \{ {one} }"]
+        | .inr ls => [s!"{indent}if ({cond}) \{"] ++ ls ++ [s!"{indent}}"]) ++
+        muxTreeLines typeMap lhsName maskFn hold indent rest
+    else
+      [s!"{indent}if ({emitCond typeMap p}) \{"] ++
+        muxTreeLines typeMap lhsName maskFn hold (indent ++ "  ") (run.map fun (c, v) => (c.drop 1, v)) ++
+        [s!"{indent}}"] ++
+        muxTreeLines typeMap lhsName maskFn hold indent others
+end
+
+/-- Emit `lhs = <mux chain>` as a decision tree; `[]` when `rhs` is not a
+    mux.  Every chain goes this way, down to a single arm: on LiteX each
+    step of the threshold from 16 arms to 1 lowered both the instructions
+    executed and the run time (3364 / 3134 / 2936 / 2787 per cycle at
+    8 / 4 / 2 / 1). -/
+def emitMuxAsTree (typeMap : TypeMap)
+    (lhsName : String) (width : Nat) (rhs : Expr) : List String :=
+  let rhs := stripStoreMask width rhs
+  if (flattenMuxChain rhs).1.isEmpty then []
   else
     let maskFn := fun (e : Expr) =>
       let s := emitExpr typeMap e
-      if exprIsMasked width e then s else applyMask s width
-    let defaultLine := s!"        {lhsName} = {maskFn default_};"
-    let ifLines := (arms.zip (List.range arms.length)).map fun ((cond, val), idx) =>
-      let condStr := emitExpr typeMap cond
-      let valStr := maskFn val
-      if idx == 0 then s!"        if ({condStr}) {lhsName} = {valStr};"
-      else s!"        else if ({condStr}) {lhsName} = {valStr};"
-    [defaultLine] ++ ifLines
+      if exprIsMasked typeMap width true e then s else applyMask s width
+    muxAssignLines typeMap lhsName maskFn none "        " rhs
+
+/-- `reg = input` for the fused eval_tick, written to `cName` (the register
+    itself, or its `_next` local): a decision tree when the input is a
+    chain, and no store at all on the paths where the register holds. -/
+def fusedReg (typeMap : TypeMap)
+    (regName : String) (cName : String) (width : Nat) (input : Expr) : FusedReg :=
+  let maskFn := fun (e : Expr) =>
+    let s := emitExpr typeMap e
+    if exprIsMasked typeMap width true e then s else applyMask s width
+  let input := stripStoreMask width input
+  let (arms, default_) := flattenMuxChain input
+  if !arms.isEmpty && default_ == .ref regName then
+    { arms := arms.map fun (c, v) => (armConjuncts typeMap c, v)
+      emit := fun ind as => muxTreeLines typeMap cName maskFn (some regName) ind as }
+  else
+    { plain := muxAssignLines typeMap cName maskFn (some regName) "        " input }
+
+/-- A set of mutually exclusive leading tests: a condition and its
+    negation, or one selector compared with different constants. -/
+private inductive GuardFamily where
+  | bool (b : Expr)
+  | sel (x : Expr)
+
+private def GuardFamily.has (fam : GuardFamily) (lead : Expr) : Bool :=
+  match fam with
+  | .bool b => lead == b || lead == .op .not [b]
+  | .sel x => match lead with
+    | .op .eq [y, .const c _] => y == x && c ≥ 0
+    | _ => false
+
+/-- The family the leading tests of one register's arms belong to.
+
+    `b` / `!b` is exclusive only when `b` is a C boolean (0 or 1): for a
+    multi-bit `b`, `.op .not [b]` is the bitwise complement, and b = 1 at
+    2 bits makes both `b` and `~b` (= 2) true. -/
+private def guardFamilyOf (typeMap : TypeMap) (leads : List Expr) : Option GuardFamily :=
+  match leads with
+  | [] => none
+  | l :: _ =>
+    let sel : Option GuardFamily := match l with
+      | .op .eq [x, .const c _] =>
+        if c ≥ 0 && leads.all ((GuardFamily.sel x).has ·) &&
+           leads.any (· != l) then some (.sel x) else none
+      | _ => none
+    match sel with
+    | some f => some f
+    | none =>
+      let b := match l with | .op .not [q] => q | q => q
+      if isCBool typeMap b && leads.all ((GuardFamily.bool b).has ·) then some (.bool b)
+      else none
+
+private structure ClusterItem where
+  name  : String
+  /-- the other in-place registers this one's next-state logic reads:
+      each of them may only be written after this one is evaluated -/
+  reads : List String
+  arms  : List (List Expr × Expr)
+  emit  : String → List (List Expr × Expr) → List String
+  plain : List String
+  deriving Inhabited
+
+private def ClusterItem.leads (it : ClusterItem) : Option (List Expr) :=
+  if it.arms.isEmpty then none
+  else it.arms.foldr (fun (c, _) acc => match c.head?, acc with
+    | some l, some ls => some (l :: ls)
+    | _, _ => none) (some [])
+
+private def ClusterItem.family (typeMap : TypeMap) (it : ClusterItem) : Option GuardFamily :=
+  it.leads.bind (guardFamilyOf typeMap)
+
+private def ClusterItem.inFamily (it : ClusterItem) (fam : GuardFamily) : Bool :=
+  match it.leads with
+  | some ls => !ls.isEmpty && ls.all (fam.has ·)
+  | none => false
+
+/-- Registers that hold by default, emitted so that neighbours share the
+    tests they have in common.
+
+    Each register alone is a tree of its own: 41 of LiteX's registers
+    begin with `if (resetn)`, 26 with `if (decoder_trigger)`, and each
+    asked again.  Here consecutive registers whose leading tests come from
+    one exclusive family (`b` / `!b`, or `s == c` for different `c`) are
+    put under that family's `if … else if …` once, and the same is done
+    again inside each branch with what is left of their arms.
+
+    Why this is the same computation: per register, arms under different
+    members of the family can never both hold, so trying them branch by
+    branch instead of in chain order selects the same arm, and inside a
+    branch the order is kept.  A test is now evaluated once, before the
+    registers under it, instead of before each of them — the same value,
+    because a register is only written after everything that reads it. -/
+private partial def clusterLines (typeMap : TypeMap) (indent : String)
+    (items : List ClusterItem) : List String := Id.run do
+  let alone (it : ClusterItem) : List String :=
+    if it.arms.isEmpty then it.plain
+    else [s!"{indent}do \{"] ++ it.emit (indent ++ "  ") it.arms ++ [s!"{indent}} while (0);"]
+  -- Too many for the quadratic grouping below: one after the other.
+  if items.length > 600 then
+    return items.foldl (fun acc it => acc ++ alone it) []
+  let names : Std.HashSet String := items.foldl (fun h it => h.insert it.name) {}
+  -- waiting[r] = how many of the remaining items (other than r) read r
+  let mut waiting : Std.HashMap String Nat := {}
+  for it in items do
+    for r in it.reads do
+      if r != it.name && names.contains r then waiting := waiting.insert r (waiting.getD r 0 + 1)
+  let mut remaining : List ClusterItem := items
+  let mut out : Array String := #[]
+  let mut fuel := items.length + 1
+  while !remaining.isEmpty && fuel > 0 do
+    fuel := fuel - 1
+    let ready := remaining.filter fun it => waiting.getD it.name 0 == 0
+    -- a cycle would have been broken upstream; never drop anything
+    let first := (ready.head?).getD remaining.head!
+    -- the family that the most ready registers belong to
+    let best : Option (GuardFamily × Nat) := ready.foldl (fun best it =>
+      match it.family typeMap with
+      | none => best
+      | some fam =>
+        let n := (ready.filter (·.inFamily fam)).length
+        match best with
+        | some (_, m) => if n > m then some (fam, n) else best
+        | none => some (fam, n)) none
+    match best with
+    | none =>
+      out := out ++ (alone first).toArray
+      remaining := remaining.filter (·.name != first.name)
+      for r in first.reads do
+        if r != first.name && names.contains r then waiting := waiting.insert r (waiting.getD r 0 - 1)
+    | some (fam, _) =>
+      -- everything of this family that is, or becomes, ready
+      let mut grp : Array ClusterItem := #[]
+      let mut more := true
+      while more do
+        match remaining.find? fun it => waiting.getD it.name 0 == 0 && it.inFamily fam with
+        | some it =>
+          grp := grp.push it
+          remaining := remaining.filter (·.name != it.name)
+          for r in it.reads do
+            if r != it.name && names.contains r then waiting := waiting.insert r (waiting.getD r 0 - 1)
+        | none => more := false
+      let members : List Expr := grp.foldl (fun ms it =>
+        it.arms.foldl (fun ms (c, _) => match c.head? with
+          | some l => if ms.contains l then ms else ms ++ [l]
+          | none => ms) ms) []
+      let blocks : List (Expr × List String) := members.map fun m =>
+        (m, clusterLines typeMap (indent ++ "  ") (grp.toList.filterMap fun it =>
+          let mine := it.arms.filterMap fun (c, v) =>
+            if c.head? == some m then some (c.drop 1, v) else none
+          if mine.isEmpty then none
+          -- an arm with nothing left to test is the register's value here
+          else some { it with arms := mine }))
+      let complement (a b : Expr) : Bool := a == .op .not [b] || b == .op .not [a]
+      for ((m, body), i) in blocks.zip (List.range blocks.length) do
+        let head :=
+          if i == 0 then s!"{indent}if ({emitCond typeMap m}) \{"
+          else if blocks.length == 2 && complement m (blocks.head!.1) then s!"{indent}} else \{"
+          else s!"{indent}} else if ({emitCond typeMap m}) \{"
+        out := (out.push head) ++ body.toArray
+      out := out.push s!"{indent}}"
+  -- (fuel exhausted cannot happen; emit what is left rather than lose it)
+  for it in remaining do out := out ++ (alone it).toArray
+  return out.toList
 
 /-- Split a statement into declaration/eval/tick/reset parts -/
 partial def emitStmt (stmt : Stmt) (typeMap : TypeMap)
@@ -847,7 +1271,6 @@ partial def emitStmt (stmt : Stmt) (typeMap : TypeMap)
       let nWords := wordsOf width
       -- Per-word slot expressions for wide logical shifts (shared by the
       -- direct `.op .shl`/`.op .shr` arms and `matWide` below).
-      let constAmt : Expr → Nat := fun b => match b with | .const v _ => v.toNat | _ => 0
       let shlSlot (aS : String) (sa j : Nat) : String :=
         let k := sa / 32; let r := sa % 32
         if j < k then "0u"
@@ -867,16 +1290,17 @@ partial def emitStmt (stmt : Stmt) (typeMap : TypeMap)
       -- Materialise a single operand into an indexable array: a `.ref` renders
       -- directly; anything else (concat/const compound literal, …) is memcpy'd
       -- into a temp so it can be read per-word.
-      let matOp (label : String) (e : Expr) : List String × String :=
-        match e with
-        | .ref _ => ([], emitExpr typeMap e)
-        | _ =>
-          let tmp := s!"__{label}_{sn}"
-          ([s!"        uint32_t {tmp}[{nWords}]; memcpy({tmp}, {emitExpr typeMap e}, sizeof({tmp}));"], tmp)
       -- Materialise a wide sub-expression into an indexable temp array so it
       -- can be read per-word (needed when a shift/bitwise op is NESTED inside
       -- another op — `emitExpr` of a wide op is not a valid C expression, e.g.
       -- HMAC's `(key ⊕ c36) ++ c36` produced an invalid `array ^ array`).
+      -- Word count of `matWide e`: a wide ref / memory row keeps its own
+      -- words; everything else is boxed or materialised at `nWords`.
+      let matWords (e : Expr) : Nat :=
+        let w := inferExprWidth typeMap e
+        match e with
+        | .ref _ | .index _ _ => if w > 64 then wordsOf w else nWords
+        | _ => nWords
       let rec matWide (label : String) (e : Expr) : List String × String :=
         -- A NARROW (≤64-bit) operand inside a wide op is a C scalar —
         -- indexing it `[j]` is invalid (FMA's borrow chain fed
@@ -976,7 +1400,7 @@ partial def emitStmt (stmt : Stmt) (typeMap : TypeMap)
           -- a C ternary over arrays — invalid C (caught by the memcached
           -- CI job after the flat pending-writes rework changed which
           -- expressions stay inline instead of getting their own wires).
-          let condS := emitExpr typeMap c
+          let condS := emitCond typeMap c
           let (dt, tS) := matWide s!"{label}t" t
           let (df, fS) := matWide s!"{label}e" f
           let tmp := s!"__{label}_{sn}"
@@ -1013,6 +1437,11 @@ partial def emitStmt (stmt : Stmt) (typeMap : TypeMap)
           let tmp := s!"__{label}_{sn}"
           (da ++ db ++ (s!"        uint32_t {tmp}[{nWords}];"
             :: wideAddSubInto false tmp sa sb nWords), tmp)
+        | .op .mul [a, b] =>
+          let (da, sa) := matWide s!"{label}a" a; let (db, sb) := matWide s!"{label}b" b
+          let tmp := s!"__{label}_{sn}"
+          (da ++ db ++ (s!"        uint32_t {tmp}[{nWords}];"
+            :: wideMulInto tmp sa sb nWords (matWords a) (matWords b)), tmp)
         | .op .asr [a, b] =>
           let (da, aS) := matWide s!"{label}s" a
           let tmp := s!"__{label}_{sn}"
@@ -1076,24 +1505,14 @@ partial def emitStmt (stmt : Stmt) (typeMap : TypeMap)
           let tmp := s!"__{label}_{sn}"; let init := emitExpr typeMap e
           ([s!"        uint32_t {tmp}[{nWords}]; memcpy({tmp}, {init}, sizeof({tmp}));"], tmp)
       let parts := match rhs with
-      | .op .mul _ =>
-        -- The wide-mul __int128 IIFE returns a `(uint32_t[3])`
-        -- compound literal. C will not let us assign that to a
-        -- `uint32_t[3]` lvalue, so memcpy slot-by-slot.
-        let expr := emitExpr typeMap rhs
-        let mulSlots := 3
-        let body : List String :=
-          [s!"        \{ uint32_t __mul_tmp[{mulSlots}]; uint32_t (*__src)[{mulSlots}] = (uint32_t(*)[{mulSlots}]){expr}; memcpy(__mul_tmp, __src, sizeof(__mul_tmp));"]
-          ++
-          (List.range nWords).map (fun j =>
-            if j < mulSlots then s!"          {sn}[{j}] = __mul_tmp[{j}];"
-            else s!"          {sn}[{j}] = 0;")
-          ++ ["        }"]
+      | .op .mul [a, b] =>
+        -- Wide mul: product written DIRECTLY into the destination words
+        -- (see `wideMulInto`; the old memcpy from the expression form read
+        -- dead storage and gave 0 under -O1 and above).
+        let (da, sa) := matWide "mula" a; let (db, sb) := matWide "mulb" b
         { declarations := []
-        , evalBody := body
-        , tickBody := []
-        , resetBody := []
-        , evalTickLocals := [] }
+        , evalBody := da ++ db ++ wideMulInto sn sa sb nWords (matWords a) (matWords b)
+        , tickBody := [], resetBody := [], evalTickLocals := [] }
       | .concat cargs =>
         -- Wide concat whose ARGUMENTS may themselves be wide OPS
         -- (XiangShan CSA4to2: `{…, ((a&b)|(a&c)|(b&c))[…], …}` — a
@@ -1163,7 +1582,7 @@ partial def emitStmt (stmt : Stmt) (typeMap : TypeMap)
         -- a branch is a `.const` we materialise it to a
         -- temporary first (compound literal slot indexing
         -- isn't valid in C without parens).
-        let condS := emitExpr typeMap cond
+        let condS := emitCond typeMap cond
         -- Both branches materialised through `matWide`, which handles ref /
         -- shift / bitwise / add / sub / compound-literal shapes uniformly.
         let (thenDecl, thenSym) := matWide "muxt" thenVal
@@ -1381,9 +1800,7 @@ partial def emitStmt (stmt : Stmt) (typeMap : TypeMap)
             [s!"        {sn}[{nWords - 1}] &= {topMask}u;"] }
     else
       let sn := sanitizeName lhs
-      let ifElseLines := if muxChainDepth rhs >= 16 then
-          emitMuxAsIfElse typeMap sn width rhs 16
-        else []
+      let ifElseLines := emitMuxAsTree typeMap sn width rhs
       if !ifElseLines.isEmpty then
         { declarations := []
         , evalBody := ifElseLines
@@ -1392,17 +1809,26 @@ partial def emitStmt (stmt : Stmt) (typeMap : TypeMap)
         , evalTickLocals := [] }
       else
         let expr := emitExpr typeMap rhs
-        let masked := if exprIsMasked width rhs then expr else applyMask expr width
+        let masked := if exprIsMasked typeMap width true rhs then expr else applyMask expr width
         { declarations := []
         , evalBody := [s!"        {sanitizeName lhs} = {masked};"]
         , tickBody := []
         , resetBody := []
         , evalTickLocals := [] }
 
-  | .register output _clock _reset input initValue =>
+  | .register output _clock (rstName, _) input initValue =>
     let width := lookupWidth typeMap output
     let outName := sanitizeName output
     let nextName := s!"{outName}_next"
+    -- Per-cycle reset: the register statement CARRIES (rst, init), and
+    -- the Verilog backend emits `if (rst) q <= init` from it.  CSim used
+    -- to ignore the field — correct only while the reset mux was ALSO
+    -- baked into the input expression, which the lowering's
+    -- stripResetMux no longer guarantees (and Sparkle-native inputs
+    -- never did).  Guard on membership so a phantom reset name cannot
+    -- produce an unbound C identifier.
+    let rstC := sanitizeName rstName
+    let hasRst := typeMap.fold (fun acc n _ => acc || sanitizeName n == rstC) false
     if width > 64 then
       -- Wide register.  Storage is `uint32_t out[N]`.  We
       -- maintain a parallel `out_next[N]` and on tick() we
@@ -1430,28 +1856,37 @@ partial def emitStmt (stmt : Stmt) (typeMap : TypeMap)
       -- the same evalTick.
       let nextLocalDecl :=
         s!"        uint32_t {nextName}[{nWords}]; memcpy({nextName}, {outName}, sizeof({nextName}));"
+      let rstGuard : List String :=
+        if hasRst then
+          [s!"        if ({rstC}) \{"]
+            ++ emitInitWideLines nextName initValue width
+            ++ ["        }"]
+        else []
       { declarations := [s!"    {declStr}", s!"    {nextDeclStr}"]
-      , evalBody := nextParts.evalBody
+      , evalBody := nextParts.evalBody ++ rstGuard
       , tickBody := tickLines
       , resetBody := resetLines
       , evalTickLocals := [nextLocalDecl] }
     else
       let cType := emitScalarBase (.bitVector width)
       let rawExpr := emitExpr typeMap input
-      let inputExpr := if exprIsMasked width input then rawExpr else applyMask rawExpr width
+      let inputExpr := if exprIsMasked typeMap width true input then rawExpr else applyMask rawExpr width
       let initExpr := emitInitScalar initValue width
-      let ifElseLines := if muxChainDepth input >= 16 then
-          emitMuxAsIfElse typeMap nextName width input 16
-        else []
+      let ifElseLines := emitMuxAsTree typeMap nextName width input
       let nextLocalDecl := s!"        {cType} {nextName} = {outName};"
       let body : List String :=
         if ifElseLines.isEmpty then [s!"        {nextName} = {inputExpr};"]
         else ifElseLines
+      let rstGuard : List String :=
+        if hasRst then [s!"        if ({rstC}) {nextName} = {initExpr};"]
+        else []
       { declarations := [s!"    {cType} {outName};", s!"    {cType} {nextName};"]
-      , evalBody := body
+      , evalBody := body ++ rstGuard
       , tickBody := [s!"        {outName} = {nextName};"]
       , resetBody := [s!"        {outName} = {initExpr};"]
-      , evalTickLocals := [nextLocalDecl] }
+      , evalTickLocals := [nextLocalDecl]
+      , inPlace := some fun direct =>
+          fusedReg typeMap output (if direct then outName else nextName) width input }
 
   | .memory name addrWidth dataWidth _clock writeAddr writeData writeEnable
       readAddr readData comboRead extraWrites extraReads =>
@@ -1478,30 +1913,36 @@ partial def emitStmt (stmt : Stmt) (typeMap : TypeMap)
     -- read-modify-write that firtool's byte-enable SRAMs generate lands
     -- exactly there.  Materialise such data into a temp array first, one
     -- 32-bit slot at a time, then memcpy the temp into the row.
+    -- Ports are tested and indexed at their own widths: an enable `x + y`
+    -- that wraps to 0, or an address that wraps past 2^addrWidth, is
+    -- wider in its C scalar (and an unmasked address writes outside the
+    -- array).  Narrow write data is stored at the row's width.
+    let addrC := fun (a : Expr) => maskOperandExact typeMap addrWidth a (emitExpr typeMap a)
     let writeLines := (writePorts.zipIdx).flatMap fun ((a, d, en), pi) =>
+      let en' := emitCond typeMap en
       match en with
       | .const 0 _ => []   -- dead port
       | _ =>
         if dataWidth > 64 then
           match d with
           | .ref _ =>
-            [s!"        if ({emitExpr typeMap en}) memcpy({memName}[{emitExpr typeMap a}], {emitExpr typeMap d}, sizeof({memName}[0]));"]
+            [s!"        if ({en'}) memcpy({memName}[{addrC a}], {emitExpr typeMap d}, sizeof({memName}[0]));"]
           | _ =>
             let tmp := s!"__mw{pi}_{memName}"
             let nWords := (dataWidth + 31) / 32
             [ s!"        \{ uint32_t {tmp}[{nWords}];"
             , s!"          memcpy({tmp}, {emitExpr typeMap d}, sizeof({tmp}));"
-            , s!"          if ({emitExpr typeMap en}) memcpy({memName}[{emitExpr typeMap a}], {tmp}, sizeof({tmp})); }" ]
+            , s!"          if ({en'}) memcpy({memName}[{addrC a}], {tmp}, sizeof({tmp})); }" ]
         else
-          [s!"        if ({emitExpr typeMap en}) {memName}[{emitExpr typeMap a}] = {emitExpr typeMap d};"]
+          [s!"        if ({en'}) {memName}[{addrC a}] = {maskOperandExact typeMap dataWidth d (emitExpr typeMap d)};"]
     let zeroLine := s!"        memset({memName}, 0, sizeof({memName}));"
     if comboRead then
       let readLines := readPorts.map fun (a, rd) =>
         let rdName := sanitizeName rd
         if dataWidth > 64 then
-          s!"        memcpy({rdName}, {memName}[{emitExpr typeMap a}], sizeof({rdName}));"
+          s!"        memcpy({rdName}, {memName}[{addrC a}], sizeof({rdName}));"
         else
-          s!"        {rdName} = {memName}[{emitExpr typeMap a}];"
+          s!"        {rdName} = {memName}[{addrC a}];"
       { declarations := [memDecl] ++ rdDecls
       , evalBody := readLines
       , tickBody := writeLines
@@ -1514,7 +1955,7 @@ partial def emitStmt (stmt : Stmt) (typeMap : TypeMap)
       let latchDecls := (readPorts.zipIdx).map fun (_, i) =>
         s!"    {addrType} {latchName i};"
       let latchSets := (readPorts.zipIdx).map fun ((a, _), i) =>
-        s!"        {latchName i} = {emitExpr typeMap a};"
+        s!"        {latchName i} = {addrC a};"
       let readTickLines := (readPorts.zipIdx).map fun ((_, rd), i) =>
         let rdName := sanitizeName rd
         if dataWidth > 64 then
@@ -1620,6 +2061,69 @@ partial def collectExprRefsAux (acc : List String) : Expr → List String
 
 def collectExprRefs (e : Expr) : List String := collectExprRefsAux [] e
 
+/-- A wire is guarded by its readers' conditions only if its expression has
+    at least this many nodes, and at least twice as many as the guard. -/
+def lazyWireMinSize : Nat := 8
+
+/-- Number of nodes of an expression. -/
+partial def exprSize : Expr → Nat
+  | .op _ args => args.foldl (fun n a => n + exprSize a) 1
+  | .concat args => args.foldl (fun n a => n + exprSize a) 1
+  | .slice e _ _ | .sliceDim e _ _ => 1 + exprSize e
+  | .index a i => 1 + exprSize a + exprSize i
+  | _ => 1
+
+/-- Where a name is read, as a disjunction of conjunctions: each term is a
+    list of conjuncts known true at one read.  `[[]]` is "read
+    unconditionally".  Terms are cut to `lazyTermDepth` conjuncts and the
+    list to `lazyMaxTerms` terms; beyond that it collapses to what all
+    terms have in common.  Cutting only weakens the condition. -/
+abbrev UseTerms := List (List Expr)
+
+def lazyTermDepth : Nat := 3
+def lazyMaxTerms : Nat := 4
+
+/-- Record that `name` is read where the conjuncts `ctx` are known true. -/
+private def recordUse (acc : Std.HashMap String UseTerms) (name : String)
+    (ctx : List Expr) : Std.HashMap String UseTerms :=
+  let ctx := ctx.take lazyTermDepth
+  match acc.get? name with
+  | none => acc.insert name [ctx]
+  | some ts =>
+    if ts == [[]] then acc
+    else if ctx.isEmpty then acc.insert name [[]]
+    -- a recorded term that is weaker than `ctx` already covers it
+    else if ts.any (fun t => t.all (ctx.contains ·)) then acc
+    else
+      -- `ctx` covers the recorded terms that are stronger than it
+      let ts := ctx :: ts.filter fun t => !(ctx.all (t.contains ·))
+      if ts.length ≤ lazyMaxTerms then acc.insert name ts
+      else
+        let common := ts.foldl (fun c t => c.filter (t.contains ·)) ctx
+        acc.insert name [common]
+
+private def recordUses (acc : Std.HashMap String UseTerms) (ctx : List Expr)
+    (e : Expr) : Std.HashMap String UseTerms :=
+  let refs := (collectExprRefs e).foldl (fun (h : Std.HashSet String) r => h.insert r) {}
+  refs.fold (fun acc r => recordUse acc r ctx) acc
+
+/-- For every name `e` reads, the conjuncts that are known true at the
+    read, following the decision tree `muxAssignLines` emits for
+    `lhs = e`: conjunct `k` of an arm is evaluated only after conjuncts
+    `0..k-1` held, and an arm's value only after all of them did.
+    `ctx` is what already holds on entry. -/
+private partial def useContexts (typeMap : TypeMap) (ctx : List Expr) (e : Expr)
+    (acc : Std.HashMap String UseTerms) : Std.HashMap String UseTerms :=
+  let (arms, default_) := flattenMuxChain e
+  if arms.isEmpty then recordUses acc ctx e
+  else
+    let acc := arms.foldl (fun acc (c, v) =>
+      let cs := armConjuncts typeMap c
+      let (acc, _) := cs.foldl (fun (acc, pre) ck =>
+        (recordUses acc (ctx ++ pre) ck, pre ++ [ck])) (acc, ([] : List Expr))
+      useContexts typeMap (ctx ++ cs) v acc) acc
+    useContexts typeMap ctx default_ acc
+
 /-- Collect all wire names referenced in tick() bodies. -/
 def collectTickRefWires (body : List Stmt) : List String :=
   body.foldl (fun acc stmt =>
@@ -1644,7 +2148,7 @@ def collectTickRefWires (body : List Stmt) : List String :=
     so they keep their original relative order at the end; on a
     combinational cycle the remaining statements fall back to source
     order (single-pass semantics, as before). -/
-def scheduleEvalBody (design : Option Design) (m : Module)
+def scheduleEvalBody (design : Option Design)
     (body : List Stmt) : List Stmt × Bool := Id.run do
   let childOutputs : Stmt → List String := fun s => match s with
     | .inst modName _ conns =>
@@ -1719,6 +2223,67 @@ def scheduleEvalBody (design : Option Design) (m : Module)
   -- The caller re-evaluates to a fixed point instead.
   return (result ++ remaining ++ rest, !remaining.isEmpty)
 
+/-- Wires that some eval statement reads BEFORE the statement that drives
+    them, in the emitted order: a combinational cycle at statement
+    granularity, or a wire that refers to itself (`x = (x & ~m) | f`, the
+    lowering of a part-wise assignment).  Such a read sees the value the
+    previous call left behind, so the wire must keep its struct field.
+
+    The flag is true when some statement reads ANOTHER statement's wire
+    too early — a real cycle, which one pass does not settle.  A wire that
+    only refers to itself does not need a second pass. -/
+def evalStaleReads (design : Option Design) (body : List Stmt) : List String × Bool := Id.run do
+  let childOutputs : Stmt → List String := fun s => match s with
+    | .inst modName _ conns =>
+      match design.bind (·.findModule modName) with
+      | some sm => conns.filterMap (fun (p, e) =>
+          if sm.outputs.any (·.name == p) then
+            match e with | .ref w => some w | _ => none
+          else none)
+      | none => conns.filterMap fun (_, e) => match e with | .ref w => some w | _ => none
+    | _ => []
+  let defsOf : Stmt → List String := fun s => match s with
+    | .assign lhs _ => [lhs]
+    | .memory _ _ _ _ _ _ _ _ rd _ _ er => rd :: er.map (·.2)
+    | .inst .. => childOutputs s
+    | _ => []
+  let usesOf : Stmt → List String := fun s => match s with
+    | .assign _ rhs => collectExprRefs rhs
+    | .memory _ _ _ _ _ _ _ ra _ cr _ er =>
+      if cr then er.foldl (fun acc (a, _) => collectExprRefsAux acc a) (collectExprRefs ra) else []
+    | .inst modName _ conns =>
+      -- Only the INPUT connections are reads.  (An instance that feeds
+      -- its own output back into one of its inputs — an arbiter's `gnt`
+      -- gating its `req` — reads that output before driving it.)
+      match design.bind (·.findModule modName) with
+      | some sm => conns.foldl (fun acc (p, e) =>
+          if sm.outputs.any (·.name == p) then acc else collectExprRefsAux acc e) []
+      | none => conns.foldl (fun acc (_, e) => collectExprRefsAux acc e) []
+    | _ => []
+  let produced : Std.HashSet String :=
+    body.foldl (fun h s => (defsOf s).foldl (fun h n => h.insert n) h) {}
+  -- A latched memory read is state: reading its previous value is the
+  -- design's meaning, not an ordering accident.
+  let latched : Std.HashSet String := body.foldl (fun h s => match s with
+    | .memory _ _ _ _ _ _ _ _ rd cr _ er =>
+      if cr then h else er.foldl (fun h (_, r) => h.insert r) (h.insert rd)
+    | _ => h) {}
+  let mut defined : Std.HashSet String := {}
+  let mut stale : List String := []
+  let mut cross := false
+  for s in body do
+    let outs := defsOf s
+    for r in usesOf s do
+      if produced.contains r && !defined.contains r then
+        stale := r :: stale
+        -- an assign that refers to itself settles in one pass; an
+        -- instance fed by its own output does not
+        let selfRef := match s with | .assign .. => outs.contains r | _ => false
+        if !selfRef && !latched.contains r then cross := true
+    for d in outs do
+      defined := defined.insert d
+  return (stale, cross)
+
 /-- Runtime helper for a DYNAMIC shift of a >64-bit value consumed in a
     ≤64-bit context (firtool's flattened packed-array dynamic select:
     `(_GEN >> (addr * 8)) & 0xff` with a multi-word `_GEN`): returns the
@@ -1770,7 +2335,8 @@ def unsupportedSymbolicWidthError : String :=
     add those at design level). -/
 def emitModule (m : Module) (design : Option Design := none)
     (observableWires : Option (List String) := none)
-    (funcQual : String := "") : String :=
+    (funcQual : String := "")
+    (fusedLocalWires : Option (List String) := none) : String :=
   if moduleHasSymbolicWidth m then
     unsupportedSymbolicWidthError
   else if m.isPrimitive then
@@ -1782,7 +2348,20 @@ def emitModule (m : Module) (design : Option Design := none)
     let filteredBody := m.body.filter fun s => match s with
       | .assign lhs (.ref name) => lhs != name
       | _ => true
-    let (filteredBody, hasEvalCycle) := scheduleEvalBody design m filteredBody
+    -- A scalar register's per-cycle reset joins its input as the first
+    -- arm (`rst ? init : input`), so the decision trees, the in-place
+    -- ordering and the scheduler all see the reset like any other
+    -- condition; `emitStmt` appends its own `if (rst)` guard only for the
+    -- registers left alone here (wide ones, phantom reset names).
+    let filteredBody := filteredBody.map fun s => match s with
+      | .register out clk (rstName, rk) input init =>
+        let w := lookupWidth typeMap out
+        let rstC := sanitizeName rstName
+        if w ≤ 64 && typeMap.fold (fun acc n _ => acc || sanitizeName n == rstC) false then
+          .register out clk ("", rk) (.op .mux [.ref rstName, .const init w, input]) init
+        else s
+      | _ => s
+    let (filteredBody, hasEvalCycle) := scheduleEvalBody design filteredBody
     let allParts := filteredBody.map (emitStmt · typeMap design)
 
     let registerNames := m.body.filterMap fun s => match s with
@@ -1808,30 +2387,42 @@ def emitModule (m : Module) (design : Option Design := none)
       result
 
     let tickRefs := collectTickRefWires m.body
+    -- A wire that is read before the statement that drives it (a cyclic
+    -- eval order) must be a struct member.  As an eval-local it was read
+    -- UNINITIALISED on the first relaxation round, and the fixed-point
+    -- test (`memcmp` of the struct) could not see it change, so the loop
+    -- stopped while values were still propagating: VexRiscv's top level
+    -- agreed with the reference at -O1 and at no other optimisation
+    -- level.
+    let (staleNames, crossStale) := evalStaleReads design filteredBody
+    let staleReads : Std.HashSet String :=
+      staleNames.foldl (fun h n => h.insert (sanitizeName n)) {}
     let memberWires := match observableWires with
       | some ws => internalWires.filter fun (w : Port) =>
           let sn := sanitizeName w.name
-          ws.contains sn || tickRefs.contains sn
+          ws.contains sn || tickRefs.contains sn || staleReads.contains sn
       | none => internalWires.filter fun (w : Port) =>
           let sn := sanitizeName w.name
-          sn.startsWith "_gen_" || tickRefs.contains sn
+          sn.startsWith "_gen_" || tickRefs.contains sn || staleReads.contains sn
     let memoryNames := m.body.filterMap fun s => match s with
       | .memory name _ _ _ _ _ _ _ _ _ .. => some (sanitizeName name) | _ => none
     let localWires := match observableWires with
       | some ws => internalWires.filter fun (w : Port) =>
           let sn := sanitizeName w.name
-          !ws.contains sn && !tickRefs.contains sn && !memoryNames.contains sn
+          !ws.contains sn && !tickRefs.contains sn && !memoryNames.contains sn &&
+            !staleReads.contains sn
       | none => internalWires.filter fun (w : Port) =>
           let sn := sanitizeName w.name
-          !sn.startsWith "_gen_" && !tickRefs.contains sn && !memoryNames.contains sn
+          !sn.startsWith "_gen_" && !tickRefs.contains sn && !memoryNames.contains sn &&
+            !staleReads.contains sn
 
     let wireDecls := memberWires.map fun (p : Port) =>
       s!"    {emitFieldDecl p.ty (sanitizeName p.name)};"
 
     let extractDeclName (line : String) : Option String := Id.run do
-      let trimmed := line.trimLeft
+      let trimmed := line.trimAsciiStart.toString
       if trimmed.isEmpty then return none
-      let withoutSemi := if trimmed.endsWith ";" then trimmed.dropRight 1 else trimmed
+      let withoutSemi := if trimmed.endsWith ";" then (trimmed.dropEnd 1).toString else trimmed
       -- Strip array dimensions after the identifier
       let beforeBracket := (withoutSemi.splitOn "[").head!
       let toks := (beforeBracket.splitOn " ").filter (· != "")
@@ -1875,7 +2466,252 @@ def emitModule (m : Module) (design : Option Design := none)
       allParts.foldl (fun acc (p : StmtParts) => acc ++ p.evalBody) []
     let tickBody := allParts.foldl (fun acc (p : StmtParts) => acc ++ p.tickBody) []
     let resetBody := allParts.foldl (fun acc (p : StmtParts) => acc ++ p.resetBody) []
-    let evalTickLocals := allParts.foldl (fun acc (p : StmtParts) => acc ++ p.evalTickLocals) []
+
+    -- ----------------------------------------------------------------
+    -- Registers updated IN PLACE by the fused eval_tick.
+    --
+    -- The general form computes every register's next value into a
+    -- `_next` local and copies all of them back at the end: a load and
+    -- a store per register per cycle, taken or not.  A register may
+    -- instead be written directly, and not at all when it holds, as
+    -- long as nothing emitted afterwards still needs its old value.
+    -- Everything combinational is emitted before the registers, so the
+    -- only later readers are (a) other registers' next-state logic and
+    -- (b) the memory statements, which run in the tick part.  (b)
+    -- excludes a register outright; (a) is an ordering constraint —
+    -- a register is written after every register that reads it — and
+    -- the registers on a cycle of such reads (a swap, a ring) keep the
+    -- `_next` form.
+    -- ----------------------------------------------------------------
+    let fusedWireLocals : List Port :=
+      match fusedLocalWires with
+      | none => []
+      | some keep => memberWires.filter fun (w : Port) =>
+        !keep.contains (sanitizeName w.name) && !staleReads.contains (sanitizeName w.name) && (match w.ty with
+          | .bit => true
+          | .bitVector n => n ≤ 64
+          | _ => false)
+    let stmtParts := filteredBody.zip allParts
+    let inPlaceOrder : Array String := Id.run do
+      let memRefs : Std.HashSet String := filteredBody.foldl (fun h s => match s with
+        | .memory _ _ _ _ wa wd we ra _ _ ew er =>
+          let refs := collectExprRefsAux (collectExprRefsAux (collectExprRefsAux (collectExprRefs wa) wd) we) ra
+          let refs := ew.foldl (fun acc (a, d, e) =>
+            collectExprRefsAux (collectExprRefsAux (collectExprRefsAux acc a) d) e) refs
+          let refs := er.foldl (fun acc (a, _) => collectExprRefsAux acc a) refs
+          refs.foldl (fun h n => h.insert n) h
+        | _ => h) {}
+      let cands : List (String × Expr) := stmtParts.filterMap fun (s, p) => match s, p.inPlace with
+        | .register out _ _ input _, some _ => if memRefs.contains out then none else some (out, input)
+        | _, _ => none
+      let candSet : Std.HashSet String := cands.foldl (fun h (o, _) => h.insert o) {}
+      -- reads o = the candidate registers, other than o, that o's input reads
+      let mut reads : Std.HashMap String (List String) := {}
+      let mut readers : Std.HashMap String Nat := {}
+      for (o, input) in cands do
+        let rs := ((collectExprRefs input).foldl (fun (h : Std.HashSet String) r =>
+          if r != o && candSet.contains r then h.insert r else h) {}).toList
+        reads := reads.insert o rs
+        for r in rs do
+          readers := readers.insert r (readers.getD r 0 + 1)
+      let mut queue : Array String := #[]
+      let mut queued : Std.HashSet String := {}
+      for (o, _) in cands do
+        if readers.getD o 0 == 0 then
+          queue := queue.push o
+          queued := queued.insert o
+      let mut buffered : Std.HashSet String := {}
+      let mut i := 0
+      let mut fuel := cands.length + 1
+      while fuel > 0 do
+        fuel := fuel - 1
+        while i < queue.size do
+          let o := queue[i]!
+          i := i + 1
+          for r in reads.getD o [] do
+            let c := readers.getD r 0 - 1
+            readers := readers.insert r c
+            if c == 0 && !queued.contains r && !buffered.contains r then
+              queue := queue.push r
+              queued := queued.insert r
+        -- What is left sits on (or behind) a cycle of reads.  Keep ONE of
+        -- them in its `_next` local — it is then evaluated before the
+        -- in-place block and no longer holds anything back — and go on;
+        -- the one that reads the most of the others frees the most.
+        let left := cands.filter fun (o, _) => !queued.contains o && !buffered.contains o
+        if left.isEmpty then break
+        if left.length > 2000 then break   -- quadratic below; keep them all buffered
+        let score (o : String) : Nat :=
+          ((reads.getD o []).filter fun r => !queued.contains r && !buffered.contains r).length
+        let pick := left.foldl (fun (best : String × Nat) (o, _) =>
+          let sc := score o
+          if sc > best.2 then (o, sc) else best) (left.head!.1, score left.head!.1)
+        buffered := buffered.insert pick.1
+        for r in reads.getD pick.1 [] do
+          let c := readers.getD r 0 - 1
+          readers := readers.insert r c
+          if c == 0 && !queued.contains r && !buffered.contains r then
+            queue := queue.push r
+            queued := queued.insert r
+      return queue
+    let inPlaceSet : Std.HashSet String := inPlaceOrder.foldl (fun h o => h.insert o) {}
+    let inPlaceOf : Std.HashMap String (Bool → FusedReg) := stmtParts.foldl (fun h (s, p) =>
+      match s, p.inPlace with
+      | .register out .., some f => h.insert out f
+      | _, _ => h) {}
+    -- ----------------------------------------------------------------
+    -- Wires computed only when needed (fused eval_tick, stack-local
+    -- wires only).
+    --
+    -- A wire is computed on every cycle although most cycles never look
+    -- at it: PicoRV32's multiplier carry chain while nothing multiplies,
+    -- `instr_trap` outside the one state that tests it.  For each local
+    -- wire take the conjuncts that are known true at EVERY place that
+    -- reads it — what the decision trees have already tested by then —
+    -- and compute the wire under those: `if (g1 && g2) w = …;`.  If some
+    -- read is unconditional the set is empty and the wire stays as it
+    -- is.  A conjunct is kept only if everything it reads is available
+    -- where the wire is computed (state, or a wire driven earlier);
+    -- dropping one only makes the guard weaker, which is safe.  Readers
+    -- are visited before the wires they read, so a wire that feeds only
+    -- guarded wires inherits their guards.
+    -- ----------------------------------------------------------------
+    let lazyGuards : Std.HashMap String UseTerms := Id.run do
+      if fusedLocalWires.isNone then return {}
+      -- Candidates: the stack-local wires, and the wide (array) wires,
+      -- which no one can observe either (`get_wire` is scalar-only).
+      -- A skipped wide wire just keeps its previous contents.
+      let keep := fusedLocalWires.getD []
+      let cand : Std.HashSet String := fusedWireLocals.foldl (fun h w => h.insert w.name) {}
+      let cand := internalWires.foldl (fun h (w : Port) =>
+        if w.ty.bitWidth > 64 && !keep.contains (sanitizeName w.name) &&
+           !staleReads.contains (sanitizeName w.name) then h.insert w.name else h) cand
+      if cand.isEmpty then return {}
+      let indexed := filteredBody.zip (List.range filteredBody.length)
+      -- where each combinationally driven name is driven
+      let mut pos : Std.HashMap String Nat := {}
+      for (s, i) in indexed do
+        match s with
+        | .assign lhs _ => pos := pos.insert lhs i
+        | .memory _ _ _ _ _ _ _ _ rd _ _ er =>
+          pos := pos.insert rd i
+          for (_, r) in er do pos := pos.insert r i
+        | .inst _ _ conns =>
+          for (_, e) in conns do
+            match e with
+            | .ref w => if !pos.contains w then pos := pos.insert w i
+            | _ => pure ()
+        | _ => pure ()
+      let mut acc : Std.HashMap String UseTerms := {}
+      -- the unconditional readers and the registers first …
+      for s in filteredBody do
+        match s with
+        | .register out _ _ input _ =>
+          let w := lookupWidth typeMap out
+          acc := if w ≤ 64 then useContexts typeMap [] (stripStoreMask w input) acc
+                 else recordUses acc [] input
+        | .memory _ _ _ _ wa wd we ra _ _ ew er =>
+          for e in [wa, wd, we, ra] do acc := recordUses acc [] e
+          for (a, d, e) in ew do
+            for x in [a, d, e] do acc := recordUses acc [] x
+          for (a, _) in er do acc := recordUses acc [] a
+        | .inst _ _ conns =>
+          for (_, e) in conns do acc := recordUses acc [] e
+        | _ => pure ()
+      -- … then the assigns, last one first
+      let mut guards : Std.HashMap String UseTerms := {}
+      for (s, i) in indexed.reverse do
+        match s with
+        | .assign x rhs =>
+          let size := exprSize rhs
+          let terms : UseTerms :=
+            if !cand.contains x || size < lazyWireMinSize then [[]]
+            else
+              -- keep the conjuncts whose inputs exist where `x` is computed
+              let ts := (acc.getD x [[]]).map fun t => t.filter fun c =>
+                (collectExprRefs c).all fun r => r != x && (pos.get? r).all (· < i)
+              -- … and only if the test is clearly cheaper than the wire
+              let cost := ts.foldl (fun n t => t.foldl (fun n c => n + exprSize c) n) 0
+              if ts.any (·.isEmpty) || size < 2 * cost then [[]] else ts
+          let scalar := lookupWidth typeMap x ≤ 64
+          if terms != [[]] then
+            guards := guards.insert x terms
+            -- the guard itself reads its conjuncts, each after the ones before it
+            for t in terms do
+              let (acc', _) := t.foldl (fun (acc, pre) ck =>
+                (recordUses acc pre ck, pre ++ [ck])) (acc, ([] : List Expr))
+              acc := acc'
+          for t in terms do
+            if scalar then
+              acc := useContexts typeMap t (stripStoreMask (lookupWidth typeMap x) rhs) acc
+            else
+              -- A wide mux is emitted word by word as `c ? T[j] : E[j]`.
+              -- A compound arm is materialised first, on every pass; an
+              -- arm that is a plain wire is only read when selected.
+              match rhs with
+              | .op .mux [c, .ref r, e] =>
+                acc := recordUses acc t c
+                acc := recordUse acc r (t ++ armConjuncts typeMap c)
+                acc := recordUses acc t e
+              | _ => acc := recordUses acc t rhs
+        | _ => pure ()
+      return guards
+    -- `common && (rest1 || rest2 || …)`
+    let lazyCond (terms : UseTerms) : String :=
+      let conj (cs : List Expr) : String := String.intercalate " && " (cs.map (emitCond typeMap))
+      match terms with
+      | [t] => conj t
+      | t0 :: _ =>
+        let common := terms.foldl (fun c t => c.filter (t.contains ·)) t0
+        let rests := terms.map fun t => t.filter (!common.contains ·)
+        let alts := String.intercalate " || " (rests.map fun r => s!"({conj r})")
+        if rests.any (·.isEmpty) then conj common
+        else if common.isEmpty then alts
+        else s!"{conj common} && ({alts})"
+      | [] => "1"
+    let fusedParts : List StmtParts := stmtParts.map fun (s, p) => match s with
+      | .register out .. =>
+        if inPlaceSet.contains out then
+          { p with evalBody := [], tickBody := [], evalTickLocals := [] }
+        else match p.inPlace with
+          -- kept in `_next`: no store where it holds (the local starts
+          -- out as the current value)
+          | some f => { p with evalBody := (f false).lines }
+          | none => p
+      | _ => p
+    -- The guard line of each statement (lazy wires only).  Neighbours with
+    -- the same guard share one block.
+    let fusedGuardOf : List (Option String) := stmtParts.map fun (s, _) => match s with
+      | .assign x _ => (lazyGuards.get? x).map lazyCond
+      | _ => none
+    let fusedStmtLines : List String := Id.run do
+      let mut out : Array String := #[]
+      let mut openGuard : Option String := none
+      for (p, g) in fusedParts.zip fusedGuardOf do
+        if p.evalBody.isEmpty then continue
+        if g != openGuard then
+          if openGuard.isSome then out := out.push "        }"
+          match g with
+          | some c => out := out.push s!"        if ({c}) \{"
+          | none => pure ()
+          openGuard := g
+        out := out ++ p.evalBody.toArray
+      if openGuard.isSome then out := out.push "        }"
+      return out.toList
+    -- The in-place registers.  `clusterLines` regroups them under the
+    -- tests they share, keeping every register after its readers.
+    let inPlaceLines : List String :=
+      let regInput : Std.HashMap String Expr := filteredBody.foldl (fun h s => match s with
+        | .register out _ _ input _ => h.insert out input
+        | _ => h) {}
+      clusterLines typeMap "        " (inPlaceOrder.toList.map fun o =>
+        let f := (inPlaceOf.getD o (fun _ => {})) true
+        let reads := ((collectExprRefs (regInput.getD o (.const 0 1))).foldl
+          (fun (h : Std.HashSet String) r => if inPlaceSet.contains r then h.insert r else h) {}).toList
+        { name := o, reads, arms := f.arms, emit := f.emit, plain := f.plain })
+    let fusedEvalBody := inputMaskBody ++ fusedStmtLines ++ inPlaceLines
+    let fusedTickBody := fusedParts.foldl (fun acc (p : StmtParts) => acc ++ p.tickBody) []
+    let fusedLocals := fusedParts.foldl (fun acc (p : StmtParts) => acc ++ p.evalTickLocals) []
 
     let structName := s!"struct {className}"
     let helperPrefix := wideShrHelper funcQual
@@ -1979,7 +2815,7 @@ def emitModule (m : Module) (design : Option Design := none)
         if !skipNext && memberSet.contains buf then
           out := pushStr out "self->"
         out := pushStr out buf
-      return String.mk out.toList
+      return String.ofList out.toList
 
     let qualify := qualifyWith memberSet
     let evalBodyQ := evalBody.map qualify
@@ -2001,6 +2837,18 @@ def emitModule (m : Module) (design : Option Design := none)
     let memberSetET : Std.HashSet String :=
       memberSet.fold (fun s n => if regNextSet.contains n then s else s.insert n)
         ({} : Std.HashSet String)
+    -- `fusedLocalWires := some keep`: inside eval_tick the internal wires
+    -- live on the stack as well.  A wire stored into the struct has to be computed on
+    -- every cycle; as a local the C compiler drops what is unused and
+    -- sinks what only one branch reads.  The price is observability:
+    -- after eval_tick() such a wire's struct field (what `get_wire`
+    -- reads) is stale until the next eval().  The wires in `keep` stay
+    -- members; so do wide (array) wires and any wire that is read before
+    -- it is driven (`evalStaleReads`).
+    let memberSetET : Std.HashSet String :=
+      fusedWireLocals.foldl (fun s w => s.erase (sanitizeName w.name)) memberSetET
+    let fusedWireDecls := fusedWireLocals.map fun (p : Port) =>
+      s!"    {emitFieldDecl p.ty (sanitizeName p.name)} = 0;"
     let qualifyET := qualifyWith memberSetET
 
     let resetFn :=
@@ -2020,18 +2868,36 @@ def emitModule (m : Module) (design : Option Design := none)
     -- a settling combinational network converges in at most as many
     -- rounds as it has statements.
     let relaxRounds := evalBodyQ.length + 1
+    -- The pass has settled when the wires that were read before they
+    -- were driven come out as they went in: every statement then read
+    -- the values this pass produced.  (The test used to be a memcmp of
+    -- the whole struct against a copy made before each pass — for a
+    -- module that holds an SoC's memories that is hundreds of kilobytes
+    -- copied and compared per round.)
+    let staleWires : List (String × HWType) := staleNames.eraseDups.filterMap fun n =>
+      (typeMap.get? n).map fun ty => (sanitizeName n, ty)
+    let staleScalar (ty : HWType) : Bool := match ty with
+      | .bit => true
+      | .bitVector n => n ≤ 64
+      | _ => false
+    let staleSave := staleWires.map fun (sn, ty) =>
+      if staleScalar ty then s!"        {emitFieldDecl ty s!"__p_{sn}"} = self->{sn};"
+      else s!"        {emitFieldDecl ty s!"__p_{sn}"}; __builtin_memcpy(__p_{sn}, self->{sn}, sizeof(__p_{sn}));"
+    let staleSame := String.intercalate " && " (staleWires.map fun (sn, ty) =>
+      if staleScalar ty then s!"__p_{sn} == self->{sn}"
+      else s!"__builtin_memcmp(__p_{sn}, self->{sn}, sizeof(__p_{sn})) == 0")
     let evalFn :=
       s!"{funcQual}static void sparkle_{className}_eval({structName}* self) \{\n" ++
       "    (void)self;\n" ++
       (if localWireDecls.isEmpty then "" else
         String.intercalate "\n" localWireDecls ++ "\n") ++
       (if evalBodyQ.isEmpty then "" else
-        (if hasEvalCycle then
-          s!"    \{ {structName} __prev; unsigned __round = 0;\n" ++
+        (if hasEvalCycle && !staleWires.isEmpty then
+          s!"    \{ unsigned __round = 0;\n" ++
           s!"      for (; __round < {relaxRounds}u; __round++) \{\n" ++
-          "        __prev = *self;\n" ++
+          String.intercalate "\n" staleSave ++ "\n" ++
           String.intercalate "\n" evalBodyQ ++ "\n" ++
-          "        if (__builtin_memcmp(&__prev, self, sizeof(__prev)) == 0) break;\n" ++
+          s!"        if ({staleSame}) break;\n" ++
           "      } }\n"
         else String.intercalate "\n" evalBodyQ ++ "\n")) ++
       "}\n\n"
@@ -2059,10 +2925,6 @@ def emitModule (m : Module) (design : Option Design := none)
     -- Build a map: register name → would-be self->reg_next.  We
     -- inject locals on the stack to elide the member-store
     -- overhead.
-    let regNames := m.body.filterMap fun s => match s with
-      | .register output .. => some (sanitizeName output)
-      | _ => none
-
     -- For evalTick: replace `self->reg_next` with `reg_next` (local)
     -- and `self->reg` reads stay as-is (still member).  At end of
     -- evalTick we copy locals into self->reg via the tick body.
@@ -2073,12 +2935,9 @@ def emitModule (m : Module) (design : Option Design := none)
 
     -- Filter tick body to drop sub-instance .tick() — already
     -- folded into evalTick of sub-instance via .eval() → .evalTick.
-    let evalTickTickBody := tickBodyQ.filter fun line =>
-      !instNames.any (fun inst => (line.splitOn s!"sparkle_evalTick_placeholder_TICK_{inst}").length > 1)
-
     -- eval_tick uses the reduced member set so register `_next`
     -- temporaries emit as bare locals (declared via evalTickLocals).
-    let evalTickEvalBody := (evalBody.map qualifyET).map fun line =>
+    let evalTickEvalBody := (fusedEvalBody.map qualifyET).map fun line =>
       instNames.foldl (fun l inst =>
         -- We emit `sparkle_<modName>_eval(&self->iName)` — find
         -- the inst name and switch `_eval` → `_eval_tick`.  This
@@ -2089,27 +2948,40 @@ def emitModule (m : Module) (design : Option Design := none)
         else l) line
     -- Also strip tick calls that match instance names from the
     -- tick body when present.
-    let evalTickTickBody := (tickBody.map qualifyET).filter fun line =>
+    let evalTickTickBody := (fusedTickBody.map qualifyET).filter fun line =>
       !instNames.any (fun inst =>
         (line.splitOn s!"sparkle_evalTick_placeholder_TICK_{inst}").length > 1
         || (line.splitOn s!"_tick(&self->{inst})").length > 1)
 
-    let evalTickFn :=
+    let fusedTickFn :=
       s!"{funcQual}static void sparkle_{className}_eval_tick({structName}* self) \{\n" ++
       "    (void)self;\n" ++
       (if localWireDecls.isEmpty then "" else
         String.intercalate "\n" localWireDecls ++ "\n") ++
+      (if fusedWireDecls.isEmpty then "" else
+        String.intercalate "\n" fusedWireDecls ++ "\n") ++
       -- Stack-local register `_next` temporaries (pre-init from the
       -- current register value to preserve non-blocking semantics).
       -- Qualified so the `_next` LHS stays bare (local) while the
       -- initialising register read becomes `self->reg`.
-      (if evalTickLocals.isEmpty then "" else
-        String.intercalate "\n" (evalTickLocals.map qualifyET) ++ "\n") ++
+      (if fusedLocals.isEmpty then "" else
+        String.intercalate "\n" (fusedLocals.map qualifyET) ++ "\n") ++
       (if evalTickEvalBody.isEmpty then "" else
         String.intercalate "\n" evalTickEvalBody ++ "\n") ++
       (if evalTickTickBody.isEmpty then "" else
         String.intercalate "\n" evalTickTickBody ++ "\n") ++
       "}\n\n"
+
+    -- A real combinational cycle needs eval()'s fixed-point loop; the
+    -- single fused pass read stale values (VexRiscv's top level, whose
+    -- handshake runs through a child instance and back, disagreed with
+    -- the reference through eval_tick).  Such a module steps as eval +
+    -- tick.
+    let evalTickFn :=
+      if crossStale then
+        s!"{funcQual}static void sparkle_{className}_eval_tick({structName}* self) \{\n" ++
+        s!"    sparkle_{className}_eval(self);\n    sparkle_{className}_tick(self);\n}\n\n"
+      else fusedTickFn
 
     structDecl ++ resetFn ++ evalFn ++ tickFn ++ evalTickFn
 
@@ -2298,7 +3170,8 @@ def hoistWideForC (m : Module) : Module := Id.run do
 /-- Convert a full design to C simulation code (no JIT wrapper) -/
 def toCDesign (d : Design)
     (observableWires : Option (List String) := none)
-    (funcQual : String := "") : String :=
+    (funcQual : String := "")
+    (fusedLocalWires : Option (List String) := none) : String :=
   let header :=
     "/* Generated by Sparkle HDL — C Simulation Model */\n" ++
     "#include <stdint.h>\n" ++
@@ -2327,8 +3200,8 @@ def toCDesign (d : Design)
     result ++ remaining
   let code := sorted.map fun m0 =>
     let m := hoistWideForC m0
-    if m.name == topName then emitModule m (some d) observableWires funcQual
-    else emitModule m (some d) none funcQual
+    if m.name == topName then emitModule m (some d) observableWires funcQual fusedLocalWires
+    else emitModule m (some d) none funcQual fusedLocalWires
   header ++ String.intercalate "\n" code
 
 /-- Specialize retained dimensions for one explicit configuration, then emit
@@ -2528,7 +3401,8 @@ private def emitMemsetWordSwitch (body : List Stmt) : String :=
     nothing else (other than the unavoidable glibc init/fini
     stubs). -/
 private def toCJITUnchecked (d : Design)
-    (observableWires0 : Option (List String) := none) : String :=
+    (observableWires0 : Option (List String) := none)
+    (fusedLocalWires : Bool := false) : String :=
   -- Determine which internal wires must be struct MEMBERS (persist
   -- across ticks): those feeding a register/memory input.  All other
   -- combinational wires can be eval-local stack values (register-
@@ -2554,7 +3428,10 @@ private def toCJITUnchecked (d : Design)
         let sn := sanitizeName w.name
         if sn.startsWith "_gen_" then some sn else none
       some (tickRefs ++ genWires ++ extra)
-  let classCode := toCDesign d observableWires
+  -- With `fusedLocalWires` only the wires the caller named are refreshed
+  -- by eval_tick(); the others are refreshed by eval() alone.
+  let classCode := toCDesign d observableWires ""
+    (if fusedLocalWires then some (observableWires0.getD []) else none)
   let topModule := d.modules.find? fun (m : Module) => m.name == d.topModule
   match topModule with
   | none => classCode ++ "\n/* ERROR: top module not found */\n"
@@ -2729,12 +3606,20 @@ private def toCJITUnchecked (d : Design)
     classCode ++ "\n" ++ vtableType ++ trampolines ++ vtableInst
 
 
+/-- The JIT wrapper `.c` for a design.
+
+    `fusedLocalWires := true` is the fast configuration: `eval_tick` keeps
+    internal wires on the stack, so after it `get_wire` is current only
+    for the wires listed in `observableWires` — call `eval` first to read
+    the others.  Registers, memories and outputs are unaffected.  The
+    default keeps every named wire current after `eval_tick`. -/
 def toCJIT (d : Design)
-    (observableWires : Option (List String) := none) : String :=
+    (observableWires : Option (List String) := none)
+    (fusedLocalWires : Bool := false) : String :=
   if d.modules.any moduleHasSymbolicWidth then
     unsupportedSymbolicWidthError
   else
-    toCJITUnchecked d observableWires
+    toCJITUnchecked d observableWires fusedLocalWires
 
 /-- Specialize retained dimensions for one explicit configuration, then emit
     the fixed-ABI C JIT wrapper. -/

@@ -5,6 +5,14 @@ on:
     branches: [ main, master, feature/* ]
   pull_request:
     branches: [ main, master ]
+    paths:
+      # Docs-only pull requests skip this workflow (docs.yml checks them);
+      # the tutorial sources stay in, they are built and type-checked here.
+      - '**'
+      - '!docs/**'
+      - '!**/*.md'
+      - 'docs/tutorial/**'
+      - 'docs/Tutorial.md'
   workflow_dispatch:
 
 permissions:
@@ -57,6 +65,12 @@ jobs:
 
     - name: Tutorial runtime smoke test (executes the Step-1 counter)
       run: lake exe tutorial-smoke
+
+    - name: Extended tutorial (docs/Tutorial_Extended.md, docs/Tutorial_LTL.md)
+      run: |
+        lake build TutorialExtended
+        lake exe tutorial-extended-run
+        lake exe tutorial-mermaid-test
 
     - name: Run Sparkle-16 CPU Core
       run: lake env lean --run Examples/Sparkle16/Core.lean
@@ -131,6 +145,12 @@ jobs:
     - name: Run Compiler improvement tests (complement, lambda, hw_let)
       run: lake env lean Tests/CompilerTests.lean
 
+    - name: Concat/lambda argument order (source value vs evaluated IR)
+      run: lake build concat-lambda-order-test
+
+    - name: "Generation time grows about linearly (N x N meshes: let per PE, hardware_module PE, list recursion)"
+      run: python3 scripts/ci/gen_linearity.py --small 8 --large 16
+
     # ---- Oracle Accuracy Tests ----
 
     - name: Run oracle accuracy tests (halt loop detection, timer skip, MIE/MTIE guard)
@@ -140,6 +160,15 @@ jobs:
 
     - name: "Run SVParser tests (34 tests: parse, lower, JIT, pcpi_mul, byte-lane, replication)"
       run: lake exe svparser-test
+
+    - name: "Run SV reset-kind controls (sensitivity list: accepted and refused cases)"
+      run: lake exe reset-kind-check
+
+    - name: "Run C backend wide-multiply JIT test (80/416-bit products at -O2)"
+      run: lake exe wide-mul-jit-test
+
+    - name: "Run C backend decision-tree condition JIT test (condition width, exclusive tests)"
+      run: lake exe csim-cond-jit-test
 
     # ---- iverilog round-trip ----
     # End-to-end: Sparkle → SystemVerilog → iverilog → vvp → value
@@ -271,170 +300,18 @@ jobs:
         curl -sL https://raw.githubusercontent.com/YosysHQ/picorv32/main/picorv32.v -o /tmp/picorv32.v
         echo "PicoRV32: $(wc -l < /tmp/picorv32.v) lines"
 
-    - name: "Build LiteX Verilator simulation"
-      run: |
-        python3 Tests/SVParser/fixtures/gen_litex_multicore.py 1
-        cat Tests/SVParser/fixtures/litex_1core.v /tmp/picorv32.v > /tmp/litex_verilator.v
-        cat > /tmp/tb_litex.cpp << 'TBEOF'
-        #include <cstdio>
-        #include <cstdint>
-        #include <chrono>
-        #include "Vsim_1core.h"
-        int main() {
-            auto* top = new Vsim_1core;
-            top->sys_clk = 0; top->eval();
-            auto t0 = std::chrono::high_resolution_clock::now();
-            for (uint64_t c = 0; c < 10000000; c++) {
-                top->sys_clk = 1; top->eval();
-                top->sys_clk = 0; top->eval();
-            }
-            auto t1 = std::chrono::high_resolution_clock::now();
-            double ms = std::chrono::duration<double,std::milli>(t1-t0).count();
-            printf("%d\n", (int)(10000000.0/ms*1000.0));
-            delete top; return 0;
-        }
-        TBEOF
-        verilator --cc --exe --build -j 0 \
-          -Wno-WIDTHEXPAND -Wno-WIDTHTRUNC -Wno-UNUSEDSIGNAL \
-          -Wno-CASEINCOMPLETE -Wno-UNOPTFLAT -Wno-LATCH -Wno-MULTIDRIVEN \
-          -Wno-COMBDLY -Wno-PINMISSING \
-          --top-module sim_1core -CFLAGS "-O2" \
-          /tmp/litex_verilator.v /tmp/tb_litex.cpp --Mdir /tmp/litex_obj
+    # Instruction-count gate (bench/gate/README.md).  Replaces the old
+    # wall-clock steps, which ran with an empty ROM (PicoRV32 trapped on
+    # the first instruction, so an idle SoC was timed), compared a
+    # Python-rewritten copy of the RTL against the original, and could
+    # not fail.  This one co-simulates the JIT against Verilator on the
+    # same RTL and firmware, then counts executed instructions per cycle
+    # against the committed golden C and FAILS outside ±3 %.
+    - name: "Install valgrind (exact instruction counts)"
+      run: sudo apt-get update && sudo apt-get install -y valgrind
 
-    - name: "Build LiteX JIT"
-      run: |
-        python3 -c "
-        import re
-        with open('Tests/SVParser/fixtures/litex_sim_minimal.v') as f: litex = f.read()
-        pico = ''
-        try:
-            with open('/tmp/picorv32.v') as f: pico = f.read()
-        except: pass
-        c = litex + '\n' + pico
-        c = c.replace('@(*)', '@*')
-        lines = c.split('\n')
-        r = ['' if l.lstrip().startswith('integer ') else (l.split('begin : ')[0]+'begin' if 'begin : ' in l else l) for l in lines]
-        c = '\n'.join(r)
-        import re as _re
-        pat = r'for\s*\((\w+)\s*=\s*0\s*;\s*\1\s*<\s*4\s*;\s*\1\s*=\s*\1\s*\+\s*1\)\s*\n((?:\t\t|\s{8}).*(?:\n(?:\t\t\t|\s{12}).*)*)'
-        c = _re.sub(pat, lambda m: '\n'.join(m.group(2).replace(f'{m.group(1)}*8',f'{i*8}').replace(f'{m.group(1)}]',f'{i}]') for i in range(4)), c)
-        p2 = r'if \((\w+)\[0\]\)\s*\n\s*(\w+)\[(\w+)\]\[0 \+: 8\] <= (\w+)\[0 \+: 8\];'
-        for m in _re.finditer(p2, c):
-            we,arr,addr,data = m.group(1),m.group(2),m.group(3),m.group(4)
-            rep = f'\tif ({we}) {arr}[{addr}] <= {data};'
-            for i in range(4):
-                old = f'\tif ({we}[{i}])\n\t\t\t{arr}[{addr}][{i*8} +: 8] <= {data}[{i*8} +: 8];'
-                c = c.replace(old, rep if i==0 else '')
-        with open('/tmp/litex_pp.v','w') as f: f.write(c)
-        "
-        cat > /tmp/gen_litex_jit.lean << 'GENEOF'
-        import Tools.SVParser
-        import Sparkle.Backend.CSim
-        open Tools.SVParser.Lower
-        def main : IO Unit := do
-          let src ← IO.FS.readFile "/tmp/litex_pp.v"
-          let design ← IO.ofExcept (parseAndLowerFlat src)
-          let jitC := Sparkle.Backend.CSim.toCJIT design
-          IO.FS.writeFile "/tmp/litex_jit.c" jitC
-        GENEOF
-        # Ensure Tools.SVParser / Sparkle.Backend.CSim oleans match the current
-        # toolchain before `lake env lean --run`, which does NOT rebuild but
-        # reads existing oleans and would otherwise fail with "incompatible
-        # header" if the cache was produced by an older Lean version.
-        lake build Tools.SVParser Sparkle.Backend.CSim
-        lake env lean --run /tmp/gen_litex_jit.lean
-        # CSim emits pure C — use `cc`, not `g++` (which would mangle
-        # `jit_vtable` to `_Z10jit_vtablev` and break dlsym).
-        cc -O2 -std=gnu11 -shared -fPIC -fvisibility=hidden \
-           -o /tmp/litex_jit.so /tmp/litex_jit.c
-
-    - name: "Run LiteX benchmark (10M cycles)"
-      run: |
-        set -euo pipefail
-        # --- Verilator ---
-        # Run twice: first capture stderr for diagnostics, second capture stdout only.
-        echo "--- Vsim_1core raw output ---"
-        /tmp/litex_obj/Vsim_1core || echo "Vsim_1core exited nonzero"
-        LITEX_VLTR_RAW=$(/tmp/litex_obj/Vsim_1core 2>/dev/null || echo 0)
-        # Keep only the LAST line and strip to digits to guard against
-        # stray warnings ending up in command substitution output.
-        LITEX_VLTR=$(echo "$LITEX_VLTR_RAW" | tail -n1 | tr -cd '0-9')
-        [ -z "$LITEX_VLTR" ] && LITEX_VLTR=0
-        echo "LiteX Verilator: ${LITEX_VLTR} cyc/s"
-
-        # --- JIT ---
-        cat > /tmp/bench_litex.cpp << 'BEOF'
-        #include <cstdio>
-        #include <cstdint>
-        #include <chrono>
-        #include <dlfcn.h>
-        // After Issue #70 fix each JIT .so exports only `jit_vtable`.
-        struct VT {
-            void* (*create)(); void (*destroy)(void*);
-            void (*reset)(void*); void (*eval)(void*);
-            void (*tick)(void*); void (*eval_tick)(void*);
-            void (*set_input)(void*, uint32_t, uint64_t);
-            uint64_t (*get_output)(void*, uint32_t);
-            uint64_t (*get_wire)(void*, uint32_t);
-            void (*set_mem)(void*, uint32_t, uint32_t, uint32_t);
-            uint32_t (*get_mem)(void*, uint32_t, uint32_t);
-            void (*memset_word)(void*, uint32_t, uint32_t, uint32_t, uint32_t);
-            const char* (*wire_name)(uint32_t); uint32_t (*num_wires)();
-            void (*set_reg)(void*, uint32_t, uint64_t);
-            uint64_t (*get_reg)(void*, uint32_t);
-            const char* (*reg_name)(uint32_t); uint32_t (*num_regs)();
-            void* (*snapshot)(void*); void (*restore)(void*, void*);
-            void (*free_snapshot)(void*);
-        };
-        int main() {
-            void* lib = dlopen("/tmp/litex_jit.so", RTLD_LAZY);
-            if (!lib) { fprintf(stderr, "dlopen failed: %s\n", dlerror()); return 1; }
-            typedef const VT* (*get_vt_fn)();
-            auto get_vt = (get_vt_fn)dlsym(lib, "jit_vtable");
-            if (!get_vt) { fprintf(stderr, "jit_vtable not found\n"); return 1; }
-            const VT* vt = get_vt();
-            if (!vt) { fprintf(stderr, "vt is NULL\n"); return 1; }
-            void* ctx = vt->create(); vt->reset(ctx);
-            auto t0 = std::chrono::high_resolution_clock::now();
-            for (uint64_t c = 0; c < 10000000; c++) vt->eval_tick(ctx);
-            auto t1 = std::chrono::high_resolution_clock::now();
-            double ms = std::chrono::duration<double,std::milli>(t1-t0).count();
-            printf("%d\n", (int)(10000000.0/ms*1000.0));
-            vt->destroy(ctx); dlclose(lib); return 0;
-        }
-        BEOF
-        g++ -O2 -std=c++17 -o /tmp/bench_litex /tmp/bench_litex.cpp -ldl
-        LITEX_JIT_RAW=$(/tmp/bench_litex 2>&1 || echo 0)
-        echo "--- bench_litex raw output ---"
-        echo "$LITEX_JIT_RAW"
-        LITEX_JIT=$(echo "$LITEX_JIT_RAW" | tail -n1 | tr -cd '0-9')
-        [ -z "$LITEX_JIT" ] && LITEX_JIT=0
-        echo "LiteX JIT: ${LITEX_JIT} cyc/s"
-
-        # --- Write benchmark JSON via Python for bulletproof formatting ---
-        python3 - <<PYEOF > litex-bench-results.json
-        import json
-        data = [
-          {"name": "LiteX Verilator (10M cycles)", "unit": "cycles/sec", "value": int("${LITEX_VLTR}")},
-          {"name": "LiteX JIT evalTick (10M cycles)", "unit": "cycles/sec", "value": int("${LITEX_JIT}")},
-        ]
-        print(json.dumps(data, indent=2))
-        PYEOF
-
-        echo "--- litex-bench-results.json ---"
-        cat litex-bench-results.json
-        # Validate JSON shape before handing it to benchmark-action
-        python3 -c "
-        import json, sys
-        with open('litex-bench-results.json') as f: data = json.load(f)
-        assert isinstance(data, list) and len(data) > 0, 'must be a non-empty list'
-        for i, e in enumerate(data):
-            assert isinstance(e, dict), f'entry {i} must be object'
-            for k in ('name', 'unit', 'value'):
-                assert k in e, f'entry {i} missing key {k}'
-            assert isinstance(e['value'], (int, float)), f'entry {i} value must be number, got {type(e[\"value\"]).__name__}'
-        print('litex-bench-results.json validated ok:', len(data), 'entries')
-        "
+    - name: "LiteX: JIT vs Verilator co-simulation + instruction-count gate"
+      run: BENCH_JSON=litex-bench-results.json WORK=/tmp/sparkle-gate bench/gate/run.sh
 
     - name: Store LiteX benchmark result (local JSON, no gh-pages push)
       uses: benchmark-action/github-action-benchmark@v1
@@ -905,7 +782,7 @@ jobs:
             # lab answer `import Sparkle.Core.Domain` instead of
             # "unknown namespace", we have to
             # (a) build a Sparkle staging dir via
-            #     tools/wasm/build-wasm.sh, then
+            #     scripts/wasm/build-wasm.sh, then
             # (b) re-configure xlean with
             #     `-DEXTRA_WASM_DIRS=<staging>` and re-install it
             #     into a fresh prefix.
@@ -928,7 +805,7 @@ jobs:
             # branch (run 27527531979).
             SPARKLE_PREFIX=""
             STOCK_PREFIX=/opt/xeus-lean/.pixi/envs/wasm-host
-            if [ -f /work/tools/wasm/build-wasm.sh ] \
+            if [ -f /work/scripts/wasm/build-wasm.sh ] \
                && [ -f /opt/xeus-lean/CMakeLists.txt ] \
                && [ -d "$STOCK_PREFIX/conda-meta" ]; then
               echo "::group::Sparkle WASM staging + xlean rebuild"
@@ -944,7 +821,7 @@ jobs:
               # then `https://verilean.github.io/sparkle/xeus/kernels.json` → `[]`.
               CAND=/work/sparkle-kernel-prefix
               if pixi run --manifest-path /opt/xeus-lean/pixi.toml -e wasm-build \
-                   bash /work/tools/wasm/build-wasm.sh /work/.sparkle-staging \
+                   bash /work/scripts/wasm/build-wasm.sh /work/.sparkle-staging \
                  && cp -a "$STOCK_PREFIX" "$CAND" \
                  && pixi run --manifest-path /opt/xeus-lean/pixi.toml -e wasm-build \
                       emcmake cmake -S /opt/xeus-lean -B /work/.wasm-rebuild \
@@ -1213,6 +1090,7 @@ jobs:
           echo '<!DOCTYPE html>'
           echo '<html><head><meta charset="utf-8">'
           echo '<title>Sparkle HDL</title>'
+          echo '<meta name="description" content="Sparkle HDL: a type-safe, formally verifiable hardware description language and Verilog compiler in Lean 4. Tutorial, API reference and benchmarks.">'
           echo '<script id="jupyter-config-data" type="application/json">{}</script>'
           echo '<style>body{font-family:system-ui,sans-serif;max-width:760px;margin:40px auto;padding:0 16px;line-height:1.55}h1{margin-bottom:.2em}h2{margin-top:1.5em}.lead{color:#555;font-size:1.1em;margin-top:0}a{color:#0366d6;text-decoration:none}a:hover{text-decoration:underline}ul{padding-left:1.2em}li{margin:.3em 0}code{background:#f4f4f4;padding:.1em .3em;border-radius:3px}</style>'
           echo '</head><body>'
@@ -1235,6 +1113,39 @@ jobs:
           echo '<p><a href="https://github.com/Verilean/sparkle">github.com/Verilean/sparkle</a></p>'
           echo '</body></html>'
         } > site/index.html
+        # Static files served at the site root (docs/pages/): the Google
+        # Search Console ownership file for https://verilean.github.io/sparkle/
+        # (keep it: removing it un-verifies the property).
+        cp docs/pages/* site/
+        # sitemap.xml for search engines: every HTML page of the site except
+        # the JupyterLite app internals under lab/ and the verification file.
+        python3 - site https://verilean.github.io/sparkle/ <<'PYEOF'
+        import os, sys
+        from xml.sax.saxutils import escape
+        root, base = sys.argv[1], sys.argv[2]
+        urls = []
+        for d, dirs, files in os.walk(root):
+            rel = os.path.relpath(d, root)
+            if rel == 'lab' or rel.startswith('lab' + os.sep):
+                continue
+            for f in sorted(files):
+                if not f.endswith('.html') or f.startswith('google'):
+                    continue
+                path = os.path.normpath(os.path.join(rel, f)).replace(os.sep, '/')
+                if path == 'index.html':
+                    path = ''
+                elif path.endswith('/index.html'):
+                    path = path[:-len('index.html')]
+                urls.append(base + path)
+        urls.sort(key=lambda u: (u.count('/'), u))
+        with open(os.path.join(root, 'sitemap.xml'), 'w') as out:
+            out.write('<?xml version="1.0" encoding="UTF-8"?>\n')
+            out.write('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n')
+            for u in urls[:50000]:
+                out.write(f'  <url><loc>{escape(u)}</loc></url>\n')
+            out.write('</urlset>\n')
+        print(f'sitemap.xml: {len(urls)} URLs')
+        PYEOF
 
     # Hand the assembled site to `pages-deploy` below (push-to-main
     # only).  `upload-pages-artifact@v3` produces the exact format

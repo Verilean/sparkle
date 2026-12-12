@@ -65,7 +65,7 @@ There is no explicit clock wire in a Sparkle expression, and that is
 deliberate: the **cycle index `t` is the clock**. One rising edge
 advances `t → t+1`; every register samples its input at that edge.
 
-<svg viewBox="0 0 420 120" width="420" xmlns="http://www.w3.org/2000/svg" font-family="system-ui,sans-serif" font-size="12">
+<svg viewBox="-20 0 440 120" width="440" xmlns="http://www.w3.org/2000/svg" font-family="system-ui,sans-serif" font-size="12">
   <polyline points="20,80 60,80 60,40 100,40 100,80 140,80 140,40 180,40 180,80 220,80 220,40 260,40 260,80 300,80 300,40 340,40 340,80 380,80"
             fill="none" stroke="#333" stroke-width="1.5"/>
   <text x="10" y="62" text-anchor="end" fill="#555">clk</text>
@@ -163,7 +163,7 @@ output:
   <line x1="180" y1="65" x2="230" y2="65" stroke="#333"/>
   <line x1="300" y1="65" x2="345" y2="65" stroke="#333"/>
   <text x="352" y="69">Q</text>
-  <polyline points="230,78 240,85 230,92" fill="none" stroke="#333"/>
+  <polyline points="230,70 240,77 230,84" fill="none" stroke="#333"/>
 </svg>
 
 | Sparkle construct | ASIC (standard cells) | FPGA (Gowin GW2A-18) |

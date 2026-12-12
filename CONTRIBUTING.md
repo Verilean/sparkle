@@ -1,8 +1,89 @@
 # Contributing to Sparkle
 
-Thanks for adding to the Sparkle IP catalog!  This file lays
-out the bare minimum a new contribution needs to land cleanly
-and stay green in CI.
+Thanks for contributing!  This page is the entrance for every kind of change.  Pick yours, run the
+minimal local check, and know which CI gate must be green before a release.  Nothing here needs
+private notes or the author's machine.
+
+## Where do I start?
+
+| I want to … | Start here | You bring |
+|---|---|---|
+| **Fix a bug** (compiler, DSL, simulation, an IP) | Reproduce it with the smallest Lean file you can; see [Reporting a bug](#reporting-a-bug) and [When something is genuinely blocked](#when-something-is-genuinely-blocked). Synthesis errors: [Troubleshooting_Synthesis.md](docs/reference/Troubleshooting_Synthesis.md) | a failing test (or check file) that passes after the fix |
+| **Extend the proofs** (a new circuit shape for `#ved_u1`, a lemma, a new entry) | [docs/VED.md](docs/VED.md) (what is supported), [PublicAPI.md](docs/reference/PublicAPI.md) (what is public, what the theorem says), then [What a proof extension must bring](#what-a-proof-extension-must-bring) | the five items of that section |
+| **Keep downstream projects working** (the public imports, names, the statement) | [PublicAPI.md](docs/reference/PublicAPI.md), sections 1, 6, 9; [How_To_Use.md](docs/reference/How_To_Use.md); the fixture [`Tests/Downstream/ProofConsumer`](Tests/Downstream/ProofConsumer) | an unchanged fixture, or a stated breaking change with a migration note |
+| **Improve the docs** | [docs/README.md](docs/README.md) for the layout; examples must be ones CI builds | working links, and examples that run |
+| **Add an IP** | [Quick checklist for "I added a new IP"](#quick-checklist-for-i-added-a-new-ip) below | spec, sim test, `#synthesizeVerilog` check, CI entry |
+
+For the snapshot reproduction of the 0.2 research results (not the current development entrance),
+see [docs/research/CONTRIBUTING-research.md](docs/research/CONTRIBUTING-research.md).
+
+## Which check for which change
+
+Run the **minimal local check** while you work; the **CI gate** is what must be green on the
+pull request (and for a release candidate). You are not asked to run every IP's CI locally.
+Build by name; most test libraries and executables are not default targets.
+
+| You changed | Minimal local check | CI gate that must pass |
+|---|---|---|
+| Proof code: `Tools/Ved*`, `Tools/Deep*`, `SparkleProof/`, `Tests/Ved/`, `Tests/ProofCorpus/` | `lake build Tests.Ved.<the Check for your shape>` (for example `Tests.Ved.U1EntryCheck`); `lake build SparkleProof.Single`; `python3 -I scripts/ci/ved_paths.py --check` | `VED` workflow (`ved.yml`, jobs in `ved-run.yml`, run on every supported Lean version): `ved-pr` on a pull request, `ved-full` before a release, and `ved-corpus` (the proof corpus, `python3 -I scripts/proof/run_core.py --out DIR`) |
+| The public API: names, statements, the `SparkleProof.*` imports, `docs/reference/PublicAPI.md` | `lake build Tests.Ved.SparkleProofFacadeCheck`; `scripts/ci/proof_consumer.sh URL SHA WORKDIR` against a committed SHA | `Downstream Smoke Test` (`downstream-smoke.yml`): the `proof-consumer` job; and the VED gate above |
+| The compiler or the DSL: `Sparkle/`, `Sparkle.lean` | the nearest test under `Tests/` (`lake build Tests.…`, `lake exe …`); `lake exe test` for the release gate | `Build` (`build.yml`), `IP Tests` (`ip-tests.yml`), and `VED` (the compiler is in its path filter) |
+| An IP: `IP/…` | its `*-test` executable, `lake exe my-cipher-test` style, with the `#synthesizeVerilog` check in its test file | `IP Tests` (`ip-tests.yml`): your entry in the matrix; the co-simulation executable (`verilator/`, `*-jit-test`) where the IP has one |
+| Docs only: `*.md`, `docs/` | `python3 -I scripts/research/check_links.py` (it checks the pages it lists: README, this file, `How_To_Use.md`, `PublicAPI.md`, the IP catalog index, `Ch01b`, `Ch07c`, the tutorial index and `docs/research/`; other pages are not checked); for a tutorial chapter, edit `docs/tutorial/md/Ch*.md`, then `bash docs/tutorial/build-from-md.sh` (needs `xlean-convert` from xeus-lean) and `lake build TutorialNotebooks`, the same two commands CI runs | `Docs` (`docs.yml`: links and anchors, coverage tables), and `tutorial-notebooks` in `build.yml` for tutorial chapters |
+| `lakefile.lean`, `lean-toolchain`, `lake-manifest.json` | `lake build` of the targets you touched; `python3 -I scripts/ci/ved_paths.py --check` | all of the above; the toolchain is not changed together with other work |
+
+If a gate is skipped by CI (for example a path filter), that is not a substitute for it: say in
+the pull request which gate you ran by hand.
+
+## What a proof extension must bring
+
+A new accepted shape, a new entry, or a change to what a theorem says comes with **all five**:
+
+1. **A success example**: a small declaration the entry accepts, as a `Tests/Ved/*Check.lean` file
+   (and, if it is part of the public surface, a case in `Tests/ProofCorpus`), built by CI.
+2. **A refusal example**: a nearby declaration that must be refused, with the refusal text pinned
+   (`#guard_msgs (error)`), so a change that silently accepts it, or that turns a resource limit
+   into an "expected refusal", fails.
+3. **A fixed statement**: the theorem's type is written out in the check (`example : U1Stmt … := f.ved_u1`
+   or the statement of your entry), not read back from what the entry produced; a change in what
+   the theorem means is a change in the public API (PublicAPI.md, section 6).
+4. **An axiom audit**: `#print axioms` pinned to `[propext, Classical.choice, Quot.sound]` and the
+   strict audit (`#ved_strict_audit`) on the result. No `sorry`, no added axiom, no
+   `native_decide`, no exception to the audit to make a proof go through.
+5. **A support-matrix update**: the shape, the entry and its status (public / experimental) in
+   [docs/VED.md](docs/VED.md), and in [PublicAPI.md](docs/reference/PublicAPI.md) if a public name is added.
+   `scripts/ci/ved_paths.py --check` must pass (a new file the checks import must be in the
+   workflow's path filter; `--write` regenerates it).
+
+## Reporting a bug
+
+For a problem found in Sparkle itself, or in a project that depends on it, an issue needs enough
+to reproduce it without asking you anything:
+
+* **Version**: the Sparkle release tag or the full commit SHA you depend on (the `rev` in your
+  `lakefile.toml`, and `lake-manifest.json`).
+* **Toolchain**: the content of `lean-toolchain`, and `lake --version`.
+* **OS**: the OS and its version (and `cc --version`; the build links C code).
+* **Minimal code**: the smallest Lean file, or Lake project, that shows it. For a downstream
+  project, the fresh-directory version of it (see [How_To_Use.md](docs/reference/How_To_Use.md)).
+* **Command**: exactly what you ran (`lake build …`, `lake env lean …`).
+* **Expected** and **actual**: what you thought would happen, and the full output (error text,
+  the `VED U1 REFUSED f [stage]` line, the exit code), not a paraphrase.
+
+## What is where
+
+| Directory | Role | Stability |
+|---|---|---|
+| `Sparkle/` | The library: Signal DSL, IR, compiler (`Sparkle.Compiler.Elab`), simulation, JIT | The DSL and `#synthesizeVerilog` are what users write against; changes need a test. Not a promise in the sense of [PublicAPI.md](docs/reference/PublicAPI.md), which covers the proof side |
+| `SparkleProof/` | The public proof facade: `SparkleProof.Core` and `SparkleProof.Single` | **Public**: kept in 0.2.x (PublicAPI.md, sections 2 and 6) |
+| `Tools/` | The implementation of the verified entries (`Tools.Ved*`, `Tools.Deep*`), the SV parser, macros | Mostly **internal** or experimental; only the three compatibility imports named in PublicAPI.md are kept |
+| `IP/` | IP cores | Each IP is as stable as its own test |
+| `Tests/` | Tests, the `Tests/Ved` checks, the proof corpus (`Tests/ProofCorpus`), the downstream fixture (`Tests/Downstream`) | Test code is not an API; the fixture is the contract's executable example |
+| `docs/` | Hand-written documentation; [docs/VED.md](docs/VED.md) is the current support, `docs/reference/` the reference | Current |
+| `docs/research/` | Pages and measurements of the 0.2 research snapshot, each tied to a named revision | **Snapshot**: not updated for current code; read the revision box first |
+| `notes/` | Development work records and plans | **Not maintained as documentation**; do not rely on it, and do not cite it for a user-facing claim |
+
+AI coding agents: follow this file; there is no separate rule set for them.
 
 ## Quick checklist for "I added a new IP"
 
@@ -118,10 +199,11 @@ private def synth_encryptHW
 end SynthesisChecks
 ```
 
-If `#synthesizeVerilog` fails, scan for the patterns in the
-"Synth elaborator gotchas" note (see your auto-memory) —
-the most common ones are `(fun b => !b)` Bool lifts,
-`(· != ·)` comparisons, and tuple returns from `circuit do`.
+If `#synthesizeVerilog` fails, look up the error in
+[`docs/reference/Troubleshooting_Synthesis.md`](docs/reference/Troubleshooting_Synthesis.md):
+its sections "Synthesis Compiler Patterns" (what is and is not
+supported, with fix patterns), "Pattern Matching on Tuples" and
+"If-Then-Else in Signal Contexts" cover the usual causes.
 
 The synth check runs at **`lake build` time** of the test
 module, so it's automatically covered once you wire the test
@@ -231,9 +313,12 @@ Core/CircuitMonad), please open an issue with:
 * `SPARKLE_PROFILE=1` output of `/tmp/sparkle-profile.log`.
 * Any trace excerpts that show the failure point.
 
-The Compiler bug class is small but bites hard — see
-`project_memcached_status.md` in the maintainer's auto-memory
-for an example of how to debug a synth hang end-to-end.
+The Compiler bug class is small but bites hard.  For a worked
+example of narrowing a synthesis hang down to a minimal repro, read
+the header of
+[`Tests/Compiler/MultiOutputSubModuleHangRepro.lean`](Tests/Compiler/MultiOutputSubModuleHangRepro.lean)
+(what works, what hangs, the `SPARKLE_PROFILE=1` evidence) and run
+it with `lake exe multi-output-submodule-hang-repro`.
 
 ---
 

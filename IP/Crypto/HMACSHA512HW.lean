@@ -159,6 +159,16 @@ def hmacSha512HW {dom : DomainConfig}
     let p5R ← Signal.reg (0#64)
     let p6R ← Signal.reg (0#64)
     let p7R ← Signal.reg (0#64)
+    -- Inner digest, latched when phase 2 acks: p0..p7 are overwritten by
+    -- the outer block 1 result (phase 3) before phase 4 needs it as message.
+    let q0R ← Signal.reg (0#64)
+    let q1R ← Signal.reg (0#64)
+    let q2R ← Signal.reg (0#64)
+    let q3R ← Signal.reg (0#64)
+    let q4R ← Signal.reg (0#64)
+    let q5R ← Signal.reg (0#64)
+    let q6R ← Signal.reg (0#64)
+    let q7R ← Signal.reg (0#64)
     let doneR ← Signal.reg false
 
     let ph := (phR : Signal dom (BitVec 3))
@@ -171,6 +181,14 @@ def hmacSha512HW {dom : DomainConfig}
     let p5 := (p5R : Signal dom (BitVec 64))
     let p6 := (p6R : Signal dom (BitVec 64))
     let p7 := (p7R : Signal dom (BitVec 64))
+    let q0 := (q0R : Signal dom (BitVec 64))
+    let q1 := (q1R : Signal dom (BitVec 64))
+    let q2 := (q2R : Signal dom (BitVec 64))
+    let q3 := (q3R : Signal dom (BitVec 64))
+    let q4 := (q4R : Signal dom (BitVec 64))
+    let q5 := (q5R : Signal dom (BitVec 64))
+    let q6 := (q6R : Signal dom (BitVec 64))
+    let q7 := (q7R : Signal dom (BitVec 64))
 
     let c0 := (Signal.pure 0#3 : Signal dom (BitVec 3))
     let c1 := (Signal.pure 1#3 : Signal dom (BitVec 3))
@@ -215,7 +233,7 @@ def hmacSha512HW {dom : DomainConfig}
     let len165 := (Signal.pure 1320#64 : Signal dom (BitVec 64))  -- 165*8
 
     -- ── outer block 2 message words: inner(64) ‖ 0x80 ‖ 0… ‖ len ──
-    -- p0..p7 = inner digest; word8 = 0x8000…0; word15 = 192*8.
+    -- q0..q7 = inner digest (latched at phase 2); p0..p7 = outer chaining; word8 = 0x8000…0; word15 = 192*8.
     let pad80 := (Signal.pure 0x8000000000000000#64 : Signal dom (BitVec 64))
     let len192 := (Signal.pure 1536#64 : Signal dom (BitVec 64))  -- 192*8
 
@@ -234,15 +252,15 @@ def hmacSha512HW {dom : DomainConfig}
     -- Phase 1 (inner blk1): ipad words. word0..3 = ik0..3, 4..15 = ipadRep.
     -- Phase 2 (inner blk2): m0..m3, m4pad, zeros, len165.
     -- Phase 3 (outer blk1): opad words. word0..3 = ok0..3, 4..15 = opadRep.
-    -- Phase 4 (outer blk2): p0..p7, pad80, zeros, len192.
-    let bWin0  := selW isP1 isP2 isP3 ik0 m0 ok0 p0
-    let bWin1  := selW isP1 isP2 isP3 ik1 m1 ok1 p1
-    let bWin2  := selW isP1 isP2 isP3 ik2 m2 ok2 p2
-    let bWin3  := selW isP1 isP2 isP3 ik3 m3 ok3 p3
-    let bWin4  := selW isP1 isP2 isP3 ipadS m4pad opadS p4
-    let bWin5  := selW isP1 isP2 isP3 ipadS z64 opadS p5
-    let bWin6  := selW isP1 isP2 isP3 ipadS z64 opadS p6
-    let bWin7  := selW isP1 isP2 isP3 ipadS z64 opadS p7
+    -- Phase 4 (outer blk2): q0..q7 (inner digest), pad80, zeros, len192.
+    let bWin0  := selW isP1 isP2 isP3 ik0 m0 ok0 q0
+    let bWin1  := selW isP1 isP2 isP3 ik1 m1 ok1 q1
+    let bWin2  := selW isP1 isP2 isP3 ik2 m2 ok2 q2
+    let bWin3  := selW isP1 isP2 isP3 ik3 m3 ok3 q3
+    let bWin4  := selW isP1 isP2 isP3 ipadS m4pad opadS q4
+    let bWin5  := selW isP1 isP2 isP3 ipadS z64 opadS q5
+    let bWin6  := selW isP1 isP2 isP3 ipadS z64 opadS q6
+    let bWin7  := selW isP1 isP2 isP3 ipadS z64 opadS q7
     let bWin8  := selW isP1 isP2 isP3 ipadS z64 opadS pad80
     let bWin9  := selW isP1 isP2 isP3 ipadS z64 opadS z64
     let bWin10 := selW isP1 isP2 isP3 ipadS z64 opadS z64
@@ -278,6 +296,16 @@ def hmacSha512HW {dom : DomainConfig}
     p5R <~ latchW start blkAck p5 blkOut5
     p6R <~ latchW start blkAck p6 blkOut6
     p7R <~ latchW start blkAck p7 blkOut7
+    -- Latch the inner digest when phase 2 (inner block 2) acks.
+    let inner2Ack := (blkAck &&& isP2 : Signal dom Bool)
+    q0R <~ Signal.mux inner2Ack blkOut0 q0
+    q1R <~ Signal.mux inner2Ack blkOut1 q1
+    q2R <~ Signal.mux inner2Ack blkOut2 q2
+    q3R <~ Signal.mux inner2Ack blkOut3 q3
+    q4R <~ Signal.mux inner2Ack blkOut4 q4
+    q5R <~ Signal.mux inner2Ack blkOut5 q5
+    q6R <~ Signal.mux inner2Ack blkOut6 q6
+    q7R <~ Signal.mux inner2Ack blkOut7 q7
     -- done pulses when the final block (phase 4) acks.
     doneR <~ (blkAck &&& atLastPhase : Signal dom Bool)
 

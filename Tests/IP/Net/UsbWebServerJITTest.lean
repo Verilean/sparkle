@@ -92,6 +92,9 @@ def usbWebServerTop
   let httpGot := httpGotSig db httpValid
   pack4 dv ipDone tcpDone httpGot
 
+-- `#sim` writes gen/sim/<last name component>_jit.c; keep the name unique (scripts/ci/sim_names.py).
+-- A cache restored from an earlier commit can hold this file as written by another test with the
+-- same short name; editing this module makes Lake re-elaborate it and rewrite the file.
 #sim usbWebServerTop
 
 private def ipv4Header (totalLen : Nat) (srcIp dstIp : Nat) : List UInt8 :=

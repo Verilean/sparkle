@@ -2,6 +2,13 @@
 
 This document tracks the development phases and implementation milestones of Sparkle HDL.
 
+## 0.2.1
+
+**Release notes**: [releases/0.2.1.md](releases/0.2.1.md) (version, public API, what the guarantee
+covers, known limitations, migration from v0.2.0). Once it is tagged, `v0.2.1` will be the first tag
+that contains `SparkleProof`, the proof consumer fixture and the public corpus; `v0.2.0` does not. The product
+version is `version` in the `package` of `lakefile.lean`. The phase history below is unchanged.
+
 ## Phase 74: XiangShan production validation — round-trip 99.95 %, CI gate, `#verify_emit`
 
 **Date**: 2026-08-28
@@ -71,10 +78,14 @@ campaign — from here on they are measured, not assumed.
 
 ### Known remaining work (tracked in `bench/xiangshan/README.md`)
 
-Instance-granularity combinational cycles (TwoLevelRRArbiter class —
-needs K-round relaxation), one CSA-tree value divergence in Mul/FMA
-(needs >64-bit-port co-sim), emitter subexpression sharing (RenameTable
-emits 306 MB of text today), simultaneous multi-write-port memories.
+Emitter subexpression sharing (RenameTable emits 306 MB of text today)
+and one 1-LSB divergence in the C simulation of VectorFloatFMA.
+
+Resolved since this entry was written (details in
+`bench/xiangshan/README.md`): instance-granularity combinational cycles
+(fixed-point relaxation in CSim), co-simulation of ports wider than 64
+bits, and simultaneous multi-write-port memories.  Other CPUs (PicoRV32,
+VexRiscv) are covered by `bench/cpus/`.
 
 ## Phase 73: Tutorial — Markdown source via xeus-lean's `xlean-convert`
 
@@ -1131,7 +1142,7 @@ chain went:
 (`puthex32` register corruption or UART byte framing).
 
 Full postmortem in
-[`BitNet_LTL_Investigation.md`](BitNet_LTL_Investigation.md).
+[`BitNet_LTL_Investigation.md`](ip-catalog/BitNet_LTL_Investigation.md).
 
 ### Lessons
 
