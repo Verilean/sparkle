@@ -91,12 +91,24 @@ def emitTb (top : String) (inputs outputs : List PortSpec)
       else (List.range ((p.width + 31) / 32)).map fun j => (p.name, p.width, some j)
   let inSlots := slots inputs
   let outSlots := slots outputs
+  -- Inputs are masked to their declared width: Verilator expects the
+  -- caller to keep a port's unused upper bits zero (a 1-bit port given 2,
+  -- or the last word of a 72-bit port given 0xffffffff, must not leak).
+  -- `bits` < 64 so the shift is defined; a full 64- or 32-bit slot needs
+  -- no mask.
+  let maskOf (bits : Nat) : String :=
+    s!"0x{String.ofList (Nat.toDigits 16 (2 ^ bits - 1))}ULL"
   let setCases :=
     String.intercalate "\n" <|
       (List.range inSlots.length).zip inSlots |>.map fun (i, (name, width, word)) =>
         match word with
-        | none => s!"        case {i}: m->{name} = ({cTypeFor width})val; break;"
-        | some j => s!"        case {i}: m->{name}[{j}] = (uint32_t)val; break;"
+        | none =>
+          let v := if width ≥ 64 then "val" else s!"(val & {maskOf width})"
+          s!"        case {i}: m->{name} = ({cTypeFor width}){v}; break;"
+        | some j =>
+          let bits := min 32 (width - 32 * j)
+          let v := if bits ≥ 32 then "val" else s!"(val & {maskOf bits})"
+          s!"        case {i}: m->{name}[{j}] = (uint32_t){v}; break;"
   let snapLines :=
     String.intercalate "\n" <|
       (List.range outSlots.length).zip outSlots |>.map fun (i, (name, _, word)) =>
@@ -206,12 +218,16 @@ def emitTb (top : String) (inputs outputs : List PortSpec)
   "} // extern \"C\"\n"
 
 /-- Run Verilator on `sources` together with the wrapper `tb`, link the
-    result into a shared object in `objDir`, and load it.  `sources` should
-    be absolute paths: Verilator records them in the makefile it then runs
-    with `make -C <objDir>`. -/
+    result into a shared object in `objDir`, and load it.  `objDir` may be
+    relative (it is made absolute here); `sources` should be absolute paths:
+    Verilator records them in the makefile it then runs with
+    `make -C <objDir>`. -/
 def buildAndLoad (top : String) (sources : List String) (tb : String) (objDir : String)
     (verilatorArgs : List String := []) : IO JITHandle := do
   IO.FS.createDirAll objDir
+  -- Absolute: `verilator --build` runs `make -C <objDir>`, so a relative
+  -- wrapper path or `--Mdir` would be resolved from the wrong directory.
+  let objDir := (← IO.FS.realPath objDir).toString
   let tbPath := s!"{objDir}/sparkle_verilator_tb.cpp"
   IO.FS.writeFile tbPath tb
   let soPath := s!"{objDir}/V{top}.so"
