@@ -807,6 +807,12 @@ lean_exe «signal-loop-test» where
   root := `Tests.Drivers.SignalLoopTestMain
   supportInterpreter := true
 
+-- Verilator sim backend: loads via jit_vtable and agrees with the JIT and a
+-- Nat model; raw input masking; relative build directory reused.
+lean_exe «verilator-sim-test» where
+  root := `Tests.Sim.VerilatorSimTest
+  supportInterpreter := true
+
 -- Sim parity for the `circuit do` macro itself: counter, reset
 -- counter (if/else), two-register reset, hold semantics, 3-state
 -- FSM (match), and FSM-hold (match + hold).  Plus a duplicate-
