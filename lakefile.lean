@@ -2355,3 +2355,18 @@ lean_exe «ed25519-point-hw-busy-start-probe» where
 lean_exe «g2-point-hw-busy-start-probe» where
   root := `Tests.Drivers.G2PointHWBusyStartProbeMain
   supportInterpreter := true
+
+-- GAA stage (a): typed rule core and scheduler theorems (notes/gaa/design.md)
+lean_lib «Sparkle.Gaa» where
+  roots := #[`Sparkle.Gaa.Core, `Sparkle.Gaa.Theorems]
+
+lean_lib «Tests.Gaa.CoreTest» where
+  roots := #[`Tests.Gaa.CoreTest]
+
+-- GAA stage (b): example rule systems, generated circuits, per-design T4
+lean_lib «Sparkle.Gaa.Lower» where
+  roots := #[`Sparkle.Gaa.Examples, `Sparkle.Gaa.Lower, `Sparkle.Gaa.LowerGcd]
+
+-- T4 plus the #verify_elab_deep endpoint check on the returned IR
+lean_lib «Tests.Gaa.T4Test» where
+  roots := #[`Tests.Gaa.T4Test]
