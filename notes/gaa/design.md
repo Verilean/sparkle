@@ -149,6 +149,7 @@ Later escape hatch (not v1): `extern f` with a value function `f : BitVec a → 
 | wrong footprint (negative, proof) | hand-made `Rule` with `x ∉ R` for the hold case | `body_reads` false; a counterexample state pair is the test |
 | double write (negative) | `x <~ 1#8` and `x <~ 2#8` in one rule | refused |
 | stateful input (positive) | `input d : …` bound to `Signal.register 0 a` outside | accepted; treated as a per-cycle input |
+| never-fire lint (negative) | schedule `a, b, c`, all guards `true`; `a: x <~ 1`, `b: x <~ 2; y <~ 1`, `c: y <~ 2` | no never-fire report for `c`; in simulation `a` and `c` fire every cycle, `b` never (x = 1, y = 2) |
 
 ### 3.4 Counter with two rules
 
@@ -335,7 +336,9 @@ Why `a < b` needs `W a ∩ R b = ∅`: in hardware `b` reads the old value; in t
 - `WILL_FIRE_r = guard_r ∧ ⋀ { ¬WILL_FIRE_q | q earlier, ¬compatible q r }`.
 - No guard-disjointness analysis. Disjoint guards just cost a few gates.
 - A compile-time conflict table, as text.
-- Never-fire lint, **limited scope**: it reports a rule whose guard is the literal `false`, or a rule that conflicts with an earlier rule whose guard is the literal `true` (or syntactically identical). It does not decide emptiness of arbitrary guards; silence from the lint means nothing.
+- Never-fire lint, **limited scope**: in v1 it reports only a rule whose guard is the literal `false`. It does not decide emptiness of arbitrary guards; silence from the lint means nothing.
+  - It does **not** report "conflicts with an earlier rule whose guard is `true`": that earlier rule may itself be suppressed by a rule before it, so it is not guaranteed to fire. Counterexample: schedule `a, b, c`, all guards `true`, `a: x <~ 1`, `b: x <~ 2; y <~ 1`, `c: y <~ 2`. `a` fires, `b` is suppressed by `a` (both write `x`), so `c` fires too; a lint based on "`b` is always true and conflicts with `c`" would wrongly call `c` never-firing.
+  - A later version may report a rule `r` that conflicts with an earlier `q` only when `q`'s `WILL_FIRE` is guaranteed: `q`'s guard is the literal `true` and no rule before `q` conflicts with `q`.
 
 ### 5.3 Theorems
 
