@@ -2,22 +2,28 @@
 
 Status: proposal, not implemented. Read-only research on main `33e72442`
 plus open PRs #138 (`circuit seq do`) and #142 (TLM/AXI agents).
-Nothing was built for this note.
+Nothing was built for this note. No theorem below is proved in Lean yet;
+"holds" means a design-level argument, to be checked by the first PR.
+
+Revision 2 addresses the review of `285032db`: a typed core instead of
+name scanning (P1), method atomicity under flattening (P2-1), the T1
+proof and the scope of T2/T3 (P2-2), the verification chain as a
+candidate route (P2-3), the Kôika comparison, and a staged plan.
 
 ---
 
 ## 1. What GAA is
 
 1. A design is a set of state elements (registers, later memories) and a set of **rules**.
-2. A rule is `guard => action`. The guard is a Boolean over the current state. The action is a set of register writes.
+2. A rule is `guard => action`. The guard is a Boolean over the current state and inputs. The action is a set of register writes.
 3. A rule is **atomic**: it either runs completely or not at all. If its guard is false, nothing happens.
-4. The meaning of a design is **one rule at a time**: pick any rule whose guard is true, run it, repeat. This is the spec. It is easy to reason about.
+4. The meaning of a design is **one rule at a time**: pick any rule whose guard is true, run it, repeat. This is the spec.
 5. Hardware wants many rules per clock cycle. A **scheduler** picks, each cycle, a set of enabled rules to fire together.
-6. The scheduler may fire a set only if the combined effect equals running those rules **one after another in some order**. Then every cycle is still explained by the one-rule-at-a-time spec.
-7. A **method** is a rule fragment exported by a module. It has an implicit guard (the `RDY` signal) and, for action methods, an enable (`EN`) and arguments.
-8. A rule that calls a method gets the method's guard ANDed into its own guard. The caller cannot fire when the callee is not ready.
-9. This is why GAA composes: a module's interface carries its own readiness, so a caller cannot misuse it (no lost writes, no reads of invalid data), and the composed design is still a set of atomic rules.
-10. Bluespec is the industrial form of this idea. Kôika is a small formal version with a proof-checked compiler (in Coq).
+6. The scheduler may fire a set only if the combined effect equals running those rules **one after another in some order**. Then every cycle is explained by the one-rule-at-a-time spec.
+7. A **method** is a rule fragment exported by a module. It has an implicit guard (`RDY`) and, for action methods, an enable (`EN`) and arguments.
+8. A rule that calls a method gets the method's guard ANDed into its own guard, and the method's action becomes part of the rule's action.
+9. Composition is safe only when the **whole calling rule** is arbitrated as one action: the rule fires with all its method calls or not at all. `RDY` alone is not enough (§3.2, §6.4). In v1 this is achieved by flattening calls into the caller; separately compiled modules need method conflict/order contracts first.
+10. Bluespec is the industrial form of this idea. Kôika is a small formal version (in Coq) with a scheduling semantics, a one-rule-at-a-time result and a compiler-correctness result.
 
 ---
 
@@ -29,69 +35,128 @@ Nothing was built for this note.
 |---|---|---|
 | Stream semantics | `Signal dom α` wraps `Nat → α` | `Sparkle/Core/Signal.lean:83` (`Stream`), `:92` (`Signal`) |
 | Combinational | `map`, `ap`, `pure`, `mux` are pointwise | `Signal.lean:108-124`, `:377` (`mux`) |
-| Register | `register init input`: value `init` at 0, `input` at `t-1` after | `Signal.lean:136` |
+| Register | `register init input`: `init` at 0, `input` at `t-1` after | `Signal.lean:136` |
 | Register with enable | holds when `en` is false | `Signal.lean:150` |
-| Feedback | `Signal.loop f`, total via `loopGo`, memoised at runtime by `loopImpl` | `Signal.lean:919` (`loopGo`), `:932` (`loop`); fixpoint theorem `loop_unfold` in `Sparkle/Verification/LoopProps.lean:133` (needs `StrictlyCausal f`) |
+| Feedback | `Signal.loop f`, total via `loopGo`, memoised at runtime by `loopImpl` | `Signal.lean:919`, `:932`; fixpoint theorem `loop_unfold` in `Sparkle/Verification/LoopProps.lean:133` (needs `StrictlyCausal f`) |
 | Memory | `Signal.memory`, `memoryComboRead`, proved equal to register+loop forms | `Signal.lean:523`, `:658`, `:990` |
 | `circuit do` surface | `let r ← Signal.reg init`, `r <~ rhs`, `let`, `if`, `match`, `return` | syntax `Sparkle/Core/CircuitDo.lean:41-79`, macro `:227-347` |
-| Circuit monad | state-passing over a pending-writes tuple; `Circuit.next` records one register's next value | `Sparkle/Core/CircuitMonad.lean:259` (`Circuit`), `:285` (`next`) |
+| Circuit monad | state-passing over a pending-writes tuple; `Circuit.next` records one register's next value | `Sparkle/Core/CircuitMonad.lean:259`, `:285` |
 | Runner | `runCircuitH` ties all registers into one `Signal.loop` over an `HList` | `CircuitMonad.lean:502` |
 | Elaborator | Lean `Expr` → IR; `handleCircuitMonad` lowers `bind`/`pure` of `Circuit` | `Sparkle/Compiler/Elab.lean:3325` |
-| IR | `Expr` (const/ref/op/concat/slice/index), `Stmt` (`assign`, `register`, `memory`, `inst`), `Module`, `Design` | `Sparkle/IR/AST.lean:95`, `:152`, `:232`, `:346` |
+| IR | `Expr`, `Stmt` (`assign`, `register`, `memory`, `inst`), `Module`, `Design` | `Sparkle/IR/AST.lean:95`, `:152`, `:232`, `:346` |
 | Hierarchy | `@[hardware_module]` turns a function into its own Verilog module | `docs/tutorial/md/Ch04_Modules.md:293` |
-| Deep verification (VED) | `#verify_elab_deep f` reifies a circuit into `Cdo` and certifies it with the general theorem `Cdo.elab_general` | `Tools/DeepElab.lean:328` (`Cdo`), `:587` (theorem), `:1989` (command) |
+| Deep expressions | `CExpr Γ w`: typed BitVec expressions over a width context (const, var, add, sub, mul, mux, eq, and/or/xor/not, neg, shl/shr, lt/le, slt/sle, cat, slice) | `Tools/DeepElab.lean:51` |
+| Deep circuits | `Cdo` (one cone per register) `:328`, `CdoM` (memories, combinational reads) `:720`, `CdoW` (shared wire slots) `:1056`; general theorems `Cdo.elab_general` `:587`, `CdoM.elab_general` `:838`, `CdoW.elab_general` `:1237` | `Tools/DeepElab.lean` |
+| VED command | `#verify_elab_deep f`: reifies `f`'s elaborated circuit into a deep value, generates per-design theorems, replays the IR (shared route), and audits each generated theorem with `collectAxioms` for `sorryAx` | `Tools/DeepElab.lean:1989`, audit `:3053-3057` |
 
 Key fact: **`circuit do` describes exactly one clock cycle.** Every register gets at most one `<~` per cycle (`CircuitDo.lean:249-259` rejects a second top-level write). `if`/`match` arms are merged into one `Signal.mux` chain per register. Registers not written hold their value.
 
-PR #138 (`circuit seq do`) set a useful precedent. It is a pure macro that expands to an ordinary `circuit do`. The elaborator is not changed, and simulation, synthesis and the Verilog corpus are those of `circuit do`.
+Note on VED: the `*.elab_general` theorems are statements about the **deep representation** (a `Cdo*` value and its compiled cones). They are not by themselves a check of the module the elaborator actually returned. That link is made per design by the command's generated theorems and replay. Any GAA claim that uses VED must say which of the two it relies on (§5.4).
 
-### 2.2 Lowering target: recommend `circuit do`
+### 2.2 Lowering target: candidate route through a typed core and `circuit do`
 
-A GAA design compiles to plain combinational logic plus registers:
+A GAA design compiles to combinational logic plus registers:
 
-- `CAN_FIRE_r = guard_r` (including called methods' `RDY`);
-- `WILL_FIRE_r = CAN_FIRE_r ∧ ¬WILL_FIRE_q` for every higher-priority rule `q` that conflicts with `r`;
+- `CAN_FIRE_r = guard_r` (including inlined method guards);
+- `WILL_FIRE_r = CAN_FIRE_r ∧ ¬WILL_FIRE_q` for every earlier rule `q` with `¬compatible q r`;
 - per register `x`: `x <~ mux(WILL_FIRE_r1, v_r1, mux(WILL_FIRE_r2, v_r2, … x))` over the rules that write `x`.
 
-This is exactly what `circuit do` expresses: `let` for the fire signals, one `<~` per register.
+Recommended structure (candidate, to be confirmed by PR (b), §9):
+
+```
+rules do syntax ──translate (fixed grammar)──▶ RuleSys (typed core, deep)
+                                                 │
+                    spec: cycle (value level) ◀──┤
+                                                 ├──emit──▶ circuit do text ──elaborator──▶ IR Module
+                                                 └──compile──▶ CdoW value (same cones)
+```
+
+- The **typed core** (§4.1) is the single source. Footprints, the spec and the circuit are all computed from it.
+- The emitted `circuit do` uses only Signal operations that correspond one-to-one to core constructors. It is not built by unfolding general Lean terms.
+- Whether existing tools (simulation, CSim, JIT, Verilator, VED) then work is **expected but must be checked** per tool: they see an ordinary `circuit do`, but nothing here proves they accept every emitted shape, and VED has its own grammar limits.
 
 | Option | For | Against |
 |---|---|---|
-| **A. Macro → `circuit do`** (recommended) | Elaborator unchanged (same as PR #138). Synthesis, CSim, JIT, Verilator, `#synthesizeVerilog` work at once. VED (`#verify_elab_deep`) can certify Signal → IR for the lowered circuit, so only GAA → Signal is new proof work. Users can read the expansion. | Mux chains are built from syntax. Large designs rely on the elaborator's sharing (compile time, see §8). Cross-module methods need care (§6, §8). |
-| B. Emit IR (`Stmt.register` etc.) directly | Full control of the netlist. No Lean `Expr` elaboration cost. | Bypasses `Signal` semantics, so no simulation in Lean and no use of the existing Signal ↔ IR proofs. A second front end to maintain. |
+| **A. Typed core → `circuit do`** (recommended candidate) | Elaborator unchanged (same approach as PR #138). Users can read the expansion. Signal-level simulation in Lean. A route to reuse VED for Signal → IR. | Mux chains rely on the elaborator's sharing (compile time). Needs a per-design or general bridge "emitted Signal = core semantics". |
+| B. Typed core → IR `Stmt` directly | Full netlist control; no `Expr` elaboration cost. | Loses Signal-level simulation and the existing Signal ↔ IR proofs. A second back end. |
 
-Recommendation: **A**. Keep a value-level GAA semantics in Lean as the spec, lower to `circuit do`, and prove (per design first, generally later) that the lowered circuit computes the spec's cycle function. Option B can come later as an optimisation behind the same spec.
+Decide between A and B by whether PR (a) and (b) go through **from the same definitions** (§9).
 
 ---
 
 ## 3. Surface syntax (sketch)
 
-A new term macro `rules do`. It reuses the `circuit do` register declaration and expression language (Signal-valued expressions, `<~`, `let`, `if`).
+A new term macro `rules do`. The surface looks like `circuit do`, but every expression is translated into the typed core. **Anything outside the core grammar is refused** with an error naming the construct.
 
 ```lean
 -- grammar sketch (not compiled)
 declare_syntax_cat gaaItem
+syntax "input " ident " : " term : gaaItem                        -- a Signal argument, sampled each cycle
 syntax "let " ident " ← " "Signal.reg " term : gaaItem             -- register
-syntax "rule " ident " when " term " => " withPosition((colGe cdoStmt)+) : gaaItem
-syntax "rule " ident " => " withPosition((colGe cdoStmt)+) : gaaItem  -- guard = true
-syntax "schedule " "[" ident,* "]" : gaaItem                       -- priority, high first
+syntax "rule " ident " when " term " => " withPosition((colGe gaaStmt)+) : gaaItem
+syntax "rule " ident " => " withPosition((colGe gaaStmt)+) : gaaItem  -- guard = true
+syntax "schedule " "[" ident,* "]" : gaaItem                       -- order, first = highest priority
 syntax "return " term : gaaItem
 syntax "rules" "do" withPosition((colGe gaaItem)*) : term
+-- gaaStmt: `x <~ e`, `let y := e`, `if e then … else …`, method calls (PR (later))
 ```
 
-Rules:
+### 3.1 The core expression grammar (v1)
 
-- Inside a rule body only `<~`, `let`, `if`, `match` (the `cdoStmt` forms) are allowed. No register declarations, no `return`.
-- A register may be written at most once per rule (same check as `circuit do`).
-- `schedule` is optional. Default: source order is priority order.
-- The macro computes each rule's read set and write set from the names it mentions (syntactic, over-approximate).
-- The macro reports conflicts at compile time (like a Bluespec "rules conflict, r1 has priority" warning). A rule that can never fire is an error.
+Allowed in guards, right-hand sides, `let` and `return`:
 
-### 3.1 Counter with two rules
+| Form | Meaning |
+|---|---|
+| register name | value at cycle start |
+| declared `input` name | value sampled this cycle |
+| rule-local `let` name | the bound core expression (alias, resolved by the translator) |
+| literal `n#w`, `true`, `false` | constant of known width (Bool = width 1) |
+| `+ - *`, `&&& ||| ^^^ ~~~`, unary `-` | `CExpr.add/sub/mul/and/or/xor/not/neg` |
+| `===`, `<ᵤ ≤ᵤ`, signed `<ₛ ≤ₛ` | `eq`, `lt/le`, `slt/sle` (width 1 result) |
+| `<<< >>>` | `shl`, `shr` |
+| `x ++ y`, `x[hi:lo]` | `cat`, `slice` |
+| `if c then a else b` (expression) | `mux` |
+
+This is exactly the constructor set of `CExpr` (`Tools/DeepElab.lean:51`), so v1 can reuse `CExpr`, its `denote`, and its `compile`/`compile_correct`. `CExpr` lives under `Tools/`; PR (a) must decide whether to move it (or a copy) into the library. Gaps to evaluate: `CExpr` has no Bool type (use width 1), no division, and no shared sub-terms except through `CdoW` wire slots.
+
+Refused in v1:
+
+- any other identifier: helper functions (pure or not), global Signals, `Signal.register`, `Signal.loop`, `Signal.memory`, time-dependent Signals, `<$>`/`<*>` with arbitrary lambdas;
+- a rule-local `let` that shadows a register or input name;
+- user macros, unless the translator lists them explicitly (`#` literals, `===` and the operators above are listed);
+- two writes of the same register in one rule (after `if` merging, as in `circuit do`).
+
+Why refuse helpers: name scanning of a general Signal expression gives no pointwise guarantee. A helper can hide a register, a loop, or a dependence on `t`. Inputs are different: an input is any `Signal`, sampled per cycle, and the spec quantifies over all input streams, so a stateful Signal passed in as an input is still sound — it is just an input. Registers of the rule system are scoped inside `rules do`, so outside code cannot build a hidden path from them.
+
+Later escape hatch (not v1): `extern f` with a value function `f : BitVec a → BitVec b` and a proof that the Signal use is `Signal.map f`; footprint = its arguments.
+
+### 3.2 Footprints are computed on the core
+
+- `R(rule)` = variables of the guard ∪ variables of every write's right-hand side **after** `if` merging.
+- `W(rule)` = every register with a `<~` in any branch.
+- A conditional write `if p then x <~ 1` becomes `x <~ mux(p, 1, x)`. The hold path reads `x`, so `x ∈ R`. This is needed for the footprint lemma `body_reads` (§4.1) to be true. (With write-write conflicts forbidden it does not change `compatible`, because `x ∈ W` already; it matters for the lemma and for any later relaxation.)
+- The guard is a core expression, so `guard_reads` holds by the same general lemma.
+
+### 3.3 Controls (tests for the translator)
+
+| Control | Program | Expected |
+|---|---|---|
+| alias (positive) | `let y := x; r <~ y + 1#8` | accepted; `x ∈ R` |
+| shadowing (negative) | `let x := 0#8` where `x` is a register | refused |
+| hidden state (negative) | `r <~ myDelay x` (helper using `Signal.register`) | refused: not in grammar |
+| pure helper (negative, v1) | `r <~ myAdd x 1#8` | refused (until `extern`) |
+| conditional hold (positive) | `if p then x <~ 1#8` | `R ⊇ {p's vars, x}`, `W = {x}` |
+| wrong footprint (negative, proof) | hand-made `Rule` with `x ∉ R` for the hold case | `body_reads` false; a counterexample state pair is the test |
+| double write (negative) | `x <~ 1#8` and `x <~ 2#8` in one rule | refused |
+| stateful input (positive) | `input d : …` bound to `Signal.register 0 a` outside | accepted; treated as a per-cycle input |
+
+### 3.4 Counter with two rules
 
 ```lean
 def updown (inc dec : Signal dom Bool) : Signal dom (BitVec 8) :=
   rules do
+    input inc : Bool
+    input dec : Bool
     let cnt ← Signal.reg 0#8
     rule up   when inc => cnt <~ cnt + 1#8
     rule down when dec => cnt <~ cnt - 1#8
@@ -99,7 +164,7 @@ def updown (inc dec : Signal dom Bool) : Signal dom (BitVec 8) :=
     return cnt
 ```
 
-Both rules write `cnt`, so they conflict. With `inc ∧ dec`, only `up` fires. The expansion is:
+Both rules write `cnt`, so they conflict. With `inc ∧ dec`, only `up` fires. Emitted `circuit do`:
 
 ```lean
 circuit do
@@ -110,193 +175,223 @@ circuit do
   return cnt
 ```
 
-### 3.2 FIFO with guarded methods
-
-Methods are declared in a module form, `rules module`. A method has a guard; the macro turns each into ports.
+### 3.5 FIFO with guarded methods (flattened in v1)
 
 ```lean
-rules module Fifo2 (τ := BitVec 8) where
+rules module Fifo2 where            -- a template, inlined into callers in v1
   let d0 ← Signal.reg 0#8
   let d1 ← Signal.reg 0#8
-  let n  ← Signal.reg 0#2          -- number of entries, 0..2
-
-  method enq (x : τ) when n <ᵤ 2 =>
-    if n === 0 then d0 <~ x else d1 <~ x
+  let n  ← Signal.reg 0#2           -- entries, 0..2
+  method enq (x : BitVec 8) when n <ᵤ 2#2 =>
+    if n === 0#2 then d0 <~ x else d1 <~ x
     n <~ n + 1#2
-
-  method deq when n !== 0 =>
+  method deq when ~~~(n === 0#2) =>
     d0 <~ d1
     n <~ n - 1#2
-
-  method first : τ when n !== 0 := d0     -- value method: guard + value, no writes
+  method first : BitVec 8 when ~~~(n === 0#2) := d0
 ```
 
-Lowered interface of `Fifo2` (a `@[hardware_module]` function):
-
-| Port | Dir | Meaning |
-|---|---|---|
-| `enq_RDY` | out | `n < 2`; depends on state only |
-| `enq_EN`, `enq_x` | in | caller fires `enq` |
-| `deq_RDY` | out | `n ≠ 0` |
-| `deq_EN` | in | caller fires `deq` |
-| `first_RDY`, `first` | out | `n ≠ 0`, `d0` |
-
-A user of the FIFO:
+A user:
 
 ```lean
 rules do
-  let f ← Fifo2.inst
+  input go : Bool
+  input x  : BitVec 8
+  let f ← Fifo2.inst                  -- registers f.d0, f.d1, f.n (unique per instance)
   let acc ← Signal.reg 0#8
-  rule produce when go => f.enq x               -- guard becomes go ∧ f.enq_RDY
-  rule consume => acc <~ acc + f.first; f.deq    -- guard becomes first_RDY ∧ deq_RDY
+  rule produce when go => f.enq x
+  rule consume => acc <~ acc + f.first; f.deq
   return acc
 ```
 
-In this first version `enq` and `deq` both write `n`, so they conflict and cannot fire in the same cycle. Throughput is one item every two cycles under steady flow. See §7 for EHR-like ports that fix this.
+After flattening, `consume` is one action: guard `n ≠ 0 ∧ n ≠ 0`, writes `{acc, f.d0, f.n}`, reads `{acc, f.d0, f.d1, f.n}`. It fires with both calls or not at all. `produce` and `consume` both write `f.n`, so they conflict: no enqueue and dequeue in the same cycle. Under a sustained producer and consumer, throughput is one item per two cycles. This is acceptable for v1, whose aim is checkable semantics, not throughput (§7).
 
-### 3.3 GCD
+Why `RDY` alone is not enough: suppose `Fifo2` were a separate module with `enq_RDY = n < 2` and `deq_RDY = n ≠ 0`. With `n = 1` both are true. Two parent rules, one calling `enq` and one calling `deq`, would both see their guards true and both fire. Both methods write `n`; if the child then accepts only one of them, the parent rule whose call was dropped still commits its own writes (`acc`), and atomicity is broken. Flattening avoids this: the scheduler sees the conflict on `f.n` and never fires both rules.
+
+### 3.6 GCD
 
 ```lean
 def gcd (start : Signal dom Bool) (a b : Signal dom (BitVec 16)) :
-    Signal dom (Bool × BitVec 16) :=
+    Signal dom (BitVec 17) :=
   rules do
+    input start : Bool
+    input a : BitVec 16
+    input b : BitVec 16
     let x    ← Signal.reg 0#16
     let y    ← Signal.reg 0#16
     let busy ← Signal.reg false
-    rule load when start &&& !busy =>
-      x <~ a; y <~ b; busy <~ true
-    rule swap when busy &&& (x <ᵤ y) =>
-      x <~ y; y <~ x
-    rule sub  when busy &&& (y ≤ᵤ x) &&& (y !== 0) =>
-      x <~ x - y
-    rule done when busy &&& (y === 0) =>
-      busy <~ false
-    return bundle2 (!busy) x
+    rule load when start &&& ~~~busy => x <~ a; y <~ b; busy <~ true
+    rule swap when busy &&& (x <ᵤ y)  => x <~ y; y <~ x
+    rule sub  when busy &&& (y ≤ᵤ x) &&& ~~~(y === 0#16) => x <~ x - y
+    rule done when busy &&& (y === 0#16) => busy <~ false
+    return (~~~busy) ++ x
 ```
 
-The guards of `swap`, `sub`, `done` are mutually exclusive. The macro can see that only for simple cases; v1 treats them as conflicting and relies on priority. The result is the same because at most one is enabled.
+The guards of `swap`, `sub`, `done` are mutually exclusive, but v1 does not analyse that; they conflict statically and priority decides. The result is the same because at most one is enabled.
 
 ---
 
 ## 4. Semantics in Lean (sketch, not compiled)
 
-Two formulations. Recommend the first for v1 and keep the second as the model for EHR-like ports.
-
-### 4.1 State and actions as functions
+### 4.1 Core: state, rules, footprints
 
 ```lean
-/-- n registers; register i has width w i. -/
-abbrev St (w : Fin n → Nat) := (i : Fin n) → BitVec (w i)
+/-- Γr register widths, Γi input widths; a valuation of the joined context. -/
+abbrev Env (Γ : List Nat) := CEnv Γ              -- reuse from DeepElab (BitVec per slot)
 
-def agreeOn (R : Finset (Fin n)) (s s' : St w) : Prop := ∀ i ∈ R, s i = s' i
+structure Write (Γr Γi : List Nat) where
+  reg : Fin Γr.length
+  rhs : CExpr (Γr ++ Γi) (Γr.get reg)            -- after `if` merging (holds read reg)
 
-structure Rule (w : Fin n → Nat) (I : Type) where
-  reads  : Finset (Fin n)
-  writes : Finset (Fin n)
-  guard  : St w → I → Bool
-  body   : St w → I → St w
-  -- footprint facts; the macro produces them by construction (see below)
-  guard_reads : ∀ s s' x, agreeOn reads s s' → guard s x = guard s' x
-  body_reads  : ∀ s s' x, agreeOn reads s s' → agreeOn writes (body s x) (body s' x)
-  body_frame  : ∀ s x, ∀ i ∉ writes, body s x i = s i
+structure Rule (Γr Γi : List Nat) where
+  guard  : CExpr (Γr ++ Γi) 1
+  writes : List (Write Γr Γi)
+  nodup  : (writes.map (·.reg)).Nodup            -- one write per register per rule
 
-/-- guard failure = none -/
-def Rule.run (r : Rule w I) (s : St w) (x : I) : Option (St w) :=
-  if r.guard s x then some (r.body s x) else none
+def Rule.R (r : Rule Γr Γi) : Finset (Fin Γr.length) :=   -- register part of the vars
+  regVars r.guard ∪ (r.writes.map (fun w => regVars w.rhs)).foldr (· ∪ ·) ∅
+def Rule.W (r : Rule Γr Γi) : Finset (Fin Γr.length) := (r.writes.map (·.reg)).toFinset
+
+def Rule.guardV (r : Rule Γr Γi) (s : CEnv Γr) (x : CEnv Γi) : Bool :=
+  (r.guard.denote (CEnv.join s x)) == 1#1
+/-- all right-hand sides read the rule's start state -/
+def Rule.body (r : Rule Γr Γi) (s : CEnv Γr) (x : CEnv Γi) : CEnv Γr :=
+  fun i => match r.writes.find? (·.reg = i) with
+    | some w => cast … (w.rhs.denote (CEnv.join s x))
+    | none   => s i
+def Rule.run (r : Rule Γr Γi) (s : CEnv Γr) (x : CEnv Γi) : Option (CEnv Γr) :=
+  if r.guardV s x then some (r.body s x) else none
 ```
 
-"By construction" means the macro builds `body` as `writeBack writes (f (proj reads s) x) s`, where `f` only sees the projected registers. Then all three footprint facts are general lemmas about `proj`/`writeBack`, not per-rule proofs.
+General lemmas, proved once (no per-rule proof):
+
+- `guard_reads`: `agreeOn r.R s s' → r.guardV s x = r.guardV s' x` (from `CExpr.denote` depending only on its variables);
+- `body_reads`: `agreeOn r.R s s' → agreeOn r.W (r.body s x) (r.body s' x)`;
+- `body_frame`: `i ∉ r.W → r.body s x i = s i`.
+
+Within one rule, every right-hand side reads the rule's start state; writes are simultaneous. This is the action semantics of a single rule, and it is why a rule may read `f.d0` (via `first`) and write `f.d0` (via `deq`).
 
 ### 4.2 One-rule-at-a-time (the spec)
 
 ```lean
-/-- s can reach s' by one enabled rule -/
-def oneStep (rs : List (Rule w I)) (x : I) (s s' : St w) : Prop :=
-  ∃ r ∈ rs, r.run s x = some s'
+def oneStep (rules : List (Rule Γr Γi)) (x : CEnv Γi) (s s' : CEnv Γr) : Prop :=
+  ∃ r ∈ rules, r.run s x = some s'
 
-/-- serial run of a list of rules; a rule whose guard fails is skipped -/
-def serial (x : I) : List (Rule w I) → St w → St w
+/-- serial run of a list; a rule whose guard fails is skipped -/
+def serial (x : CEnv Γi) : List (Rule Γr Γi) → CEnv Γr → CEnv Γr
   | [], s => s
   | r :: rs, s => serial x rs ((r.run s x).getD s)
 ```
 
-Inputs `x` are held constant for the whole cycle. That matches hardware: inputs are sampled once per cycle.
+Inputs `x` are held constant within a cycle.
 
 ### 4.3 Cycle step under a schedule
 
 ```lean
-/-- static conflict: a before b in the schedule is allowed together only if
-    a does not write anything b reads or writes. -/
-def compatible (a b : Rule w I) : Bool :=
-  (a.writes ∩ (b.reads ∪ b.writes)).isEmpty
+/-- a earlier than b in the schedule may fire with b only if a writes nothing b reads or writes -/
+def compatible (a b : Rule Γr Γi) : Bool := (a.W ∩ (b.R ∪ b.W)).isEmpty
 
-/-- greedy will-fire over a priority list, all guards on the cycle-start state -/
-def fired (sched : List (Rule w I)) (s : St w) (x : I) : List (Rule w I) :=
+/-- greedy: guards on the cycle-start state; keep r if compatible with every kept earlier rule -/
+def fired (sched : List (Rule Γr Γi)) (s : CEnv Γr) (x : CEnv Γi) : List (Rule Γr Γi) :=
   sched.foldl (fun acc r =>
-    if r.guard s x && acc.all (fun a => compatible a r) then acc ++ [r] else acc) []
+    if r.guardV s x && acc.all (fun a => compatible a r) then acc ++ [r] else acc) []
 
-/-- hardware cycle: all fired rules read the cycle-start state; writes merged -/
-def cycle (sched : List (Rule w I)) (s : St w) (x : I) : St w :=
-  fun i => match (fired sched s x).reverse.find? (fun r => i ∈ r.writes) with
-           | some r => r.body s x i
-           | none   => s i
+/-- hardware cycle: every fired rule reads the cycle-start state; writes merged
+    (at most one fired rule writes any register, since compatible forbids W ∩ W) -/
+def cycle (sched : List (Rule Γr Γi)) (s : CEnv Γr) (x : CEnv Γi) : CEnv Γr :=
+  fun i => match (fired sched s x).find? (fun r => i ∈ r.W) with
+    | some r => r.body s x i
+    | none   => s i
 ```
 
-`cycle` is what the lowered `circuit do` computes, register by register. Note `compatible` is asymmetric. Priority order and serial order are the same list in v1. That is a restriction (Bluespec separates "urgency" and "serial order"); it keeps the proof simple.
+`compatible` is asymmetric. Priority order and serial order are the same list in v1.
 
-### 4.4 Log-based alternative (Kôika style)
+The surface `schedule` must be a **duplicate-free permutation of all rules** (default: source order). Allowing a partial schedule would be a different spec (unlisted rules never fire) and is not proposed.
 
-Kôika runs the rules of the schedule one after another. Each rule builds a log of reads and writes per register and port. Before a rule commits, its log is checked against the log of rules committed earlier in the cycle. On a failed check the rule is dropped. Port 0 reads see the cycle-start value. Port 1 reads see port 0 writes of earlier rules. The cycle semantics is then serial by definition. The work moves into proving the circuit (with dynamic checks compiled to logic) equals that serial semantics.
+### 4.4 The log-based formulation in Kôika
 
-For registers with port 0 only, the dynamic check and the static `compatible` above agree when footprints are exact. With syntactic over-approximate footprints, static is stricter (drops more). v1 should define the spec with the same static footprints the compiler uses, so spec and circuit agree exactly.
+As described in the Kôika project README, Kôika gives a schedule semantics based on per-rule logs: rules run in schedule order, each rule's reads and writes are logged per register and port, and a rule whose log conflicts with the earlier rules' log is dropped. The README presents this semantics, a proof that it refines a one-rule-at-a-time semantics, and the correctness of the circuit compiler as **separate** results. So the log semantics does not make serialisability free; it still needs its own theorem, which Kôika proves.
+
+Relation to v1 here (a design argument, not a cited result): with only port 0 (reads see the cycle-start value), the dynamic log check and the static `compatible` decide the same way **provided** (1) the footprint used by the static check equals the footprint of the path actually executed, and (2) no rule writes a register twice. Our static `R`/`W` are the union over all `if` branches, so they over-approximate the executed path; the static check is then stricter (drops more rules). v1 defines the spec with the same static footprints the compiler uses, so spec and circuit agree exactly; the price is lost concurrency on rules whose conflicts are only on untaken branches.
 
 ---
 
-## 5. Scheduler
+## 5. Scheduler and theorems
 
-### 5.1 Conflict analysis
+### 5.1 Conflict relations (registers only, reads see cycle start)
 
-For rules `a`, `b` with read sets `R` and write sets `W`:
-
-| Relation | Condition (registers only, reads see cycle start) | Meaning |
+| Relation | Condition | Meaning |
 |---|---|---|
-| conflict-free (CF) | `W a ∩ (R b ∪ W b) = ∅` and `W b ∩ (R a ∪ W a) = ∅` | any order; parallel = both serial orders |
-| sequentially composable `a < b` | `W a ∩ (R b ∪ W b) = ∅` only | parallel = `a` then `b` |
-| conflict (C) | neither order works | never in the same cycle |
+| conflict-free | `compatible a b ∧ compatible b a` | both may fire; either serial order explains the cycle |
+| `a < b` | `compatible a b` only | both may fire; serial order `a; b` explains it |
+| conflict | neither | never together |
 
-Why `a < b` needs `W a ∩ R b = ∅`: in hardware `b` reads the old value; in the serial order `a; b` it would read `a`'s new value. They agree only if `b` does not read what `a` writes. Write-write is forbidden in v1 (Bluespec allows it with the later write winning; that needs a dead-write argument).
+Why `a < b` needs `W a ∩ R b = ∅`: in hardware `b` reads the old value; in the serial order `a; b` it would read `a`'s new value.
 
 ### 5.2 First version
 
-- Footprints: syntactic. Every register name in the guard or body is in `R`; every `<~` target is in `W`. Method calls add the callee's footprint.
-- Order: one list, the `schedule` (default source order). It is both priority and serial order.
+- Footprints from the core (§3.2). Method calls (flattened) add the callee's reads and writes.
+- One list: priority = serial order.
 - `WILL_FIRE_r = guard_r ∧ ⋀ { ¬WILL_FIRE_q | q earlier, ¬compatible q r }`.
-- No pairwise "CF" special case beyond what `compatible` gives. No guard-disjointness analysis (no SMT). Disjoint guards just cost a few gates.
-- Emit a compile-time table of conflicts, as text, for the user.
+- No guard-disjointness analysis. Disjoint guards just cost a few gates.
+- A compile-time conflict table, as text.
+- Never-fire lint, **limited scope**: it reports a rule whose guard is the literal `false`, or a rule that conflicts with an earlier rule whose guard is the literal `true` (or syntactically identical). It does not decide emptiness of arbitrary guards; silence from the lint means nothing.
 
 ### 5.3 Theorems
 
-**T1 (cycle = serial).** For every state and input, `cycle sched s x = serial x (fired sched s x) s`.
+Assume `sched` lists rules of `rules` (`∀ r ∈ sched, r ∈ rules`; with the permutation rule above this is automatic).
 
-Proof sketch: induction over the fired list. The key lemma: if `a` precedes `b` and `compatible a b`, then `b` sees the same values on `R b` in `s` and after `a`, so by `guard_reads` its guard is unchanged and by `body_reads` its writes are the same; by `body_frame` and `W a ∩ W b = ∅` the merges commute.
+**T1 (cycle = serial over the fired list).** For every `s`, `x`: `cycle sched s x = serial x (fired sched s x) s`.
 
-**T2 (refinement into the one-rule-at-a-time spec).** `serial x F s` is reachable from `s` by `|F|` `oneStep`s, each with an enabled rule. Follows from T1 and the definition; needs that every fired rule's guard is still true at its turn (the same lemma as T1).
+Proof sketch. Let `F = fired sched s x = [a₁, …, aₖ]`. By construction of `fired`, for `i < j`, `compatible aᵢ aⱼ`, i.e. `W aᵢ ∩ (R aⱼ ∪ W aⱼ) = ∅`. Let `sⱼ` be the serial state after `a₁ … aⱼ`. Invariant, by induction on `j`:
 
-**T3 (invariant lifting).** If `∀ r ∈ rules, ∀ s x, Inv s → r.guard s x → Inv (r.body s x)`, then `∀ s x, Inv s → Inv (cycle sched s x)`. Immediate from T1 by induction over the fired list. With `register` initial values satisfying `Inv`, `Inv` holds at every cycle of the Signal run (after T4).
+- (i) `sⱼ` agrees with `s` on every register outside `W a₁ ∪ … ∪ W aⱼ`;
+- (ii) on `W aᵢ` (`i ≤ j`), `sⱼ` equals `aᵢ.body s x` (computed from the **start** state).
 
-**T4 (circuit = spec).** The lowered `circuit do` satisfies: for all `t`, the register tuple at `t+1` equals `cycle sched (state t) (inputs t)`. Then the Signal output is `out (iterate cycle)`.
+Step `j+1`: by compatibility, the prefix writes are disjoint from `R aⱼ₊₁`, so by (i) `sⱼ` agrees with `s` on `R aⱼ₊₁`. By `guard_reads`, the guard of `aⱼ₊₁` is still true at `sⱼ`, so it runs. By `body_reads`, its writes equal those of `aⱼ₊₁.body s x`. By `body_frame` and `W aᵢ ∩ W aⱼ₊₁ = ∅`, earlier writes are untouched, so (ii) extends. At `j = k`, (i)+(ii) is the definition of `cycle`.
 
-| Theorem | Difficulty | Why |
+The proof does **not** use commutativity of rule bodies, and none holds in general. Example: `a: y <~ x`, `b: x <~ 1`, start `x = y = 0`. `compatible a b` holds (a writes `y`, b reads/writes only `x`). Hardware and `a; b` give `(x, y) = (1, 0)`; `b; a` gives `(1, 1)`. What does commute are the **start-state-computed** updates with disjoint write sets, which is what (ii) uses.
+
+**T2 (refinement into one-rule-at-a-time).** For every `s`, `x`, with `F = fired sched s x`, the state `cycle sched s x` is reached from `s` by exactly `|F|` `oneStep`s of `rules` with input `x`, each step an enabled rule of `F` in order. From T1 and the invariant (each `aⱼ₊₁` is enabled at `sⱼ`).
+
+Scope of the refinement:
+
+- a cycle with nothing fired is a stutter (0 steps);
+- inputs are fixed within a cycle; a rule step sees the cycle's input;
+- observation is at cycle boundaries only;
+- not included: fairness, liveness, starvation freedom, or matching the number of steps of some other schedule.
+
+**T3 (invariant lifting).** If for all `r ∈ rules`, `s`, `x`: `Inv s → r.guardV s x → Inv (r.body s x)`, then `Inv s → Inv (cycle sched s x)`. From T2 by induction over the steps. With `Inv inits`, `Inv` holds at every cycle of the spec's state sequence; to transfer this to the Signal or the IR, T4 is needed.
+
+**T4 (circuit = spec), per design or general.** For all input streams and all `t`:
+
+- initial state: the register tuple at `t = 0` is `inits`;
+- step: the tuple at `t+1` is `cycle sched (state t) (input t)`, including **hold** of every register when nothing writes it (in particular when no rule fires);
+- output timing: `out t = outExpr.denote (join (state t) (input t))` — the output is the return expression on the state at `t` and the input at `t` (combinational from inputs if the return expression reads inputs).
+
+### 5.4 The verification chain (candidate route)
+
+Goal: **GAA spec → the Signal function actually generated → the IR module actually returned**, for the same design.
+
+| Link | How | Status |
 |---|---|---|
-| Footprint facts | easy, general | by construction from `proj`/`writeBack` |
-| T1 | medium, general, proved once | list induction plus finset reasoning; no per-design work |
-| T2 | easy after T1 | |
-| T3 | easy after T1 | this is the payoff for users |
-| T4 per design | medium | unfold the `runCircuitH` loop (`CircuitMonad.lean:502`) to a state recurrence; existing `loop_unfold` helps; must match mux chains to `cycle` |
-| T4 general (every `rules do`) | hard | needs a deep embedding of rule bodies (or a reflection step like VED's `Cdo`) so one theorem covers all macro outputs; Signal-level expressions written by the user are shallow Lean terms |
-| Pointwise bridge | medium | rule expressions are Signal-level (`cnt + 1#8`); the spec needs value-level functions. Need "this Signal expression is pointwise with value function `f`" per rule; generated per rule or derived from `map`/`ap`/`pure` lemmas |
+| spec → `CdoW` value | a Lean function `RuleSys.toCdoW` (one wire slot per `WILL_FIRE`, per guard, per shared rhs) and a **general** theorem `toCdoW_state : (toCdoW rs).stateAt … t = iterate cycle …` with init, hold and output timing | new; PR (a)/(b) |
+| `CdoW` value → compiled IR cones | `CdoW.elab_general` (`Tools/DeepElab.lean:1237`) | exists; a theorem about the deep value |
+| generated Signal = `CdoW.outSig` | per design, like VED's Signal-side bridge | new per design; general only if the emitter is proved |
+| compiled cones = the returned `Module` | per design, by VED's generated theorems / IR replay | exists for designs inside VED's grammar; must be run on the GAA output and recorded |
 
-The hard part is T4 in general, not the scheduler. The scheduler theorems are small and design-independent.
+Requirements before claiming anything: name the VED entry used (`#verify_elab_deep` route: plain, shared, memory), quote the full type of every generated theorem and its hypotheses, and run `#print axioms` (or `collectAxioms`) on the final theorem and report the full axiom list, not only the absence of `sorryAx`.
+
+A hand proof of T4 for the counter guarantees the counter only. It is not a verified compiler for `rules do`. The general claim needs the `toCdoW` theorem plus a general (or per-design, generated and audited) bridge for the emitted Signal.
+
+| Item | Difficulty |
+|---|---|
+| footprint lemmas on `CExpr` | easy, general |
+| T1 | medium, general (list induction, finset reasoning) |
+| T2, T3 | easy after T1 |
+| `toCdoW_state` (spec → deep circuit) | medium, general; same shape as existing `CdoW` lemmas |
+| emitted Signal bridge, per design | medium; VED's recipe exists but has compile-time limits |
+| emitted Signal bridge, general | hard; needs a proved emitter or a deep Signal denotation without recursive unfolding at elaboration |
 
 ---
 
@@ -304,60 +399,74 @@ The hard part is T4 in general, not the scheduler. The scheduler theorems are sm
 
 ### 6.1 PR #138, `circuit seq do`
 
-`circuit seq do` is an FSM: a hidden program counter and one `match` on it. It can be expressed as rules: one rule per state, guard `pc == k ∧ cond`, body = the `step` statements plus `pc <~ k'`. All these rules write `pc`, so they conflict pairwise, but their guards are disjoint, so exactly one fires. The result is the same circuit.
+`circuit seq do` writes an FSM: a hidden program counter and one `match` on it, expanded to `circuit do`. It is useful on its own and **does not need to wait for GAA**.
 
-What GAA adds: several `seq` programs running at once as separate rule groups, sharing registers or FIFOs, with the scheduler deciding who goes when they collide. What `seq` adds that rules do not: sequencing syntax. The natural layering is `seq` as a way to write one rule group (Bluespec has the same: `StmtFSM` compiles to rules). Recommendation: do not merge the two now. After v1, a small change lets a `circuit seq do` body appear as one rule group inside `rules do`.
+It could be expressed as rules (one rule per state, guard `pc == k ∧ cond`, all writing `pc`, disjoint guards), but the two do not cost the same:
+
+| Goal | Choose | Cost |
+|---|---|---|
+| cheaper FSM writing | PR #138 first | small; already implemented, elaborator unchanged |
+| rule-local invariants and checkable concurrency | GAA (a) and (b) of §9 | new core, theorems, and a verification chain |
+
+Later, a `seq` body could become one rule group inside `rules do`; this is not part of v1.
 
 ### 6.2 PR #142, ready/valid and blocking put/get
 
-`Sparkle/Verification/Tlm.lean` (in PR #142) models a stream as `SourcePort` (testbench sets `valid` and payload, reads the DUT's `ready`) and `SinkPort` (testbench sets `ready`, reads `valid` and payload). A transfer happens in a cycle where both are high. The driver keeps offering the same item until `ready`. The monitor checks that `valid` and the payload stay stable until the handshake.
+`Sparkle/Verification/Tlm.lean` (in PR #142) models a stream as `SourcePort` (testbench sets `valid` and payload, reads the DUT's `ready`) and `SinkPort` (testbench sets `ready`, reads `valid` and payload). A transfer happens in a cycle where both are high. The driver keeps offering an item until `ready`; the monitor checks that `valid` and the payload stay stable until the handshake.
 
-This maps directly onto methods:
+Analogy (future; standalone modules are not in v1):
 
-| ready/valid | GAA method |
+| ready/valid | GAA method port |
 |---|---|
-| sink side `ready` | `enq_RDY` |
-| source side `valid ∧ ready` | `enq_EN` (= caller's `WILL_FIRE`) |
+| sink `ready` | `enq_RDY` |
+| `valid ∧ ready` | `enq_EN` (= caller's `WILL_FIRE`) |
 | payload | `enq_x` |
-| blocking `put` | calling `enq`; the caller's rule waits while `RDY` is false |
-| blocking `get` | calling `first` + `deq` |
+| blocking `put` / `get` | calling `enq` / `first` + `deq` |
 
-Two differences matter:
-
-1. AXI requires `valid` not to depend combinationally on `ready`, and requires a raised `valid` to stay up. A GAA caller's `EN` does depend on `RDY` (that is the point of implicit guards). So a GAA method port is **not** AXI-compliant by itself. An AXI adapter needs a small FIFO or skid buffer between rule logic and the bus. This should be a library module, proved once.
-2. The TLM agents in #142 are testbench code (in `IO`). GAA methods are hardware. The agents could drive a GAA module's methods directly once the method ports follow a naming convention (`<m>_RDY`, `<m>_EN`, `<m>_<arg>`), like `AxiStreamBus.fromPrefix`.
+Differences: AXI forbids `valid` depending combinationally on `ready` and requires a raised `valid` to stay up; a GAA `EN` depends on `RDY` by design. So a GAA method port is not AXI-compliant; an adapter (skid buffer) is needed. And #142's agents are testbench code in `IO`, while methods are hardware; the agents could drive flattened designs through ordinary input/output ports.
 
 ### 6.3 Verification (VED and proofs)
 
-- VED (`#verify_elab_deep`, `Tools/DeepElab.lean:1989`) proves the elaborated IR equals the Signal circuit. Because GAA lowers to `circuit do`, VED can cover the bottom half (Signal → IR) without change, within its current scope (BitVec inputs, v0).
-- The top half (GAA spec → Signal) is new: T1–T4 above.
-- Rule-local invariants (T3) are the main benefit. Today a property like "the FIFO count never exceeds 2" must be proved about the whole merged next-state function (see the hand-written FSM models in `Sparkle/Verification/ArbiterProps.lean`). With T3 the user proves it per rule, each with its own guard as a hypothesis, and the theorem lifts it to every cycle. Adding a rule adds one obligation; it does not reopen the others.
-- Method contracts: a module can export "if `deq_RDY` then `first` is the oldest element" and callers use it without looking inside. This is the start of modular proofs across `@[hardware_module]` boundaries.
+- See §5.4 for the chain. VED is a candidate for the "compiled cones = returned Module" link, inside its grammar (current routes include `Cdo`, `CdoW` shared wires, `CdoM` memories and multiple outputs; some output types, e.g. Bool outputs on the shared route, are refused at `Tools/DeepElab.lean:2767`).
+- Rule-local invariants (T3) are the main benefit. Today a property like "the FIFO count never exceeds 2" must be proved about the whole merged next-state function (compare the hand-written models in `Sparkle/Verification/ArbiterProps.lean`). With T3 it is proved per rule, with that rule's guard as hypothesis. Adding a rule adds one obligation.
+- This is a new entry point for future designs. It does not fix existing VED gaps.
+
+### 6.4 Method calls under flattening (v1 rules)
+
+| Case | v1 rule |
+|---|---|
+| state identity | every child register gets a unique path name (`f.n`); footprints use these names |
+| one rule calls several methods | all calls and the caller's own writes form **one** action; arbitrated as a whole |
+| call inside `if` | conservative: the rule's guard is the AND of the guards of **all** calls in the rule, on every path (path-sensitive guards are later) |
+| same method called twice in one rule | refused |
+| two calls in one rule write the same register (e.g. `f.enq` and `f.deq`, both write `f.n`) | refused (no method-composition contract yet) |
+| caller and callee write the same register | refused (same as a double write) |
+| one instance used by several rules | allowed; the shared registers create conflicts the scheduler resolves |
+| value method reading what an action method in the same rule writes | allowed; all reads see the rule's start state |
+
+"Cannot misuse a method" is claimed only under these rules. Separately compiled modules with `RDY`/`EN` ports guarantee nothing until methods carry conflict/order contracts (which pairs may fire in one cycle and in which serial order) and the scheduler uses them.
 
 ---
 
 ## 7. Differences from Kôika and Bluespec
 
-| Feature | Bluespec | Kôika | Sparkle v1 proposal | Later |
+| Feature | Bluespec | Kôika | Sparkle v1 | Later |
 |---|---|---|---|---|
-| Spec | one rule at a time | log semantics, serial by schedule | one rule at a time + `serial` | — |
-| Schedule | compiler-chosen, urgency + serial order, user attributes | user-given list | user list = priority = serial order | separate urgency and order |
-| Conflict analysis | static, guard-aware, some SMT-like disjointness | dynamic logs compiled to logic | static syntactic footprints | guard disjointness, dynamic checks |
-| Same-register writes in one cycle | allowed, last wins | via ports | forbidden | allowed with dead-write proof |
-| EHRs / wires / bypass | yes (`RWire`, `EHR`, `BypassFIFO`) | ports 0/1 per register | none | Kôika-style port 1 (read sees earlier rule's write) |
-| Methods | value, action, actionvalue; module interfaces | modules are flattened, external functions | value + action methods | actionvalue |
-| Hierarchy | separate modules with RDY/EN | flat | flattened first (§8) | `@[hardware_module]` with RDY/EN ports |
+| Spec | one rule at a time | log-based schedule semantics, with a separate one-rule-at-a-time result | one rule at a time + `serial` | — |
+| Schedule | compiler-chosen; urgency and serial order separate | user list | user permutation = priority = serial order | separate urgency (not planned now) |
+| Conflicts | static, guard-aware | dynamic logs compiled to logic | static, from the core's footprints | path-sensitive footprints |
+| Same-register writes in one cycle | allowed, later wins | via ports | forbidden | not planned now |
+| EHR / bypass | yes | ports 0/1 | none | port-1 registers |
+| Methods | value, action, actionvalue; separate modules | flat design | value + action, flattened | contracts for separate modules |
+| Expressions | full language | small typed language | `CExpr` subset | `extern` with pointwise proof |
 | Multiple clocks | yes | no | no | no plan |
-| Proof | none in the tool | verified compiler (Coq) | T1–T3 general, T4 per design | T4 general |
+| Proof | none in the tool | proofs in Coq | T1–T3 general; T4 per design first | general T4 |
 
-What to copy:
+Copy from Kôika: a small typed core, a plain schedule list, proofs about the compiler, and port 1 as the later way to add bypass. Copy from Bluespec: implicit method guards, the `RDY`/`EN` convention (later), conflict reports, FSM sugar on top of rules.
 
-- From Kôika: a small core, a schedule that is a plain list, and proofs about the compiler. The port 0/port 1 model as the way to add EHR-like registers later.
-- From Bluespec: implicit guards on methods, the RDY/EN interface convention, compile-time conflict reports, and FSM sugar on top of rules.
+Leave out at first: EHRs, double writes, separate urgency, guard-disjointness analysis, actionvalue methods, separate compilation, multi-clock.
 
-What to leave out at first: multi-clock domains, wires/EHRs, write-write merging, automatic order inference, guard-disjointness analysis, actionvalue methods, separate compilation of rule modules.
-
-EHR-like ports later: a register gets `read0/write0/read1/write1`. `read1` sees `write0` of earlier rules in the same cycle. This fixes the FIFO example: `deq` writes `n` at port 0, `enq` reads `n` at port 1, so `deq < enq` and both fire in one cycle (a pipeline FIFO). The cost is a longer combinational path: the bypass mux sits on the critical path.
+Half-throughput FIFO: acceptable for v1. Conditions: it matters only when a producer and a consumer both want the FIFO in the same cycle for a sustained period; then each gets every other cycle. Port-1 registers (a `read1` sees an earlier rule's `write0`) would let `deq < enq` fire together; the cost is a bypass mux on the critical path.
 
 ---
 
@@ -365,61 +474,54 @@ EHR-like ports later: a register gets `read0/write0/read1/write1`. `read1` sees 
 
 | Risk | Detail | Mitigation |
 |---|---|---|
-| Mux and arbitration cost | One mux level per writing rule per register, plus a priority chain of `WILL_FIRE` terms. Many rules writing one register give a long mux chain. | Report per-register writer counts. Use one-hot `WILL_FIRE` → AND-OR instead of a chain when writers are mutually exclusive. Measure with the existing cost tools (`Sparkle/Verification/Cost.lean`). |
-| Combinational paths through guards | Caller `EN` = f(callee `RDY`). Across modules this is a combinational path from callee state to callee inputs. If a method guard ever depends on its own `EN` or on a caller output, there is a combinational loop. | Rule: method guards depend only on the module's own state (checked syntactically). |
-| Combinational cycles in Lean | In Sparkle a module is a function `inputs → outputs`. A caller computing `en` from the child's `rdy` output and passing `en` back into the same call is a cyclic Lean term. `Signal.loop` only works through a register (`StrictlyCausal`). | v1/v2: flatten methods into the caller's `rules do` (inline the callee's registers and rules), so no cross-call cycle exists. Hierarchy later needs a two-part module interface: `guards : state → RDYs` and `step : state → ENs → args → state`, or elaborator support for combinational feedback between instances. This is the largest design question (see §10). |
-| Interaction with synthesis | The lowering produces ordinary `circuit do` text. The elaborator, optimiser and Verilog backend see nothing new. | None needed. Keep a Verilog golden test per example; deliberate golden updates only. |
-| CSim / JIT / Verilator | Same: they run the lowered circuit. | Cross-check: Lean `cycle` vs CSim trace for random inputs in tests. |
-| VED scope | VED covers a subset (BitVec inputs, v0). `rules do` designs with Bool inputs or structures may fall outside. | Write the examples inside the VED scope first; track coverage like the other VED rows. |
-| Compile time | Mux chains and `let` fire signals expand into large `Expr`s. Inlining/unfolding in the elaborator is known to be sensitive to term size. | Emit fire signals as shared `let`s, not repeated expressions. Measure elaboration time on a 20-rule example in the first PR. |
-| Spec/circuit drift | If the macro computes footprints one way and the spec another, T4 fails or, worse, is stated about the wrong thing. | Single source: the macro emits the footprints into the `Rule` values; the circuit's `WILL_FIRE` logic is built from the same `compatible` table. |
-| User surprise | Priority silently suppresses a conflicting rule; a rule can starve. | Compile-time conflict report; a lint for rules that can never fire; an optional `fair` later. |
+| Expressiveness | The `CExpr` grammar refuses helpers; users may find it narrow. | `extern` with a pointwise proof later; measure which helpers real designs need. |
+| Mux and arbitration cost | One mux level per writing rule per register, plus a priority chain of `WILL_FIRE`. | Report writer counts; AND-OR form when writers are exclusive; measure with `Sparkle/Verification/Cost.lean`. |
+| Combinational paths through guards | Flattened method guards and `WILL_FIRE` chains lengthen paths. | Method guards read only their module's state (checked on the core). |
+| Separate modules | A caller computing `EN` from a child's `RDY` and passing it back into the same call is a cyclic Lean term; `Signal.loop` only works through a register. Also atomicity (§3.5). | v1 flattens. Separate modules need a two-part interface (guards from state; step from state, enables, args) and method contracts. |
+| Tool acceptance | The emitted `circuit do` is ordinary, but acceptance by CSim, JIT, Verilator and VED is expected, not proved. | Tests per tool on every example; record which VED route each example uses. |
+| Spec/circuit drift | Two footprint computations could disagree. | One core; `WILL_FIRE` and the spec both use `Rule.R`/`Rule.W`. |
+| Compile time | Mux chains and fire signals make large `Expr`s; elaborator unfolding is size-sensitive. | Emit shared `let`s; measure a 20-rule example in PR (c). |
+| User surprise | Priority silently suppresses a conflicting rule; starvation is possible. | Conflict table; limited never-fire lint; T2 explicitly excludes fairness. |
 
 ---
 
 ## 9. Plan
 
-Sizes are rough line counts of new Lean code, excluding tests.
+No size estimates are given as schedule evidence; earlier line counts were rough guesses and are dropped. The method is adopted only if (a) and (b) go through **from the same definitions**.
 
-### PR 1 — semantics, macro, registers only (~900 lines + tests)
+### PR (a) — small core, footprints, T1–T3
 
-- `Sparkle/Gaa/Semantics.lean`: `St`, `Rule`, `run`, `serial`, `compatible`, `fired`, `cycle`; `proj`/`writeBack` and the footprint lemmas. (~250)
-- `Sparkle/Gaa/Serial.lean`: T1, T2, T3. (~300)
-- `Sparkle/Gaa/RulesDo.lean`: `rules do` macro: registers, rules, `schedule`, `return`; footprint extraction; conflict report; expansion to `circuit do`; also emits the `Rule` list. New file; the elaborator and `CircuitDo.lean` stay unchanged. (~350)
-- Tests: the two-rule counter and GCD: Lean traces checked by hand; `cycle` vs `circuit do` simulation for 100 random input cycles; `#synthesizeVerilog` golden; `#guard_msgs` for a rule that never fires and for a register declared inside a rule.
-- Proves: T1–T3 in general. T4 for the counter, by hand.
-- Not included: methods, modules, memories, EHRs.
+- Core types: `Write`, `Rule`, `R`, `W`, `guardV`, `body`, `run`, `serial`, `compatible`, `fired`, `cycle`, over `CExpr` (moved or copied from `Tools/DeepElab.lean`).
+- General footprint lemmas; T1, T2, T3 with the scope of §5.3.
+- Tests: the counterexample `a: y <~ x`, `b: x <~ 1` (T1 holds, commutativity does not); the wrong-footprint control (§3.3); `#print axioms` on T1–T3.
+- No macro; rules are written as core values.
 
-### PR 2 — methods and modules (flattened) (~700 lines + tests)
+### PR (b) — circuits from the same core
 
-- `rules module` with value and action methods; method calls in rule bodies; implicit guards; callee footprints added to the caller's.
-- Flattening: the callee's registers and rules are inlined into the parent (unique names per instance).
-- The FIFO and a producer/consumer example; a GAA-module FIFO driven by the PR #142 TLM agents in simulation if #142 has landed.
-- Proves: method guard lifting (calling a method in a rule = conjoining its guard and sequencing its body); T3 for the FIFO count invariant; T4 for the FIFO by hand or by a generated lemma.
-- Decides (with the user): flattened only, or `@[hardware_module]` with RDY/EN ports.
+- `toCdoW` and its general theorem (init, step with hold, output timing).
+- An emitter from the core to `circuit do` for the counter and the GCD.
+- Per-design T4 for both, through the chain of §5.4, including the check on the **actually returned** IR (VED route named, theorem types quoted, axioms listed).
+- Decision point: if T4 cannot be stated from the same `Rule` values used in (a), stop and revisit option B.
 
-### PR 3 — memories (~500 lines + tests)
+### PR (c) — surface syntax and diagnostics
 
-- Memories as state with read/write footprints at memory granularity (any write conflicts with any read of the same memory in v1).
-- Lowering to `Signal.memory` / `Stmt.memory`, one write port per memory per cycle; conflicting writers are arbitrated by `WILL_FIRE`.
-- Proves: T1 extended to memories (the footprint lemmas at memory granularity); T4 for a small register file example.
+- `rules do` translator with the fixed grammar, refusal messages, the controls of §3.3, conflict table, limited never-fire lint.
+- A 20-rule example: check `let` sharing in the emitted text and measure elaboration time and memory.
 
 ### Later
 
-- Port 1 (EHR-like) registers and the pipeline FIFO; T1 for the two-port model.
-- General T4 through a deep embedding or through VED-style reflection.
-- `circuit seq do` bodies as rule groups.
-- AXI-compliant adapters (skid buffer) proved once.
+- Methods, flattened (§6.4 rules), FIFO example, T3 for the FIFO count.
+- Memories. Not just a bigger footprint set: needs a contract for synchronous-read latency (the read data appears the next cycle and is itself state), the meaning of a read and a write to the same memory in one cycle (read-old, as `Stmt.memory` documents), and one write port per memory per cycle.
+- Port-1 registers (pipeline FIFO), path-sensitive footprints, `extern`, separate modules with contracts, `seq` bodies as rule groups.
 
 ---
 
 ## 10. Open questions for the user
 
-1. **Value-level vs Signal-level rule bodies.** Write rule expressions as Signal expressions (same as `circuit do`, needs a pointwise bridge in proofs), or as value functions (`BitVec → BitVec`, lifted by the macro, easier proofs but `Signal.map` lambdas go through a less-tested elaborator path)?
-2. **Hierarchy.** Flatten method calls into one `circuit do` (simple, no cross-module combinational loops, loses Verilog hierarchy), or keep `@[hardware_module]` boundaries with RDY/EN ports (needs a two-part module interface or elaborator support for combinational feedback between instances)?
-3. **Schedule control.** Is one list (priority = serial order) acceptable for v1, or are separate urgency and serial order needed from the start?
-4. **Where T4 lives.** Per-design generated lemmas first (like the existing endpoint generators), or wait for a general theorem before calling the feature "verified"?
-5. **Relation to `circuit seq do`.** Merge PR #138 first and plan `seq` bodies as rule groups later, or design the two together now?
-6. **EHR timing.** The FIFO in v1 cannot enqueue and dequeue in the same cycle. Is half throughput acceptable for v1, or should port-1 registers be in PR 2?
-7. **Naming and placement.** `Sparkle/Gaa/…` as a new directory, and the keyword `rules do` (non-reserved, as PR #138 does for `seq`)?
-8. **Write-write conflicts.** Keep them forbidden (simpler proofs) or allow "later rule wins" as Bluespec does?
+1. **Goal.** Is the aim rule-local invariants and checkable concurrency (then GAA (a)+(b)), or cheaper FSM writing (then PR #138 alone is enough for now)?
+2. **Expression grammar.** Is the `CExpr` subset with refusal of helpers acceptable for v1, or is an `extern` escape hatch with a pointwise proof needed early?
+3. **Where `CExpr` lives.** Move it from `Tools/DeepElab.lean` into the library, or keep a separate copy for GAA?
+4. **Verification claim.** Is "per-design T4 with an audited check on the returned IR" enough to call the counter and GCD verified, with the general T4 left open?
+5. **Hierarchy.** Flatten only (v1), and treat separate modules with `RDY`/`EN` and method contracts as a later project?
+6. **Calls under `if`.** Conservative AND of all call guards in v1, or path-sensitive guards from the start?
+7. **Naming.** `rules do` as a non-reserved keyword (as PR #138 does for `seq`), and the library location of the core.
