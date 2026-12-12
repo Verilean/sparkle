@@ -36,6 +36,12 @@ private def bv (w : Nat) : HWType := .bitVector w
 private def reg (o : String) (input : Expr) : Stmt :=
   .register o "clk" ("_no_rst", .synchronous) input 0
 
+/-- A register without a reset: its reset name is no signal of the module,
+    so the backend adds no reset arm and its chain's own test leads.  Only
+    then do two registers' leading tests (`b2`, `~b2`) meet in one group. -/
+private def regNoRst (o : String) (input : Expr) : Stmt :=
+  .register o "clk" ("no_such_reset", .synchronous) input 0
+
 /-- Outputs in port order. -/
 def outs : List String :=
   ["o_ra", "o_rh", "o_oa", "o_ra1", "o_rh1", "o_r", "o_s", "o_r1", "o_s1"]
@@ -57,10 +63,10 @@ def condModule : Module :=
       , .assign "o_oa" (.op .mux [c, k 3 8, k 4 8])
       , reg "ra1" (.op .mux [b1, k 1 8, k 2 8])
       , reg "rh1" (.op .mux [b1, .op .add [.ref "rh1", k 1 8], .ref "rh1"])
-      , reg "r" (.op .mux [b2, k 1 8, .ref "r"])
-      , reg "s" (.op .mux [.op .not [b2], k 2 8, .ref "s"])
-      , reg "r1" (.op .mux [b1, k 1 8, .ref "r1"])
-      , reg "s1" (.op .mux [.op .not [b1], k 2 8, .ref "s1"])
+      , regNoRst "r" (.op .mux [b2, k 1 8, .ref "r"])
+      , regNoRst "s" (.op .mux [.op .not [b2], k 2 8, .ref "s"])
+      , regNoRst "r1" (.op .mux [b1, k 1 8, .ref "r1"])
+      , regNoRst "s1" (.op .mux [.op .not [b1], k 2 8, .ref "s1"])
       , .assign "o_ra" (.ref "ra"), .assign "o_rh" (.ref "rh")
       , .assign "o_ra1" (.ref "ra1"), .assign "o_rh1" (.ref "rh1")
       , .assign "o_r" (.ref "r"), .assign "o_s" (.ref "s")
