@@ -171,7 +171,7 @@ jobs:
       run: lake exe csim-cond-jit-test
 
     - name: "Build GAA rule core and scheduler theorems (T1-T3) with their tests"
-      run: lake build Sparkle.Gaa Tests.Gaa.CoreTest
+      run: lake build Sparkle.Gaa.Core Sparkle.Gaa.Theorems Tests.Gaa.CoreTest
 
     # ---- iverilog round-trip ----
     # End-to-end: Sparkle → SystemVerilog → iverilog → vvp → value
