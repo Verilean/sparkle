@@ -14,9 +14,11 @@ open Sparkle.Gaa Sparkle.Gaa.Gen Sparkle.Gaa.Examples
 def counterSys : Sys counterΓ counterΔ 8 := ⟨counterInit, counterSched, cntE⟩
 def gcdSys : Sys gcdΓ gcdΔ 16 := ⟨gcdInit, gcdSched, gcdOut⟩
 def pairSys : Sys pairΓ pairΔ 16 := ⟨pairInit, pairSched, pairOut⟩
+def mfSys : Sys mfΓ mfΔ 8 := ⟨mfInit, mfSched, mfOut⟩
 
 gaa_circuit counterSig (inc dec) := counterSys
 gaa_circuit gcdSig (load ia ib) := gcdSys
 gaa_circuit pairSig (ea eb ec d) := pairSys
+gaa_circuit mfSig (ea eb) := mfSys
 
 end Sparkle.Gaa.GenExamples

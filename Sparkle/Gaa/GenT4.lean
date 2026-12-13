@@ -317,4 +317,11 @@ theorem Sys.T4_toSignal {w : Nat} (sys : Sys Γ Δ w)
     rw [E.sig_val]
     rfl
 
+/-- `T4` transfers along an equation of the output signal (used by the generated `f.T4`;
+stated here once so the generated theorem needs no `▸` elaboration). -/
+theorem Sys.T4_of_eq {w : Nat} (sys : Sys Γ Δ w) (x : ∀ j : Fin Δ.length, SigW (Δ.get j))
+    {o : SigW w} (h : o = sys.toSignal x) : sys.T4 x o := by
+  subst h
+  exact Sys.T4_toSignal sys x
+
 end Sparkle.Gaa.Gen

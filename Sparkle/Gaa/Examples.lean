@@ -108,4 +108,31 @@ def pairInit : St pairΓ := fun _ => BitVec.ofNat _ 0
 /-- Return expression: `a ++ b`. -/
 def pairOut : E pairΓ pairΔ 16 := E.cat pA pB
 
+/-! ## Minimal multi-fire
+
+  Two 4-bit registers `a`, `b`; inputs `ea`, `eb` (1 bit each).
+  Rules, in schedule order:
+  * `incA : ea => a <~ a + 1`
+  * `incB : eb => b <~ b + 1`
+  They touch disjoint registers, so they are compatible: with `ea` and `eb` both
+  set, both fire in the same cycle.  Return expression: `a ++ b` (8 bits).
+-/
+
+abbrev mfΓ : List Nat := [4, 4]
+abbrev mfΔ : List Nat := [1, 1]
+
+def mA : E mfΓ mfΔ 4 := E.reg ⟨0, by decide⟩
+def mB : E mfΓ mfΔ 4 := E.reg ⟨1, by decide⟩
+def mEa : E mfΓ mfΔ 1 := E.inp ⟨0, by decide⟩
+def mEb : E mfΓ mfΔ 1 := E.inp ⟨1, by decide⟩
+
+def mfIncA : Rule mfΓ mfΔ := Rule.ofList mEa [⟨⟨0, by decide⟩, E.add mA (E.const 1)⟩]
+def mfIncB : Rule mfΓ mfΔ := Rule.ofList mEb [⟨⟨1, by decide⟩, E.add mB (E.const 1)⟩]
+
+def mfSched : List (Rule mfΓ mfΔ) := [mfIncA, mfIncB]
+
+def mfInit : St mfΓ := fun _ => BitVec.ofNat _ 0
+
+def mfOut : E mfΓ mfΔ 8 := E.cat mA mB
+
 end Sparkle.Gaa.Examples
