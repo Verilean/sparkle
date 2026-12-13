@@ -2394,7 +2394,7 @@ lean_lib «Tests.Gaa.GenVed» where
 -- GAA unit E: the pipeline through the returned-IR check.  NOT in CI: `#verify_elab_deep` runs out
 -- of budget on the 254k-node circuit (notes/gaa/methods-report.md, "U1").
 lean_lib «Tests.Gaa.MethodsVed» where
-  roots := #[`Tests.Gaa.MethodsVedPipe]
+  roots := #[`Tests.Gaa.MethodsVedPipe, `Tests.Gaa.MethodsRulesVed]
 
 -- the generated circuits through the JIT, against the `cycle` iterate
 lean_lib «Tests.Gaa.GenJitTest» where
@@ -2444,6 +2444,9 @@ lean_lib «Tests.Gaa.RulesDo» where
   roots := #[`Tests.Gaa.RulesDoRefusals, `Tests.Gaa.RulesDoControls, `Tests.Gaa.RulesDoLines, `Tests.Gaa.RulesDo20,
     `Tests.Gaa.GenCircuit20, `Tests.Gaa.RulesDoShare,
     `Tests.Gaa.GenStatements]
+
+lean_lib «Tests.Gaa.MethodsRules» where
+  roots := #[`Tests.Gaa.MethodsRulesRefusals, `Tests.Gaa.MethodsRulesControls]
 
 lean_lib «Tests.Gaa.RulesDoShareVed» where
   roots := #[`Tests.Gaa.RulesDoShareVed]
