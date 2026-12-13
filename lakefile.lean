@@ -2365,7 +2365,7 @@ lean_lib «Sparkle.Gaa» where
     `Sparkle.Gaa.MethodsPipeTheorems]
 
 lean_lib «Sparkle.Gaa.MethodsGen» where
-  roots := #[`Sparkle.Gaa.MethodsPipeGen]
+  roots := #[`Sparkle.Gaa.MethodsPipeGen, `Sparkle.Gaa.MethodsPipeCircuit]
 
 lean_lib «Sparkle.Gaa.AxiomCheck» where
   roots := #[`Sparkle.Gaa.AxiomCheck]

@@ -1,5 +1,5 @@
 import Sparkle.Gaa.GenPCmd
-import Sparkle.Gaa.MethodsPipe
+import Sparkle.Gaa.MethodsPipeCircuit
 
 /-!
   GAA unit E: the circuit of the flattened two-stage pipeline, made by `gaa_circuitP` from the
@@ -10,9 +10,6 @@ import Sparkle.Gaa.MethodsPipe
 namespace Sparkle.Gaa.Methods.Pipe
 
 open Sparkle.Gaa Sparkle.Gaa.Gen
-
-/-- The rule system of the pipeline: initial registers, the flattened schedule, the observations. -/
-def sys : SysP ΓP ΔP 35 := ⟨init, sched, outE⟩
 
 set_option maxHeartbeats 4000000 in
 gaa_circuitP pipeSig (inValid inData outReady) := sys
