@@ -1,8 +1,8 @@
 import Sparkle.Gaa.Core
 
 /-!
-  GAA stage (b): the rule systems of the two examples, as stage (a) `Rule`
-  values.  The circuits of `Sparkle/Gaa/Lower.lean` are written from these.
+  GAA: the rule systems of the examples, as stage (a) `Rule` values.  The circuits are
+  generated from these by `gaa_circuit` (`Sparkle/Gaa/GenExamples.lean`).
 
   Counter: one 8-bit register `cnt`, inputs `inc`, `dec` (1 bit each);
   rules `up: inc => cnt <~ cnt + 1`, `down: dec => cnt <~ cnt - 1`;
@@ -69,5 +69,43 @@ def gcdInit : St gcdΓ := fun _ => BitVec.ofNat _ 0
 
 /-- Return expression of the GCD circuit: `a ++ b`. -/
 def gcdOut : E gcdΓ gcdΔ 16 := E.cat gA gB
+
+/-! ## Two rules fire in one cycle
+
+  Two 8-bit registers `a`, `b`; inputs `ea`, `eb`, `ec` (1 bit each), `d` (8 bits).
+  Rules, in schedule order:
+  * `incA : ea => a <~ a + d`
+  * `decB : eb => b <~ b - d`
+  * `clear : ec => a <~ 0; b <~ 0`
+  `incA` and `decB` touch disjoint registers, so they are compatible and both fire when
+  `ea` and `eb` hold.  `clear` writes what both of them read and write: it fires only
+  when neither of them does (suppressed by priority).
+-/
+
+abbrev pairΓ : List Nat := [8, 8]
+abbrev pairΔ : List Nat := [1, 1, 1, 8]
+
+def pA : E pairΓ pairΔ 8 := E.reg ⟨0, by decide⟩
+def pB : E pairΓ pairΔ 8 := E.reg ⟨1, by decide⟩
+def pEa : E pairΓ pairΔ 1 := E.inp ⟨0, by decide⟩
+def pEb : E pairΓ pairΔ 1 := E.inp ⟨1, by decide⟩
+def pEc : E pairΓ pairΔ 1 := E.inp ⟨2, by decide⟩
+def pD : E pairΓ pairΔ 8 := E.inp ⟨3, by decide⟩
+
+def pairIncA : Rule pairΓ pairΔ :=
+  Rule.ofList pEa [⟨⟨0, by decide⟩, E.add pA pD⟩]
+
+def pairDecB : Rule pairΓ pairΔ :=
+  Rule.ofList pEb [⟨⟨1, by decide⟩, E.sub pB pD⟩]
+
+def pairClear : Rule pairΓ pairΔ :=
+  Rule.ofList pEc [⟨⟨0, by decide⟩, E.const 0⟩, ⟨⟨1, by decide⟩, E.const 0⟩]
+
+def pairSched : List (Rule pairΓ pairΔ) := [pairIncA, pairDecB, pairClear]
+
+def pairInit : St pairΓ := fun _ => BitVec.ofNat _ 0
+
+/-- Return expression: `a ++ b`. -/
+def pairOut : E pairΓ pairΔ 16 := E.cat pA pB
 
 end Sparkle.Gaa.Examples

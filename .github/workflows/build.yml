@@ -170,8 +170,11 @@ jobs:
     - name: "Run C backend decision-tree condition JIT test (condition width, exclusive tests)"
       run: lake exe csim-cond-jit-test
 
-    - name: "Build GAA rule core, scheduler theorems (T1-T3), per-design T4 and their tests"
-      run: lake build Sparkle.Gaa.Core Sparkle.Gaa.Theorems Tests.Gaa.CoreTest Sparkle.Gaa.Examples Sparkle.Gaa.Lower Sparkle.Gaa.LowerGcd Tests.Gaa.T4Test
+    - name: "Build GAA rule core, scheduler theorems (T1-T3), generator, general T4 and VED endpoint checks"
+      run: lake build Sparkle.Gaa.Core Sparkle.Gaa.Theorems Tests.Gaa.CoreTest Sparkle.Gaa.Gen Sparkle.Gaa.GenT4 Sparkle.Gaa.GenCmd Sparkle.Gaa.Examples Sparkle.Gaa.GenExamples Tests.Gaa.GenVedCounter Tests.Gaa.GenVedGcd Tests.Gaa.GenVedPair
+
+    - name: "Run GAA generated circuits through the JIT against the cycle iterate"
+      run: lake exe gaa-gen-jit-test
 
     # ---- iverilog round-trip ----
     # End-to-end: Sparkle → SystemVerilog → iverilog → vvp → value
