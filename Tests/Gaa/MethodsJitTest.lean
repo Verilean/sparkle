@@ -3,6 +3,7 @@ import Sparkle.Compiler.Elab
 import Sparkle.Core.JIT
 import Sparkle.Core.SimTyped
 import Sparkle.Gaa.MethodsPipeGen
+import Sparkle.Gaa.MethodsRulesPipe
 import Tests.Gaa.MethodsTest
 
 /-!
@@ -20,12 +21,14 @@ open Sparkle.Core.Domain
 open Sparkle.Core.Signal
 open Sparkle.Core.JIT
 open Sparkle.Gaa Sparkle.Gaa.Gen Sparkle.Gaa.Methods Sparkle.Gaa.Methods.Pipe
+open Sparkle.Gaa.Methods.Surface (pipeRules)
 open Tests.Gaa.MethodsTest (Run run sustained noReady releaseAt12 randIn conserved g')
 
 namespace Tests.Gaa.MethodsJitTest
 
 #sim pipeSig
 #sim pipeSig0
+#sim pipeRules
 
 /-- The reference observations `outE.denote (state t) (input t)` of `sc` on a script, as numbers. -/
 def refOuts (sc : List (RuleP ΓP ΔP)) (n : Nat) (inp : Nat → Bool × Nat × Bool) : List Nat :=
@@ -66,6 +69,21 @@ def jitOuts (ported : Bool) (n : Nat) (inp : Nat → Bool × Nat × Bool) : IO (
     sim.destroy
   return outs
 
+/-- Run the circuit of the surface version (`rules do` with instances, shared subterms) on a script. -/
+def jitOutsSurface (n : Nat) (inp : Nat → Bool × Nat × Bool) : IO (List Nat) := do
+  let mut outs : List Nat := []
+  let sim ← pipeRules.Sim.load
+  for t in List.range n do
+    let (iv, d, rdy) := inp t
+    let i : pipeRules.Sim.SimInput :=
+      { _gen_inValid := if iv then 1#1 else 0#1, _gen_inData := BitVec.ofNat 32 d,
+        _gen_outReady := if rdy then 1#1 else 0#1 }
+    Sparkle.Core.Sim.Sim.step sim i
+    let o ← Sparkle.Core.Sim.Sim.read sim
+    outs := outs ++ [o.out.toNat]
+  sim.destroy
+  return outs
+
 private def check (name : String) (ok : IO.Ref Bool) (c : Bool) : IO Unit := do
   if !c then
     IO.println s!"  ✗ {name}"
@@ -83,10 +101,19 @@ def runScripts (ok : IO.Ref Bool) : IO Unit := do
       let got ← jitOuts ported n inp
       check s!"{nm} {name}: {n} cycles, circuit = cycleP iterate" ok (got == want)
 
+def runSurface (ok : IO.Ref Bool) : IO Unit := do
+  for (name, n, inp) in scripts do
+    let want := refOuts sched n inp
+    let got ← jitOutsSurface n inp
+    check s!"surface pipeRules {name}: {n} cycles, circuit = cycleP iterate" ok (got == want)
+    check s!"surface pipeRules {name}: same observations as the hand-flattened pipeSig" ok
+      (got == (← jitOuts true n inp))
+
 def main : IO UInt32 := do
   IO.println "=== GAA methods pipeline: JIT vs cycleP iterate, and the controls ==="
   let ok ← IO.mkRef true
   runScripts ok
+  runSurface ok
   -- throughput: out_ok (bit 33) per cycle, from the circuits
   let outs ← jitOuts true 24 sustained
   let outs0 ← jitOuts false 24 sustained
