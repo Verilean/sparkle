@@ -364,6 +364,21 @@ theorem empty_no_deq (s : St Γ) (x : In Δ) (h : queue s = []) : deqOk s x = fa
 
 end Trace
 
+theorem toSt_ofSt (s : St Γ) : (Regs.ofSt s).toSt = s := by
+  funext i
+  match i with
+  | ⟨0, _⟩ => rfl
+  | ⟨1, _⟩ => rfl
+  | ⟨2, _⟩ => rfl
+  | ⟨3, _⟩ => rfl
+  | ⟨4, _⟩ => rfl
+  | ⟨5, _⟩ => rfl
+
+/-- The executable `trace` of the controls is a trace in the sense of `IsTrace`. -/
+theorem isTrace_trace (inp : Nat → In Δ) : IsTrace (trace fifoSched init inp) inp :=
+  ⟨by simp only [trace, traceR, toSt_ofSt],
+   fun t => by simp only [trace, traceR, toSt_ofSt]⟩
+
 /-! ### The all-port-0 version: at most one rule per cycle -/
 
 theorem enq0_check_deq0 (s : St Γ) (x : In Δ) :

@@ -104,10 +104,34 @@ def queue (s : St Γ) : List (BitVec 32) :=
 
 /-! ### Traces -/
 
+/-- The six register values as a plain record.  A `St` is a function, and compiled
+code evaluates `cycleP s x` anew at every application, so a trace kept as `St` values
+re-evaluates earlier cycles exponentially often; the record is evaluated once. -/
+structure Regs where
+  h : BitVec 2
+  c : BitVec 3
+  d0 : BitVec 32
+  d1 : BitVec 32
+  d2 : BitVec 32
+  d3 : BitVec 32
+
+def Regs.ofSt (s : St Γ) : Regs := ⟨s H, s C, s D0, s D1, s D2, s D3⟩
+
+def Regs.toSt (r : Regs) : St Γ
+  | ⟨0, _⟩ => r.h
+  | ⟨1, _⟩ => r.c
+  | ⟨2, _⟩ => r.d0
+  | ⟨3, _⟩ => r.d1
+  | ⟨4, _⟩ => r.d2
+  | ⟨5, _⟩ => r.d3
+
+def traceR (sched : List R) (s0 : St Γ) (x : Nat → In Δ) : Nat → Regs
+  | 0 => Regs.ofSt s0
+  | t + 1 => Regs.ofSt (cycleP sched (traceR sched s0 x t).toSt (x t))
+
 /-- State after `t` cycles of `sched` from `s0` on inputs `x`. -/
-def trace (sched : List R) (s0 : St Γ) (x : Nat → In Δ) : Nat → St Γ
-  | 0 => s0
-  | t + 1 => cycleP sched (trace sched s0 x t) (x t)
+def trace (sched : List R) (s0 : St Γ) (x : Nat → In Δ) (t : Nat) : St Γ :=
+  (traceR sched s0 x t).toSt
 
 /-! ### The same FIFO with every port at 0 (stage (a) behaviour) -/
 
