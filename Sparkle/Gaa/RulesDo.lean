@@ -120,9 +120,12 @@ structure Ctx where
   inps : Array (Name × Nat) := #[]
   lets : List (Name × Ex) := []
 
-/-- Source text of a syntax tree on one line (for messages). -/
+/-- Source text of a syntax tree on one line (for messages), without surrounding trivia. -/
 def txt (s : Syntax) : String :=
-  " ".intercalate ((((s.reprint.getD "?").split Char.isWhitespace).toList.map (·.toString)).filter (· ≠ ""))
+  let raw := match s.getSubstring? (withLeading := false) (withTrailing := false) with
+    | some ss => ss.toString
+    | none => s.reprint.getD "?"
+  " ".intercalate (((raw.split Char.isWhitespace).toList.map (·.toString)).filter (· ≠ ""))
 
 partial def isBareLit (s : Term) : Bool :=
   match s with
@@ -189,6 +192,8 @@ partial def elabEx (c : Ctx) (stx : Term) (exp : Option Nat) : CommandElabM Ex :
       | none => throwErrorAt x "rules do: unknown register `{nm}`"
   | `($x:ident) =>
     let nm := x.getId
+    unless nm.isAtomic do
+      throwErrorAt x "rules do: `{txt stx}` is not in the rule expression grammar: `{nm}` is a qualified name or a projection, an arbitrary Lean term"
     match c.lets.find? (·.1 == nm) with
     | some (_, e) => return e
     | none =>
@@ -395,6 +400,11 @@ def elabRules (stx : Syntax) : CommandElabM Unit := do
       let nm := x.getId
       if st.ctx.inps.any (·.1 == nm) then
         throwErrorAt x "rules do: duplicate input `{nm}`"
+      if nm == f then
+        throwErrorAt x "rules do: the input `{nm}` has the name of the system"
+      let s := nm.toString
+      if s.startsWith "gaa_" || s.startsWith "_cdo" || [`Signal, `BitVec, `Bool, `Sparkle].contains nm then
+        throwErrorAt x "rules do: the input name `{nm}` is reserved (it would capture a name of the generated circuit)"
       st := { st with ctx := { st.ctx with inps := st.ctx.inps.push (nm, w) } }
       xs := xs.push ⟨x⟩
   for it in stx[4].getArgs do

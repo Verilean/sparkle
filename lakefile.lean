@@ -2407,3 +2407,6 @@ lean_lib «Tests.Gaa.InvTest» where
 -- GAA unit B: `rules do` surface syntax, conflict table, lint; examples and controls
 lean_lib «Sparkle.Gaa.RulesDo» where
   roots := #[`Sparkle.Gaa.RulesDo, `Sparkle.Gaa.RulesDoConflicts, `Sparkle.Gaa.RulesDoExamples]
+
+lean_lib «Tests.Gaa.RulesDo» where
+  roots := #[`Tests.Gaa.RulesDoRefusals, `Tests.Gaa.RulesDoControls]
