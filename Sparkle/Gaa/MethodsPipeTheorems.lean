@@ -235,4 +235,235 @@ theorem inv_cycle (h : Inv s) : Inv (cycleP sched s x) := by
     rw [← e2] at this
     exact this
 
+/-! ### The queues after one cycle -/
+
+theorem q1_cycle (h : Inv s) :
+    q1 (cycleP sched s x) = (if sF s x then (q1 s).tail else q1 s) ++
+      (if iF s x then [xID x] else []) := by
+  have n1 := sF_ne s x
+  have n3 := iF_ne s x
+  unfold q1
+  rw [half1_cycle]
+  exact queue_nextG (half ρ1 s) (xID x) (sF s x) (iF s x) h.1 (fun hh => (n1 hh).1)
+    (fun hh => by simpa [cnt1', cc_half1] using n3 hh)
+
+theorem q2_cycle (h : Inv s) :
+    q2 (cycleP sched s x) = (if oF s x then (q2 s).tail else q2 s) ++
+      (if sF s x then [gFun (firstVal (half ρ1 s))] else []) := by
+  have n1 := sF_ne s x
+  have n2 := oF_ne s x
+  unfold q2
+  rw [half2_cycle]
+  exact queue_nextG (half ρ2 s) _ (oF s x) (sF s x) h.2 n2
+    (fun hh => by simpa [cnt2', cc_half2] using (n1 hh).2)
+
+/-- When `stage1` fires, `f1` is not empty and the value it forwards is its head, through `g`. -/
+theorem q1_head (h : Inv s) (hS : sF s x = true) : (q1 s).head? = some (firstVal (half ρ1 s)) :=
+  head_firstVal (half ρ1 s) h.1 (by simpa [cc_half1] using (sF_ne s x hS).1)
+
+theorem q2_head (h : Inv s) (hO : oF s x = true) : (q2 s).head? = some (firstVal (half ρ2 s)) :=
+  head_firstVal (half ρ2 s) h.2 (by simpa [cc_half2] using oF_ne s x hO)
+
+theorem q1_length (s : St ΓP) : (q1 s).length = (cnt1 s).toNat := by
+  simp [q1, Fifo.queue, cnt1, Fifo.queue_length, half, bvCast]
+  rfl
+
+theorem q2_length (s : St ΓP) : (q2 s).length = (cnt2 s).toNat := Fifo.queue_length (half ρ2 s)
+
+theorem bv3_lt4 (c : BitVec 3) (h : c ≤ 4#3) : c ≠ 4#3 ↔ c.toNat < 4 := by
+  revert c; decide +kernel
+
+theorem bv3_pred (c : BitVec 3) (h : c ≠ 0#3) : (c - 1#3).toNat = c.toNat - 1 := by
+  revert c; decide +kernel
+
+theorem cnt_le_four_toNat (c : BitVec 3) (h : c ≤ 4#3) : c.toNat ≤ 4 := by
+  revert c; decide +kernel
+
+/-! ### Events are firings; readiness of `stage1`, `input` -/
+
+theorem rO_ne_rS : rO ≠ rS := fun h => by
+  have := congrArg (fun r : RuleP ΓP ΔP => (r.writes ⟨6, by decide⟩).isSome) h
+  revert this; decide +kernel
+
+theorem rO_ne_rI : rO ≠ rI := fun h => by
+  have := congrArg (fun r : RuleP ΓP ΔP => (r.writes ⟨6, by decide⟩).isSome) h
+  revert this; decide +kernel
+
+theorem rS_ne_rI : rS ≠ rI := fun h => by
+  have := congrArg (fun r : RuleP ΓP ΔP => (r.writes ⟨0, by decide⟩).isSome) h
+  revert this; decide +kernel
+
+/-- The three event conditions are the three firings. -/
+theorem events_fired :
+    (oF s x = true ↔ rO ∈ firedP sched s x) ∧ (sF s x = true ↔ rS ∈ firedP sched s x) ∧
+      (iF s x = true ↔ rI ∈ firedP sched s x) := by
+  rw [firedP_sched]
+  have a := rO_ne_rS
+  have b := rO_ne_rI
+  have c := rS_ne_rI
+  have a' := Ne.symm a
+  have b' := Ne.symm b
+  have c' := Ne.symm c
+  refine ⟨?_, ?_, ?_⟩ <;> cases oF s x <;> cases sF s x <;> cases iF s x <;> simp [*]
+
+/-- `stage1` fires iff `f1` is not empty and `f2` is not full after `output`. -/
+theorem stage1_ready (h : Inv s) :
+    rS ∈ firedP sched s x ↔
+      q1 s ≠ [] ∧ (if oF s x then (q2 s).tail else q2 s).length < 4 := by
+  rw [← (events_fired s x).2.1]
+  have hl : (if oF s x then (q2 s).tail else q2 s).length = (cnt2' s x).toNat := by
+    unfold cnt2'
+    by_cases ho : oF s x = true
+    · simp only [ho, ite_true, List.length_tail, q2_length]
+      rw [bv3_pred _ (oF_ne s x ho)]
+    · simp only [ho, Bool.false_eq_true, ite_false, q2_length]
+  have hc2 : cnt2' s x ≤ 4#3 := by
+    unfold cnt2'
+    have := h.2
+    by_cases ho : oF s x = true
+    · have hne := oF_ne s x ho
+      simp only [ho, ite_true]
+      generalize cnt2 s = c at *
+      revert c; decide +kernel
+    · simp only [ho, Bool.false_eq_true, ite_false]; exact this
+  rw [hl, ← bv3_lt4 _ hc2]
+  have h1 : q1 s ≠ [] ↔ cnt1 s ≠ 0#3 := by
+    rw [Ne, ← List.length_eq_zero_iff, q1_length]
+    constructor
+    · intro hh h0; apply hh; rw [h0]; rfl
+    · intro hh h0; apply hh
+      have := congrArg (fun n => BitVec.ofNat 3 n) h0
+      simpa using this
+  rw [h1]
+  unfold sF
+  simp only [decide_eq_true_eq]
+  exact and_comm
+
+/-- `input` fires iff `inValid` and `f1` is not full after `stage1`. -/
+theorem input_ready (h : Inv s) :
+    rI ∈ firedP sched s x ↔
+      xIV x = 1#1 ∧ (if sF s x then (q1 s).tail else q1 s).length < 4 := by
+  rw [← (events_fired s x).2.2]
+  have hl : (if sF s x then (q1 s).tail else q1 s).length = (cnt1' s x).toNat := by
+    unfold cnt1'
+    by_cases ho : sF s x = true
+    · simp only [ho, ite_true, List.length_tail, q1_length]
+      rw [bv3_pred _ (sF_ne s x ho).1]
+    · simp only [ho, Bool.false_eq_true, ite_false, q1_length]
+  have hc1 : cnt1' s x ≤ 4#3 := by
+    unfold cnt1'
+    have := h.1
+    by_cases ho : sF s x = true
+    · have hne := (sF_ne s x ho).1
+      simp only [ho, ite_true]
+      generalize cnt1 s = c at *
+      revert c; decide +kernel
+    · simp only [ho, Bool.false_eq_true, ite_false]; exact this
+  rw [hl, ← bv3_lt4 _ hc1]
+  unfold iF
+  simp only [decide_eq_true_eq]
+  generalize xIV x = a
+  generalize cnt1' s x = c
+  revert a c; decide +kernel
+
+/-! ### Traces, conservation, bounds -/
+
+/-- `st` is the trace of the pipeline from the empty state on the inputs `inp`. -/
+structure IsTraceP (st : Nat → St ΓP) (inp : Nat → In ΔP) : Prop where
+  init : st 0 = Pipe.init
+  step : ∀ t, st (t + 1) = cycleP sched (st t) (inp t)
+
+theorem inv_init : Inv Pipe.init := by
+  unfold Inv cnt1 cnt2 Pipe.init
+  exact ⟨by decide, by decide⟩
+
+theorem IsTraceP.inv {st : Nat → St ΓP} {inp : Nat → In ΔP} (h : IsTraceP st inp) (t : Nat) :
+    Inv (st t) := by
+  induction t with
+  | zero => rw [h.init]; exact inv_init
+  | succ t ih => rw [h.step t]; exact inv_cycle (st t) (inp t) ih
+
+/-- The data accepted by `input` before cycle `t`, in order. -/
+def accepted (st : Nat → St ΓP) (inp : Nat → In ΔP) (t : Nat) : List (BitVec 32) :=
+  ((List.range t).filter fun u => iF (st u) (inp u)).map fun u => xID (inp u)
+
+/-- The data emitted before cycle `t` (`out_data` at the `out_ok` cycles), in order. -/
+def emitted (st : Nat → St ΓP) (inp : Nat → In ΔP) (t : Nat) : List (BitVec 32) :=
+  ((List.range t).filter fun u => oF (st u) (inp u)).map fun u => firstVal (half ρ2 (st u))
+
+theorem cons_step {α : Type} (g : α → α) (A E Q1 Q2 : List α) (id h1 h2 : α) (o s i : Bool)
+    (hIH : A.map g = E ++ Q2 ++ Q1.map g)
+    (hq2 : o = true → Q2 = h2 :: Q2.tail) (hq1 : s = true → Q1 = h1 :: Q1.tail) :
+    (A ++ (if i then [id] else [])).map g =
+      (E ++ (if o then [h2] else [])) ++ ((if o then Q2.tail else Q2) ++ (if s then [g h1] else [])) ++
+        ((if s then Q1.tail else Q1) ++ (if i then [id] else [])).map g := by
+  rw [List.map_append, hIH]
+  cases o
+  · cases s
+    · cases i <;> simp
+    · obtain ⟨T1, hT1⟩ : ∃ T, Q1 = h1 :: T := ⟨Q1.tail, hq1 rfl⟩
+      subst hT1
+      cases i <;> simp
+  · obtain ⟨T2, hT2⟩ : ∃ T, Q2 = h2 :: T := ⟨Q2.tail, hq2 rfl⟩
+    subst hT2
+    cases s
+    · cases i <;> simp
+    · obtain ⟨T1, hT1⟩ : ∃ T, Q1 = h1 :: T := ⟨Q1.tail, hq1 rfl⟩
+      subst hT1
+      cases i <;> simp
+
+theorem list_cons_of_head? {α : Type} {l : List α} {a : α} (h : l.head? = some a) :
+    l = a :: l.tail := by
+  cases l with
+  | nil => simp at h
+  | cons b bs => simp at h; simp [h]
+
+/-- Conservation: the accepted inputs, through `g`, are the emitted outputs, then what is in `f2`,
+then what is in `f1` through `g`.  A safety statement: it says nothing about when items arrive. -/
+theorem conservation {st : Nat → St ΓP} {inp : Nat → In ΔP} (h : IsTraceP st inp) (t : Nat) :
+    (accepted st inp t).map gFun = emitted st inp t ++ q2 (st t) ++ (q1 (st t)).map gFun := by
+  induction t with
+  | zero =>
+    rw [h.init]
+    have e1 : q1 Pipe.init = [] := by
+      have : half ρ1 Pipe.init = Fifo.init := by
+        funext k
+        match k with
+        | ⟨0, _⟩ => rfl | ⟨1, _⟩ => rfl | ⟨2, _⟩ => rfl | ⟨3, _⟩ => rfl | ⟨4, _⟩ => rfl
+        | ⟨5, _⟩ => rfl
+      unfold q1; rw [this]; exact Fifo.queue_init
+    have e2 : q2 Pipe.init = [] := by
+      have : half ρ2 Pipe.init = Fifo.init := by
+        funext k
+        match k with
+        | ⟨0, _⟩ => rfl | ⟨1, _⟩ => rfl | ⟨2, _⟩ => rfl | ⟨3, _⟩ => rfl | ⟨4, _⟩ => rfl
+        | ⟨5, _⟩ => rfl
+      unfold q2; rw [this]; exact Fifo.queue_init
+    simp [accepted, emitted, e1, e2]
+  | succ t ih =>
+    have hi := h.inv t
+    have q1s := q1_cycle (st t) (inp t) hi
+    have q2s := q2_cycle (st t) (inp t) hi
+    rw [← h.step t] at q1s q2s
+    have hA : accepted st inp (t + 1) = accepted st inp t ++ (if iF (st t) (inp t) then [xID (inp t)] else []) := by
+      unfold accepted
+      rw [List.range_succ, List.filter_append, List.map_append]
+      by_cases hh : iF (st t) (inp t) = true <;> simp [List.filter_cons, hh]
+    have hE : emitted st inp (t + 1) =
+        emitted st inp t ++ (if oF (st t) (inp t) then [firstVal (half ρ2 (st t))] else []) := by
+      unfold emitted
+      rw [List.range_succ, List.filter_append, List.map_append]
+      by_cases hh : oF (st t) (inp t) = true <;> simp [List.filter_cons, hh]
+    rw [hA, hE, q1s, q2s]
+    exact cons_step gFun _ _ _ _ _ _ _ _ _ _ ih
+      (fun ho => list_cons_of_head? (q2_head (st t) (inp t) hi ho))
+      (fun hs => list_cons_of_head? (q1_head (st t) (inp t) hi hs))
+
+/-- Each queue holds at most four items. -/
+theorem bounds {st : Nat → St ΓP} {inp : Nat → In ΔP} (h : IsTraceP st inp) (t : Nat) :
+    (q1 (st t)).length ≤ 4 ∧ (q2 (st t)).length ≤ 4 := by
+  have hi := h.inv t
+  rw [q1_length, q2_length]
+  exact ⟨cnt_le_four_toNat _ hi.1, cnt_le_four_toNat _ hi.2⟩
+
 end Sparkle.Gaa.Methods.Pipe
