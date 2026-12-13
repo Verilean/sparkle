@@ -2372,7 +2372,8 @@ lean_lib «Tests.Gaa.CoreTest» where
 -- GAA unit A: generator (`gaa_circuit`), general T4, example circuits, tests
 lean_lib «Sparkle.Gaa.Gen» where
   roots := #[`Sparkle.Gaa.Gen, `Sparkle.Gaa.GenT4, `Sparkle.Gaa.GenCmd, `Sparkle.Gaa.Examples,
-    `Sparkle.Gaa.GenExamples]
+    `Sparkle.Gaa.GenExamples, `Sparkle.Gaa.GenP, `Sparkle.Gaa.GenPT4, `Sparkle.Gaa.GenPCmd,
+    `Sparkle.Gaa.GenPExamples]
 
 -- the generated circuits through the returned-IR check (VED U1) and the endpoint theorems
 lean_lib «Tests.Gaa.GenVed» where
