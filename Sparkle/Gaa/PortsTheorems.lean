@@ -268,3 +268,97 @@ theorem lift0_fires {s : St Γ} {x : In Δ} {L : Log Γ} {acc : List (Rule Γ Δ
         · simp [lift0_wr_p0, hw'] at h
         · simp [lift0_wr_p1] at h
   simp only [RuleP.fires, hg, hc]
+
+/-- The step of the stage (a) greedy fold of `fired`. -/
+def firedStep (s : St Γ) (x : In Δ) (acc : List (Rule Γ Δ)) (r : Rule Γ Δ) : List (Rule Γ Δ) :=
+  if r.guardV s x && acc.all (fun a => compatible a r) then acc ++ [r] else acc
+
+theorem CompatRel.upd {s : St Γ} {x : In Δ} {L : Log Γ} {acc : List (Rule Γ Δ)}
+    (h : CompatRel s x L acc) (r : Rule Γ Δ) (hf : r.lift0.fires L s x = true) :
+    CompatRel s x (r.lift0.upd L s x) (acc ++ [r]) := by
+  have hc : r.lift0.check L = true := by simp_all [RuleP.fires]
+  obtain ⟨hR, h1, h0⟩ := h
+  refine ⟨?_, ?_, ?_⟩
+  · intro i; simp [RuleP.upd, hR i, lift0_rd_p1]
+  · intro i
+    simp only [RuleP.upd]
+    cases hw : r.writes i <;> simpa [Rule.lift0, hw] using h1 i
+  · intro i
+    simp only [RuleP.upd, List.find?_append]
+    cases hw : r.writes i with
+    | none =>
+      have : r.lift0.writes i = none := by simp [Rule.lift0, hw]
+      have hin : r.inW i = false := by simp [Rule.inW, hw]
+      simp [this, hin, h0 i]
+    | some e =>
+      have : r.lift0.writes i = some (.p0, e.lift0) := by simp [Rule.lift0, hw]
+      have hin : r.inW i = true := by simp [Rule.inW, hw]
+      have hw0 : r.lift0.w0 i = true := by simp [lift0_wr_p0, hin]
+      have hnone := (RuleP.check_spec hc i).2.2.1 hw0
+      have hf0 : acc.find? (fun r => r.inW i) = none := by
+        have := h0 i
+        rw [hnone.2.1] at this
+        exact (Option.map_eq_none_iff.1 this.symm)
+      simp [this, hin, hf0, E.lift0_denote, Rule.body, hw, Log.view]
+
+/-- The ported visit of lifted rules runs the stage (a) greedy fold. -/
+theorem compat_visit (s : St Γ) (x : In Δ) :
+    ∀ (l : List (Rule Γ Δ)) (L : Log Γ) (acc : List (Rule Γ Δ)), CompatRel s x L acc →
+      ∃ G : List (Rule Γ Δ), l.foldl (firedStep s x) acc = acc ++ G ∧
+        firedFrom s x L (l.map Rule.lift0) = G.map Rule.lift0 ∧
+        CompatRel s x (runLog s x L (l.map Rule.lift0)) (acc ++ G) := by
+  intro l
+  induction l with
+  | nil =>
+    intro L acc h
+    exact ⟨[], by simp, by simp [firedFrom], by simpa [runLog] using h⟩
+  | cons r rs ih =>
+    intro L acc h
+    have hfi := lift0_fires h r
+    by_cases hf : r.lift0.fires L s x = true
+    · have hcond : (r.guardV s x && acc.all (fun a => compatible a r)) = true := by
+        rw [← hfi]; exact hf
+      obtain ⟨G, h1, h2, h3⟩ := ih _ (acc ++ [r]) (h.upd r hf)
+      refine ⟨r :: G, ?_, ?_, ?_⟩
+      · simp only [List.foldl_cons, firedStep, hcond, ite_true] at h1 ⊢
+        simpa using h1
+      · simp [firedFrom, hf, h2]
+      · simpa [runLog, hf] using h3
+    · have hf' : r.lift0.fires L s x = false := by simpa using hf
+      have hcond : (r.guardV s x && acc.all (fun a => compatible a r)) = false := by
+        rw [← hfi]; exact hf'
+      obtain ⟨G, h1, h2, h3⟩ := ih L acc h
+      refine ⟨G, ?_, ?_, ?_⟩
+      · simpa [List.foldl_cons, firedStep, hcond] using h1
+      · simp [firedFrom, hf', h2]
+      · simpa [runLog, hf'] using h3
+
+/-- **Compat**, fired list. -/
+theorem compat_fired (sched : List (Rule Γ Δ)) (s : St Γ) (x : In Δ) :
+    firedP (sched.map Rule.lift0) s x = (fired sched s x).map Rule.lift0 := by
+  obtain ⟨G, h1, h2, _⟩ := compat_visit s x sched Log.empty [] (CompatRel.empty s x)
+  have : fired sched s x = G := by
+    show sched.foldl (firedStep s x) [] = G
+    simpa using h1
+  rw [this]; exact h2
+
+/-- **Compat**, end state. -/
+theorem compat_cycle (sched : List (Rule Γ Δ)) (s : St Γ) (x : In Δ) :
+    cycleP (sched.map Rule.lift0) s x = cycle sched s x := by
+  obtain ⟨G, h1, _, hR, h1', h0⟩ := compat_visit s x sched Log.empty [] (CompatRel.empty s x)
+  have hF : fired sched s x = G := by
+    show sched.foldl (firedStep s x) [] = G
+    simpa using h1
+  funext i
+  simp only [cycleP, Log.commit, cycle, hF, h1' i, h0 i]
+  simp only [List.nil_append]
+  cases hfd : G.find? (fun r => r.inW i) <;> simp
+
+/-- **Compat** (old core unchanged): with every rule lifted to port 0 the ported
+cycle fires the same rules and ends in the same state as stage (a). -/
+theorem Compat (sched : List (Rule Γ Δ)) (s : St Γ) (x : In Δ) :
+    firedP (sched.map Rule.lift0) s x = (fired sched s x).map Rule.lift0 ∧
+    cycleP (sched.map Rule.lift0) s x = cycle sched s x :=
+  ⟨compat_fired sched s x, compat_cycle sched s x⟩
+
+end Sparkle.Gaa

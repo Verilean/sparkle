@@ -142,6 +142,13 @@ structure RuleP (Γ Δ : List Nat) where
   guard : EP Γ Δ 1
   writes : ∀ i : Fin Γ.length, Option (Port × EP Γ Δ (Γ.get i))
 
+/-- Build a ported rule from a list of writes; for a register written twice the
+first write wins. -/
+def RuleP.ofList (guard : EP Γ Δ 1)
+    (ws : List (Σ i : Fin Γ.length, Port × EP Γ Δ (Γ.get i))) : RuleP Γ Δ where
+  guard := guard
+  writes := fun i => ws.findSome? fun w => if h : w.1 = i then some (h ▸ w.2) else none
+
 /-- The stage (a) rule with all ports dropped. -/
 def RuleP.erase (r : RuleP Γ Δ) : Rule Γ Δ where
   guard := r.guard.erase
