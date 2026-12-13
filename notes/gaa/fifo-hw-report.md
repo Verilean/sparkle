@@ -1,6 +1,6 @@
 # GAA pipeline FIFO as a circuit: transfer, baselines, measurements (unit D, FIFO part; unit C transfer)
 
-Branch `kjob/gaa-fifohw`, base `b5ccd895` (feat/gaa-core). Head at the time of writing: see `git log b5ccd895..HEAD`.
+Branch `kjob/gaa-fifohw`, base `b5ccd895` (feat/gaa-core). Report commit: the commit that adds this file (see `git log b5ccd895..HEAD`).
 No `sorry`, no `native_decide`, no `bv_decide` in the new files (grepped, rc 1). `Sparkle/Compiler/Elab.lean` and the
 `RulesDo*` files are untouched. No `Tests.Ved.*` was built.
 
