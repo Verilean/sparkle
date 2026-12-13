@@ -18,6 +18,9 @@ open Sparkle.Gaa Sparkle.Gaa.Gen Sparkle.Gaa.Methods.FifoT
 /-- The rule system of the pipeline: initial registers, the flattened schedule, the observations. -/
 def sys : SysP ΓP ΔP 35 := ⟨init, sched, outE⟩
 
+/-- The same rules with every port at 0 (the comparison circuit). -/
+def sys0 : SysP ΓP ΔP 35 := ⟨init, sched0, outE⟩
+
 theorem sys_out : sys.out = outE := rfl
 theorem sys_sched : sys.sched = sched := rfl
 

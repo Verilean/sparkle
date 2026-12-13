@@ -14,4 +14,9 @@ open Sparkle.Gaa Sparkle.Gaa.Gen
 set_option maxHeartbeats 4000000 in
 gaa_circuitP pipeSig (inValid inData outReady) := sys
 
+
+-- The same pipeline with every port at 0 (stage (a) behaviour): the throughput comparison.
+set_option maxHeartbeats 4000000 in
+gaa_circuitP pipeSig0 (inValid inData outReady) := sys0
+
 end Sparkle.Gaa.Methods.Pipe

@@ -2405,6 +2405,14 @@ lean_exe «gaa-genp-jit-test» where
   root := `Tests.Drivers.GaaGenPJitTestMain
   supportInterpreter := true
 
+-- GAA unit E: the flattened-methods pipeline circuits (`pipeSig`, all-port-0 `pipeSig0`) through the JIT
+lean_lib «Tests.Gaa.MethodsJitTest» where
+  roots := #[`Tests.Gaa.MethodsJitTest]
+
+lean_exe «gaa-methods-jit-test» where
+  root := `Tests.Drivers.GaaMethodsJitTestMain
+  supportInterpreter := true
+
 -- GAA unit C: per-rule invariants over input streams (GCD)
 lean_lib «Sparkle.Gaa.Invariants» where
   roots := #[`Sparkle.Gaa.Invariants]

@@ -20,9 +20,6 @@ def ofTbl (t : Tbl) : St ΓP := fun i => BitVec.ofNat _ (t.getD i.val 0)
 
 def mkIn (iv : Bool) (d : Nat) (rdy : Bool) : In ΔP := Fifo.mkIn iv d rdy
 
-/-- The pipeline schedule with every port dropped to 0 (stage (a) behaviour). -/
-def sched0 : List (RuleP ΓP ΔP) := sched.map fun r => r.erase.lift0
-
 /-- One cycle of a schedule on a table. -/
 def step (sc : List (RuleP ΓP ΔP)) (t : Tbl) (x : In ΔP) : Tbl := toTbl (cycleP sc (ofTbl t) x)
 

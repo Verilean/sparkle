@@ -146,6 +146,9 @@ def rI : RuleP ΓP ΔP :=
 /-- The flattened schedule `[output, stage1, input]`. -/
 def sched : List (RuleP ΓP ΔP) := [rO, rS, rI]
 
+/-- The same schedule with every read and write at port 0 (stage (a) behaviour). -/
+def sched0 : List (RuleP ΓP ΔP) := sched.map fun r => r.erase.lift0
+
 theorem RuleP.ext' {r r' : RuleP ΓP ΔP} (hg : r.guard = r'.guard)
     (hw : ∀ i, r.writes i = r'.writes i) : r = r' := by
   cases r; cases r'
