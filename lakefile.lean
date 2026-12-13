@@ -2410,4 +2410,5 @@ lean_lib «Sparkle.Gaa.RulesDo» where
 
 lean_lib «Tests.Gaa.RulesDo» where
   roots := #[`Tests.Gaa.RulesDoRefusals, `Tests.Gaa.RulesDoControls, `Tests.Gaa.RulesDoLines, `Tests.Gaa.RulesDo20,
-    `Tests.Gaa.GenCircuit20, `Tests.Gaa.RulesDoShare]
+    `Tests.Gaa.GenCircuit20, `Tests.Gaa.RulesDoShare,
+    `Tests.Gaa.GenStatements]
