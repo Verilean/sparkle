@@ -2377,7 +2377,8 @@ lean_lib «Sparkle.Gaa.Gen» where
 
 -- the generated circuits through the returned-IR check (VED U1) and the endpoint theorems
 lean_lib «Tests.Gaa.GenVed» where
-  roots := #[`Tests.Gaa.GenVedCounter, `Tests.Gaa.GenVedGcd, `Tests.Gaa.GenVedPair, `Tests.Gaa.GenVedMf, `Tests.Gaa.GenCmdTest]
+  roots := #[`Tests.Gaa.GenVedCounter, `Tests.Gaa.GenVedGcd, `Tests.Gaa.GenVedPair, `Tests.Gaa.GenVedMf, `Tests.Gaa.GenCmdTest,
+    `Tests.Gaa.GenVedPFwd, `Tests.Gaa.GenVedPOw]
 
 -- the generated circuits through the JIT, against the `cycle` iterate
 lean_lib «Tests.Gaa.GenJitTest» where
@@ -2385,6 +2386,14 @@ lean_lib «Tests.Gaa.GenJitTest» where
 
 lean_exe «gaa-gen-jit-test» where
   root := `Tests.Drivers.GaaGenJitTestMain
+  supportInterpreter := true
+
+-- the ported circuits (`gaa_circuitP`) through the JIT, against the `cycleP` iterate
+lean_lib «Tests.Gaa.GenPJitTest» where
+  roots := #[`Tests.Gaa.GenPJitTest]
+
+lean_exe «gaa-genp-jit-test» where
+  root := `Tests.Drivers.GaaGenPJitTestMain
   supportInterpreter := true
 
 -- GAA unit C: per-rule invariants over input streams (GCD)
