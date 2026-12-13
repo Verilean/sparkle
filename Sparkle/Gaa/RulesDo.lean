@@ -9,7 +9,7 @@ import Lean
     reg r : BitVec 8 := 0#8
     let t := <expr>                         -- combinational sharing (substituted)
     rule up when <guard> => r <~ <expr>; s <~@1 <expr>
-    schedule [up, down]
+    schedule [up, down]                     -- optional: omitted = the order of the `rule`s above
     return <expr>
   ```
 
@@ -22,7 +22,8 @@ import Lean
     definition `NAME`, `NAME.eq_toSignal` and `NAME.T4`.
 
   The user never writes `E` terms.  A `let` is substituted: the core has no `let`, so a shared
-  value appears in the `E` term (and in the emitted circuit) at every use.
+  value appears in the `E` term (the `Sys` value stays a tree) at every use; the emitted circuit
+  computes a subterm that occurs twice once, in one `let` of the `circuit do` (`gaa.shareLets`).
 
   Reads and writes: `r` is `r@0`; `r@1` reads at port 1; `r <~ e` writes at port 0, `r <~@1 e`
   at port 1.  A conditional `if c then r <~ a` without `else` holds `r` (read at the port of the
@@ -386,46 +387,18 @@ structure RulesState where
 
 private def mkNameId (n : Name) : Ident := mkIdent n
 
-/-- The circuit of `sysId` and its theorems; the same output as `gaa_circuit f (xs) := sysId`
-(`gaa_circuitP` for a `SysP`): `def f`, `f.eq_toSignal`, `f.T4`.  The only difference is how
-`f.eq_toSignal : f xs = sys.toSignal (inputs xs)` is proved: the term `Eq.refl` is handed to the
-kernel (`addDecl`) without first running the elaborator's `isDefEq` on it, which is super-linear in
-the number of rules (12 rules: 21 s, 16 rules: 315 s in the elaborator; see
-`notes/gaa/syntax-report.md`). -/
+register_option gaa.shareLets : Bool := {
+  defValue := true
+  descr := "rules do: emit a subterm used twice (a `let` of the rules, substituted into the core tree) as one `let` of the generated `circuit do`"
+}
+
+/-- The circuit of `sysId` and its theorems: `gaa_circuit f (xs) := sysId` (`gaa_circuitP` for a `SysP`),
+through the generators' shared `emitCircuitDecls` (kernel-checked `f.eq_toSignal`, `f.T4`), with the
+sharing of repeated subterms switched on (option `gaa.shareLets`, default true). -/
 def emitCircuit (isP : Bool) (f : Ident) (xs : Array Ident) (sysId : Ident) : CommandElabM Unit := do
-  let (body, tys, outTy) ← liftTermElabM do
-    let sys ← elabTerm sysId none
-    synthesizeSyntheticMVarsNoPostponing
-    let sys ← instantiateMVars sys
-    let ty ← whnfD (← inferType sys)
-    let args := ty.getAppArgs
-    let Δ ← listOf args[1]!
-    let w ← natOf args[2]!
-    let tys ← Δ.mapM fun d => do
-      let n ← natOf d
-      if n == 1 then `(Sparkle.Core.Signal.Signal Sparkle.Core.Domain.defaultDomain Bool) else tyS n
-    return (← (if isP then genSysP sys xs else genSys sys xs), tys, ← tyS w)
-  let binders ← (xs.zip tys.toArray).mapM fun (x, ty) => `(Lean.Parser.Term.bracketedBinderF| ($x : $ty))
-  let ins ← xs.foldrM (fun x acc => `(($x, $acc))) (← `(()))
-  elabCommand (← `(command| def $f $binders* : $outTy := $body))
-  let eqN := mkIdent (f.getId ++ `eq_toSignal)
-  let t4N := mkIdent (f.getId ++ `T4)
-  let toSig := mkIdent (if isP then `Sparkle.Gaa.Gen.SysP.toSignal else `Sparkle.Gaa.Gen.Sys.toSignal)
-  let t4 := mkIdent (if isP then `Sparkle.Gaa.Gen.SysP.T4 else `Sparkle.Gaa.Gen.Sys.T4)
-  let t4Of := mkIdent (if isP then `Sparkle.Gaa.Gen.SysP.T4_of_eq else `Sparkle.Gaa.Gen.Sys.T4_of_eq)
-  -- statement elaborated as a type, proof `Eq.refl` checked by the kernel only
-  let fullEq := (← getCurrNamespace) ++ eqN.getId
-  runTermElabM fun _ => do
-    let ty ← Term.elabType (← `(∀ $binders*, $f $xs* = $toSig $sysId (Sparkle.Gaa.Gen.InsT.get _ $ins)))
-    Term.synthesizeSyntheticMVarsNoPostponing
-    let ty ← instantiateMVars ty
-    let val ← forallTelescope ty fun fvs eq => do
-      let some (_, lhs, _) := eq.eq? | throwError "rules do: internal: not an equation {eq}"
-      mkLambdaFVars fvs (← mkEqRefl lhs)
-    addDecl <| .thmDecl { name := fullEq, levelParams := [], type := ty, value := val }
-  elabCommand (← `(command|
-    theorem $t4N $binders* : $t4 $sysId (Sparkle.Gaa.Gen.InsT.get _ $ins) ($f $xs*) :=
-      $t4Of _ _ ($eqN $xs*)))
+  let share := gaa.shareLets.get (← getOptions)
+  emitCircuitDecls "rules do" isP f xs sysId fun sys xs =>
+    if isP then genSysP sys xs share else genSys sys xs share
 
 def elabRules (stx : Syntax) : CommandElabM Unit := do
   let fid := stx[1]
@@ -497,9 +470,10 @@ def elabRules (stx : Syntax) : CommandElabM Unit := do
     else
       throwErrorAt it "rules do: unsupported item `{txt it}`"
   -- the schedule: complete, no duplicates, no unknown names
-  let some (schedStx, schedIds) := st.sched
-    | throwErrorAt fid "rules do: missing `schedule [...]`"
+  -- (omitted: the declaration order, which is complete and duplicate-free by construction)
   let mut order : Array Nat := #[]
+  if st.sched.isNone then order := (Array.range st.rls.size)
+  let (schedStx, schedIds) := st.sched.getD (fid, #[])
   for id in schedIds do
     let nm := id.getId
     let some r := st.rls.findIdx? (·.name == nm)
@@ -509,7 +483,7 @@ def elabRules (stx : Syntax) : CommandElabM Unit := do
     order := order.push r
   let missing : List Name :=
     ((List.range st.rls.size).filter (fun i => !order.contains i)).map (fun i => st.rls[i]!.name)
-  unless missing.isEmpty do
+  unless st.sched.isNone || missing.isEmpty do
     throwErrorAt schedStx "rules do: the schedule is missing the rule(s) {", ".intercalate (missing.map toString)}"
   let some (_, retEx) := st.ret | throwErrorAt fid "rules do: missing `return`"
   -- port-1 use anywhere in a rule: the ported system

@@ -13,7 +13,8 @@ import Lean
   * `a < b`: `a` and `b` may fire in the same cycle in this serial order (`a` earlier), but not in
     the order `b` then `a`;
   * `conflict`: `a` and `b` may not fire in the same cycle with `a` earlier.
-  In the hardware only the pairs `(a, b)` with `a` before `b` in the schedule decide.
+  In the hardware only the pairs `(a, b)` with `a` before `b` in the schedule decide.  The schedule is
+  the `schedule [...]` item, or, when that item is omitted, the order of the `rule` items.
 -/
 
 namespace Sparkle.Gaa.RulesDo
@@ -46,7 +47,8 @@ def conflictTable (nm : Name) (shown : Name) : MetaM (List String) := do
     "line `a, b`: the serial order a then b",
     "  conflict-free: both orders allowed",
     "  a < b: a and b may fire in the same cycle in this serial order (a earlier), not in the order b then a",
-    "  conflict: a and b may not fire in the same cycle with a earlier"]
+    "  conflict: a and b may not fire in the same cycle with a earlier",
+    "schedule order: the `schedule [...]` item, or the order of the `rule` items when `schedule` is omitted"]
   for i in [:rules.length] do
     for j in [:rules.length] do
       if i != j then

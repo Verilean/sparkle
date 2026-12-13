@@ -207,6 +207,7 @@ line `a, b`: the serial order a then b
   conflict-free: both orders allowed
   a < b: a and b may fire in the same cycle in this serial order (a earlier), not in the order b then a
   conflict: a and b may not fire in the same cycle with a earlier
+schedule order: the `schedule [...]` item, or the order of the `rule` items when `schedule` is omitted
 up, down: conflict
 down, up: conflict
 -/
@@ -220,6 +221,7 @@ line `a, b`: the serial order a then b
   conflict-free: both orders allowed
   a < b: a and b may fire in the same cycle in this serial order (a earlier), not in the order b then a
   conflict: a and b may not fire in the same cycle with a earlier
+schedule order: the `schedule [...]` item, or the order of the `rule` items when `schedule` is omitted
 incA, incB: conflict-free
 incB, incA: conflict-free
 -/
@@ -233,6 +235,7 @@ line `a, b`: the serial order a then b
   conflict-free: both orders allowed
   a < b: a and b may fire in the same cycle in this serial order (a earlier), not in the order b then a
   conflict: a and b may not fire in the same cycle with a earlier
+schedule order: the `schedule [...]` item, or the order of the `rule` items when `schedule` is omitted
 deq, enq: deq < enq
 enq, deq: conflict
 -/
@@ -255,6 +258,7 @@ line `a, b`: the serial order a then b
   conflict-free: both orders allowed
   a < b: a and b may fire in the same cycle in this serial order (a earlier), not in the order b then a
   conflict: a and b may not fire in the same cycle with a earlier
+schedule order: the `schedule [...]` item, or the order of the `rule` items when `schedule` is omitted
 p, q: p < q
 q, p: conflict
 -/
