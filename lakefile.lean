@@ -2361,7 +2361,10 @@ lean_lib «Sparkle.Gaa» where
   roots := #[`Sparkle.Gaa.Core, `Sparkle.Gaa.Theorems, `Sparkle.Gaa.Ports, `Sparkle.Gaa.PortsTheorems,
     `Sparkle.Gaa.Fifo, `Sparkle.Gaa.FifoTheorems,
     `Sparkle.Gaa.Methods, `Sparkle.Gaa.MethodsTheorems,
-    `Sparkle.Gaa.MethodsFifo]
+    `Sparkle.Gaa.MethodsFifo, `Sparkle.Gaa.MethodsPipe]
+
+lean_lib «Sparkle.Gaa.MethodsGen» where
+  roots := #[`Sparkle.Gaa.MethodsPipeGen]
 
 lean_lib «Sparkle.Gaa.AxiomCheck» where
   roots := #[`Sparkle.Gaa.AxiomCheck]
@@ -2370,7 +2373,8 @@ lean_lib «Tests.Gaa.AxiomCheckTest» where
   roots := #[`Tests.Gaa.AxiomCheckTest]
 
 lean_lib «Tests.Gaa.CoreTest» where
-  roots := #[`Tests.Gaa.CoreTest, `Tests.Gaa.PortsTest, `Tests.Gaa.FifoTest]
+  roots := #[`Tests.Gaa.CoreTest, `Tests.Gaa.PortsTest, `Tests.Gaa.FifoTest,
+    `Tests.Gaa.MethodsTest]
 
 -- GAA unit A: generator (`gaa_circuit`), general T4, example circuits, tests
 lean_lib «Sparkle.Gaa.Gen» where
