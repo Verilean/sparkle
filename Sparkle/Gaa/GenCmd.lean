@@ -1,4 +1,5 @@
 import Sparkle.Gaa.GenT4
+import Sparkle.Core.CircuitDo
 import Lean
 
 /-!
@@ -167,40 +168,19 @@ def genSys (sys : Expr) (ports : Array Ident) : MetaM (TSyntax `term) := do
   for i in [:n] do
     let v ← natOf (← mkAppM ``BitVec.toNat #[mkApp a[3]! (← finLit ΓE i)])
     inits := inits.push (← `(BitVec.ofNat $(quote wsReg[i]!) $(quote v)))
-  -- tuple type and body
-  let mut tupTy ← `(Unit)
-  for i' in [:n] do
-    let i := n - 1 - i'
-    tupTy ← `(BitVec $(quote wsReg[i]!) × $tupTy)
-  let mut tupVal ← `(Sparkle.Core.Signal.Signal.pure ())
-  for i' in [:n] do
-    let i := n - 1 - i'
-    tupVal ← `(Sparkle.Core.Signal.bundle2
-      (Sparkle.Core.Signal.Signal.register $(inits[i]!) $(nxt[i]!)) $tupVal)
-  let mkProj (st : Ident) (i : Nat) : MetaM (TSyntax `term) := do
-    let mut p ← `($st)
-    for _ in [:i] do p ← `(Sparkle.Core.Signal.Signal.map Prod.snd $p)
-    `(Sparkle.Core.Signal.Signal.map Prod.fst $p)
-  let live := mkIdent `gaa_live
-  let st := mkIdent `gaa_st
-  let mut body := tupVal
-  for k' in [:rules.length] do
-    let k := rules.length - 1 - k'
-    body ← `(let $(wfId k):ident : Sparkle.Core.Signal.Signal Sparkle.Core.Domain.defaultDomain Bool := $(wfs[k]!)
-      $body)
-  for i' in [:n] do
-    let i := n - 1 - i'
-    body ← `(let $(regId i):ident : $(← tyS wsReg[i]!) := $(← mkProj live i)
-      $body)
-  let loopT ← `(Sparkle.Core.Signal.Signal.loop
-    (fun ($live : Sparkle.Core.Signal.Signal Sparkle.Core.Domain.defaultDomain ($tupTy)) => $body))
-  let mut res ← genE ports a[5]!
-  for i' in [:n] do
-    let i := n - 1 - i'
-    res ← `(let $(regId i):ident : $(← tyS wsReg[i]!) := $(← mkProj st i)
-      $res)
-  `(let $st:ident : Sparkle.Core.Signal.Signal Sparkle.Core.Domain.defaultDomain ($tupTy) := $loopT
-    $res)
+  -- `circuit do` statements
+  let hId (i : Nat) : Ident := mkIdent (Name.mkSimple s!"gaa_h{i}")
+  let mut stmts : Array (TSyntax `cdoStmt) := #[]
+  for i in [:n] do
+    stmts := stmts.push (← `(cdoStmt| let $(hId i):ident ← Signal.reg $(inits[i]!)))
+  for i in [:n] do
+    stmts := stmts.push (← `(cdoStmt| let $(regId i):ident := ($(hId i):ident : $(← tyS wsReg[i]!))))
+  for k in [:rules.length] do
+    stmts := stmts.push (← `(cdoStmt| let $(wfId k):ident := ($(wfs[k]!) : Sparkle.Core.Signal.Signal Sparkle.Core.Domain.defaultDomain Bool)))
+  for i in [:n] do
+    stmts := stmts.push (← `(cdoStmt| $(hId i):ident <~ $(nxt[i]!)))
+  stmts := stmts.push (← `(cdoStmt| return $(← genE ports a[5]!)))
+  `(circuit do $stmts*)
 
 /-- `gaa_circuit f (x y …) := sys` -/
 syntax (name := gaaCircuit) "gaa_circuit " ident " (" ident* ")" " := " term : command

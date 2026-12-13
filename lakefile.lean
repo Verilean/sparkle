@@ -2379,3 +2379,16 @@ lean_lib «Tests.Gaa.GenProbe» where
   roots := #[`Tests.Gaa.GenProbe]
 lean_lib «Sparkle.Gaa.GenCmd» where
   roots := #[`Sparkle.Gaa.GenCmd]
+
+lean_lib «Sparkle.Gaa.GenExamples» where
+  roots := #[`Sparkle.Gaa.GenExamples]
+
+lean_lib «Tests.Gaa.GenVedTest» where
+  roots := #[`Tests.Gaa.GenVedTest]
+
+lean_lib «Tests.Gaa.GenJitTest» where
+  roots := #[`Tests.Gaa.GenJitTest]
+
+lean_exe «gaa-gen-jit-test» where
+  root := `Tests.Drivers.GaaGenJitTestMain
+  supportInterpreter := true
