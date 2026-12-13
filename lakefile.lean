@@ -2359,7 +2359,13 @@ lean_exe «g2-point-hw-busy-start-probe» where
 -- GAA stage (a): typed rule core and scheduler theorems (notes/gaa/design.md)
 lean_lib «Sparkle.Gaa» where
   roots := #[`Sparkle.Gaa.Core, `Sparkle.Gaa.Theorems, `Sparkle.Gaa.Ports, `Sparkle.Gaa.PortsTheorems,
-    `Sparkle.Gaa.Fifo, `Sparkle.Gaa.FifoTheorems]
+    `Sparkle.Gaa.Fifo, `Sparkle.Gaa.FifoTheorems,
+    `Sparkle.Gaa.Methods, `Sparkle.Gaa.MethodsTheorems,
+    `Sparkle.Gaa.MethodsContext, `Sparkle.Gaa.MethodsFifo, `Sparkle.Gaa.MethodsFifoLemmas, `Sparkle.Gaa.MethodsPipe,
+    `Sparkle.Gaa.MethodsPipeTheorems, `Sparkle.Gaa.MethodsPipeLocal]
+
+lean_lib «Sparkle.Gaa.MethodsGen» where
+  roots := #[`Sparkle.Gaa.MethodsPipeGen, `Sparkle.Gaa.MethodsPipeCircuit]
 
 lean_lib «Sparkle.Gaa.AxiomCheck» where
   roots := #[`Sparkle.Gaa.AxiomCheck]
@@ -2368,7 +2374,11 @@ lean_lib «Tests.Gaa.AxiomCheckTest» where
   roots := #[`Tests.Gaa.AxiomCheckTest]
 
 lean_lib «Tests.Gaa.CoreTest» where
-  roots := #[`Tests.Gaa.CoreTest, `Tests.Gaa.PortsTest, `Tests.Gaa.FifoTest, `Tests.Gaa.SignalTransferTest]
+  roots := #[`Tests.Gaa.CoreTest, `Tests.Gaa.PortsTest, `Tests.Gaa.FifoTest, `Tests.Gaa.SignalTransferTest,
+    `Tests.Gaa.MethodsTest, `Tests.Gaa.MethodsRefuse]
+
+lean_lib «Tests.Gaa.MethodsAxioms» where
+  roots := #[`Tests.Gaa.MethodsAxioms]
 
 -- GAA unit A: generator (`gaa_circuit`), general T4, example circuits, tests
 lean_lib «Sparkle.Gaa.Gen» where
@@ -2380,6 +2390,11 @@ lean_lib «Sparkle.Gaa.Gen» where
 lean_lib «Tests.Gaa.GenVed» where
   roots := #[`Tests.Gaa.GenVedCounter, `Tests.Gaa.GenVedGcd, `Tests.Gaa.GenVedPair, `Tests.Gaa.GenVedMf, `Tests.Gaa.GenCmdTest,
     `Tests.Gaa.GenVedPFwd, `Tests.Gaa.GenVedPOw, `Tests.Gaa.GenPAxioms]
+
+-- GAA unit E: the pipeline through the returned-IR check.  NOT in CI: `#verify_elab_deep` runs out
+-- of budget on the 254k-node circuit (notes/gaa/methods-report.md, "U1").
+lean_lib «Tests.Gaa.MethodsVed» where
+  roots := #[`Tests.Gaa.MethodsVedPipe]
 
 -- the generated circuits through the JIT, against the `cycle` iterate
 lean_lib «Tests.Gaa.GenJitTest» where
@@ -2403,6 +2418,14 @@ lean_lib «Tests.Gaa.FifoHwJit» where
 
 lean_exe «gaa-fifohw-jit-test» where
   root := `Tests.Drivers.GaaFifoHwJitTestMain
+  supportInterpreter := true
+
+-- GAA unit E: the flattened-methods pipeline circuits (`pipeSig`, all-port-0 `pipeSig0`) through the JIT
+lean_lib «Tests.Gaa.MethodsJitTest» where
+  roots := #[`Tests.Gaa.MethodsJitTest]
+
+lean_exe «gaa-methods-jit-test» where
+  root := `Tests.Drivers.GaaMethodsJitTestMain
   supportInterpreter := true
 
 -- GAA unit C: per-rule invariants over input streams (GCD)
