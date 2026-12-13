@@ -628,8 +628,16 @@ end RuleC
 /-- The flattened rule; on a rule with `flatten rc = .ok r` this is `r`. -/
 def flattenOk {D : Design Γ} (rc : RuleC D Δ) : RuleP Γ Δ := rc.toP
 
-def flattenAll {D : Design Γ} (sched : List (RuleC D Δ)) : Except FlattenError (List (RuleP Γ Δ)) :=
-  sched.mapM RuleC.flatten
+/-- Flatten a schedule; the first refusal fails the whole schedule. -/
+def flattenAll {D : Design Γ} : List (RuleC D Δ) → Except FlattenError (List (RuleP Γ Δ))
+  | [] => .ok []
+  | rc :: rs =>
+    match rc.flatten with
+    | .error e => .error e
+    | .ok r =>
+      match flattenAll rs with
+      | .error e => .error e
+      | .ok rs' => .ok (r :: rs')
 
 /-- The value `return` of a value method: the substituted term at port 0 only, as a stage (a)
 expression.  The call guards are not part of it. -/

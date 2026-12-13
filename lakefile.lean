@@ -2360,7 +2360,7 @@ lean_exe «g2-point-hw-busy-start-probe» where
 lean_lib «Sparkle.Gaa» where
   roots := #[`Sparkle.Gaa.Core, `Sparkle.Gaa.Theorems, `Sparkle.Gaa.Ports, `Sparkle.Gaa.PortsTheorems,
     `Sparkle.Gaa.Fifo, `Sparkle.Gaa.FifoTheorems,
-    `Sparkle.Gaa.Methods]
+    `Sparkle.Gaa.Methods, `Sparkle.Gaa.MethodsTheorems]
 
 lean_lib «Sparkle.Gaa.AxiomCheck» where
   roots := #[`Sparkle.Gaa.AxiomCheck]
