@@ -56,6 +56,17 @@ example : fires3 sched (tb full1 full2) (mkIn true 9 true) = [true, true, true] 
 -- `f2` not full, `f1` full, no output: `stage1` frees a slot of `f1` for `input`
 #guard fires3 sched (tb full1 [0, 2, 5, 6, 0, 0]) (mkIn true 9 false) = [false, true, true]
 
+/-! ### One instance used by two rules: `produce` (`f.enq`) and `consume` (`f.deq`), schedule `[consume, produce]` -/
+
+-- the one-instance design of `MethodsFifo.lean`; the flattened rules are those of `Fifo.lean`
+-- (`FifoT.sched_flatten`), and both fire in one cycle when the FIFO is full
+def fullFifo : St Fifo.Γ := Fifo.Regs.toSt ⟨0#2, 4#3, 1#32, 2#32, 3#32, 4#32⟩
+#guard (firedP (FifoT.schedC.map flattenOk) fullFifo (Fifo.mkIn true 9 true)).length = 2
+#guard (Fifo.queue (cycleP (FifoT.schedC.map flattenOk) fullFifo (Fifo.mkIn true 9 true))).map (·.toNat) =
+  [2, 3, 4, 9]
+-- with `deqReady` low the `enq` is refused (full), and nothing fires
+#guard (firedP (FifoT.schedC.map flattenOk) fullFifo (Fifo.mkIn true 9 false)).length = 0
+
 /-! ### Start view: `stage1` forwards the head `f1.first` as it is at the start of the rule -/
 
 -- `f1` = [10, 11]: `stage1` forwards `g 10` while `deq` advances to `11`
