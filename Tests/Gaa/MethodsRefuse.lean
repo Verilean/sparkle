@@ -172,6 +172,25 @@ def tN : Template := { tpl with name := "N", nested := ["Fifo"] }
 #guard checkTemplates [tN, tpl] = some (.nestedTemplate "N" "Fifo")
 #guard checkTemplates [tpl] = none
 
+-- the same checks as `Except` values
+#guard (Template.checkE badBody).err? = some (.methodCallsMethod "BadBody" "first")
+#guard (checkTemplatesE [tS]).err? = some (.recursiveTemplate "S")
+#guard (checkTemplatesE [tpl]).err? = none
+#guard (resolveCall insts2 (rc "f" "enq" [32] .branch)).err? = some (.actionCallInBranch "f" "enq")
+#guard (resolveCall insts2 (rc "f" "enq" [32] .stmt)).err? = none
+#guard (mk one [] [fEnq (.const 1), fEnq (.const 2)]).flatten.err? = some (.sameMethodTwice 1 0 true)
+#guard (mk one [] [fEnq (.const 1), gEnq (.const 2)]).flatten.err? = none
+#guard (flattenOut D2 retP1).err? = some (.returnReadsPort1 0)
+
+-- all the refusals have distinct messages
+def allErrors : List FlattenError :=
+  [.sameMethodTwice 1 0 true, .sameMethodTwice 1 0 false, .callsWriteSameRegister 3,
+   .callerCalleeWriteSameRegister 3, .directWrite 3, .directRead 3, .returnReadsPort1 0,
+   .actionCallInBranch "f" "enq", .actionCallInExpr "f" "enq", .methodCallsMethod "T" "m",
+   .unknownInstance "h", .unknownMethod "f" "push", .wrongArity 1 0, .wrongWidth 0 32 8,
+   .recursiveTemplate "S", .nestedTemplate "N" "Fifo", .instancesOverlap 2]
+#guard (allErrors.map FlattenError.msg).Nodup
+
 /-! ### Instances: renaming to disjoint registers (alpha-renaming) -/
 
 -- `f` and `g` are instances of one template: their internal names (`head`, `count`, …) coincide,

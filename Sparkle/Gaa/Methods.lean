@@ -732,4 +732,27 @@ def checkDisjoint (insts : List (Inst Γ)) : Option FlattenError :=
           decide (I.ρ.f k = i)).length) 0
     then some (.instancesOverlap i.val) else none
 
+/-! ### The checks as `Except`
+
+`flatten`, `flattenOut` and `resolveCall` return `Except FlattenError _`; the declaration-level
+checks above return the first refusal as an `Option`; these wrappers give them the same shape. -/
+
+def FlattenError.toExcept (o : Option FlattenError) : Except FlattenError Unit :=
+  match o with
+  | some e => .error e
+  | none => .ok ()
+
+def Template.checkE (t : Template) : Except FlattenError Unit := FlattenError.toExcept t.check
+
+def checkTemplatesE (reg : List Template) : Except FlattenError Unit :=
+  FlattenError.toExcept (checkTemplates reg)
+
+def checkDisjointE (insts : List (Inst Γ)) : Except FlattenError Unit :=
+  FlattenError.toExcept (checkDisjoint insts)
+
+/-- The refusal of an `Except`, or `none`. -/
+def Except.err? {α : Type} : Except FlattenError α → Option FlattenError
+  | .error e => some e
+  | .ok _ => none
+
 end Sparkle.Gaa.Methods

@@ -180,7 +180,7 @@ jobs:
       run: lake exe gaa-genp-jit-test
 
     - name: "Build GAA unit E: flattened methods (RuleC, flatten, FL1/FL2), FIFO template and local method lemmas, two-stage pipeline (events, readiness, conservation, bounds, generated circuit), refusals and controls, axiom assertions"
-      run: lake build Sparkle.Gaa.Methods Sparkle.Gaa.MethodsTheorems Sparkle.Gaa.MethodsContext Sparkle.Gaa.MethodsFifo Sparkle.Gaa.MethodsFifoLemmas Sparkle.Gaa.MethodsPipe Sparkle.Gaa.MethodsPipeTheorems Sparkle.Gaa.MethodsPipeCircuit Sparkle.Gaa.MethodsPipeGen Tests.Gaa.MethodsRefuse Tests.Gaa.MethodsTest Tests.Gaa.MethodsAxioms Tests.Gaa.MethodsJitTest
+      run: lake build Sparkle.Gaa.Methods Sparkle.Gaa.MethodsTheorems Sparkle.Gaa.MethodsContext Sparkle.Gaa.MethodsFifo Sparkle.Gaa.MethodsFifoLemmas Sparkle.Gaa.MethodsPipe Sparkle.Gaa.MethodsPipeTheorems Sparkle.Gaa.MethodsPipeLocal Sparkle.Gaa.MethodsPipeCircuit Sparkle.Gaa.MethodsPipeGen Tests.Gaa.MethodsRefuse Tests.Gaa.MethodsTest Tests.Gaa.MethodsAxioms Tests.Gaa.MethodsJitTest
 
     - name: "Run the GAA two-stage pipeline circuits (ported and all-port-0) through the JIT against the cycleP iterate, with the throughput and back-pressure controls"
       run: lake exe gaa-methods-jit-test
