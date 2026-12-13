@@ -1,4 +1,5 @@
 import Sparkle.Gaa.GenPCmd
+import Sparkle.Gaa.MethodsSurface
 import Lean
 
 /-!
@@ -54,6 +55,7 @@ scoped macro_rules
 declare_syntax_cat gaaStmt (behavior := both)
 declare_syntax_cat gaaItem (behavior := both)
 declare_syntax_cat gaaBinder
+declare_syntax_cat gaaTy
 
 /-- `r <~ e`: write at port 0. -/
 syntax (name := stWrite) ident " <~ " (colGt term) (";")? : gaaStmt
@@ -72,10 +74,30 @@ syntax (name := itRule) &"rule " ident (&"when " (colGt term))? " => "
 syntax (name := itSched) &"schedule " "[" ident,* "]" : gaaItem
 syntax (name := itRet) "return " (colGt term) : gaaItem
 
+/-- `f.m e …`: a top-level call of an action method of the instance `f`. -/
+syntax (name := stCall) ident (colGt term:max)* (";")? : gaaStmt
+
+syntax (name := tyBool) &"Bool" : gaaTy
+syntax (name := tyBv) &"BitVec " num : gaaTy
+
+/-- `inst f : TEMPLATE`: an instance of a module template (in a `rules` design), or a nested template
+(refused inside a `rules module`). -/
+syntax (name := itInst) &"inst " ident " : " ident : gaaItem
+/-- `method m (p : T) when g => r <~ e; …`: an action method of a template. -/
+syntax (name := itMethA) &"method " ident gaaBinder* (&"when " (colGt term))? " => "
+  withPosition((colGe gaaStmt)*) : gaaItem
+/-- `method m : BitVec n when g := e`: a value method of a template. -/
+syntax (name := itMethV) &"method " ident gaaBinder* " : " gaaTy (&"when " (colGt term))? " := "
+  (colGt term) : gaaItem
+
 syntax (name := binder) "(" ident+ " : " term ")" : gaaBinder
 
 /-- `rules NAME (inputs : types)* do items`. -/
 scoped syntax (name := rulesCmd) "rules " ident gaaBinder* " do"
+  withPosition((colGe gaaItem)*) : command
+
+/-- `rules module NAME do items`: a module template (registers, methods). -/
+scoped syntax (name := rulesModCmd) "rules " "module " ident " do"
   withPosition((colGe gaaItem)*) : command
 
 /-! ### The checked core expression tree -/
@@ -91,6 +113,10 @@ inductive Ex where
   | mux (w : Nat) (c t e : Ex)
   | cat (w1 w2 : Nat) (a b : Ex)
   | slice (w : Nat) (a : Ex) (hi lo : Nat)
+  /-- `f.m args`: a value call (instance, method index in the template's `meths`, result width). -/
+  | vcall (inst meth w : Nat) (args : List Ex)
+  /-- `f.m.valid args`: the guard of a value method as a value (only in `return`). -/
+  | vvalid (inst meth : Nat) (args : List Ex)
   deriving Inhabited, BEq
 
 def cmpOps : List String := ["eq", "lt", "le", "slt", "sle"]
@@ -104,8 +130,10 @@ def Ex.width : Ex → Nat
   | .mux w _ _ _ => w
   | .cat w1 w2 _ _ => w1 + w2
   | .slice _ _ hi lo => hi - lo + 1
+  | .vcall _ _ w _ => w
+  | .vvalid .. => 1
 
-def Ex.hasP1 : Ex → Bool
+partial def Ex.hasP1 : Ex → Bool
   | .const .. => false
   | .reg _ _ p => p == 1
   | .inp .. => false
@@ -114,12 +142,93 @@ def Ex.hasP1 : Ex → Bool
   | .mux _ c t e => c.hasP1 || t.hasP1 || e.hasP1
   | .cat _ _ a b => a.hasP1 || b.hasP1
   | .slice _ a _ _ => a.hasP1
+  | .vcall _ _ _ args => args.any fun a => a.hasP1
+  | .vvalid _ _ args => args.any fun a => a.hasP1
+
+/-- Does the term contain a `f.m.valid`? -/
+partial def Ex.hasValid : Ex → Bool
+  | .const .. => false
+  | .reg .. => false
+  | .inp .. => false
+  | .un _ _ a => a.hasValid
+  | .bin _ _ a b => a.hasValid || b.hasValid
+  | .mux _ c t e => c.hasValid || t.hasValid || e.hasValid
+  | .cat _ _ a b => a.hasValid || b.hasValid
+  | .slice _ a _ _ => a.hasValid
+  | .vcall _ _ _ args => args.any fun a => a.hasValid
+  | .vvalid .. => true
+
+/-- Does the term read input (parameter) `j`? -/
+partial def Ex.usesInp (j : Nat) : Ex → Bool
+  | .const .. => false
+  | .reg .. => false
+  | .inp _ j' => j == j'
+  | .un _ _ a => a.usesInp j
+  | .bin _ _ a b => a.usesInp j || b.usesInp j
+  | .mux _ c t e => c.usesInp j || t.usesInp j || e.usesInp j
+  | .cat _ _ a b => a.usesInp j || b.usesInp j
+  | .slice _ a _ _ => a.usesInp j
+  | .vcall _ _ _ args => args.any fun a => a.usesInp j
+  | .vvalid _ _ args => args.any fun a => a.usesInp j
+
+/-- A method of a module template, as the elaborator keeps it (bodies over the template registers
+and the parameters). -/
+structure MethInfo where
+  name : Name
+  isAction : Bool
+  params : Array (Name × Nat) := #[]
+  /-- result width (value methods) -/
+  w : Nat := 0
+  guard : Ex := .const 1 1
+  body : Ex := .const 1 0
+  /-- action methods: register, port, right-hand side -/
+  writes : Array (Nat × Nat × Ex) := #[]
+  /-- methods of the template called in the body (refused) -/
+  calls : List String := []
+  deriving Inhabited
+
+/-- A module template: the surface information kept in the environment for `inst`. -/
+structure TplInfo where
+  /-- the name of the constant `NAME : Template` -/
+  id : Name
+  /-- the name string of the template (`Template.name`) -/
+  tname : String
+  regs : Array (Name × Nat) := #[]
+  inits : Array Nat := #[]
+  meths : Array MethInfo := #[]
+  nested : List String := []
+  deriving Inhabited
+
+/-- An instance in a design: its name, template and first register in the design. -/
+structure InstInfo where
+  name : Name
+  tpl : TplInfo
+  off : Nat
+  deriving Inhabited
+
+/-- A top-level action call of a rule: instance, method index, arguments. -/
+structure CallS where
+  inst : Nat
+  meth : Nat
+  args : Array Ex
+  src : Syntax
+  deriving Inhabited
 
 /-- Names in scope: registers and inputs (name, width) and the `let`s (innermost first). -/
 structure Ctx where
   regs : Array (Name × Nat) := #[]
   inps : Array (Name × Nat) := #[]
   lets : List (Name × Ex) := []
+  insts : Array InstInfo := #[]
+  /-- inside `return`: `f.m.valid` is meaningful -/
+  inReturn : Bool := false
+  /-- the methods of the template being declared (a call of one of them is refused) -/
+  tplMeths : Array Name := #[]
+  tplName : String := ""
+  /-- calls written in a template method body -/
+  callLog : Option (IO.Ref (Array String)) := none
+  /-- the action calls of the rule being read -/
+  callsRef : Option (IO.Ref (Array CallS)) := none
 
 /-- Source text of a syntax tree on one line (for messages), without surrounding trivia. -/
 def txt (s : Syntax) : String :=
@@ -141,6 +250,70 @@ def litEx (stx : Syntax) (w v : Nat) : CommandElabM Ex := do
 def names (c : Ctx) : String :=
   ", ".intercalate ((c.lets.map (·.1.toString)) ++ (c.regs.map (·.1.toString)).toList ++
     (c.inps.map (·.1.toString)).toList)
+
+/-! ### Templates in the environment, and the core's own checks -/
+
+initialize tplExt : SimplePersistentEnvExtension TplInfo (NameMap TplInfo) ←
+  registerSimplePersistentEnvExtension {
+    addEntryFn := fun m i => m.insert i.id i
+    addImportedFn := fun es => es.foldl (fun m a => a.foldl (fun m i => m.insert i.id i) m) {}
+  }
+
+def findTpl? (env : Environment) (id : Name) : Option TplInfo := (tplExt.getState env).find? id
+
+def strLit (s : String) : TSyntax `term := Syntax.mkStrLit s
+
+/-- `[n₁, n₂, …]` as a term. -/
+def natListTerm (ns : List Nat) : CommandElabM (TSyntax `term) := do
+  let els : Array (TSyntax `term) := ns.toArray.map fun n => Syntax.mkNumLit (toString n)
+  `([$els,*])
+
+/-- Evaluate a term of type `Option String` (the message of a core check). -/
+private unsafe def evalMsgImpl (e : Expr) : Lean.Meta.MetaM (Option String) :=
+  Lean.Meta.evalExpr (Option String) (mkApp (mkConst ``Option [Level.zero]) (mkConst ``String)) e
+
+@[implemented_by evalMsgImpl]
+private opaque evalMsgExpr (e : Expr) : Lean.Meta.MetaM (Option String)
+
+def evalMsg (t : TSyntax `term) : CommandElabM (Option String) := liftTermElabM do
+  let ty := mkApp (mkConst ``Option [Level.zero]) (mkConst ``String)
+  let e ← Term.elabTermEnsuringType t ty
+  Term.synthesizeSyntheticMVarsNoPostponing
+  evalMsgExpr (← instantiateMVars e)
+
+/-- The skeleton (`Inst.sk`) of an instance: names, signatures, calls. -/
+def skInst (I : InstInfo) : CommandElabM (TSyntax `term) := do
+  let vms ← (I.tpl.meths.filter (!·.isAction)).mapM fun m => do
+    `(($(strLit m.name.toString), $(← natListTerm (m.params.toList.map (·.2))), $(Syntax.mkNumLit (toString m.w)),
+        [$(m.calls.toArray.map strLit),*]))
+  let ams ← (I.tpl.meths.filter (·.isAction)).mapM fun m => do
+    `(($(strLit m.name.toString), $(← natListTerm (m.params.toList.map (·.2))),
+        [$(m.calls.toArray.map strLit),*]))
+  `(Sparkle.Gaa.Methods.Inst.sk $(strLit I.name.toString) [$vms,*] [$ams,*] [])
+
+/-- The refusal of the core's `resolveCall` for a written call (instance, method, argument widths,
+where it stands: `stmt`, `branch` or `expr`), as its message. -/
+def resolveRefusal (c : Ctx) (inst meth : String) (ws : List Nat) (k : Name) : CommandElabM (Option String) := do
+  let insts ← c.insts.mapM skInst
+  let ctxK := mkIdent (`Sparkle.Gaa.Methods.CallCtx ++ k)
+  evalMsg (← `(Sparkle.Gaa.Methods.resolveMsg [$insts,*]
+    ⟨$(strLit inst), $(strLit meth), $(← natListTerm ws), $ctxK⟩))
+
+/-- Instance and the rest of the name (`f.m` → instance `f`, `[m]`). -/
+def lookupInst (c : Ctx) (nm : Name) : Option (Nat × Array String) :=
+  match nm.components.map (·.toString) with
+  | f :: rest => (c.insts.findIdx? (·.name.toString == f)).map fun i => (i, rest.toArray)
+  | [] => none
+
+def refuseAt (ref : Syntax) (msg : Option String) : CommandElabM α :=
+  throwErrorAt ref "rules do: {msg.getD "unresolved call"}"
+
+/-- The term of a resolved value call. -/
+def mkCallEx (c : Ctx) (ii mi : Nat) (isValid : Bool) (xs : Array Ex) : Ex :=
+  if isValid then .vvalid ii mi xs.toList
+  else .vcall ii mi (c.insts[ii]!.tpl.meths[mi]!.w) xs.toList
+
+mutual
 
 /-- Translate an expression; `exp` is the width a bare numeral takes (from context). -/
 partial def elabEx (c : Ctx) (stx : Term) (exp : Option Nat) : CommandElabM Ex := do
@@ -194,7 +367,16 @@ partial def elabEx (c : Ctx) (stx : Term) (exp : Option Nat) : CommandElabM Ex :
   | `($x:ident) =>
     let nm := x.getId
     unless nm.isAtomic do
-      throwErrorAt x "rules do: `{txt stx}` is not in the rule expression grammar: `{nm}` is a qualified name or a projection, an arbitrary Lean term"
+      -- a register of an instance (read directly: refused later by the core), or a call `f.m`
+      match c.regs.findIdx? (·.1 == nm) with
+      | some i => return .reg c.regs[i]!.2 i 0
+      | none =>
+        match lookupInst c nm with
+        | some (ii, rest) =>
+          let (ii, mi, isValid, xs) ← elabCall c stx ii rest #[] `expr
+          return mkCallEx c ii mi isValid xs
+        | none =>
+          throwErrorAt x "rules do: `{txt stx}` is not in the rule expression grammar: `{nm}` is a qualified name or a projection, an arbitrary Lean term"
     match c.lets.find? (·.1 == nm) with
     | some (_, e) => return e
     | none =>
@@ -206,6 +388,9 @@ partial def elabEx (c : Ctx) (stx : Term) (exp : Option Nat) : CommandElabM Ex :
         | none =>
           if nm == `true then return .const 1 1
           else if nm == `false then return .const 1 0
+          else if c.tplMeths.contains nm then
+            if let some r := c.callLog then r.modify (·.push nm.toString)
+            return .const (exp.getD 1) 0
           else throwErrorAt x "rules do: unknown register, input or let `{nm}` (in scope: {names c})"
   | `($a + $b) => arith "add" a b
   | `($a - $b) => arith "sub" a b
@@ -245,7 +430,13 @@ partial def elabEx (c : Ctx) (stx : Term) (exp : Option Nat) : CommandElabM Ex :
     sameW x y
     return .mux x.width k x y
   | `($f:ident $args*) =>
-    if f.getId == `mux && args.size == 3 then
+    if let some (ii, rest) := lookupInst c f.getId then
+      let (ii, mi, isValid, xs) ← elabCall c stx ii rest (args.map (⟨·.raw⟩ : _ → Term)) `expr
+      return mkCallEx c ii mi isValid xs
+    else if c.tplMeths.contains f.getId then
+      if let some r := c.callLog then r.modify (·.push f.getId.toString)
+      return .const (exp.getD 1) 0
+    else if f.getId == `mux && args.size == 3 then
       let k ← one ⟨args[0]!⟩
       let (x, y) ← pair ⟨args[1]!⟩ ⟨args[2]!⟩ exp
       sameW x y
@@ -254,6 +445,29 @@ partial def elabEx (c : Ctx) (stx : Term) (exp : Option Nat) : CommandElabM Ex :
       throwErrorAt stx "rules do: `{txt stx}` is not in the rule expression grammar: `{f.getId}` is a helper function or an arbitrary Lean term (only the core operators, `mux c a b` and `if c then a else b` are allowed)"
   | _ =>
     throwErrorAt stx "rules do: `{txt stx}` is not in the rule expression grammar (allowed: constants, register and input reads `r`, `r@1`, `+ - * &&& ||| ^^^ <<< >>> ~~~`, unary `-`, `== != < ≤ > ≥`, `<ₛ ≤ₛ >ₛ ≥ₛ`, `++`, `x[hi : lo]`, `mux c a b`, `if c then a else b`)"
+
+/-- Resolve and read a call `f.m args` (a value call, or an action call at a statement): the core's
+`resolveCall` decides, on the names and the widths of the elaborated arguments; its message is the error.
+Returns instance index, method index, whether it is the `.valid` form, and the arguments. -/
+partial def elabCall (c : Ctx) (stx : Syntax) (ii : Nat) (rest : Array String) (args : Array Term)
+    (k : Name) : CommandElabM (Nat × Nat × Bool × Array Ex) := do
+  let I := c.insts[ii]!
+  let isValid := rest.size == 2 && rest[1]! == "valid"
+  let mname := if isValid then rest[0]! else ".".intercalate rest.toList
+  let some mi := I.tpl.meths.findIdx? (·.name.toString == mname)
+    | refuseAt stx (← resolveRefusal c I.name.toString mname [] k)
+  let m := I.tpl.meths[mi]!
+  let mut xs : Array Ex := #[]
+  if args.size == m.params.size then
+    for j in [:args.size] do
+      xs := xs.push (← elabEx c args[j]! (some m.params[j]!.2))
+  else
+    xs := args.map fun _ => Ex.const 0 0
+  if let some msg ← resolveRefusal c I.name.toString mname (xs.toList.map (·.width)) k then
+    refuseAt stx (some msg)
+  return (ii, mi, isValid, xs)
+
+end
 
 /-! ### Rules -/
 
@@ -273,8 +487,8 @@ structure RuleInfo where
   deriving Inhabited
 
 /-- Process the statements of a block (rule body or branch) on top of the writes `asgs` of the path. -/
-partial def elabBlock (c : Ctx) (rname : Name) (asgs : Array Asg) (stmts : Array Syntax) :
-    CommandElabM (Array Asg) := do
+partial def elabBlock (c : Ctx) (rname : Name) (asgs : Array Asg) (stmts : Array Syntax)
+    (inBranch : Bool := false) : CommandElabM (Array Asg) := do
   let mut c := c
   let mut asgs := asgs
   for s in stmts do
@@ -301,6 +515,24 @@ partial def elabBlock (c : Ctx) (rname : Name) (asgs : Array Asg) (stmts : Array
       unless e.width == w do
         throwErrorAt rhs "rules do: width mismatch writing `{nm}`: the register has {w} bit(s), `{txt rhs}` has {e.width}"
       asgs := asgs.push ⟨i, port, e, s⟩
+    else if k == ``stCall then
+      let nm := s[0].getId
+      let args : Array Term := s[1].getArgs.map (⟨·⟩)
+      let kk := if inBranch then `branch else `stmt
+      match lookupInst c nm with
+      | some (ii, rest) =>
+        let (ii, mi, isValid, xs) ← elabCall c s ii rest args kk
+        let m := c.insts[ii]!.tpl.meths[mi]!
+        if !m.isAction || isValid then
+          throwErrorAt s "rules do: `{txt s}`: `{m.name}` is a value method, it can only be used inside an expression"
+        let some r := c.callsRef | throwErrorAt s "rules do: internal: no call list"
+        r.modify (·.push ⟨ii, mi, xs, s⟩)
+      | none =>
+        if c.tplMeths.contains nm then
+          if let some r := c.callLog then r.modify (·.push nm.toString)
+        else
+          let comps := nm.components.map (·.toString)
+          refuseAt s (← resolveRefusal c (comps.headD "") (".".intercalate comps.tail) [] kk)
     else if k == ``stLet then
       let nm := s[1].getId
       checkLetName c nm s[1]
@@ -311,8 +543,8 @@ partial def elabBlock (c : Ctx) (rname : Name) (asgs : Array Asg) (stmts : Array
       unless cnd.width == 1 do
         throwErrorAt s[1] "rules do: `{txt s[1]}` has {cnd.width} bit(s), a 1-bit condition is needed"
       let n0 := asgs.size
-      let aT ← elabBlock c rname asgs s[3].getArgs
-      let aE ← if s[4].getNumArgs == 0 then pure asgs else elabBlock c rname asgs s[4][1].getArgs
+      let aT ← elabBlock c rname asgs s[3].getArgs (inBranch := true)
+      let aE ← if s[4].getNumArgs == 0 then pure asgs else elabBlock c rname asgs s[4][1].getArgs (inBranch := true)
       let newT := aT.extract n0 aT.size
       let newE := aE.extract n0 aE.size
       let mut merged := #[]
@@ -342,32 +574,70 @@ where
 
 /-! ### Emission of the core terms -/
 
-def exCtor (isP : Bool) (n : String) : Ident :=
-  mkIdent ((if isP then `Sparkle.Gaa.EP else `Sparkle.Gaa.E) ++ Name.mkSimple n)
+/-- The term families: `E` (stage a), `EP` (ported), `EC` (ported, with value calls). -/
+inductive Fam | e | ep | ec
+  deriving BEq
+
+def exCtor (fam : Fam) (n : String) : Ident :=
+  mkIdent ((match fam with
+    | .e => `Sparkle.Gaa.E | .ep => `Sparkle.Gaa.EP | .ec => `Sparkle.Gaa.Methods.EC) ++ Name.mkSimple n)
 
 def nat (n : Nat) : TSyntax `term := Syntax.mkNumLit (toString n)
 
-/-- Term of the core (`E`, or `EP` when `isP`) for `ex` over `Γ Δ`. -/
-partial def emit (isP : Bool) (Γ Δ : Ident) : Ex → CommandElabM (TSyntax `term)
-  | .const w v => `(@$(exCtor isP "const") $Γ $Δ $(nat w) $(nat v))
+/-- Position of the method `mi` of `meths` among the value (`isAct = false`) or action methods. -/
+def kindIdx (meths : Array MethInfo) (mi : Nat) : Nat :=
+  ((meths.extract 0 mi).filter (·.isAction == meths[mi]!.isAction)).size
+
+/-- Index in the design's callee table (`Design.vcs` / `Design.acs`) of method `mi` of instance `ii`. -/
+def calleeIdx (insts : Array InstInfo) (ii mi : Nat) : Nat :=
+  let isAct := insts[ii]!.tpl.meths[mi]!.isAction
+  ((insts.extract 0 ii).foldl (fun n I => n + (I.tpl.meths.filter (·.isAction == isAct)).size) 0) +
+    kindIdx insts[ii]!.tpl.meths mi
+
+/-- The argument function of a call: `fun j => match j with | ⟨0, _⟩ => a₀ | …`. -/
+def argFun (as : List (TSyntax `term)) : CommandElabM (TSyntax `term) := do
+  if as.isEmpty then `(fun j => Fin.elim0 j) else
+  let mut alts : Array (TSyntax ``Lean.Parser.Term.matchAlt) := #[]
+  for (i, a) in (List.range as.length).zip as do
+    alts := alts.push (← `(Lean.Parser.Term.matchAltExpr| | ⟨$(nat i), _⟩ => $a))
+  `(fun j => match j with $alts:matchAlt*)
+
+/-- Term of the core (`E`, `EP` or `EC`) for `ex` over `Γ Δ`; `cc` = (design, instances) for value calls. -/
+partial def emitF (fam : Fam) (cc : Option (Ident × Array InstInfo)) (Γ Δ : TSyntax `term) :
+    Ex → CommandElabM (TSyntax `term)
+  | .const w v => `(@$(exCtor fam "const") $Γ $Δ $(nat w) $(nat v))
   | .reg _ i p => do
     let fin ← `((⟨$(nat i), by decide⟩ : Fin ($Γ).length))
-    if isP then
+    if fam != .e then
       let pt := mkIdent (if p == 1 then `Sparkle.Gaa.Port.p1 else `Sparkle.Gaa.Port.p0)
-      `(@Sparkle.Gaa.EP.regAt $Γ $Δ $pt $fin)
+      `(@$(exCtor fam "regAt") $Γ $Δ $pt $fin)
     else `(@Sparkle.Gaa.E.reg $Γ $Δ $fin)
   | .inp _ j => do
     let fin ← `((⟨$(nat j), by decide⟩ : Fin ($Δ).length))
-    `(@$(exCtor isP "inp") $Γ $Δ $fin)
-  | .un op w a => do `(@$(exCtor isP op) $Γ $Δ $(nat w) $(← emit isP Γ Δ a))
+    `(@$(exCtor fam "inp") $Γ $Δ $fin)
+  | .un op w a => do `(@$(exCtor fam op) $Γ $Δ $(nat w) $(← emitF fam cc Γ Δ a))
   | .bin op w a b => do
-    `(@$(exCtor isP op) $Γ $Δ $(nat w) $(← emit isP Γ Δ a) $(← emit isP Γ Δ b))
+    `(@$(exCtor fam op) $Γ $Δ $(nat w) $(← emitF fam cc Γ Δ a) $(← emitF fam cc Γ Δ b))
   | .mux w c t e => do
-    `(@$(exCtor isP "mux") $Γ $Δ $(nat w) $(← emit isP Γ Δ c) $(← emit isP Γ Δ t) $(← emit isP Γ Δ e))
+    `(@$(exCtor fam "mux") $Γ $Δ $(nat w) $(← emitF fam cc Γ Δ c) $(← emitF fam cc Γ Δ t) $(← emitF fam cc Γ Δ e))
   | .cat w1 w2 a b => do
-    `(@$(exCtor isP "cat") $Γ $Δ $(nat w1) $(nat w2) $(← emit isP Γ Δ a) $(← emit isP Γ Δ b))
+    `(@$(exCtor fam "cat") $Γ $Δ $(nat w1) $(nat w2) $(← emitF fam cc Γ Δ a) $(← emitF fam cc Γ Δ b))
   | .slice w a hi lo => do
-    `(@$(exCtor isP "slice") $Γ $Δ $(nat w) $(← emit isP Γ Δ a) $(nat hi) $(nat lo))
+    `(@$(exCtor fam "slice") $Γ $Δ $(nat w) $(← emitF fam cc Γ Δ a) $(nat hi) $(nat lo))
+  | .vcall ii mi _ args => do
+    let some (design, insts) := cc | throwError "rules do: internal: a value call outside a design"
+    let ce ← `(($design).vcs.get ⟨$(nat (calleeIdx insts ii mi)), by decide⟩)
+    let as ← args.mapM (emitF fam cc Γ Δ)
+    `(@Sparkle.Gaa.Methods.EC.vcall $Γ $Δ $ce $(← argFun as))
+  | .vvalid ii mi args => do
+    let some (design, insts) := cc | throwError "rules do: internal: a value call outside a design"
+    let ce ← `(($design).vcs.get ⟨$(nat (calleeIdx insts ii mi)), by decide⟩)
+    let as ← args.mapM (emitF fam cc Γ Δ)
+    `(@Sparkle.Gaa.Methods.EC.vvalid $Γ $Δ $ce $(← argFun as))
+
+/-- Term of the core (`E`, or `EP` when `isP`) for `ex` over `Γ Δ`. -/
+def emit (isP : Bool) (Γ Δ : TSyntax `term) (ex : Ex) : CommandElabM (TSyntax `term) :=
+  emitF (if isP then .ep else .e) none Γ Δ ex
 
 /-- Width of a declared type: `Bool` or `BitVec n`. -/
 def tyWidth (ty : Syntax) : CommandElabM Nat := do
