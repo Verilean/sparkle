@@ -84,13 +84,6 @@ rules sc4 (go : Bool) do
   schedule [a]
   return r
 
-/-- error: rules do: missing `schedule [...]` -/
-#guard_msgs in
-rules sc5 (go : Bool) do
-  reg r : BitVec 8 := 0#8
-  rule a when go => r <~ 1
-  return r
-
 -- let shadowing / aliasing
 /-- error: rules do: `let r` shadows the register `r` -/
 #guard_msgs in

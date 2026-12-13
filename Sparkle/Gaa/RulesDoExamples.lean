@@ -14,13 +14,12 @@ namespace Sparkle.Gaa.RulesDoExamples
 
 open Sparkle.Gaa.RulesDo Sparkle.Gaa Sparkle.Gaa.Gen
 
-/-! ### counter -/
+/-! ### counter (no `schedule`: the declaration order up, down) -/
 
 rules counter (inc dec : Bool) do
   reg cnt : BitVec 8 := 0#8
   rule up when inc => cnt <~ cnt + 1
   rule down when dec => cnt <~ cnt - 1
-  schedule [up, down]
   return cnt
 
 /-- the circuit is the one `gaa_circuit` makes from the existing system -/
@@ -28,7 +27,7 @@ theorem counter_circuit : counter = GenExamples.counterSig := rfl
 
 theorem counter_sys : counter.sys = GenExamples.counterSys := rfl
 
-/-! ### GCD -/
+/-! ### GCD (no `schedule`: the declaration order load, subA, subB) -/
 
 rules gcdR (load : Bool) (ia ib : BitVec 8) do
   reg a : BitVec 8 := 0#8
@@ -36,7 +35,6 @@ rules gcdR (load : Bool) (ia ib : BitVec 8) do
   rule load when load => a <~ ia; b <~ ib
   rule subA when (b < a) &&& (b != 0) => a <~ a - b
   rule subB when (a ≤ b) &&& (a != 0) => b <~ b - a
-  schedule [load, subA, subB]
   return a ++ b
 
 /-- the circuit is the one `gaa_circuit` makes from the existing system -/

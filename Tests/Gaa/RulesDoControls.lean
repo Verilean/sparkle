@@ -207,6 +207,7 @@ line `a, b`: the serial order a then b
   conflict-free: both orders allowed
   a < b: a and b may fire in the same cycle in this serial order (a earlier), not in the order b then a
   conflict: a and b may not fire in the same cycle with a earlier
+schedule order: the `schedule [...]` item, or the order of the `rule` items when `schedule` is omitted
 up, down: conflict
 down, up: conflict
 -/
@@ -220,6 +221,7 @@ line `a, b`: the serial order a then b
   conflict-free: both orders allowed
   a < b: a and b may fire in the same cycle in this serial order (a earlier), not in the order b then a
   conflict: a and b may not fire in the same cycle with a earlier
+schedule order: the `schedule [...]` item, or the order of the `rule` items when `schedule` is omitted
 incA, incB: conflict-free
 incB, incA: conflict-free
 -/
@@ -233,6 +235,7 @@ line `a, b`: the serial order a then b
   conflict-free: both orders allowed
   a < b: a and b may fire in the same cycle in this serial order (a earlier), not in the order b then a
   conflict: a and b may not fire in the same cycle with a earlier
+schedule order: the `schedule [...]` item, or the order of the `rule` items when `schedule` is omitted
 deq, enq: deq < enq
 enq, deq: conflict
 -/
@@ -255,10 +258,93 @@ line `a, b`: the serial order a then b
   conflict-free: both orders allowed
   a < b: a and b may fire in the same cycle in this serial order (a earlier), not in the order b then a
   conflict: a and b may not fire in the same cycle with a earlier
+schedule order: the `schedule [...]` item, or the order of the `rule` items when `schedule` is omitted
 p, q: p < q
 q, p: conflict
 -/
 #guard_msgs in
 #gaa_conflicts ord
+
+/-! ### `schedule` omitted: the order of the `rule` items -/
+
+-- omitted: the declaration order (here `p` before `q`); explicit: the same list written out
+rules om1 (go : Bool) do
+  reg x : BitVec 8 := 0#8
+  reg y : BitVec 8 := 0#8
+  rule p when go => y <~ x
+  rule q when go => x <~ 1
+  return x ++ y
+
+rules om2 (go : Bool) do
+  reg x : BitVec 8 := 0#8
+  reg y : BitVec 8 := 0#8
+  rule p when go => y <~ x
+  rule q when go => x <~ 1
+  schedule [p, q]
+  return x ++ y
+
+-- explicit, a different order: `q` before `p`
+rules om3 (go : Bool) do
+  reg x : BitVec 8 := 0#8
+  reg y : BitVec 8 := 0#8
+  rule p when go => y <~ x
+  rule q when go => x <~ 1
+  schedule [q, p]
+  return x ++ y
+
+/-- omitted = explicit in declaration order: the same system, the same circuit -/
+theorem om_same_sys : om1.sys = om2.sys := rfl
+theorem om_same_circuit : om1 = om2 := rfl
+theorem om_names : om1.ruleNames = ["p", "q"] := rfl
+theorem om_explicit_names : om3.ruleNames = ["q", "p"] := rfl
+/-- the explicit schedule is used, not the declaration order (`q, p` differs from `p, q`) -/
+theorem om_explicit_differs : om3.ruleNames ≠ om1.ruleNames := by decide
+theorem om_sched_len : om1.sys.sched.length = 2 := rfl
+
+/-- info: conflict table of `om1` (Sys, compatible; 2 rule(s); schedule order: p, q)
+line `a, b`: the serial order a then b
+  conflict-free: both orders allowed
+  a < b: a and b may fire in the same cycle in this serial order (a earlier), not in the order b then a
+  conflict: a and b may not fire in the same cycle with a earlier
+schedule order: the `schedule [...]` item, or the order of the `rule` items when `schedule` is omitted
+p, q: p < q
+q, p: conflict -/
+#guard_msgs in
+#gaa_conflicts om1
+
+/-- info: conflict table of `om3` (Sys, compatible; 2 rule(s); schedule order: q, p)
+line `a, b`: the serial order a then b
+  conflict-free: both orders allowed
+  a < b: a and b may fire in the same cycle in this serial order (a earlier), not in the order b then a
+  conflict: a and b may not fire in the same cycle with a earlier
+schedule order: the `schedule [...]` item, or the order of the `rule` items when `schedule` is omitted
+q, p: conflict
+p, q: p < q -/
+#guard_msgs in
+#gaa_conflicts om3
+
+-- the omitted schedule changes behaviour when it changes the order: counter, `up` before `down`
+-- (declaration order) against the explicit `[down, up]`
+rules omUp (inc dec : Bool) do
+  reg cnt : BitVec 8 := 0#8
+  rule up when inc => cnt <~ cnt + 1
+  rule down when dec => cnt <~ cnt - 1
+  return cnt
+
+rules omDown (inc dec : Bool) do
+  reg cnt : BitVec 8 := 0#8
+  rule up when inc => cnt <~ cnt + 1
+  rule down when dec => cnt <~ cnt - 1
+  schedule [down, up]
+  return cnt
+
+theorem omUp_first : omUp.ruleNames.head? = some "up" := rfl
+theorem omDown_first : omDown.ruleNames.head? = some "down" := rfl
+-- with both inputs high one cycle: `up` wins in the first, `down` in the second
+theorem omUp_cycle : cycle omUp.sys.sched omUp.sys.init (fun _ => BitVec.ofNat _ 1) (⟨0, by decide⟩ : Fin omUp.Γ.length) = 1#8 := by decide
+theorem omDown_cycle : cycle omDown.sys.sched omDown.sys.init (fun _ => BitVec.ofNat _ 1) (⟨0, by decide⟩ : Fin omDown.Γ.length) = 255#8 := by decide
+
+#gaa_assert_axioms om1.eq_toSignal om1.T4 om_same_sys om_same_circuit omUp.eq_toSignal omDown.eq_toSignal
+  omUp_cycle omDown_cycle
 
 end Tests.Gaa.RulesDoControls
