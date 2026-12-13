@@ -1,4 +1,4 @@
-import Sparkle.Gaa.Gen
+import Sparkle.Gaa.GenT4
 import Lean
 
 /-!

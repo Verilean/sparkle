@@ -2373,7 +2373,7 @@ lean_lib «Tests.Gaa.T4Test» where
 
 -- GAA stage (c) unit A: generator from rules
 lean_lib «Sparkle.Gaa.Gen» where
-  roots := #[`Sparkle.Gaa.Gen]
+  roots := #[`Sparkle.Gaa.Gen, `Sparkle.Gaa.GenT4]
 
 lean_lib «Tests.Gaa.GenProbe» where
   roots := #[`Tests.Gaa.GenProbe]

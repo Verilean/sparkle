@@ -142,7 +142,4 @@ def Sys.T4 {w : Nat} (sys : Sys Γ Δ w) (x : ∀ j : Fin Δ.length, SigW (Δ.ge
   (∀ t, fired sys.sched (sys.state x t) (inAt x t) = [] → sys.state x (t + 1) = sys.state x t) ∧
   (∀ t, o.val t = sys.out.denote (sys.state x t) (inAt x t))
 
-theorem Sys.T4_toSignal {w : Nat} (sys : Sys Γ Δ w) (x : ∀ j : Fin Δ.length, SigW (Δ.get j)) :
-    sys.T4 x (sys.toSignal x) := sorry
-
 end Sparkle.Gaa.Gen
