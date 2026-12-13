@@ -39,16 +39,29 @@ instance TupT.inst : (Γ : List Nat) → Inhabited (TupT Γ)
   | [] => inferInstanceAs (Inhabited Unit)
   | w :: r => haveI := TupT.inst r; inferInstanceAs (Inhabited (BitVec w × TupT r))
 
-/-- The input signals, one per input, as a nested pair ending in `Unit`. -/
-def InsT : List Nat → Type
-  | [] => Unit
-  | w :: r => SigW w × InsT r
-
 variable {Γ Δ : List Nat}
 
 /-- 1-bit value of a Bool signal. -/
 def bv1 (b : Signal defaultDomain Bool) : SigW 1 :=
   Signal.mux b (Signal.pure 1#1) (Signal.pure 0#1)
+
+/-- Type of the port of an input of width `w`: a 1-bit input is a `Bool` signal (the synthesizer
+names 1-bit `BitVec` and `Bool` ports alike, but the verified-elaboration contract reads `Bool`). -/
+def SigIn : Nat → Type
+  | 0 => SigW 0
+  | 1 => Signal defaultDomain Bool
+  | w + 2 => SigW (w + 2)
+
+/-- The `BitVec` signal of a port. -/
+def SigIn.toSig : (w : Nat) → SigIn w → SigW w
+  | 0, s => s
+  | 1, s => bv1 s
+  | _ + 2, s => s
+
+/-- The input signals, one per input, as a nested pair ending in `Unit`. -/
+def InsT : List Nat → Type
+  | [] => Unit
+  | w :: r => SigIn w × InsT r
 
 /-- Signal of an expression, given signals for the registers and the inputs. -/
 def _root_.Sparkle.Gaa.E.sig (s : ∀ i : Fin Γ.length, SigW (Γ.get i)) (x : ∀ j : Fin Δ.length, SigW (Δ.get j)) :
@@ -122,7 +135,7 @@ def Sys.toSignal {w : Nat} (sys : Sys Γ Δ w) (x : ∀ j : Fin Δ.length, SigW 
 
 /-- Input `j` of the nested input tuple. -/
 def InsT.get : (Δ : List Nat) → InsT Δ → (j : Fin Δ.length) → SigW (Δ.get j)
-  | _ :: _, (s, _), ⟨0, _⟩ => s
+  | w :: _, (s, _), ⟨0, _⟩ => SigIn.toSig w s
   | _ :: r, (_, t), ⟨k + 1, h⟩ => InsT.get r t ⟨k, Nat.lt_of_succ_lt_succ h⟩
 
 /-- The input valuation at cycle `t`. -/

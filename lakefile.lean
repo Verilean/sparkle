@@ -2363,29 +2363,16 @@ lean_lib «Sparkle.Gaa» where
 lean_lib «Tests.Gaa.CoreTest» where
   roots := #[`Tests.Gaa.CoreTest]
 
--- GAA stage (b): example rule systems, generated circuits, per-design T4
-lean_lib «Sparkle.Gaa.Lower» where
-  roots := #[`Sparkle.Gaa.Examples, `Sparkle.Gaa.Lower, `Sparkle.Gaa.LowerGcd]
-
--- T4 plus the #verify_elab_deep endpoint check on the returned IR
-lean_lib «Tests.Gaa.T4Test» where
-  roots := #[`Tests.Gaa.T4Test]
-
--- GAA stage (c) unit A: generator from rules
+-- GAA unit A: generator (`gaa_circuit`), general T4, example circuits, tests
 lean_lib «Sparkle.Gaa.Gen» where
-  roots := #[`Sparkle.Gaa.Gen, `Sparkle.Gaa.GenT4]
+  roots := #[`Sparkle.Gaa.Gen, `Sparkle.Gaa.GenT4, `Sparkle.Gaa.GenCmd, `Sparkle.Gaa.Examples,
+    `Sparkle.Gaa.GenExamples]
 
-lean_lib «Tests.Gaa.GenProbe» where
-  roots := #[`Tests.Gaa.GenProbe]
-lean_lib «Sparkle.Gaa.GenCmd» where
-  roots := #[`Sparkle.Gaa.GenCmd]
+-- the generated circuits through the returned-IR check (VED U1) and the endpoint theorems
+lean_lib «Tests.Gaa.GenVed» where
+  roots := #[`Tests.Gaa.GenVedCounter, `Tests.Gaa.GenVedGcd, `Tests.Gaa.GenVedPair]
 
-lean_lib «Sparkle.Gaa.GenExamples» where
-  roots := #[`Sparkle.Gaa.GenExamples]
-
-lean_lib «Tests.Gaa.GenVedTest» where
-  roots := #[`Tests.Gaa.GenVedTest]
-
+-- the generated circuits through the JIT, against the `cycle` iterate
 lean_lib «Tests.Gaa.GenJitTest» where
   roots := #[`Tests.Gaa.GenJitTest]
 

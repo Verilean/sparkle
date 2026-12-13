@@ -58,7 +58,7 @@ private def bv1T (b : TSyntax `term) : MetaM (TSyntax `term) := do
   `((Sparkle.Core.Signal.Signal.mux $b $(← one1) $(← zero1) : $(← tyS 1)))
 
 /-- Syntax of the signal of expression `e`; `inp j` is the j-th port name. -/
-private partial def genE (ports : Array Ident) (e : Expr) : MetaM (TSyntax `term) := do
+private partial def genE (ports : Array (TSyntax `term)) (e : Expr) : MetaM (TSyntax `term) := do
   let e ← whnfD e
   let .const c _ := e.getAppFn | throwError "gaa_circuit: not an E constructor: {e}"
   let a := e.getAppArgs
@@ -81,7 +81,7 @@ private partial def genE (ports : Array Ident) (e : Expr) : MetaM (TSyntax `term
     let k ← match i.getAppArgs with
       | #[_, v, _] => natOf v
       | _ => throwError "gaa_circuit: bad Fin {i}"
-    `($(ports[k]!):ident)
+    return ports[k]!
   | ``E.add => let (x, y) ← bin 3; `(($x + $y : $ty))
   | ``E.sub => let (x, y) ← bin 3; `(($x - $y : $ty))
   | ``E.mul => let (x, y) ← bin 3; `(($x * $y : $ty))
@@ -131,9 +131,14 @@ private def isTrue (e : Expr) : MetaM Bool := do
   | _ => throwError "gaa_circuit: could not evaluate {e} to a Bool"
 
 /-- Syntax of the circuit of the rule system `sys` over input ports `ports`. -/
-def genSys (sys : Expr) (ports : Array Ident) : MetaM (TSyntax `term) := do
+def genSys (sys : Expr) (portNames : Array Ident) : MetaM (TSyntax `term) := do
   let s ← whnfD sys
   let a := s.getAppArgs
+  let Δw ← (← listOf a[1]!).mapM natOf
+  let mut ports : Array (TSyntax `term) := #[]
+  for k in [:portNames.size] do
+    let nm := portNames[k]!
+    ports := ports.push (← if Δw[k]! == 1 then bv1T (← `($nm:ident)) else `($nm:ident))
   unless s.getAppFn.isConstOf ``Sys.mk do throwError "gaa_circuit: not a Sys value: {s}"
   let ΓE := a[0]!
   let ΔE := a[1]!
@@ -198,7 +203,9 @@ syntax (name := gaaCircuit) "gaa_circuit " ident " (" ident* ")" " := " term : c
       let w ← natOf args[2]!
       unless Δ.length == xs.size do
         throwError "gaa_circuit: the rule system has {Δ.length} inputs, {xs.size} names given"
-      let tys ← Δ.mapM fun d => do tyS (← natOf d)
+      let tys ← Δ.mapM fun d => do
+        let n ← natOf d
+        if n == 1 then `(Sparkle.Core.Signal.Signal Sparkle.Core.Domain.defaultDomain Bool) else tyS n
       return (← genSys sys xs, tys, ← tyS w)
     let binders ← (xs.zip tys.toArray).mapM fun (x, ty) => `(Lean.Parser.Term.bracketedBinderF| ($x : $ty))
     let ins ← xs.foldrM (fun x acc => `(($x, $acc))) (← `(()))
