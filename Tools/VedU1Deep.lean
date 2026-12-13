@@ -243,6 +243,26 @@ def buildDeepWith (stmtDecl decl : Name) (tbl : DeclTable) (nm : Names) (m : Spa
   inpL := inpL.push (← `(Lean.Parser.Tactic.simpLemma| PTy.sig))
   let splitK : Lean.TSyntax `tactic ← if k == 1 then `(tactic| skip) else `(tactic| refine ⟨$[$holes],*⟩)
   let pre ← `(tactic| have hinj : ∀ i j, $nmC i = $nmC j → i = j := by decide)
+  -- Bool-input fan-out (k ≥ 3 registers and a Bool data input): the `Fin.succ` context lookups of the
+  -- later input slots stay stuck under `-Fin.reduceSucc`, and `simp_all` below then exhausts the recursion
+  -- depth / heartbeats (once per register).  Tried right after `omega` (the `split` closers after it blow up on these goals before ever
+  -- reaching a later alternative); for every other shape the alternative is `fail`, i.e. the closer order is unchanged.
+  let fanTac : Lean.TSyntax `tactic ←
+    if k ≥ 3 && tbl.ins.any (· matches .bit) then do
+      -- a mask select `(m &&& a) ||| (~~~m &&& b)` leaves `lit &&& x` / `x &&& lit` with `lit = 2 ^ w - 1`
+      let mut andL : Array (TSyntax ``Lean.Parser.Tactic.simpLemma) := #[]
+      for w in (widths.eraseDups) do
+        let lit := Syntax.mkNumLit (toString (2 ^ w - 1))
+        let wS := Syntax.mkNumLit (toString w)
+        andL := andL.push (← `(Lean.Parser.Tactic.simpLemma|
+          show ∀ x : Nat, x &&& $lit = x % 2 ^ $wS from fun x => by
+            rw [show ($lit : Nat) = 2 ^ $wS - 1 from by decide]; exact Nat.and_two_pow_sub_one_eq_mod x $wS))
+        andL := andL.push (← `(Lean.Parser.Tactic.simpLemma|
+          show ∀ x : Nat, $lit &&& x = x % 2 ^ $wS from fun x => by
+            rw [Nat.and_comm, show ($lit : Nat) = 2 ^ $wS - 1 from by decide]; exact Nat.and_two_pow_sub_one_eq_mod x $wS))
+      `(tactic| ((try simp only [Fin.reduceSucc, Fin.isValue]) <;> (try simp [-Fin.isValue]) <;>
+          (first | omega | ((repeat' split) <;> (try simp [-Fin.isValue, $[$andL],*]) <;> (try simp only [BitVec.toNat_ofNat, Nat.reducePow, Nat.reduceMod, not_true_eq_false] at *) <;> omega) | ((repeat' split) <;> omega) | ((repeat' split) <;> simp_all <;> omega))))
+    else `(tactic| fail)
   let mainTac ← `(tactic| (
       refine ⟨by decide, by decide, by decide, ⟨$B, by decide⟩, ?_⟩
       apply outputs_of_order $B (by decide)
@@ -284,7 +304,7 @@ def buildDeepWith (stmtDecl decl : Name) (tbl : DeclTable) (nm : Names) (m : Spa
             $nmC:ident, -Fin.isValue, -Fin.reduceFinMk, -Fin.reduceSucc, -Fin.reduceOfNat, reduceFinVal, natJoin, widthOf, mask, Nat.shiftRight_eq_div_pow, or_mod _ _ _ _ rfl,
             $[$inpL],*, Signal.map, cond_eq_ite, bne_iff_ne, ne_eq] at $locs* ⊢
           all_goals (try simp only [$[$hRs],*])
-          all_goals (first | omega | ((repeat' split) <;> omega) | ((repeat' split) <;> simp_all <;> omega))))
+          all_goals (first | omega | $fanTac:tactic | ((repeat' split) <;> omega) | ((repeat' split) <;> simp_all <;> omega))))
   let tacs := #[pre] ++ hltTacs ++ #[mainTac]
   `(by $[$tacs]*)
 
