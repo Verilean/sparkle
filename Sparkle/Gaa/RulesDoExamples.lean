@@ -23,6 +23,9 @@ rules counter (inc dec : Bool) do
   schedule [up, down]
   return cnt
 
+/-- the circuit is the one `gaa_circuit` makes from the existing system -/
+theorem counter_circuit : counter = GenExamples.counterSig := rfl
+
 theorem counter_sys : counter.sys = GenExamples.counterSys := rfl
 
 /-! ### GCD -/
@@ -36,6 +39,9 @@ rules gcdR (load : Bool) (ia ib : BitVec 8) do
   schedule [load, subA, subB]
   return a ++ b
 
+/-- the circuit is the one `gaa_circuit` makes from the existing system -/
+theorem gcdR_circuit : gcdR = GenExamples.gcdSig := rfl
+
 theorem gcdR_sys : gcdR.sys = GenExamples.gcdSys := rfl
 
 /-! ### mf: two rules that fire in the same cycle -/
@@ -47,6 +53,9 @@ rules mf (ea eb : Bool) do
   rule incB when eb => b <~ b + 1
   schedule [incA, incB]
   return a ++ b
+
+/-- the circuit is the one `gaa_circuit` makes from the existing system -/
+theorem mf_circuit : mf = GenExamples.mfSig := rfl
 
 theorem mf_sys : mf.sys = GenExamples.mfSys := rfl
 
@@ -60,6 +69,9 @@ rules fwd (k : BitVec 4) do
   schedule [a, b]
   return x ++ y
 
+/-- the circuit is the one `gaa_circuit` makes from the existing system -/
+theorem fwd_circuit : fwd = GenPExamples.fwdSig := rfl
+
 theorem fwd_sys : fwd.sys = GenPExamples.fwdSys := rfl
 
 rules ow (ea eb : Bool) do
@@ -68,6 +80,9 @@ rules ow (ea eb : Bool) do
   rule b when eb => x <~@1 x@1 + x@1
   schedule [a, b]
   return x
+
+/-- the circuit is the one `gaa_circuit` makes from the existing system -/
+theorem ow_circuit : ow = GenPExamples.owSig := rfl
 
 theorem ow_sys : ow.sys = GenPExamples.owSys := rfl
 
@@ -119,6 +134,7 @@ theorem fifo_sys : fifo.sys = fifoRef := by
   show SysP.mk fifo.init fifo.sys.sched fifo.sys.out = SysP.mk Fifo.init Fifo.fifoSched fifoRef.out
   rw [fifo_init, fifo_sched, fifo_out]
 
+#gaa_assert_axioms counter_circuit gcdR_circuit mf_circuit fwd_circuit ow_circuit
 #gaa_assert_axioms counter_sys counter.eq_toSignal counter.T4
 #gaa_assert_axioms gcdR_sys gcdR.eq_toSignal gcdR.T4
 #gaa_assert_axioms mf_sys mf.eq_toSignal mf.T4

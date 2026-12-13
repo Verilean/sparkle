@@ -179,6 +179,9 @@ jobs:
     - name: "Run GAA ported circuits (gaa_circuitP) through the JIT against the cycleP iterate"
       run: lake exe gaa-genp-jit-test
 
+    - name: "Build GAA rules do surface syntax: refusal controls, conflict table, never-fire lint, examples equal to the existing systems, line counts, 20-rule measurement"
+      run: lake build Sparkle.Gaa.RulesDo Sparkle.Gaa.RulesDoConflicts Sparkle.Gaa.RulesDoExamples Tests.Gaa.RulesDoRefusals Tests.Gaa.RulesDoControls Tests.Gaa.RulesDoLines Tests.Gaa.RulesDo20
+
     # ---- iverilog round-trip ----
     # End-to-end: Sparkle → SystemVerilog → iverilog → vvp → value
     # check.  Catches emitter defects (e.g. `0'd0`, `(a+1)[7:0]`) that

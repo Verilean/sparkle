@@ -96,6 +96,43 @@ theorem al_subst : al.rule.a =
     Rule.ofList (E.inp ⟨0, by decide⟩)
       [⟨⟨1, by decide⟩, E.add (E.add alX alD) (E.add alX alD)⟩] := rfl
 
+/-! ### The operator set, `Bool` registers, stateful inputs -/
+
+rules gr (x y : BitVec 4) (p : Bool) do
+  reg r : BitVec 4 := 5#4
+  reg busy : Bool := false
+  rule a when (x <ₛ y) &&& (x ≤ₛ y) &&& (x > y) &&& (x ≥ y) &&& (x < y) &&& (x ≤ y) &&& ~~~busy =>
+    r <~ (x * y) - (-x) ^^^ ((x <<< 1) ||| (y >>> 1))
+    busy <~ true
+  rule b when p => r <~ mux (x == y) ((x ++ y)[5 : 2]) (if p then ~~~x else x &&& y)
+  schedule [a, b]
+  return r
+
+abbrev grX : E gr.Γ gr.Δ 4 := E.inp ⟨0, by decide⟩
+abbrev grY : E gr.Γ gr.Δ 4 := E.inp ⟨1, by decide⟩
+abbrev grBusy : E gr.Γ gr.Δ 1 := E.reg ⟨1, by decide⟩
+
+theorem gr_a : gr.rule.a =
+    Rule.ofList
+      (E.and (E.and (E.and (E.and (E.and (E.and (E.slt grX grY) (E.sle grX grY)) (E.lt grY grX))
+        (E.le grY grX)) (E.lt grX grY)) (E.le grX grY)) (E.not grBusy))
+      [⟨⟨0, by decide⟩, E.xor (E.sub (E.mul grX grY) (E.neg grX))
+          (E.or (E.shl grX (E.const 1)) (E.shr grY (E.const 1)))⟩,
+       ⟨⟨1, by decide⟩, E.const 1⟩] := rfl
+
+/- an input can be any signal: a stateful one is a plain input, sampled each cycle (and the
+spec quantifies over all input streams). -/
+rules st (x : BitVec 8) do
+  reg r : BitVec 8 := 0#8
+  rule a => r <~ r + x
+  schedule [a]
+  return r
+
+open Sparkle.Core.Domain Sparkle.Core.Signal Sparkle.Core in
+example (a : Signal defaultDomain (BitVec 8)) :
+    st.sys.T4 (InsT.get st.Δ (Signal.register 0#8 a, ())) (st (Signal.register 0#8 a)) :=
+  st.T4 _
+
 /-! ### Mode: no port-1 use is a `Sys`, a port-1 use is a `SysP` -/
 
 open Sparkle.Gaa.RulesDoExamples in

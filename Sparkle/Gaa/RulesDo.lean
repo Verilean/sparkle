@@ -32,7 +32,7 @@ import Lean
 
 namespace Sparkle.Gaa.RulesDo
 
-open Lean Elab Command Term Meta
+open Lean Elab Command Term Meta Sparkle.Gaa.Gen
 
 /-! ### Syntax (item keywords `reg`, `rule`, `when`, `schedule` are non-reserved; the command keyword `rules` and the
 signed comparisons are `scoped`: `open Sparkle.Gaa.RulesDo`) -/
@@ -386,6 +386,47 @@ structure RulesState where
 
 private def mkNameId (n : Name) : Ident := mkIdent n
 
+/-- The circuit of `sysId` and its theorems; the same output as `gaa_circuit f (xs) := sysId`
+(`gaa_circuitP` for a `SysP`): `def f`, `f.eq_toSignal`, `f.T4`.  The only difference is how
+`f.eq_toSignal : f xs = sys.toSignal (inputs xs)` is proved: the term `Eq.refl` is handed to the
+kernel (`addDecl`) without first running the elaborator's `isDefEq` on it, which is super-linear in
+the number of rules (12 rules: 21 s, 16 rules: 315 s in the elaborator; see
+`notes/gaa/syntax-report.md`). -/
+def emitCircuit (isP : Bool) (f : Ident) (xs : Array Ident) (sysId : Ident) : CommandElabM Unit := do
+  let (body, tys, outTy) ← liftTermElabM do
+    let sys ← elabTerm sysId none
+    synthesizeSyntheticMVarsNoPostponing
+    let sys ← instantiateMVars sys
+    let ty ← whnfD (← inferType sys)
+    let args := ty.getAppArgs
+    let Δ ← listOf args[1]!
+    let w ← natOf args[2]!
+    let tys ← Δ.mapM fun d => do
+      let n ← natOf d
+      if n == 1 then `(Sparkle.Core.Signal.Signal Sparkle.Core.Domain.defaultDomain Bool) else tyS n
+    return (← (if isP then genSysP sys xs else genSys sys xs), tys, ← tyS w)
+  let binders ← (xs.zip tys.toArray).mapM fun (x, ty) => `(Lean.Parser.Term.bracketedBinderF| ($x : $ty))
+  let ins ← xs.foldrM (fun x acc => `(($x, $acc))) (← `(()))
+  elabCommand (← `(command| def $f $binders* : $outTy := $body))
+  let eqN := mkIdent (f.getId ++ `eq_toSignal)
+  let t4N := mkIdent (f.getId ++ `T4)
+  let toSig := mkIdent (if isP then `Sparkle.Gaa.Gen.SysP.toSignal else `Sparkle.Gaa.Gen.Sys.toSignal)
+  let t4 := mkIdent (if isP then `Sparkle.Gaa.Gen.SysP.T4 else `Sparkle.Gaa.Gen.Sys.T4)
+  let t4Of := mkIdent (if isP then `Sparkle.Gaa.Gen.SysP.T4_of_eq else `Sparkle.Gaa.Gen.Sys.T4_of_eq)
+  -- statement elaborated as a type, proof `Eq.refl` checked by the kernel only
+  let fullEq := (← getCurrNamespace) ++ eqN.getId
+  runTermElabM fun _ => do
+    let ty ← Term.elabType (← `(∀ $binders*, $f $xs* = $toSig $sysId (Sparkle.Gaa.Gen.InsT.get _ $ins)))
+    Term.synthesizeSyntheticMVarsNoPostponing
+    let ty ← instantiateMVars ty
+    let val ← forallTelescope ty fun fvs eq => do
+      let some (_, lhs, _) := eq.eq? | throwError "rules do: internal: not an equation {eq}"
+      mkLambdaFVars fvs (← mkEqRefl lhs)
+    addDecl <| .thmDecl { name := fullEq, levelParams := [], type := ty, value := val }
+  elabCommand (← `(command|
+    theorem $t4N $binders* : $t4 $sysId (Sparkle.Gaa.Gen.InsT.get _ $ins) ($f $xs*) :=
+      $t4Of _ _ ($eqN $xs*)))
+
 def elabRules (stx : Syntax) : CommandElabM Unit := do
   let fid := stx[1]
   let f := fid.getId
@@ -530,11 +571,7 @@ def elabRules (stx : Syntax) : CommandElabM Unit := do
   let namesN := mkNameId (f ++ `ruleNames)
   let nmStrs : Array (TSyntax `term) := order.map fun i => Syntax.mkStrLit (toString st.rls[i]!.name)
   elabCommand (← `(command| def $namesN : List String := [$nmStrs,*]))
-  let fI := mkIdent f
-  if isP then
-    elabCommand (← `(command| gaa_circuitP $fI ($xs*) := $sysN))
-  else
-    elabCommand (← `(command| gaa_circuit $fI ($xs*) := $sysN))
+  emitCircuit isP (mkIdent f) xs sysN
 
 @[command_elab rulesCmd] def elabRulesCmd : CommandElab := fun stx => elabRules stx
 
