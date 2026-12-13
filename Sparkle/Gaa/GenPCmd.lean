@@ -40,29 +40,6 @@ private def writeOf (rW : Expr) (ΓE : Expr) (i : Nat) : MetaM (Option (Bool × 
     return some (isP1, pr.getAppArgs[3]!)
   else return none
 
-/-- Names of the `gaa_` identifiers occurring in a syntax tree. -/
-private partial def gaaIdents (stx : Syntax) (acc : Array Name := #[]) : Array Name :=
-  match stx with
-  | .ident _ _ n _ => if (n.toString.startsWith "gaa_") && !acc.contains n then acc.push n else acc
-  | .node _ _ args => args.foldl (fun a s => gaaIdents s a) acc
-  | _ => acc
-
-/-- `body` wrapped in the `let`s of `lets` (in order) that it depends on, directly or through other
-`let`s.  `circuit do` copies every `let` statement into the next-value term of every register; here
-each register and the output get only the bindings they use. -/
-private def wrapLets (lets : Array (Ident × TSyntax `term)) (body : TSyntax `term) :
-    MetaM (TSyntax `term) := do
-  let mut need : Array Name := gaaIdents body
-  for (id, rhs) in lets.reverse do
-    if need.contains id.getId then
-      for n in gaaIdents rhs do
-        unless need.contains n do need := need.push n
-  let mut out := body
-  for (id, rhs) in lets.reverse do
-    if need.contains id.getId then
-      out ← `(let $id:ident := $rhs; $out)
-  return out
-
 /-- Syntax of the circuit of the ported rule system `sys` over input ports `portNames`. -/
 def genSysP (sys : Expr) (portNames : Array Ident) : MetaM (TSyntax `term) := do
   let s ← whnfD sys
@@ -104,7 +81,6 @@ def genSysP (sys : Expr) (portNames : Array Ident) : MetaM (TSyntax `term) := do
       | none => pure ()
     return rest
   let mut stmts : Array (TSyntax `cdoStmt) := #[]
-  let mut lets : Array (Ident × TSyntax `term) := #[]
   -- inits
   let mut inits : Array (TSyntax `term) := #[]
   for i in [:n] do
@@ -114,7 +90,7 @@ def genSysP (sys : Expr) (portNames : Array Ident) : MetaM (TSyntax `term) := do
   for i in [:n] do
     stmts := stmts.push (← `(cdoStmt| let $(hId i):ident ← Signal.reg $(inits[i]!)))
   for i in [:n] do
-    lets := lets.push (regId i, ← `(($(hId i):ident : $(← ty i))))
+    stmts := stmts.push (← `(cdoStmt| let $(regId i):ident := ($(hId i):ident : $(← ty i))))
   -- per rule: views, values, fire
   for k in [:nr] do
     let used ← IO.mkRef (#[] : Array Nat)
@@ -133,21 +109,21 @@ def genSysP (sys : Expr) (portNames : Array Ident) : MetaM (TSyntax `term) := do
       | none => vals := vals.push none
     for i in (← used.get).qsort (· < ·) do
       let ch ← chainOver k false i (← `($(regId i):ident))
-      lets := lets.push (vId k i, ← `(($ch : $(← ty i))))
+      stmts := stmts.push (← `(cdoStmt| let $(vId k i):ident := ($ch : $(← ty i))))
     for i in [:n] do
       if let some v := vals[i]! then
-        lets := lets.push (valId k i, ← `(($v : $(← ty i))))
+        stmts := stmts.push (← `(cdoStmt| let $(valId k i):ident := ($v : $(← ty i))))
     let mut w := g
     for q in [:k] do
       let c ← isTrue (← mkAppM ``conflictP #[rules[q]!, rules[k]!])
       if c then w ← `($w &&& ~~~$(wfId q):ident)
-    lets := lets.push (wfId k, ← `(($w : $(← sigBool))))
+    stmts := stmts.push (← `(cdoStmt| let $(wfId k):ident := ($w : $(← sigBool))))
   -- next values
   for i in [:n] do
     let c0 ← chainOver nr false i (← `($(regId i):ident))
     let c1 ← chainOver nr true i c0
-    stmts := stmts.push (← `(cdoStmt| $(hId i):ident <~ $(← wrapLets lets c1)))
-  stmts := stmts.push (← `(cdoStmt| return $(← wrapLets lets (← genE ports rdE a[5]!))))
+    stmts := stmts.push (← `(cdoStmt| $(hId i):ident <~ $c1))
+  stmts := stmts.push (← `(cdoStmt| return $(← genE ports rdE a[5]!)))
   `(circuit do $stmts*)
 
 /-- `gaa_circuitP f (x y …) := sys` -/

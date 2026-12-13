@@ -1,0 +1,25 @@
+import Tools.VedU1Deep
+import Sparkle.Core.CircuitMonad
+import Sparkle.Core.CircuitDo
+namespace Tests.Gaa.HDcmp3
+open Lean Elab Command Term Meta
+open Sparkle.Core.Domain Sparkle.Core.Signal Sparkle.Core
+open Tools.VedU1Contract Tools.VedU1Entry Tools.VedU1Deep
+attribute [local simp] Tools.VedU1Lemmas.ult_decide Tools.VedU1Lemmas.ule_decide
+def sig (en : Signal defaultDomain Bool) (d : Signal defaultDomain (BitVec 4)) : Signal defaultDomain (BitVec 4) :=
+  circuit do
+    let h0 ← Signal.reg (BitVec.ofNat 4 0)
+    let h1 ← Signal.reg (BitVec.ofNat 4 0)
+    let h2 ← Signal.reg (BitVec.ofNat 4 0)
+    let r0 := (h0 : Signal defaultDomain (BitVec 4))
+    let r1 := (h1 : Signal defaultDomain (BitVec 4))
+    let r2 := (h2 : Signal defaultDomain (BitVec 4))
+    let en2 := (d === (Signal.pure (BitVec.ofNat 4 3) : Signal defaultDomain (BitVec 4)) : Signal defaultDomain Bool)
+    h0 <~ (Signal.mux en2 (r0 + d) r0 : Signal defaultDomain (BitVec 4))
+    h1 <~ (Signal.mux en2 (r1 + d) r1 : Signal defaultDomain (BitVec 4))
+    h2 <~ (Signal.mux en2 (r2 + d) r2 : Signal defaultDomain (BitVec 4))
+    return r0
+set_option sparkle.deepNoNative true in
+#verify_elab_deep sig
+#ved_u1_deep sig
+end Tests.Gaa.HDcmp3
