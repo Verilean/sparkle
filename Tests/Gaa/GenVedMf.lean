@@ -1,8 +1,9 @@
 import Tools.VedU1Deep
 import Sparkle.Gaa.GenExamples
+import Sparkle.Gaa.AxiomCheck
 
 /-!
-  The generated `mfSig` through the returned-IR check: `#verify_elab_deep` +
+  The generated `mfSig` (two compatible rules that fire in the same cycle) through the returned-IR check: `#verify_elab_deep` +
   `#ved_u1_deep` (U1Stmt), joined with the general T4 in one endpoint theorem.
 -/
 
@@ -28,8 +29,6 @@ theorem mf_endpoint :
       U1Stmt mfSig.ved_contract mfSig.ved_mod mfSig :=
   ⟨mfSig.T4, mfSig.ved_u1⟩
 
-#print axioms mfSig.T4
-#print axioms mfSig.ved_u1
-#print axioms mf_endpoint
+#gaa_assert_axioms mfSig.eq_toSignal mfSig.T4 mfSig.ved_u1 mf_endpoint
 
 end Tests.Gaa.GenVedMf
