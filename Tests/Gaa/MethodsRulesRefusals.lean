@@ -1,4 +1,5 @@
 import Sparkle.Gaa.MethodsRulesFifo
+import Sparkle.Gaa.AxiomCheck
 
 /-!
   GAA unit E, part 2: the refusals of the frozen design (§4) as source-located errors of
@@ -91,6 +92,7 @@ rules module Peek do
   reg r : BitVec 8 := 0#8
   method peek : BitVec 8 := r@1
   method peek0 : BitVec 8 := r
+  method idp (a : BitVec 8) : BitVec 8 := a
   method put (v : BitVec 8) => r <~@1 v
 
 /-- error: rules do: refused: the returned value method reads register 0 at port 1 -/
@@ -99,6 +101,14 @@ rules rp1 (go : Bool) do
   inst p : Peek
   rule a when go => p.put 1
   return p.peek
+
+-- also through an argument of another value method
+/-- error: rules do: refused: the returned value method reads register 0 at port 1 -/
+#guard_msgs in
+rules rp3 (go : Bool) do
+  inst p : Peek
+  rule a when go => p.put 1
+  return p.idp p.peek
 
 -- control: the same at port 0
 rules rp2 (go : Bool) do
@@ -243,5 +253,10 @@ rules module Ok do
 rules module Bad3 do
   reg r : BitVec 8 := 0#8
   rule a => r <~ 1
+
+-- the generated theorems of the accepted controls
+#gaa_assert_axioms sm3.flatten_sched sm3.flatten_out cw2.flatten_sched ce2.flatten_sched
+  rp2.flatten_sched rp2.flatten_out ab2.flatten_sched vd2.flatten_sched vd2.flatten_out
+  sm3.disjoint cw2.disjoint
 
 end Tests.Gaa.MethodsRulesRefusals
