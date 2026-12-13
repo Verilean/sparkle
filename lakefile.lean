@@ -2374,12 +2374,12 @@ lean_lib «Tests.Gaa.CoreTest» where
 lean_lib «Sparkle.Gaa.Gen» where
   roots := #[`Sparkle.Gaa.Gen, `Sparkle.Gaa.GenT4, `Sparkle.Gaa.GenCmd, `Sparkle.Gaa.Examples,
     `Sparkle.Gaa.GenExamples, `Sparkle.Gaa.GenP, `Sparkle.Gaa.GenPT4, `Sparkle.Gaa.GenPCmd,
-    `Sparkle.Gaa.GenPExamples, `Sparkle.Gaa.FifoCircuit]
+    `Sparkle.Gaa.GenPExamples, `Sparkle.Gaa.FifoCircuit, `Sparkle.Gaa.FifoSignal, `Sparkle.Gaa.GcdSignal, `Sparkle.Gaa.FifoHand]
 
 -- the generated circuits through the returned-IR check (VED U1) and the endpoint theorems
 lean_lib «Tests.Gaa.GenVed» where
   roots := #[`Tests.Gaa.GenVedCounter, `Tests.Gaa.GenVedGcd, `Tests.Gaa.GenVedPair, `Tests.Gaa.GenVedMf, `Tests.Gaa.GenCmdTest,
-    `Tests.Gaa.GenVedPFwd, `Tests.Gaa.GenVedPOw, `Tests.Gaa.GenVedFifo, `Tests.Gaa.GenPAxioms]
+    `Tests.Gaa.GenVedPFwd, `Tests.Gaa.GenVedPOw, `Tests.Gaa.GenVedFifo, `Tests.Gaa.ScratchPrint, `Tests.Gaa.ScratchA, `Tests.Gaa.ScratchB, `Tests.Gaa.ScratchC, `Tests.Gaa.GenPAxioms]
 
 -- the generated circuits through the JIT, against the `cycle` iterate
 lean_lib «Tests.Gaa.GenJitTest» where
