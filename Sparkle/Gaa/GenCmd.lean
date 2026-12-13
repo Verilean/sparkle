@@ -1,4 +1,5 @@
 import Sparkle.Gaa.GenT4
+import Sparkle.Gaa.GenP
 import Sparkle.Core.CircuitDo
 import Lean
 
@@ -25,7 +26,7 @@ namespace Sparkle.Gaa.Gen
 
 open Lean Elab Command Term Meta
 
-private def natOf (e : Expr) : MetaM Nat := do
+def natOf (e : Expr) : MetaM Nat := do
   let e ← whnfD e
   match e with
   | .lit (.natVal n) => return n
@@ -33,94 +34,109 @@ private def natOf (e : Expr) : MetaM Nat := do
     | some n => return n
     | none => throwError "gaa_circuit: expected a numeral, got {e}"
 
-private partial def listOf (e : Expr) : MetaM (List Expr) := do
+partial def listOf (e : Expr) : MetaM (List Expr) := do
   let e ← whnfD e
   match e.getAppFn, e.getAppArgs with
   | .const ``List.nil _, _ => return []
   | .const ``List.cons _, #[_, h, t] => return h :: (← listOf t)
   | _, _ => throwError "gaa_circuit: expected a literal list, got {e}"
 
-private def tyS (w : Nat) : MetaM (TSyntax `term) :=
+def tyS (w : Nat) : MetaM (TSyntax `term) :=
   `(Sparkle.Core.Signal.Signal Sparkle.Core.Domain.defaultDomain (BitVec $(quote w)))
 
-private def one1 : MetaM (TSyntax `term) := do
+def one1 : MetaM (TSyntax `term) := do
   `((Sparkle.Core.Signal.Signal.pure (BitVec.ofNat 1 1) : $(← tyS 1)))
 
-private def zero1 : MetaM (TSyntax `term) := do
+def zero1 : MetaM (TSyntax `term) := do
   `((Sparkle.Core.Signal.Signal.pure (BitVec.ofNat 1 0) : $(← tyS 1)))
 
 /-- Names of the generated local variables. -/
-private def regId (i : Nat) : Ident := mkIdent (Name.mkSimple s!"gaa_r{i}")
-private def wfId (k : Nat) : Ident := mkIdent (Name.mkSimple s!"gaa_wf{k}")
+def regId (i : Nat) : Ident := mkIdent (Name.mkSimple s!"gaa_r{i}")
+def wfId (k : Nat) : Ident := mkIdent (Name.mkSimple s!"gaa_wf{k}")
 
 /-- The 1-bit signal of a Bool signal. -/
-private def bv1T (b : TSyntax `term) : MetaM (TSyntax `term) := do
+def bv1T (b : TSyntax `term) : MetaM (TSyntax `term) := do
   `((Sparkle.Core.Signal.Signal.mux $b $(← one1) $(← zero1) : $(← tyS 1)))
 
 /-- Constructor and arguments of an expression of type `E Γ Δ w` (after `whnf`); refuses anything
 that is not a fully applied `E` constructor, before any argument is indexed. -/
-private def eCtor (e : Expr) : MetaM (Name × Array Expr) := do
+def eCtor (e : Expr) : MetaM (Name × Array Expr) := do
   let e ← whnfD e
   let .const c _ := e.getAppFn | throwError "gaa_circuit: not an E constructor: {e}"
   let some (.ctorInfo ci) := (← getEnv).find? c
     | throwError "gaa_circuit: not an E constructor: {e}"
-  unless ci.induct == ``E && e.getAppNumArgs == ci.numParams + ci.numFields do
+  unless (ci.induct == ``E || ci.induct == ``EP) && e.getAppNumArgs == ci.numParams + ci.numFields do
     throwError "gaa_circuit: not a fully applied E constructor: {e}"
   return (c, e.getAppArgs)
 
-/-- Syntax of the signal of expression `e`; `inp j` is the j-th port name. -/
-private partial def genE (ports : Array (TSyntax `term)) (e : Expr) : MetaM (TSyntax `term) := do
+/-- How a register read is emitted: the port constructor name for an `EP.regAt` (`none` for `E.reg`),
+the register index. -/
+abbrev RdF := Option Name → Nat → MetaM (TSyntax `term)
+
+/-- Reads of stage (a) expressions: the register's own signal. -/
+def rdE : RdF := fun _ k => pure (regId k)
+
+/-- Syntax of the signal of expression `e` (an `E` or an `EP`; the reads go through `rd`);
+`inp j` is the j-th port name. -/
+partial def genE (ports : Array (TSyntax `term)) (rd : RdF) (e : Expr) : MetaM (TSyntax `term) := do
   let (c, a) ← eCtor e
-  let sub (k : Nat) := genE ports a[k]!
-  let w ← (if c == ``E.reg || c == ``E.inp then pure 0 else natOf a[2]!)
+  let sub (k : Nat) := genE ports rd a[k]!
+  let w ← (if c.getString! == "reg" || c.getString! == "regAt" || c.getString! == "inp" then pure 0 else natOf a[2]!)
   let ty ← tyS w
   let bin (k : Nat) : MetaM (TSyntax `term × TSyntax `term) := return (← sub k, ← sub (k + 1))
-  match c with
-  | ``E.const =>
+  match c.getString! with
+  | "const" =>
     let v ← natOf a[3]!
     `((Sparkle.Core.Signal.Signal.pure (BitVec.ofNat $(quote w) $(quote v)) : $ty))
-  | ``E.reg =>
+  | "reg" =>
     let i ← whnfD a[2]!
     let k ← match i.getAppArgs with
       | #[_, v, _] => natOf v
       | _ => throwError "gaa_circuit: bad Fin {i}"
-    `($(regId k):ident)
-  | ``E.inp =>
+    rd none k
+  | "regAt" =>
+    let p ← whnfD a[2]!
+    let i ← whnfD a[3]!
+    let k ← match i.getAppArgs with
+      | #[_, v, _] => natOf v
+      | _ => throwError "gaa_circuit: bad Fin {i}"
+    rd p.constName? k
+  | "inp" =>
     let i ← whnfD a[2]!
     let k ← match i.getAppArgs with
       | #[_, v, _] => natOf v
       | _ => throwError "gaa_circuit: bad Fin {i}"
     unless k < ports.size do throwError "gaa_circuit: input index {k} out of range"
     return ports[k]!
-  | ``E.add => let (x, y) ← bin 3; `(($x + $y : $ty))
-  | ``E.sub => let (x, y) ← bin 3; `(($x - $y : $ty))
-  | ``E.mul => let (x, y) ← bin 3; `(($x * $y : $ty))
-  | ``E.and => let (x, y) ← bin 3; `(($x &&& $y : $ty))
-  | ``E.or => let (x, y) ← bin 3; `(($x ||| $y : $ty))
-  | ``E.xor => let (x, y) ← bin 3; `(($x ^^^ $y : $ty))
-  | ``E.shl =>
+  | "add" => let (x, y) ← bin 3; `(($x + $y : $ty))
+  | "sub" => let (x, y) ← bin 3; `(($x - $y : $ty))
+  | "mul" => let (x, y) ← bin 3; `(($x * $y : $ty))
+  | "and" => let (x, y) ← bin 3; `(($x &&& $y : $ty))
+  | "or" => let (x, y) ← bin 3; `(($x ||| $y : $ty))
+  | "xor" => let (x, y) ← bin 3; `(($x ^^^ $y : $ty))
+  | "shl" =>
     let (x, y) ← bin 3
     `((((· <<< ·) : BitVec $(quote w) → BitVec $(quote w) → BitVec $(quote w)) <$> $x <*> $y : $ty))
-  | ``E.shr =>
+  | "shr" =>
     let (x, y) ← bin 3
     `((((· >>> ·) : BitVec $(quote w) → BitVec $(quote w) → BitVec $(quote w)) <$> $x <*> $y : $ty))
-  | ``E.not => let x ← sub 3; `(((fun (v : BitVec $(quote w)) => ~~~v) <$> $x : $ty))
-  | ``E.neg => let x ← sub 3; `(((fun (v : BitVec $(quote w)) => -v) <$> $x : $ty))
-  | ``E.mux =>
+  | "not" => let x ← sub 3; `(((fun (v : BitVec $(quote w)) => ~~~v) <$> $x : $ty))
+  | "neg" => let x ← sub 3; `(((fun (v : BitVec $(quote w)) => -v) <$> $x : $ty))
+  | "mux" =>
     let c ← sub 3
     let t ← sub 4
     let f ← sub 5
     `((Sparkle.Core.Signal.Signal.mux
         (Sparkle.Core.Signal.Signal.beq $c $(← one1)) $t $f : $ty))
-  | ``E.eq => let (x, y) ← bin 3; bv1T (← `(Sparkle.Core.Signal.Signal.beq $x $y))
-  | ``E.lt => let (x, y) ← bin 3; bv1T (← `((BitVec.ult · ·) <$> $x <*> $y))
-  | ``E.le => let (x, y) ← bin 3; bv1T (← `((BitVec.ule · ·) <$> $x <*> $y))
-  | ``E.slt => let (x, y) ← bin 3; bv1T (← `((BitVec.slt · ·) <$> $x <*> $y))
-  | ``E.sle => let (x, y) ← bin 3; bv1T (← `((BitVec.sle · ·) <$> $x <*> $y))
-  | ``E.cat =>
+  | "eq" => let (x, y) ← bin 3; bv1T (← `(Sparkle.Core.Signal.Signal.beq $x $y))
+  | "lt" => let (x, y) ← bin 3; bv1T (← `((BitVec.ult · ·) <$> $x <*> $y))
+  | "le" => let (x, y) ← bin 3; bv1T (← `((BitVec.ule · ·) <$> $x <*> $y))
+  | "slt" => let (x, y) ← bin 3; bv1T (← `((BitVec.slt · ·) <$> $x <*> $y))
+  | "sle" => let (x, y) ← bin 3; bv1T (← `((BitVec.sle · ·) <$> $x <*> $y))
+  | "cat" =>
     let (x, y) ← bin 4
     `(($x ++ $y : $(← tyS ((← natOf a[2]!) + (← natOf a[3]!)))))
-  | ``E.slice =>
+  | "slice" =>
     let x ← sub 3
     let hi ← natOf a[4]!
     let lo ← natOf a[5]!
@@ -129,30 +145,30 @@ private partial def genE (ports : Array (TSyntax `term)) (e : Expr) : MetaM (TSy
   | _ => throwError "gaa_circuit: unsupported expression constructor {c}"
 
 /-- Guard syntax, mirroring `E.sigB`. -/
-private partial def genB (ports : Array (TSyntax `term)) (e : Expr) : MetaM (TSyntax `term) := do
+partial def genB (ports : Array (TSyntax `term)) (rd : RdF) (e : Expr) : MetaM (TSyntax `term) := do
   let (c, a) ← eCtor e
-  -- a function, not a value: a value `genE ports a[3]!` is a partial application whose argument
+  -- a function, not a value: a value `genE ports rd a[3]!` is a partial application whose argument
   -- `a[3]!` is evaluated when `bin` is built, i.e. for every constructor (panic on `E.inp`).
   let bin (_ : Unit) : MetaM (TSyntax `term × TSyntax `term) := do
-    return (← genE ports a[3]!, ← genE ports a[4]!)
-  match c with
-  | ``E.eq => let (x, y) ← bin (); `(Sparkle.Core.Signal.Signal.beq $x $y)
-  | ``E.lt => let (x, y) ← bin (); `((BitVec.ult · ·) <$> $x <*> $y)
-  | ``E.le => let (x, y) ← bin (); `((BitVec.ule · ·) <$> $x <*> $y)
-  | ``E.slt => let (x, y) ← bin (); `((BitVec.slt · ·) <$> $x <*> $y)
-  | ``E.sle => let (x, y) ← bin (); `((BitVec.sle · ·) <$> $x <*> $y)
-  | ``E.and => `($(← genB ports a[3]!) &&& $(← genB ports a[4]!))
-  | ``E.or => `($(← genB ports a[3]!) ||| $(← genB ports a[4]!))
-  | ``E.not => `(~~~$(← genB ports a[3]!))
-  | _ => `(Sparkle.Core.Signal.Signal.beq $(← genE ports e) $(← one1))
+    return (← genE ports rd a[3]!, ← genE ports rd a[4]!)
+  match c.getString! with
+  | "eq" => let (x, y) ← bin (); `(Sparkle.Core.Signal.Signal.beq $x $y)
+  | "lt" => let (x, y) ← bin (); `((BitVec.ult · ·) <$> $x <*> $y)
+  | "le" => let (x, y) ← bin (); `((BitVec.ule · ·) <$> $x <*> $y)
+  | "slt" => let (x, y) ← bin (); `((BitVec.slt · ·) <$> $x <*> $y)
+  | "sle" => let (x, y) ← bin (); `((BitVec.sle · ·) <$> $x <*> $y)
+  | "and" => `($(← genB ports rd a[3]!) &&& $(← genB ports rd a[4]!))
+  | "or" => `($(← genB ports rd a[3]!) ||| $(← genB ports rd a[4]!))
+  | "not" => `(~~~$(← genB ports rd a[3]!))
+  | _ => `(Sparkle.Core.Signal.Signal.beq $(← genE ports rd e) $(← one1))
 
 /-- Fin literal `⟨i, _⟩ : Fin Γ.length`. -/
-private def finLit (Γ : Expr) (i : Nat) : MetaM Expr := do
+def finLit (Γ : Expr) (i : Nat) : MetaM Expr := do
   let len ← mkAppM ``List.length #[Γ]
   let pf ← mkDecideProof (← mkAppM ``LT.lt #[mkNatLit i, len])
   return mkApp3 (mkConst ``Fin.mk) len (mkNatLit i) pf
 
-private def isTrue (e : Expr) : MetaM Bool := do
+def isTrue (e : Expr) : MetaM Bool := do
   match (← whnfD e).constName? with
   | some ``Bool.true => return true
   | some ``Bool.false => return false
@@ -183,7 +199,7 @@ def genSys (sys : Expr) (portNames : Array Ident) : MetaM (TSyntax `term) := do
   let mut wfs : Array (TSyntax `term) := #[]
   for k in [:rules.length] do
     let guard := rulesW[k]!.getAppArgs[2]!
-    let mut w ← genB ports guard
+    let mut w ← genB ports rdE guard
     for q in [:k] do
       let c ← isTrue (← mkAppM ``compatible #[rules[q]!, rules[k]!])
       unless c do
@@ -198,7 +214,7 @@ def genSys (sys : Expr) (portNames : Array Ident) : MetaM (TSyntax `term) := do
       let wr ← whnfD (mkApp rulesW[k]!.getAppArgs[3]! (← finLit ΓE i))
       if wr.isAppOfArity ``Option.some 2 then
         let e := wr.getAppArgs[1]!
-        rest ← `(Sparkle.Core.Signal.Signal.mux $(wfId k):ident $(← genE ports e) $rest)
+        rest ← `(Sparkle.Core.Signal.Signal.mux $(wfId k):ident $(← genE ports rdE e) $rest)
     nxt := nxt.push rest
   -- initial values
   let mut inits : Array (TSyntax `term) := #[]
@@ -216,7 +232,7 @@ def genSys (sys : Expr) (portNames : Array Ident) : MetaM (TSyntax `term) := do
     stmts := stmts.push (← `(cdoStmt| let $(wfId k):ident := ($(wfs[k]!) : Sparkle.Core.Signal.Signal Sparkle.Core.Domain.defaultDomain Bool)))
   for i in [:n] do
     stmts := stmts.push (← `(cdoStmt| $(hId i):ident <~ $(nxt[i]!)))
-  stmts := stmts.push (← `(cdoStmt| return $(← genE ports a[5]!)))
+  stmts := stmts.push (← `(cdoStmt| return $(← genE ports rdE a[5]!)))
   `(circuit do $stmts*)
 
 /-- `gaa_circuit f (x y …) := sys` -/
