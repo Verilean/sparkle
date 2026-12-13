@@ -55,7 +55,7 @@ scoped macro_rules
 declare_syntax_cat gaaStmt (behavior := both)
 declare_syntax_cat gaaItem (behavior := both)
 declare_syntax_cat gaaBinder
-declare_syntax_cat gaaTy
+declare_syntax_cat gaaTy (behavior := both)
 
 /-- `r <~ e`: write at port 0. -/
 syntax (name := stWrite) ident " <~ " (colGt term) (";")? : gaaStmt
@@ -484,6 +484,7 @@ structure RuleInfo where
   guard : Ex
   writes : Array Asg
   src : Syntax
+  calls : Array CallS := #[]
   deriving Inhabited
 
 /-- Process the statements of a block (rule body or branch) on top of the writes `asgs` of the path. -/
@@ -646,6 +647,92 @@ def tyWidth (ty : Syntax) : CommandElabM Nat := do
   | `(BitVec $n:num) => return n.getNat
   | _ => throwErrorAt ty "rules do: unsupported type `{txt ty}`; allowed: `Bool`, `BitVec n`"
 
+/-- Width of a method result type of `rules module`: `Bool` or `BitVec n`. -/
+def gaaTyWidth (ty : Syntax) : CommandElabM Nat := do
+  if ty.getKind == ``tyBool then return 1
+  else if ty.getKind == ``tyBv then return ty[1].isNatLit?.getD 0
+  else throwErrorAt ty "rules module: unsupported type `{txt ty}`; allowed: `Bool`, `BitVec n`"
+
+/-! ### Flattening at the level of the checked terms
+
+The same substitution as `EP.inst` / `EC.val` / `EC.gds` / `RuleC.toP` of the core, on `Ex`: a call is
+the method body with the arguments substituted and the registers placed at the instance's offset.  The
+generated theorems (`flatten_rule`, `flatten_out`) check by `rfl` that this is what `flatten` returns. -/
+
+/-- The children of a term without calls, in operand order. -/
+def Ex.children : Ex → List Ex
+  | .un _ _ a => [a]
+  | .bin _ _ a b => [a, b]
+  | .mux _ c t e => [c, t, e]
+  | .cat _ _ a b => [a, b]
+  | .slice _ a _ _ => [a]
+  | _ => []
+
+def Ex.mapChildren (f : Ex → Ex) : Ex → Ex
+  | .un op w a => .un op w (f a)
+  | .bin op w a b => .bin op w (f a) (f b)
+  | .mux w c t e => .mux w (f c) (f t) (f e)
+  | .cat w1 w2 a b => .cat w1 w2 (f a) (f b)
+  | .slice w a hi lo => .slice w (f a) hi lo
+  | e => e
+
+/-- `EP.inst`: registers placed at `off`, parameters replaced by `args`. -/
+partial def inlineEx (off : Nat) (args : Array Ex) : Ex → Ex
+  | .reg w i p => .reg w (i + off) p
+  | .inp _ j => args[j]!
+  | e => e.mapChildren (inlineEx off args)
+
+/-- `EC.val`: the calls replaced by the substituted bodies. -/
+partial def valOf (insts : Array InstInfo) : Ex → Ex
+  | .vcall ii mi _ args =>
+    let I := insts[ii]!
+    inlineEx I.off (args.toArray.map (valOf insts)) I.tpl.meths[mi]!.body
+  | .vvalid ii mi args =>
+    let I := insts[ii]!
+    inlineEx I.off (args.toArray.map (valOf insts)) I.tpl.meths[mi]!.guard
+  | e => e.mapChildren (valOf insts)
+
+/-- `EC.gds`: the guards of the value calls (after substitution), in the core's order. -/
+partial def gdsOf (insts : Array InstInfo) : Ex → List Ex
+  | .vcall ii mi _ args =>
+    let I := insts[ii]!
+    let m := I.tpl.meths[mi]!
+    inlineEx I.off (args.toArray.map (valOf insts)) m.guard ::
+      (List.range m.params.size).flatMap fun j =>
+        if m.guard.usesInp j || m.body.usesInp j then gdsOf insts args[j]! else []
+  | .vvalid ii mi args =>
+    let I := insts[ii]!
+    let m := I.tpl.meths[mi]!
+    (List.range m.params.size).flatMap fun j =>
+      if m.guard.usesInp j then gdsOf insts args[j]! else []
+  | e => e.children.flatMap (gdsOf insts)
+
+/-- `andAll`. -/
+def andAllEx : List Ex → Ex
+  | [] => .const 1 1
+  | [g] => g
+  | g :: gs => .bin "and" 1 g (andAllEx gs)
+
+/-- The flattened rule: guard and writes `(register, port, value)`, after the core's `RuleC.toP`. -/
+def flattenRule (insts : Array InstInfo) (guard : Ex) (writes : Array Asg) (calls : Array CallS) :
+    Ex × List (Nat × Nat × Ex) :=
+  let sorted := writes.qsort (·.reg < ·.reg)
+  let callGds := calls.toList.flatMap fun cl =>
+    let I := insts[cl.inst]!
+    let m := I.tpl.meths[cl.meth]!
+    inlineEx I.off (cl.args.map (valOf insts)) m.guard ::
+      (List.range m.params.size).flatMap fun j =>
+        if m.guard.usesInp j || m.writes.any (·.2.2.usesInp j) then gdsOf insts cl.args[j]! else []
+  let gds := valOf insts guard :: (gdsOf insts guard ++
+    sorted.toList.flatMap (fun a => gdsOf insts a.val) ++ callGds)
+  let ws := (writes.toList.map fun a => (a.reg, a.port, valOf insts a.val)) ++
+    calls.toList.flatMap fun cl =>
+      let I := insts[cl.inst]!
+      let m := I.tpl.meths[cl.meth]!
+      m.writes.toList.map fun (k, p, e) =>
+        (I.off + k, p, inlineEx I.off (cl.args.map (valOf insts)) e)
+  (andAllEx gds, ws)
+
 /-! ### The command -/
 
 structure RulesState where
@@ -669,6 +756,140 @@ def emitCircuit (isP : Bool) (f : Ident) (xs : Array Ident) (sysId : Ident) : Co
   let share := gaa.shareLets.get (← getOptions)
   emitCircuitDecls "rules do" isP f xs sysId fun sys xs =>
     if isP then genSysP sys xs share else genSys sys xs share
+
+/-- `NAME.Γ`, `NAME.Δ`, `NAME.init`. -/
+def emitHeader (f : Name) (st : RulesState) : CommandElabM (Ident × Ident × Ident) := do
+  let Γn := mkNameId (f ++ `Γ)
+  let Δn := mkNameId (f ++ `Δ)
+  let regW := st.ctx.regs.map (·.2)
+  let inW := st.ctx.inps.map (·.2)
+  let wordL (ws : Array Nat) : CommandElabM (TSyntax `term) := do
+    let els := ws.map nat
+    `([$els,*])
+  elabCommand (← `(command| abbrev $Γn : List Nat := $(← wordL regW)))
+  elabCommand (← `(command| abbrev $Δn : List Nat := $(← wordL inW)))
+  -- initial state
+  let initN := mkNameId (f ++ `init)
+  let allSame := st.inits.all (· == st.inits[0]!)
+  if allSame || st.inits.isEmpty then
+    let v := nat (st.inits[0]?.getD 0)
+    elabCommand (← `(command| def $initN : Sparkle.Gaa.St $Γn := fun _ => BitVec.ofNat _ $v))
+  else
+    let mut alts : Array (TSyntax ``Lean.Parser.Term.matchAlt) := #[]
+    for i in [:st.inits.size] do
+      alts := alts.push (← `(Lean.Parser.Term.matchAltExpr| | ⟨$(nat i), _⟩ => BitVec.ofNat _ $(nat st.inits[i]!)))
+    elabCommand (← `(command| def $initN : Sparkle.Gaa.St $Γn := fun i => match i with $alts:matchAlt*))
+  return (Γn, Δn, initN)
+
+/-- `fun i => match i with | ⟨0, _⟩ => rfl | …` over the `n` registers (proof of `∀ i, r.writes i = r'.writes i`). -/
+def writesEqProof (n : Nat) : CommandElabM (TSyntax `term) := do
+  let mut alts : Array (TSyntax ``Lean.Parser.Term.matchAlt) := #[]
+  for i in [:n] do
+    alts := alts.push (← `(Lean.Parser.Term.matchAltExpr| | ⟨$(nat i), _⟩ => rfl))
+  `(fun i => match i with $alts:matchAlt*)
+
+/-- A design with instances: the `RuleC` rules, the core's `flatten` (its refusals are the errors), the
+written-out flattened `SysP` and its circuit.
+
+Emitted (besides `NAME.Γ`, `NAME.Δ`, `NAME.init`): `NAME.ren.<f>`, `NAME.insts`, `NAME.design`,
+`NAME.ruleC.<r>`, `NAME.schedC`, `NAME.outC`, the flattened `NAME.rule.<r>`, `NAME.sched`, `NAME.out`,
+`NAME.sys`, and the theorems `NAME.flatten_rule.<r>`, `NAME.refusalFree`, `NAME.flatten_sched`,
+`NAME.flatten_out`, `NAME.disjoint`. -/
+def emitInstDesign (f : Name) (xs : Array Ident) (st : RulesState) (order : Array Nat)
+    (retSrc : Syntax) (retEx : Ex) : CommandElabM Unit := do
+  let insts := st.ctx.insts
+  let (Γn, Δn, initN) ← emitHeader f st
+  let designN := mkIdent (f ++ `design)
+  let instsN := mkIdent (f ++ `insts)
+  let M := `Sparkle.Gaa.Methods
+  -- placements, instances, design
+  let mut instTerms : Array (TSyntax `term) := #[]
+  for I in insts do
+    let renN := mkIdent (f ++ `ren ++ I.name)
+    let tG := mkIdent (I.tpl.id ++ `Γ)
+    elabCommand (← `(command| def $renN : $(mkIdent (M ++ `Ren)) $tG $Γn :=
+      $(mkIdent (M ++ `Ren.at)) $tG $Γn $(nat I.off) (by decide) (by decide)))
+    instTerms := instTerms.push (← `((⟨$(strLit I.name.toString), $(mkIdent I.tpl.id), $renN⟩ : $(mkIdent (M ++ `Inst)) $Γn)))
+  elabCommand (← `(command| def $instsN : List ($(mkIdent (M ++ `Inst)) $Γn) := [$instTerms,*]))
+  elabCommand (← `(command| def $designN : $(mkIdent (M ++ `Design)) $Γn :=
+    $(mkIdent (M ++ `Design.ofInsts)) $instsN))
+  let cc := some (designN, insts)
+  -- the rules with calls, checked by the core's `flatten`
+  let mut rcIds : Array Ident := #[]
+  for r in st.rls do
+    let rcN := mkIdent (f ++ `ruleC ++ r.name)
+    rcIds := rcIds.push rcN
+    let g ← emitF .ec cc Γn Δn r.guard
+    let mut ws : Array (TSyntax `term) := #[]
+    for a in r.writes do
+      let pt := mkIdent (if a.port == 1 then `Sparkle.Gaa.Port.p1 else `Sparkle.Gaa.Port.p0)
+      ws := ws.push (← `(⟨⟨$(nat a.reg), by decide⟩, $pt, $(← emitF .ec cc Γn Δn a.val)⟩))
+    let mut calls : Array (TSyntax `term) := #[]
+    for cl in r.calls do
+      let ce ← `(($designN).acs.get ⟨$(nat (calleeIdx insts cl.inst cl.meth)), by decide⟩)
+      let as ← cl.args.toList.mapM (emitF .ec cc Γn Δn)
+      calls := calls.push (← `((⟨$ce, $(← argFun as)⟩ : $(mkIdent (M ++ `ACall)) $Γn $Δn)))
+    elabCommand (← `(command| def $rcN : $(mkIdent (M ++ `RuleC)) $designN $Δn :=
+      $(mkIdent (M ++ `RuleC.ofList)) $designN $g [$ws,*] [$calls,*]))
+    if let some msg ← evalMsg (← `($(mkIdent (M ++ `RuleC.flattenMsg)) $rcN)) then
+      throwErrorAt r.src "rules do: {msg}"
+  -- the returned observations
+  let ow := nat retEx.width
+  let outCN := mkIdent (f ++ `outC)
+  elabCommand (← `(command| def $outCN : $(mkIdent (M ++ `EC)) $Γn $Δn $ow := $(← emitF .ec cc Γn Δn retEx)))
+  if let some msg ← evalMsg (← `($(mkIdent (M ++ `flattenOutMsg)) $designN $outCN)) then
+    throwErrorAt retSrc "rules do: {msg}"
+  -- the flattened rules, written out
+  let mut rpIds : Array Ident := #[]
+  let mut thIds : Array Ident := #[]
+  for r in st.rls, rcN in rcIds do
+    let rpN := mkIdent (f ++ `rule ++ r.name)
+    let thN := mkIdent (f ++ `flatten_rule ++ r.name)
+    rpIds := rpIds.push rpN
+    thIds := thIds.push thN
+    let (g, wl) := flattenRule insts r.guard r.writes r.calls
+    let ge ← emit true Γn Δn g
+    let mut ws : Array (TSyntax `term) := #[]
+    for (i, p, e) in wl do
+      let pt := mkIdent (if p == 1 then `Sparkle.Gaa.Port.p1 else `Sparkle.Gaa.Port.p0)
+      ws := ws.push (← `(⟨⟨$(nat i), by decide⟩, $pt, $(← emit true Γn Δn e)⟩))
+    elabCommand (← `(command| def $rpN : Sparkle.Gaa.RuleP $Γn $Δn :=
+      Sparkle.Gaa.RuleP.ofList $ge [$ws,*]))
+    elabCommand (← `(command| theorem $thN : $(mkIdent (M ++ `flattenOk)) $rcN = $rpN :=
+      $(mkIdent (M ++ `RuleP.ext_fin)) rfl $(← writesEqProof st.ctx.regs.size)))
+  let outN := mkIdent (f ++ `out)
+  elabCommand (← `(command| def $outN : Sparkle.Gaa.E $Γn $Δn $ow := $(← emit false Γn Δn (valOf insts retEx))))
+  -- the schedule
+  let schedCN := mkIdent (f ++ `schedC)
+  let schedN := mkIdent (f ++ `sched)
+  let freeN := mkIdent (f ++ `refusalFree)
+  let flN := mkIdent (f ++ `flatten_sched)
+  let foN := mkIdent (f ++ `flatten_out)
+  let rcS := order.map fun i => rcIds[i]!
+  let rpS := order.map fun i => rpIds[i]!
+  let thS := order.map fun i => thIds[i]!
+  elabCommand (← `(command| def $schedCN : List ($(mkIdent (M ++ `RuleC)) $designN $Δn) := [$rcS,*]))
+  elabCommand (← `(command| def $schedN : List (Sparkle.Gaa.RuleP $Γn $Δn) := [$rpS,*]))
+  elabCommand (← `(command| theorem $freeN : $(mkIdent (M ++ `refusalFree)) $schedCN = true := by decide +kernel))
+  elabCommand (← `(command| theorem $flN : $(mkIdent (M ++ `flattenAll)) $schedCN = .ok $schedN := by
+    rw [$(mkIdent (M ++ `flattenAll_of_free)) _ $freeN]
+    simp only [$schedCN:ident, $schedN:ident, List.map_cons, List.map_nil, $[$thS:ident],*]))
+  elabCommand (← `(command| theorem $foN : $(mkIdent (M ++ `flattenOut)) $designN $outCN = .ok $outN := by
+    unfold $(mkIdent (M ++ `flattenOut))
+    have h1 : ($outCN).reads.find? ($designN).owned = none := by decide +kernel
+    have h2 : (List.finRange ($Γn).length).find? (fun i => ($outCN).val.uses .p1 i) = none := by
+      decide +kernel
+    simp only [h1, h2]
+    rfl))
+  elabCommand (← `(command| theorem $(mkIdent (f ++ `disjoint)) :
+      $(mkIdent (M ++ `checkDisjoint)) $instsN = none := by decide +kernel))
+  -- the system, its circuit
+  let sysN := mkIdent (f ++ `sys)
+  elabCommand (← `(command| def $sysN : Sparkle.Gaa.Gen.SysP $Γn $Δn $ow := ⟨$initN, [$rpS,*], $outN⟩))
+  let namesN := mkIdent (f ++ `ruleNames)
+  let nmStrs : Array (TSyntax `term) := order.map fun i => Syntax.mkStrLit (toString st.rls[i]!.name)
+  elabCommand (← `(command| def $namesN : List String := [$nmStrs,*]))
+  emitCircuit true (mkIdent f) xs sysN
 
 def elabRules (stx : Syntax) : CommandElabM Unit := do
   let fid := stx[1]
@@ -713,6 +934,20 @@ def elabRules (stx : Syntax) : CommandElabM Unit := do
         throwErrorAt it[1] "rules do: `let {nm}` rebinds the let `{nm}`"
       let e ← elabEx st.ctx ⟨it[3]⟩ none
       st := { st with ctx := { st.ctx with lets := (nm, e) :: st.ctx.lets } }
+    else if k == ``itInst then
+      let nm := it[1].getId
+      if st.ctx.regs.any (·.1 == nm) || st.ctx.inps.any (·.1 == nm) || st.ctx.lets.any (·.1 == nm) ||
+          st.ctx.insts.any (·.name == nm) then
+        throwErrorAt it[1] "rules do: duplicate declaration of `{nm}`"
+      let tid ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo it[3]
+      let some tpl := findTpl? (← getEnv) tid
+        | throwErrorAt it[3] "rules do: `{tid}` is not a module template (declared with `rules module`)"
+      let off := st.ctx.regs.size
+      st := { st with
+        ctx := { st.ctx with
+          regs := st.ctx.regs ++ tpl.regs.map fun (r, w) => (nm ++ r, w)
+          insts := st.ctx.insts.push ⟨nm, tpl, off⟩ }
+        inits := st.inits ++ tpl.inits }
     else if k == ``itRule then
       let nm := it[1].getId
       unless nm.isAtomic do
@@ -724,16 +959,20 @@ def elabRules (stx : Syntax) : CommandElabM Unit := do
         unless g.width == 1 do
           throwErrorAt it[2][1] "rules do: the guard `{txt it[2][1]}` has {g.width} bit(s), a 1-bit guard is needed"
         pure g
-      let asgs ← elabBlock st.ctx nm #[] it[4].getArgs
+      let ref ← IO.mkRef (#[] : Array CallS)
+      let asgs ← elabBlock { st.ctx with callsRef := some ref } nm #[] it[4].getArgs
+      let calls ← ref.get
+      if g.hasValid || asgs.any (·.val.hasValid) || calls.any (·.args.any (·.hasValid)) then
+        throwErrorAt it[1] "rules do: `f.m.valid` is only allowed in `return` (rule `{nm}`)"
       if g == .const 1 0 then
         logWarningAt it[1] m!"rules do: rule `{nm}` never fires: its guard is the literal `false`"
-      st := { st with rls := st.rls.push ⟨nm, g, asgs, it[1]⟩ }
+      st := { st with rls := st.rls.push ⟨nm, g, asgs, it[1], calls⟩ }
     else if k == ``itSched then
       if st.sched.isSome then throwErrorAt it "rules do: more than one `schedule`"
       st := { st with sched := some (it, it[2].getSepArgs) }
     else if k == ``itRet then
       if st.ret.isSome then throwErrorAt it "rules do: more than one `return`"
-      let e ← elabEx st.ctx ⟨it[1]⟩ none
+      let e ← elabEx { st.ctx with inReturn := true } ⟨it[1]⟩ none
       if e.hasP1 then
         throwErrorAt it[1] "rules do: a port-1 read in `return` is refused: `{txt it[1]}` is observed at the cycle start, only port-0 reads (`r` or `r@0`) are allowed"
       st := { st with ret := some (it, e) }
@@ -755,30 +994,14 @@ def elabRules (stx : Syntax) : CommandElabM Unit := do
     ((List.range st.rls.size).filter (fun i => !order.contains i)).map (fun i => st.rls[i]!.name)
   unless st.sched.isNone || missing.isEmpty do
     throwErrorAt schedStx "rules do: the schedule is missing the rule(s) {", ".intercalate (missing.map toString)}"
-  let some (_, retEx) := st.ret | throwErrorAt fid "rules do: missing `return`"
+  let some (retSrc, retEx) := st.ret | throwErrorAt fid "rules do: missing `return`"
+  if !st.ctx.insts.isEmpty then
+    emitInstDesign f xs st order retSrc retEx
+    return
   -- port-1 use anywhere in a rule: the ported system
   let isP := st.rls.any fun r =>
     r.guard.hasP1 || r.writes.any fun a => a.port == 1 || a.val.hasP1
-  let Γn := mkNameId (f ++ `Γ)
-  let Δn := mkNameId (f ++ `Δ)
-  let regW := st.ctx.regs.map (·.2)
-  let inW := st.ctx.inps.map (·.2)
-  let wordL (ws : Array Nat) : CommandElabM (TSyntax `term) := do
-    let els := ws.map nat
-    `([$els,*])
-  elabCommand (← `(command| abbrev $Γn : List Nat := $(← wordL regW)))
-  elabCommand (← `(command| abbrev $Δn : List Nat := $(← wordL inW)))
-  -- initial state
-  let initN := mkNameId (f ++ `init)
-  let allSame := st.inits.all (· == st.inits[0]!)
-  if allSame || st.inits.isEmpty then
-    let v := nat (st.inits[0]?.getD 0)
-    elabCommand (← `(command| def $initN : Sparkle.Gaa.St $Γn := fun _ => BitVec.ofNat _ $v))
-  else
-    let mut alts : Array (TSyntax ``Lean.Parser.Term.matchAlt) := #[]
-    for i in [:st.inits.size] do
-      alts := alts.push (← `(Lean.Parser.Term.matchAltExpr| | ⟨$(nat i), _⟩ => BitVec.ofNat _ $(nat st.inits[i]!)))
-    elabCommand (← `(command| def $initN : Sparkle.Gaa.St $Γn := fun i => match i with $alts:matchAlt*))
+  let (Γn, Δn, initN) ← emitHeader f st
   -- rules
   let mut ruleIds : Array Ident := #[]
   for r in st.rls do
@@ -816,6 +1039,157 @@ def elabRules (stx : Syntax) : CommandElabM Unit := do
   let nmStrs : Array (TSyntax `term) := order.map fun i => Syntax.mkStrLit (toString st.rls[i]!.name)
   elabCommand (← `(command| def $namesN : List String := [$nmStrs,*]))
   emitCircuit isP (mkIdent f) xs sysN
+
+/-- Arguments of `Template.sk` / `Inst.sk` for a template: value methods, action methods, nested. -/
+def skArgs (t : TplInfo) : CommandElabM (TSyntax `term × TSyntax `term × TSyntax `term) := do
+  let vms ← (t.meths.filter (!·.isAction)).mapM fun m => do
+    `(($(strLit m.name.toString), $(← natListTerm (m.params.toList.map (·.2))), $(nat m.w),
+        [$(m.calls.toArray.map strLit),*]))
+  let ams ← (t.meths.filter (·.isAction)).mapM fun m => do
+    `(($(strLit m.name.toString), $(← natListTerm (m.params.toList.map (·.2))),
+        [$(m.calls.toArray.map strLit),*]))
+  return (← `([$vms,*]), ← `([$ams,*]), ← `([$(t.nested.toArray.map strLit),*]))
+
+def skTemplate (t : TplInfo) : CommandElabM (TSyntax `term) := do
+  let (v, a, n) ← skArgs t
+  `(Sparkle.Gaa.Methods.Template.sk $(strLit t.tname) $v $a $n)
+
+/-- The templates reachable from `t` through `nested`, found by their `Template.name`. -/
+partial def reachableTpls (env : Environment) (t : TplInfo) : Array TplInfo := Id.run do
+  let st := tplExt.getState env
+  let mut seen : Array TplInfo := #[]
+  let mut todo : List String := t.nested
+  let mut fuel := 100
+  while fuel > 0 do
+    fuel := fuel - 1
+    match todo with
+    | [] => break
+    | n :: rest =>
+      todo := rest
+      if n == t.tname || seen.any (·.tname == n) then continue
+      match (st.toList.find? (·.2.tname == n)).map (·.2) with
+      | some i => seen := seen.push i; todo := i.nested ++ todo
+      | none => pure ()
+  return seen
+
+def elabModule (stx : Syntax) : CommandElabM Unit := do
+  let fid := stx[2]
+  let f := fid.getId
+  unless f.isAtomic do
+    throwErrorAt fid "rules module: the name `{f}` must be a plain identifier"
+  let fullId := (← getCurrNamespace) ++ f
+  let items := stx[4].getArgs
+  let mnames : Array Name := items.filterMap fun it =>
+    if it.getKind == ``itMethA || it.getKind == ``itMethV then some it[1].getId else none
+  let callLog ← IO.mkRef (#[] : Array String)
+  let mut ctx : Ctx := { tplMeths := mnames, tplName := f.toString, callLog := some callLog }
+  let mut inits : Array Nat := #[]
+  let mut meths : Array MethInfo := #[]
+  let mut nested : List String := []
+  for it in items do
+    let k := it.getKind
+    if k == ``itReg then
+      let nm := it[1].getId
+      if ctx.regs.any (·.1 == nm) then
+        throwErrorAt it[1] "rules module: duplicate declaration of `{nm}`"
+      let w ← tyWidth it[3]
+      let e ← elabEx {} ⟨it[5]⟩ (some w)
+      let .const ew v := e | throwErrorAt it[5] "rules module: the initial value of `{nm}` must be a literal"
+      unless ew == w do
+        throwErrorAt it[5] "rules module: width mismatch in the initial value of `{nm}`: {w} bit(s) against {ew}"
+      ctx := { ctx with regs := ctx.regs.push (nm, w) }
+      inits := inits.push v
+    else if k == ``itLet then
+      let nm := it[1].getId
+      if ctx.regs.any (·.1 == nm) then
+        throwErrorAt it[1] "rules module: `let {nm}` shadows the register `{nm}`"
+      if ctx.lets.any (·.1 == nm) then
+        throwErrorAt it[1] "rules module: `let {nm}` rebinds the let `{nm}`"
+      let e ← elabEx ctx ⟨it[3]⟩ none
+      ctx := { ctx with lets := (nm, e) :: ctx.lets }
+    else if k == ``itInst then
+      -- an instance inside a template: not in this version (the core's `checkTemplates` refuses it)
+      let tid ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo it[3]
+      if tid == fullId then
+        nested := nested ++ [f.toString]
+      else
+        let some tpl := findTpl? (← getEnv) tid
+          | throwErrorAt it[3] "rules module: `{tid}` is not a module template (declared with `rules module`)"
+        nested := nested ++ [tpl.tname]
+    else if k == ``itMethA || k == ``itMethV then
+      let isA := k == ``itMethA
+      let mname := it[1].getId
+      if meths.any (·.name == mname) then
+        throwErrorAt it[1] "rules module: duplicate method `{mname}`"
+      let mut params : Array (Name × Nat) := #[]
+      for b in it[2].getArgs do
+        let w ← tyWidth b[3]
+        for x in b[1].getArgs do
+          let pn := x.getId
+          if params.any (·.1 == pn) || ctx.regs.any (·.1 == pn) || ctx.lets.any (·.1 == pn) then
+            throwErrorAt x "rules module: duplicate declaration of `{pn}`"
+          params := params.push (pn, w)
+      let mctx := { ctx with inps := params }
+      callLog.set #[]
+      let whenIdx := if isA then 3 else 5
+      let g ← if it[whenIdx].getNumArgs == 0 then pure (Ex.const 1 1) else do
+        let g ← elabEx mctx ⟨it[whenIdx][1]⟩ (some 1)
+        unless g.width == 1 do
+          throwErrorAt it[whenIdx][1] "rules module: the guard `{txt it[whenIdx][1]}` has {g.width} bit(s), a 1-bit guard is needed"
+        pure g
+      if isA then
+        let asgs ← elabBlock mctx mname #[] it[5].getArgs
+        let wl : Array (Nat × Nat × Ex) := asgs.map (fun a => (a.reg, a.port, a.val))
+        let cl := (← callLog.get).toList
+        let m : MethInfo := { name := mname, isAction := true, params := params, guard := g, writes := wl, calls := cl }
+        meths := meths.push m
+      else
+        let w ← gaaTyWidth it[4]
+        let body ← elabEx mctx ⟨it[7]⟩ (some w)
+        unless body.width == w do
+          throwErrorAt it[7] "rules module: width mismatch in method `{mname}`: the result has {w} bit(s), `{txt it[7]}` has {body.width}"
+        let cl := (← callLog.get).toList
+        let m : MethInfo := { name := mname, isAction := false, params := params, w := w, guard := g, body := body, calls := cl }
+        meths := meths.push m
+    else
+      throwErrorAt it "rules module: only `reg`, `let`, `inst` and `method` items are allowed in a module, not `{txt it}`"
+  let info : TplInfo := { id := fullId, tname := f.toString, regs := ctx.regs, inits := inits, meths := meths, nested := nested }
+  -- the core's declaration checks (`Template.check`, `checkTemplates`) on what the source says
+  let env ← getEnv
+  let others ← (reachableTpls env info).mapM skTemplate
+  let reg ← `([$(← skTemplate info), $others,*])
+  if let some msg ← evalMsg (← `(Sparkle.Gaa.Methods.checkTemplatesMsg $reg)) then
+    throwErrorAt fid "rules module: {msg}"
+  -- emission
+  let Γn := mkIdent (f ++ `Γ)
+  elabCommand (← `(command| abbrev $Γn : List Nat := $(← natListTerm (ctx.regs.toList.map (·.2)))))
+  elabCommand (← `(command| def $(mkIdent (f ++ `inits)) : List Nat := $(← natListTerm inits.toList)))
+  let mut vmIds : Array Ident := #[]
+  let mut amIds : Array Ident := #[]
+  for m in meths do
+    let mid := mkIdent (f ++ `method ++ m.name)
+    let Δm ← natListTerm (m.params.toList.map (·.2))
+    let g ← emit true Γn Δm m.guard
+    if m.isAction then
+      amIds := amIds.push mid
+      let mut ws : Array (TSyntax `term) := #[]
+      for (i, p, e) in m.writes do
+        let pt := mkIdent (if p == 1 then `Sparkle.Gaa.Port.p1 else `Sparkle.Gaa.Port.p0)
+        ws := ws.push (← `(⟨⟨$(nat i), by decide⟩, $pt, $(← emit true Γn Δm e)⟩))
+      elabCommand (← `(command| def $mid : Sparkle.Gaa.Methods.AMeth $Γn :=
+        { name := $(strLit m.name.toString), params := $Δm, guard := $g, writes := [$ws,*] }))
+    else
+      vmIds := vmIds.push mid
+      elabCommand (← `(command| def $mid : Sparkle.Gaa.Methods.VMeth $Γn :=
+        { name := $(strLit m.name.toString), params := $Δm, w := $(nat m.w), guard := $g,
+          body := $(← emit true Γn Δm m.body) }))
+  elabCommand (← `(command| def $(mkIdent f) : Sparkle.Gaa.Methods.Template :=
+    { name := $(strLit f.toString), regs := $Γn,
+      regNames := [$(ctx.regs.map fun r => strLit r.1.toString),*],
+      vms := [$vmIds,*], ams := [$amIds,*], nested := [$(nested.toArray.map strLit),*] }))
+  modifyEnv fun env => tplExt.addEntry env info
+
+@[command_elab rulesModCmd] def elabRulesModCmd : CommandElab := fun stx => elabModule stx
 
 @[command_elab rulesCmd] def elabRulesCmd : CommandElab := fun stx => elabRules stx
 

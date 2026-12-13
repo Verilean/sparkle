@@ -2361,7 +2361,7 @@ lean_lib «Sparkle.Gaa» where
   roots := #[`Sparkle.Gaa.Core, `Sparkle.Gaa.Theorems, `Sparkle.Gaa.Ports, `Sparkle.Gaa.PortsTheorems,
     `Sparkle.Gaa.Fifo, `Sparkle.Gaa.FifoTheorems,
     `Sparkle.Gaa.Methods, `Sparkle.Gaa.MethodsTheorems,
-    `Sparkle.Gaa.MethodsContext, `Sparkle.Gaa.MethodsFifo, `Sparkle.Gaa.MethodsFifoLemmas, `Sparkle.Gaa.MethodsPipe,
+    `Sparkle.Gaa.MethodsSurface, `Sparkle.Gaa.MethodsContext, `Sparkle.Gaa.MethodsFifo, `Sparkle.Gaa.MethodsFifoLemmas, `Sparkle.Gaa.MethodsPipe,
     `Sparkle.Gaa.MethodsPipeTheorems, `Sparkle.Gaa.MethodsPipeLocal]
 
 lean_lib «Sparkle.Gaa.MethodsGen» where
@@ -2437,7 +2437,8 @@ lean_lib «Tests.Gaa.InvTest» where
 
 -- GAA unit B: `rules do` surface syntax, conflict table, lint; examples and controls
 lean_lib «Sparkle.Gaa.RulesDo» where
-  roots := #[`Sparkle.Gaa.RulesDo, `Sparkle.Gaa.RulesDoConflicts, `Sparkle.Gaa.RulesDoExamples]
+  roots := #[`Sparkle.Gaa.RulesDo, `Sparkle.Gaa.RulesDoConflicts, `Sparkle.Gaa.RulesDoExamples,
+    `Sparkle.Gaa.MethodsRulesFifo, `Sparkle.Gaa.MethodsRulesPipe]
 
 lean_lib «Tests.Gaa.RulesDo» where
   roots := #[`Tests.Gaa.RulesDoRefusals, `Tests.Gaa.RulesDoControls, `Tests.Gaa.RulesDoLines, `Tests.Gaa.RulesDo20,
