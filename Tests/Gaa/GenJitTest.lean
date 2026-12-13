@@ -20,6 +20,7 @@ namespace Tests.Gaa.GenJitTest
 #sim counterSig
 #sim gcdSig
 #sim pairSig
+#sim mfSig
 
 /-- The input valuation `vals` (one number per input, in order). -/
 def mkIn (Δ : List Nat) (vals : List Nat) : In Δ := fun j => BitVec.ofNat _ (vals.getD j.val 0)
@@ -65,6 +66,9 @@ def gcdIns : List (List Nat) :=
   ((List.range cycles).zip (rands 11 cycles)).map fun (t, r) =>
     let load := if t = 0 ∨ t = 20 ∨ t = 41 then 1 else 0
     [load, 1 + r % 255, 1 + (r / 256) % 255]
+
+def mfIns : List (List Nat) :=
+  (rands 17 cycles).map fun r => [r % 2, (r / 2) % 2]
 
 def pairIns : List (List Nat) :=
   (rands 13 cycles).map fun r => [r % 2, (r / 2) % 2, (r / 4) % 2, (r / 8) % 256]
@@ -125,12 +129,30 @@ def runPair (ok : IO.Ref Bool) : IO Unit := do
     IO.println "  ✗ pair: fewer than 4 cycles with two firing rules"
     ok.set false
 
+def runMf (ok : IO.Ref Bool) : IO Unit := do
+  let (want, multi) := refRun mfSys mfIns
+  let sim ← mfSig.Sim.load
+  let mut t := 0
+  for (vals, w) in mfIns.zip want do
+    let inp : mfSig.Sim.SimInput :=
+      { _gen_ea := BitVec.ofNat 1 (vals.getD 0 0), _gen_eb := BitVec.ofNat 1 (vals.getD 1 0) }
+    Sparkle.Core.Sim.Sim.step sim inp
+    let o ← Sparkle.Core.Sim.Sim.read sim
+    check "mf" ok t o.out.toNat w.toNat
+    t := t + 1
+  sim.destroy
+  IO.println s!"  mf: {cycles} cycles compared, {multi} cycles with two rules firing"
+  if multi < 4 then
+    IO.println "  ✗ mf: fewer than 4 cycles with two firing rules"
+    ok.set false
+
 def main : IO UInt32 := do
   IO.println "=== GAA generated circuits: JIT vs cycle iterate ==="
   let ok ← IO.mkRef true
   runCounter ok
   runGcd ok
   runPair ok
+  runMf ok
   if ← ok.get then
     IO.println "ALL PASS"
     return 0

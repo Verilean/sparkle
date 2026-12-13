@@ -1,5 +1,6 @@
 import Tools.VedU1Deep
 import Sparkle.Gaa.GenExamples
+import Sparkle.Gaa.AxiomCheck
 
 /-!
   The generated `gcdSig` through the returned-IR check: `#verify_elab_deep` +
@@ -28,8 +29,6 @@ theorem gcd_endpoint :
       U1Stmt gcdSig.ved_contract gcdSig.ved_mod gcdSig :=
   ⟨gcdSig.T4, gcdSig.ved_u1⟩
 
-#print axioms gcdSig.T4
-#print axioms gcdSig.ved_u1
-#print axioms gcd_endpoint
+#gaa_assert_axioms gcdSig.eq_toSignal gcdSig.T4 gcdSig.ved_u1 gcd_endpoint
 
 end Tests.Gaa.GenVedGcd

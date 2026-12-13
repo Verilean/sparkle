@@ -1,5 +1,6 @@
 import Tools.VedU1Deep
 import Sparkle.Gaa.GenExamples
+import Sparkle.Gaa.AxiomCheck
 
 /-!
   The generated `counterSig` through the returned-IR check: `#verify_elab_deep` +
@@ -28,8 +29,6 @@ theorem counter_endpoint :
       U1Stmt counterSig.ved_contract counterSig.ved_mod counterSig :=
   ⟨counterSig.T4, counterSig.ved_u1⟩
 
-#print axioms counterSig.T4
-#print axioms counterSig.ved_u1
-#print axioms counter_endpoint
+#gaa_assert_axioms counterSig.eq_toSignal counterSig.T4 counterSig.ved_u1 counter_endpoint
 
 end Tests.Gaa.GenVedCounter
