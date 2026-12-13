@@ -157,6 +157,85 @@ theorem sched_flatten : flattenAll schedC = .ok Fifo.fifoSched := by
   simp only [schedC, flattenAll, deq_flatten, enq_flatten]
   rfl
 
+/-! ### The effect of the methods on the abstract queue -/
+
+/-- `head` and `count` at their widths. -/
+def hh (t : St G) : BitVec 2 := t H
+def cc (t : St G) : BitVec 3 := t C
+
+/-- The slot `enq` writes, given whether a `deq` happened before it in the cycle. -/
+def idxG (dk : Bool) (t : St G) : BitVec 2 :=
+  (if dk then hh t + 1#2 else hh t) + ((if dk then cc t - 1#3 else cc t).extractLsb' 0 2)
+
+/-- The FIFO state after an optional `deq` (port 0) and an optional `enq ed` (port 1, seeing the
+`deq`).  The write formulas are those of the template. -/
+def nextG (dk ek : Bool) (ed : BitVec 32) (t : St G) : St G
+  | ⟨0, _⟩ => if dk then hh t + 1#2 else hh t
+  | ⟨1, _⟩ => if ek then (if dk then cc t - 1#3 else cc t) + 1#3 else (if dk then cc t - 1#3 else cc t)
+  | ⟨2, _⟩ => if ek then (if (if idxG dk t = 0#2 then 1#1 else 0#1) = 1#1 then ed else t D0) else t D0
+  | ⟨3, _⟩ => if ek then (if (if idxG dk t = 1#2 then 1#1 else 0#1) = 1#1 then ed else t D1) else t D1
+  | ⟨4, _⟩ => if ek then (if (if idxG dk t = 2#2 then 1#1 else 0#1) = 1#1 then ed else t D2) else t D2
+  | ⟨5, _⟩ => if ek then (if (if idxG dk t = 3#2 then 1#1 else 0#1) = 1#1 then ed else t D3) else t D3
+
+/-- `Fifo.nextS` is `nextG` with the events of the FIFO rules. -/
+theorem nextS_eq_nextG (s : St G) (x : In Fifo.Δ) :
+    Fifo.nextS s x = nextG (Fifo.deqOk s x) (Fifo.enqOk s x) (Fifo.xED x) s := by
+  funext i
+  match i with
+  | ⟨0, _⟩ => rfl | ⟨1, _⟩ => rfl | ⟨2, _⟩ => rfl | ⟨3, _⟩ => rfl | ⟨4, _⟩ => rfl | ⟨5, _⟩ => rfl
+
+/-- The head of the queue of a FIFO state. -/
+def firstVal (t : St G) : BitVec 32 :=
+  if (if hh t = 0#2 then 1#1 else 0#1) = 1#1 then t D0 else
+    if (if hh t = 1#2 then 1#1 else 0#1) = 1#1 then t D1 else
+      if (if hh t = 2#2 then 1#1 else 0#1) = 1#1 then t D2 else t D3
+
+/-- One step of the queue: an optional `deq`, then an optional `enq`. -/
+theorem queueG_step (hd : BitVec 2) (c : BitVec 3) (d0 d1 d2 d3 ed : BitVec 32) (dk ek : Bool)
+    (hc : c ≤ 4#3) (hdk : dk = true → c ≠ 0#3)
+    (hek : ek = true → (if dk then c - 1#3 else c) ≠ 4#3) :
+    Fifo.queueM (if dk then hd + 1#2 else hd)
+      (if ek then (if dk then c - 1#3 else c) + 1#3 else (if dk then c - 1#3 else c))
+      (if ek then (if (if (if dk then hd + 1#2 else hd) +
+          (BitVec.extractLsb' 0 2 (if dk then c - 1#3 else c)) = 0#2 then 1#1 else 0#1) = 1#1
+          then ed else d0) else d0)
+      (if ek then (if (if (if dk then hd + 1#2 else hd) +
+          (BitVec.extractLsb' 0 2 (if dk then c - 1#3 else c)) = 1#2 then 1#1 else 0#1) = 1#1
+          then ed else d1) else d1)
+      (if ek then (if (if (if dk then hd + 1#2 else hd) +
+          (BitVec.extractLsb' 0 2 (if dk then c - 1#3 else c)) = 2#2 then 1#1 else 0#1) = 1#1
+          then ed else d2) else d2)
+      (if ek then (if (if (if dk then hd + 1#2 else hd) +
+          (BitVec.extractLsb' 0 2 (if dk then c - 1#3 else c)) = 3#2 then 1#1 else 0#1) = 1#1
+          then ed else d3) else d3)
+    = (if dk then (Fifo.queueM hd c d0 d1 d2 d3).tail else Fifo.queueM hd c d0 d1 d2 d3) ++
+        (if ek then [ed] else []) := by
+  have hh := Fifo.bv2_cases hd
+  have hc' := Fifo.bv3_cases c hc
+  rcases hh with rfl | rfl | rfl | rfl <;> rcases hc' with rfl | rfl | rfl | rfl | rfl <;>
+    cases dk <;> cases ek <;> simp_all [Fifo.queueM, List.range_succ]
+
+/-- The queue of `nextG`. -/
+theorem queue_nextG (t : St G) (ed : BitVec 32) (dk ek : Bool) (hc : cc t ≤ 4#3)
+    (hdk : dk = true → cc t ≠ 0#3) (hek : ek = true → (if dk then cc t - 1#3 else cc t) ≠ 4#3) :
+    Fifo.queue (nextG dk ek ed t) =
+      (if dk then (Fifo.queue t).tail else Fifo.queue t) ++ (if ek then [ed] else []) := by
+  rw [Fifo.queue_eq, Fifo.queue_eq]
+  exact queueG_step (t H) (t C) (t D0) (t D1) (t D2) (t D3) ed dk ek hc hdk hek
+
+/-- `count ≤ 4` is preserved by an optional `deq` and an optional `enq` that respect the guards. -/
+theorem inv_nextG (t : St G) (ed : BitVec 32) (dk ek : Bool) (hc : cc t ≤ 4#3)
+    (hdk : dk = true → cc t ≠ 0#3) (hek : ek = true → (if dk then cc t - 1#3 else cc t) ≠ 4#3) :
+    cc (nextG dk ek ed t) ≤ 4#3 := by
+  show (if ek then (if dk then cc t - 1#3 else cc t) + 1#3 else (if dk then cc t - 1#3 else cc t)) ≤ 4#3
+  generalize cc t = c at *
+  revert c; cases dk <;> cases ek <;> decide +kernel
+
+/-- The head of the queue, when not empty. -/
+theorem head_firstVal (t : St G) (hc : cc t ≤ 4#3) (hne : cc t ≠ 0#3) :
+    (Fifo.queue t).head? = some (firstVal t) :=
+  Fifo.firstM (t H) (t C) (t D0) (t D1) (t D2) (t D3) hc hne
+
 end FifoT
 
 end Sparkle.Gaa.Methods
