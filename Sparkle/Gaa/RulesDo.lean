@@ -26,6 +26,31 @@ import Lean
   value appears in the `E` term (the `Sys` value stays a tree) at every use; the emitted circuit
   computes a subterm that occurs twice once, in one `let` of the `circuit do` (`gaa.shareLets`).
 
+  Methods (unit E, `notes/gaa/methods-design.md`, `notes/gaa/methods-report.md` "Surface syntax"):
+
+  ```
+  rules module NAME do                      -- a module template (no rules, no schedule, no return)
+    reg r : BitVec 8 := 0#8
+    let t := <expr>
+    method m (p : BitVec 8) when <guard> => r <~ <expr>; …   -- action method (writes with ports as in a rule)
+    method v : BitVec 8 when <guard> := <expr>               -- value method
+  rules NAME (inputs) do                    -- a design with instances
+    inst f : NAME'                          -- registers `f.r`, placed after the earlier ones
+    rule a when g => f.m <arg> …; r <~ …    -- action calls: top-level statements only
+    … f.v <arg> …                           -- value calls: inside expressions
+    return … f.v … f.v.valid …              -- `f.v` total, `f.v.valid` the guard (return only)
+  ```
+
+  `rules module` emits `NAME : Template` (`NAME.Γ`, `NAME.inits`, `NAME.method.<m>`) and keeps the
+  surface information in an environment extension for `inst`.  A design with instances elaborates
+  each rule to a `RuleC` over `NAME.design`, evaluates the core's `RuleC.flatten` / `flattenOut` (a
+  refusal is an error carrying the core's `FlattenError` message), writes the flattened `RuleP`s and the
+  returned expression out (`NAME.rule.<r>`, `NAME.out`; the same substitution as the core's, on the
+  checked terms) and proves by `rfl` that `flatten` returns them (`NAME.flatten_rule.<r>`,
+  `NAME.flatten_sched`, `NAME.flatten_out`).  Calls are resolved by the core's `resolveCall` on the
+  names and widths of the source, and templates are checked by `Template.check` / `checkTemplates`
+  (on skeletons with the names, signatures and calls of the source).
+
   Reads and writes: `r` is `r@0`; `r@1` reads at port 1; `r <~ e` writes at port 0, `r <~@1 e`
   at port 1.  A conditional `if c then r <~ a` without `else` holds `r` (read at the port of the
   write) in the untaken branch: `mux c a r`.  All right-hand sides read the cycle-start state
