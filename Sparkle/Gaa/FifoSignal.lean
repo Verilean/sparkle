@@ -156,4 +156,89 @@ theorem conservation (t : Nat) :
 theorem length_le (t : Nat) : (queue (regs (ins a b c) t)).length ≤ 4 :=
   (isTrace a b c).length_le t
 
+/-! ### The all-port-0 FIFO as a circuit (`fifoSig0`): its events are its actual firings -/
+
+section Sched0
+
+def enqOk0 (s : St Γ) (x : In Δ) : Bool := decide (enqOk0E.denote s x = 1#1)
+
+theorem deq0_check : deqRule0.check Log.empty = true := by decide +kernel
+theorem enq0_check : enqRule0.check Log.empty = true := by decide +kernel
+theorem deq0_guardV (s : St Γ) (x : In Δ) : deqRule0.guardV Log.empty s x = deqOk s x := by rfl
+theorem enq0_guardV (s : St Γ) (x : In Δ) : enqRule0.guardV Log.empty s x =
+    decide ((xEV x &&& ~~~(if sC s = 4#3 then 1#1 else 0#1)) = 1#1) := by rfl
+theorem deq0_ne_enq0 : deqRule0 ≠ enqRule0 := fun h => by
+  have := congrArg (fun r : R => (r.writes H).isSome) h
+  revert this; decide +kernel
+
+theorem enq0_fires_nodeq (s : St Γ) (x : In Δ) (h : deqOk s x = false) :
+    enqRule0.fires Log.empty s x = enqOk s x := by
+  rw [RuleP.fires, enq0_guardV, enq0_check, enqOk_eq]
+  rw [deqOk_eq] at h
+  generalize xEV x = a at *
+  generalize xDR x = b at *
+  generalize sC s = c at *
+  simp only [Bool.and_true] at *
+  revert a b c
+  decide +kernel
+
+theorem enqOk0_eq (s : St Γ) (x : In Δ) : enqOk0 s x = (enqOk s x && !deqOk s x) := by
+  have e1 : enqOkE.denote s x = xEV x &&& (~~~(if sC s = 4#3 then 1#1 else 0#1) ||| xDR x) := rfl
+  have e2 : deqOkE.denote s x = xDR x &&& ~~~(if sC s = 0#3 then 1#1 else 0#1) := rfl
+  rw [enqOk_eq, deqOk_eq]
+  unfold enqOk0 enqOk0E
+  simp only [E.denote, e1, e2]
+  generalize xEV x = a
+  generalize xDR x = b
+  generalize sC s = c
+  revert a b c
+  decide +kernel
+
+theorem firedP0_eq (s : St Γ) (x : In Δ) :
+    firedP fifoSched0 s x =
+      (if deqOk s x then [deqRule0] else []) ++ (if enqOk0 s x then [enqRule0] else []) := by
+  unfold firedP fifoSched0
+  by_cases hd : deqOk s x = true
+  · have h2 : enqRule0.fires (deqRule0.upd Log.empty s x) s x = false := by
+      simp [RuleP.fires, enq0_check_deq0]
+    simp [firedFrom, deq0_guardV, RuleP.fires, deq0_check, hd, enq0_check_deq0, enqOk0_eq]
+  · have hd' : deqOk s x = false := by simpa using hd
+    have h1 : deqRule0.fires Log.empty s x = false := by
+      simp [RuleP.fires, deq0_check, deq0_guardV, hd']
+    simp [firedFrom, h1, enq0_fires_nodeq s x hd', enqOk0_eq, hd']
+
+variable (a : SigIn 1) (b : SigIn 32) (c : SigIn 1)
+
+/-- The register trace of the generated `fifoSig0` (every port at 0): steps by `cycleP fifoSched0`. -/
+theorem isTrace0 :
+    (fifoSys0.state (ins a b c)) 0 = init ∧
+    ∀ t, fifoSys0.state (ins a b c) (t + 1) =
+      cycleP fifoSched0 (fifoSys0.state (ins a b c) t) (inAt (ins a b c) t) :=
+  ⟨(fifoSig0.T4 a b c).1, (fifoSig0.T4 a b c).2.1⟩
+
+theorem out0_val (t : Nat) :
+    (fifoSig0 a b c).val t = outE0.denote (fifoSys0.state (ins a b c) t) (inAt (ins a b c) t) :=
+  (fifoSig0.T4 a b c).2.2 t
+
+/-- Events of `fifoSig0` are the actual firings of the all-port-0 schedule. -/
+theorem events_fired0 (t : Nat) :
+    (outEnq ((fifoSig0 a b c).val t) = 1#1 ↔
+      enqRule0 ∈ firedP fifoSched0 (fifoSys0.state (ins a b c) t) (inAt (ins a b c) t)) ∧
+    (outDeq ((fifoSig0 a b c).val t) = 1#1 ↔
+      deqRule0 ∈ firedP fifoSched0 (fifoSys0.state (ins a b c) t) (inAt (ins a b c) t)) := by
+  have h1 : outEnq ((fifoSig0 a b c).val t) = enqOk0E.denote (fifoSys0.state (ins a b c) t)
+      (inAt (ins a b c) t) := by
+    rw [out0_val]; exact outEnq_cat _ _ _
+  have h2 : outDeq ((fifoSig0 a b c).val t) = deqOkE.denote (fifoSys0.state (ins a b c) t)
+      (inAt (ins a b c) t) := by
+    rw [out0_val]; exact outDeq_cat _ _ _
+  rw [h1, h2, firedP0_eq]
+  have h3 : enqRule0 ≠ deqRule0 := fun h => deq0_ne_enq0 h.symm
+  have h4 := deq0_ne_enq0
+  by_cases hd : deqOk (fifoSys0.state (ins a b c) t) (inAt (ins a b c) t) = true <;>
+  by_cases he : enqOk0 (fifoSys0.state (ins a b c) t) (inAt (ins a b c) t) = true <;>
+    simp_all [enqOk0, deqOk]
+
+end Sched0
+
 end Sparkle.Gaa.FifoSignal

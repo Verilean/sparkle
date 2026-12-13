@@ -2368,7 +2368,7 @@ lean_lib «Tests.Gaa.AxiomCheckTest» where
   roots := #[`Tests.Gaa.AxiomCheckTest]
 
 lean_lib «Tests.Gaa.CoreTest» where
-  roots := #[`Tests.Gaa.CoreTest, `Tests.Gaa.PortsTest, `Tests.Gaa.FifoTest]
+  roots := #[`Tests.Gaa.CoreTest, `Tests.Gaa.PortsTest, `Tests.Gaa.FifoTest, `Tests.Gaa.SignalTransferTest]
 
 -- GAA unit A: generator (`gaa_circuit`), general T4, example circuits, tests
 lean_lib «Sparkle.Gaa.Gen» where
@@ -2379,7 +2379,7 @@ lean_lib «Sparkle.Gaa.Gen» where
 -- the generated circuits through the returned-IR check (VED U1) and the endpoint theorems
 lean_lib «Tests.Gaa.GenVed» where
   roots := #[`Tests.Gaa.GenVedCounter, `Tests.Gaa.GenVedGcd, `Tests.Gaa.GenVedPair, `Tests.Gaa.GenVedMf, `Tests.Gaa.GenCmdTest,
-    `Tests.Gaa.GenVedPFwd, `Tests.Gaa.GenVedPOw, `Tests.Gaa.GenVedFifo, `Tests.Gaa.ScratchPrint, `Tests.Gaa.ScratchA, `Tests.Gaa.ScratchB, `Tests.Gaa.ScratchC, `Tests.Gaa.GenPAxioms]
+    `Tests.Gaa.GenVedPFwd, `Tests.Gaa.GenVedPOw, `Tests.Gaa.GenVedFifo, `Tests.Gaa.ScratchPrint, `Tests.Gaa.ScratchA, `Tests.Gaa.ScratchB, `Tests.Gaa.ScratchC, `Tests.Gaa.ProbeA, `Tests.Gaa.ProbeB, `Tests.Gaa.ProbeC, `Tests.Gaa.ProbeD, `Tests.Gaa.ProbeE, `Tests.Gaa.GenPAxioms]
 
 -- the generated circuits through the JIT, against the `cycle` iterate
 lean_lib «Tests.Gaa.GenJitTest» where

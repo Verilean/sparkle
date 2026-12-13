@@ -1,16 +1,17 @@
 import Sparkle.Gaa.Invariants
+import Sparkle.Gaa.AxiomCheck
 
 namespace Tests.Gaa.InvTest
 
 open Sparkle.Gaa Sparkle.Gaa.Examples
 
-#print axioms trace_inv
-#print axioms trace_inv_interval
-#print axioms T3_sub
-#print axioms gcd_kept
-#print axioms gcd_correct
-#print axioms gcd_step_decreases
-#print axioms gcd_latency
+#gaa_assert_axioms trace_inv
+#gaa_assert_axioms trace_inv_interval
+#gaa_assert_axioms T3_sub
+#gaa_assert_axioms gcd_kept
+#gaa_assert_axioms gcd_correct
+#gaa_assert_axioms gcd_step_decreases
+#gaa_assert_axioms gcd_latency
 
 /-- Input stream: load 48 and 18 at cycle 0, then `load` low. -/
 def xs (t : Nat) : In gcdΔ := fun j =>
@@ -74,8 +75,8 @@ theorem sample_correct :
   gcd_correct xs stOf stOf_trace 0 rfl 6 (by decide)
     (fun u h1 h2 => by simp [xs, inLoad]; omega) (by decide) (by decide)
 
-#print axioms sample_kept
-#print axioms sample_correct
+#gaa_assert_axioms sample_kept
+#gaa_assert_axioms sample_correct
 #guard (ab 6).1 + (ab 6).2 == Nat.gcd 48 18
 
 end Tests.Gaa.InvTest
