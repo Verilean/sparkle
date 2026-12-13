@@ -2409,4 +2409,4 @@ lean_lib «Sparkle.Gaa.RulesDo» where
   roots := #[`Sparkle.Gaa.RulesDo, `Sparkle.Gaa.RulesDoConflicts, `Sparkle.Gaa.RulesDoExamples]
 
 lean_lib «Tests.Gaa.RulesDo» where
-  roots := #[`Tests.Gaa.RulesDoRefusals, `Tests.Gaa.RulesDoControls, `Tests.Gaa.RulesDoLines]
+  roots := #[`Tests.Gaa.RulesDoRefusals, `Tests.Gaa.RulesDoControls, `Tests.Gaa.RulesDoLines, `Tests.Gaa.RulesDo20]
