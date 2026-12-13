@@ -97,7 +97,7 @@ scoped syntax (name := rulesCmd) "rules " ident gaaBinder* " do"
   withPosition((colGe gaaItem)*) : command
 
 /-- `rules module NAME do items`: a module template (registers, methods). -/
-scoped syntax (name := rulesModCmd) "rules " "module " ident " do"
+scoped syntax (name := rulesModCmd) "rules " &"module " ident " do"
   withPosition((colGe gaaItem)*) : command
 
 /-! ### The checked core expression tree -/
@@ -1109,10 +1109,11 @@ def elabModule (stx : Syntax) : CommandElabM Unit := do
       ctx := { ctx with lets := (nm, e) :: ctx.lets }
     else if k == ``itInst then
       -- an instance inside a template: not in this version (the core's `checkTemplates` refuses it)
-      let tid ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo it[3]
-      if tid == fullId then
+      let tn := it[3].getId
+      if tn == f || (← getCurrNamespace) ++ tn == fullId then
         nested := nested ++ [f.toString]
       else
+        let tid ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo it[3]
         let some tpl := findTpl? (← getEnv) tid
           | throwErrorAt it[3] "rules module: `{tid}` is not a module template (declared with `rules module`)"
         nested := nested ++ [tpl.tname]
