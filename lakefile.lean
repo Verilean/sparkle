@@ -2377,6 +2377,9 @@ lean_lib «Tests.Gaa.CoreTest» where
   roots := #[`Tests.Gaa.CoreTest, `Tests.Gaa.PortsTest, `Tests.Gaa.FifoTest,
     `Tests.Gaa.MethodsTest, `Tests.Gaa.MethodsRefuse]
 
+lean_lib «Tests.Gaa.MethodsAxioms» where
+  roots := #[`Tests.Gaa.MethodsAxioms]
+
 -- GAA unit A: generator (`gaa_circuit`), general T4, example circuits, tests
 lean_lib «Sparkle.Gaa.Gen» where
   roots := #[`Sparkle.Gaa.Gen, `Sparkle.Gaa.GenT4, `Sparkle.Gaa.GenCmd, `Sparkle.Gaa.Examples,
