@@ -166,36 +166,34 @@ def Design.ofInsts (insts : List (Inst Γ)) : Design Γ where
 
 /-! ### Expressions with value calls -/
 
-inductive EC {Γ : List Nat} (D : Design Γ) (Δ : List Nat) : Nat → Type where
-  | const {w} (v : Nat) : EC D Δ w
-  | regAt (p : Port) (i : Fin Γ.length) : EC D Δ (Γ.get i)
-  | inp (j : Fin Δ.length) : EC D Δ (Δ.get j)
-  | add {w} (a b : EC D Δ w) : EC D Δ w
-  | sub {w} (a b : EC D Δ w) : EC D Δ w
-  | mul {w} (a b : EC D Δ w) : EC D Δ w
-  | and {w} (a b : EC D Δ w) : EC D Δ w
-  | or {w} (a b : EC D Δ w) : EC D Δ w
-  | xor {w} (a b : EC D Δ w) : EC D Δ w
-  | shl {w} (a b : EC D Δ w) : EC D Δ w
-  | shr {w} (a b : EC D Δ w) : EC D Δ w
-  | not {w} (a : EC D Δ w) : EC D Δ w
-  | neg {w} (a : EC D Δ w) : EC D Δ w
-  | mux {w} (c : EC D Δ 1) (t e : EC D Δ w) : EC D Δ w
-  | eq {w} (a b : EC D Δ w) : EC D Δ 1
-  | lt {w} (a b : EC D Δ w) : EC D Δ 1
-  | le {w} (a b : EC D Δ w) : EC D Δ 1
-  | slt {w} (a b : EC D Δ w) : EC D Δ 1
-  | sle {w} (a b : EC D Δ w) : EC D Δ 1
-  | cat {w₁ w₂} (a : EC D Δ w₁) (b : EC D Δ w₂) : EC D Δ (w₁ + w₂)
-  | slice {w} (a : EC D Δ w) (hi lo : Nat) : EC D Δ (hi - lo + 1)
-  | vcall (c : Fin D.vcs.length)
-      (args : ∀ j : Fin (D.vc c).m.params.length, EC D Δ ((D.vc c).m.params.get j)) :
-      EC D Δ (D.vc c).m.w
-  | vvalid (c : Fin D.vcs.length)
-      (args : ∀ j : Fin (D.vc c).m.params.length, EC D Δ ((D.vc c).m.params.get j)) :
-      EC D Δ 1
+inductive EC (Γ Δ : List Nat) : Nat → Type where
+  | const {w} (v : Nat) : EC Γ Δ w
+  | regAt (p : Port) (i : Fin Γ.length) : EC Γ Δ (Γ.get i)
+  | inp (j : Fin Δ.length) : EC Γ Δ (Δ.get j)
+  | add {w} (a b : EC Γ Δ w) : EC Γ Δ w
+  | sub {w} (a b : EC Γ Δ w) : EC Γ Δ w
+  | mul {w} (a b : EC Γ Δ w) : EC Γ Δ w
+  | and {w} (a b : EC Γ Δ w) : EC Γ Δ w
+  | or {w} (a b : EC Γ Δ w) : EC Γ Δ w
+  | xor {w} (a b : EC Γ Δ w) : EC Γ Δ w
+  | shl {w} (a b : EC Γ Δ w) : EC Γ Δ w
+  | shr {w} (a b : EC Γ Δ w) : EC Γ Δ w
+  | not {w} (a : EC Γ Δ w) : EC Γ Δ w
+  | neg {w} (a : EC Γ Δ w) : EC Γ Δ w
+  | mux {w} (c : EC Γ Δ 1) (t e : EC Γ Δ w) : EC Γ Δ w
+  | eq {w} (a b : EC Γ Δ w) : EC Γ Δ 1
+  | lt {w} (a b : EC Γ Δ w) : EC Γ Δ 1
+  | le {w} (a b : EC Γ Δ w) : EC Γ Δ 1
+  | slt {w} (a b : EC Γ Δ w) : EC Γ Δ 1
+  | sle {w} (a b : EC Γ Δ w) : EC Γ Δ 1
+  | cat {w₁ w₂} (a : EC Γ Δ w₁) (b : EC Γ Δ w₂) : EC Γ Δ (w₁ + w₂)
+  | slice {w} (a : EC Γ Δ w) (hi lo : Nat) : EC Γ Δ (hi - lo + 1)
+  | vcall (ce : VCallee Γ)
+      (args : ∀ j : Fin ce.m.params.length, EC Γ Δ (ce.m.params.get j)) : EC Γ Δ ce.m.w
+  | vvalid (ce : VCallee Γ)
+      (args : ∀ j : Fin ce.m.params.length, EC Γ Δ (ce.m.params.get j)) : EC Γ Δ 1
 
-def EC.val {Γ Δ : List Nat} {D : Design Γ} : {w : Nat} → EC D Δ w → EP Γ Δ w
+def EC.val {Γ Δ : List Nat} : {w : Nat} → EC Γ Δ w → EP Γ Δ w
   | _, .const v => .const v
   | _, .regAt p i => .regAt p i
   | _, .inp j => .inp j
@@ -217,12 +215,12 @@ def EC.val {Γ Δ : List Nat} {D : Design Γ} : {w : Nat} → EC D Δ w → EP �
   | _, .sle a b => .sle (a.val) (b.val)
   | _, .cat a b => .cat (a.val) (b.val)
   | _, .slice a hi lo => .slice (a.val) hi lo
-  | _, .vcall c args => (D.vc c).m.body.inst (D.vc c).ρ (fun j => (args j).val)
-  | _, .vvalid c args => (D.vc c).m.guard.inst (D.vc c).ρ (fun j => (args j).val)
+  | _, .vcall ce args => ce.m.body.inst ce.ρ (fun j => (args j).val)
+  | _, .vvalid ce args => ce.m.guard.inst ce.ρ (fun j => (args j).val)
 
 /-- The guards of the value calls in the term, after substitution.  A call inside an argument
 that the callee does not use disappears with the argument; a call in an untaken `mux` branch stays. -/
-def EC.gds {Γ Δ : List Nat} {D : Design Γ} : {w : Nat} → EC D Δ w → List (EP Γ Δ 1)
+def EC.gds {Γ Δ : List Nat} : {w : Nat} → EC Γ Δ w → List (EP Γ Δ 1)
   | _, .const v => []
   | _, .regAt p i => []
   | _, .inp j => []
@@ -244,15 +242,15 @@ def EC.gds {Γ Δ : List Nat} {D : Design Γ} : {w : Nat} → EC D Δ w → List
   | _, .sle a b => a.gds ++ b.gds
   | _, .cat a b => a.gds ++ b.gds
   | _, .slice a hi lo => a.gds
-  | _, .vcall c args => (D.vc c).m.guard.inst (D.vc c).ρ (fun j => (args j).val) ::
-      (List.finRange (D.vc c).m.params.length).flatMap fun j =>
-        if (D.vc c).m.guard.usesInp j || (D.vc c).m.body.usesInp j then (args j).gds else []
-  | _, .vvalid c args => (List.finRange (D.vc c).m.params.length).flatMap fun j =>
-        if (D.vc c).m.guard.usesInp j then (args j).gds else []
+  | _, .vcall ce args => ce.m.guard.inst ce.ρ (fun j => (args j).val) ::
+      (List.finRange ce.m.params.length).flatMap fun j =>
+        if ce.m.guard.usesInp j || ce.m.body.usesInp j then (args j).gds else []
+  | _, .vvalid ce args => (List.finRange ce.m.params.length).flatMap fun j =>
+        if ce.m.guard.usesInp j then (args j).gds else []
 
 /-- Call-by-value: the arguments are evaluated in the caller's view, then the body. -/
-def EC.denote {Γ Δ : List Nat} {D : Design Γ} (v : Port → St Γ) (x : In Δ) :
-    {w : Nat} → EC D Δ w → BitVec w
+def EC.denote {Γ Δ : List Nat} (v : Port → St Γ) (x : In Δ) :
+    {w : Nat} → EC Γ Δ w → BitVec w
   | _, .const v => BitVec.ofNat _ v
   | _, .regAt p i => v p i
   | _, .inp j => x j
@@ -274,12 +272,12 @@ def EC.denote {Γ Δ : List Nat} {D : Design Γ} (v : Port → St Γ) (x : In Δ
   | _, .sle a b => if (a.denote v x).toInt ≤ (b.denote v x).toInt then 1#1 else 0#1
   | _, .cat a b => a.denote v x ++ b.denote v x
   | _, .slice a hi lo => (a.denote v x).extractLsb' lo (hi - lo + 1)
-  | _, .vcall c args => (D.vc c).m.body.denote ((D.vc c).ρ.view v) (fun j => (args j).denote v x)
-  | _, .vvalid c args => (D.vc c).m.guard.denote ((D.vc c).ρ.view v) (fun j => (args j).denote v x)
+  | _, .vcall ce args => ce.m.body.denote (ce.ρ.view v) (fun j => (args j).denote v x)
+  | _, .vvalid ce args => ce.m.guard.denote (ce.ρ.view v) (fun j => (args j).denote v x)
 
 /-- The guards of the calls hold (evaluated directly, by the same rule for the used arguments). -/
-def EC.cg {Γ Δ : List Nat} {D : Design Γ} (v : Port → St Γ) (x : In Δ) :
-    {w : Nat} → EC D Δ w → Bool
+def EC.cg {Γ Δ : List Nat} (v : Port → St Γ) (x : In Δ) :
+    {w : Nat} → EC Γ Δ w → Bool
   | _, .const v => true
   | _, .regAt p i => true
   | _, .inp j => true
@@ -301,14 +299,14 @@ def EC.cg {Γ Δ : List Nat} {D : Design Γ} (v : Port → St Γ) (x : In Δ) :
   | _, .sle a b => a.cg v x && b.cg v x
   | _, .cat a b => a.cg v x && b.cg v x
   | _, .slice a hi lo => a.cg v x
-  | _, .vcall c args => decide ((D.vc c).m.guard.denote ((D.vc c).ρ.view v) (fun j => (args j).denote v x) = 1#1) &&
-      (List.finRange (D.vc c).m.params.length).all fun j =>
-        !((D.vc c).m.guard.usesInp j || (D.vc c).m.body.usesInp j) || (args j).cg v x
-  | _, .vvalid c args => (List.finRange (D.vc c).m.params.length).all fun j =>
-        !((D.vc c).m.guard.usesInp j) || (args j).cg v x
+  | _, .vcall ce args => decide (ce.m.guard.denote (ce.ρ.view v) (fun j => (args j).denote v x) = 1#1) &&
+      (List.finRange ce.m.params.length).all fun j =>
+        !(ce.m.guard.usesInp j || ce.m.body.usesInp j) || (args j).cg v x
+  | _, .vvalid ce args => (List.finRange ce.m.params.length).all fun j =>
+        !(ce.m.guard.usesInp j) || (args j).cg v x
 
 /-- Source call sites `(instance, method, is-action)`, including those in unused arguments. -/
-def EC.sites {Γ Δ : List Nat} {D : Design Γ} : {w : Nat} → EC D Δ w → List (Nat × Nat × Bool)
+def EC.sites {Γ Δ : List Nat} : {w : Nat} → EC Γ Δ w → List (Nat × Nat × Bool)
   | _, .const v => []
   | _, .regAt p i => []
   | _, .inp j => []
@@ -330,11 +328,11 @@ def EC.sites {Γ Δ : List Nat} {D : Design Γ} : {w : Nat} → EC D Δ w → Li
   | _, .sle a b => a.sites ++ b.sites
   | _, .cat a b => a.sites ++ b.sites
   | _, .slice a hi lo => a.sites
-  | _, .vcall c args => ((D.vc c).inst, (D.vc c).meth, false) :: (List.finRange (D.vc c).m.params.length).flatMap fun j => (args j).sites
-  | _, .vvalid c args => ((D.vc c).inst, (D.vc c).meth, false) :: (List.finRange (D.vc c).m.params.length).flatMap fun j => (args j).sites
+  | _, .vcall ce args => (ce.inst, ce.meth, false) :: (List.finRange ce.m.params.length).flatMap fun j => (args j).sites
+  | _, .vvalid ce args => (ce.inst, ce.meth, false) :: (List.finRange ce.m.params.length).flatMap fun j => (args j).sites
 
 /-- Registers of the design read by the caller's own part of the term (not by callee bodies). -/
-def EC.reads {Γ Δ : List Nat} {D : Design Γ} : {w : Nat} → EC D Δ w → List (Fin Γ.length)
+def EC.reads {Γ Δ : List Nat} : {w : Nat} → EC Γ Δ w → List (Fin Γ.length)
   | _, .const v => []
   | _, .regAt p i => [i]
   | _, .inp j => []
@@ -356,65 +354,65 @@ def EC.reads {Γ Δ : List Nat} {D : Design Γ} : {w : Nat} → EC D Δ w → Li
   | _, .sle a b => a.reads ++ b.reads
   | _, .cat a b => a.reads ++ b.reads
   | _, .slice a hi lo => a.reads
-  | _, .vcall c args => (List.finRange (D.vc c).m.params.length).flatMap fun j => (args j).reads
-  | _, .vvalid c args => (List.finRange (D.vc c).m.params.length).flatMap fun j => (args j).reads
+  | _, .vcall ce args => (List.finRange ce.m.params.length).flatMap fun j => (args j).reads
+  | _, .vvalid ce args => (List.finRange ce.m.params.length).flatMap fun j => (args j).reads
 
 /-! ### Rules with calls -/
 
 /-- A top-level (unconditional) action call with its arguments. -/
-structure ACall {Γ : List Nat} (D : Design Γ) (Δ : List Nat) where
-  c : Fin D.acs.length
-  args : ∀ j : Fin (D.ac c).m.params.length, EC D Δ ((D.ac c).m.params.get j)
+structure ACall (Γ Δ : List Nat) where
+  ce : ACallee Γ
+  args : ∀ j : Fin ce.m.params.length, EC Γ Δ (ce.m.params.get j)
 
 /-- A rule with calls: the caller's own guard and writes (with ports), and the action calls. -/
 structure RuleC {Γ : List Nat} (D : Design Γ) (Δ : List Nat) where
-  guard : EC D Δ 1
-  writes : ∀ i : Fin Γ.length, Option (Port × EC D Δ (Γ.get i))
-  calls : List (ACall D Δ)
+  guard : EC Γ Δ 1
+  writes : ∀ i : Fin Γ.length, Option (Port × EC Γ Δ (Γ.get i))
+  calls : List (ACall Γ Δ)
 
 /-- Parameters of an action method that its guard or a write right-hand side uses. -/
 def ACallee.used (a : ACallee Γ) (j : Fin a.m.params.length) : Bool :=
   a.m.guard.usesInp j || a.m.writes.any fun e => e.2.2.usesInp j
 
-def ACall.argv {D : Design Γ} (a : ACall D Δ) (v : Port → St Γ) (x : In Δ) :
-    In (D.ac a.c).m.params := fun j => (a.args j).denote v x
+def ACall.argv (a : ACall Γ Δ) (v : Port → St Γ) (x : In Δ) :
+    In a.ce.m.params := fun j => (a.args j).denote v x
 
 /-- The call guard, after substitution, with the guards of the used arguments. -/
-def ACall.gds {D : Design Γ} (a : ACall D Δ) : List (EP Γ Δ 1) :=
-  (D.ac a.c).m.guard.inst (D.ac a.c).ρ (fun j => (a.args j).val) ::
-    (List.finRange (D.ac a.c).m.params.length).flatMap fun j =>
-      if (D.ac a.c).used j then (a.args j).gds else []
+def ACall.gds (a : ACall Γ Δ) : List (EP Γ Δ 1) :=
+  a.ce.m.guard.inst a.ce.ρ (fun j => (a.args j).val) ::
+    (List.finRange a.ce.m.params.length).flatMap fun j =>
+      if a.ce.used j then (a.args j).gds else []
 
 /-- The call guard holds in the view `v` (arguments evaluated in `v`). -/
-def ACall.ok {D : Design Γ} (a : ACall D Δ) (v : Port → St Γ) (x : In Δ) : Bool :=
-  decide ((D.ac a.c).m.guard.denote ((D.ac a.c).ρ.view v) (a.argv v x) = 1#1) &&
-    (List.finRange (D.ac a.c).m.params.length).all fun j =>
-      !((D.ac a.c).used j) || (a.args j).cg v x
+def ACall.ok (a : ACall Γ Δ) (v : Port → St Γ) (x : In Δ) : Bool :=
+  decide (a.ce.m.guard.denote (a.ce.ρ.view v) (a.argv v x) = 1#1) &&
+    (List.finRange a.ce.m.params.length).all fun j =>
+      !(a.ce.used j) || (a.args j).cg v x
 
 /-- Writes of the call to design register `i`, after substitution and renaming. -/
-def ACall.wl {D : Design Γ} (a : ACall D Δ) (i : Fin Γ.length) :
+def ACall.wl (a : ACall Γ Δ) (i : Fin Γ.length) :
     List (Port × EP Γ Δ (Γ.get i)) :=
-  (D.ac a.c).m.writes.filterMap fun kpe =>
-    if h : (D.ac a.c).ρ.f kpe.1 = i then
-      some (kpe.2.1, EP.cast ((D.ac a.c).ρ.wEq kpe.1 i h)
-        (kpe.2.2.inst (D.ac a.c).ρ (fun j => (a.args j).val)))
+  a.ce.m.writes.filterMap fun kpe =>
+    if h : a.ce.ρ.f kpe.1 = i then
+      some (kpe.2.1, EP.cast (a.ce.ρ.wEq kpe.1 i h)
+        (kpe.2.2.inst a.ce.ρ (fun j => (a.args j).val)))
     else none
 
 /-- The same writes with the right-hand sides evaluated in the view (call-by-value). -/
-def ACall.wv {D : Design Γ} (a : ACall D Δ) (v : Port → St Γ) (x : In Δ) (i : Fin Γ.length) :
+def ACall.wv (a : ACall Γ Δ) (v : Port → St Γ) (x : In Δ) (i : Fin Γ.length) :
     List (Port × BitVec (Γ.get i)) :=
-  (D.ac a.c).m.writes.filterMap fun kpe =>
-    if h : (D.ac a.c).ρ.f kpe.1 = i then
-      some (kpe.2.1, bvCast ((D.ac a.c).ρ.wEq kpe.1 i h)
-        (kpe.2.2.denote ((D.ac a.c).ρ.view v) (a.argv v x)))
+  a.ce.m.writes.filterMap fun kpe =>
+    if h : a.ce.ρ.f kpe.1 = i then
+      some (kpe.2.1, bvCast (a.ce.ρ.wEq kpe.1 i h)
+        (kpe.2.2.denote (a.ce.ρ.view v) (a.argv v x)))
     else none
 
-def ACall.sites {D : Design Γ} (a : ACall D Δ) : List (Nat × Nat × Bool) :=
-  ((D.ac a.c).inst, (D.ac a.c).meth, true) ::
-    (List.finRange (D.ac a.c).m.params.length).flatMap fun j => (a.args j).sites
+def ACall.sites (a : ACall Γ Δ) : List (Nat × Nat × Bool) :=
+  (a.ce.inst, a.ce.meth, true) ::
+    (List.finRange a.ce.m.params.length).flatMap fun j => (a.args j).sites
 
-def ACall.reads {D : Design Γ} (a : ACall D Δ) : List (Fin Γ.length) :=
-  (List.finRange (D.ac a.c).m.params.length).flatMap fun j => (a.args j).reads
+def ACall.reads (a : ACall Γ Δ) : List (Fin Γ.length) :=
+  (List.finRange a.ce.m.params.length).flatMap fun j => (a.args j).reads
 
 namespace RuleC
 variable {D : Design Γ}
@@ -491,6 +489,15 @@ def upd (rc : RuleC D Δ) (L : Log Γ) (s : St Γ) (x : In Δ) : Log Γ where
     match (rc.wv (L.view s) x i).find? (fun pb => decide (pb.1 = .p1)) with
     | some pb => some pb.2
     | none => L.w1 i
+
+/-- Build a rule from a list of caller writes; for a register written twice the first write wins
+(the typed field allows one write per register). -/
+def ofList (D : Design Γ) (guard : EC Γ Δ 1)
+    (ws : List (Σ i : Fin Γ.length, Port × EC Γ Δ (Γ.get i))) (calls : List (ACall Γ Δ)) :
+    RuleC D Δ where
+  guard := guard
+  writes := fun i => ws.findSome? fun w => if h : w.1 = i then some (h ▸ w.2) else none
+  calls := calls
 
 /-- Source call sites of the rule. -/
 def sites (rc : RuleC D Δ) : List (Nat × Nat × Bool) :=
@@ -641,7 +648,7 @@ def flattenAll {D : Design Γ} : List (RuleC D Δ) → Except FlattenError (List
 
 /-- The value `return` of a value method: the substituted term at port 0 only, as a stage (a)
 expression.  The call guards are not part of it. -/
-def flattenOut {D : Design Γ} {w : Nat} (o : EC D Δ w) : Except FlattenError (E Γ Δ w) :=
+def flattenOut (D : Design Γ) {w : Nat} (o : EC Γ Δ w) : Except FlattenError (E Γ Δ w) :=
   match o.reads.find? D.owned with
   | some i => .error (.directRead i.val)
   | none =>

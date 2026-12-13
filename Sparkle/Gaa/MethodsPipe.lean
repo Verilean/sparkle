@@ -38,7 +38,7 @@ def f2 : Inst ΓP := ⟨"f2", FifoT.tpl, ρ2⟩
 def design : Design ΓP := Design.ofInsts [f1, f2]
 
 /-- The fixed total pure function of the pipeline (a core expression with one use of its argument). -/
-def gE {D : Design ΓP} (e : EC D ΔP 32) : EC D ΔP 32 := .add (.mul e (.const 3)) (.const 7)
+def gE (e : EC ΓP ΔP 32) : EC ΓP ΔP 32 := .add (.mul e (.const 3)) (.const 7)
 
 def gFun (v : BitVec 32) : BitVec 32 := v * 3 + 7
 
@@ -49,40 +49,40 @@ abbrev iInValid : Fin ΔP.length := ⟨0, by decide⟩
 abbrev iInData : Fin ΔP.length := ⟨1, by decide⟩
 abbrev iOutReady : Fin ΔP.length := ⟨2, by decide⟩
 
-def f1First : EC design ΔP 32 := .vcall ⟨0, by decide⟩ (fun j => Fin.elim0 j)
-def f1Full : EC design ΔP 1 := .vcall ⟨1, by decide⟩ (fun j => Fin.elim0 j)
-def f2First : EC design ΔP 32 := .vcall ⟨2, by decide⟩ (fun j => Fin.elim0 j)
-def f2Full : EC design ΔP 1 := .vcall ⟨3, by decide⟩ (fun j => Fin.elim0 j)
-def f1Valid : EC design ΔP 1 := .vvalid ⟨0, by decide⟩ (fun j => Fin.elim0 j)
-def f2Valid : EC design ΔP 1 := .vvalid ⟨2, by decide⟩ (fun j => Fin.elim0 j)
+def f1First : EC ΓP ΔP 32 := .vcall (design.vcs.get ⟨0, by decide⟩) (fun j => Fin.elim0 j)
+def f1Full : EC ΓP ΔP 1 := .vcall (design.vcs.get ⟨1, by decide⟩) (fun j => Fin.elim0 j)
+def f2First : EC ΓP ΔP 32 := .vcall (design.vcs.get ⟨2, by decide⟩) (fun j => Fin.elim0 j)
+def f2Full : EC ΓP ΔP 1 := .vcall (design.vcs.get ⟨3, by decide⟩) (fun j => Fin.elim0 j)
+def f1Valid : EC ΓP ΔP 1 := .vvalid (design.vcs.get ⟨0, by decide⟩) (fun j => Fin.elim0 j)
+def f2Valid : EC ΓP ΔP 1 := .vvalid (design.vcs.get ⟨2, by decide⟩) (fun j => Fin.elim0 j)
 
 /-- `output : outReady => f2.deq` -/
 def output : RuleC design ΔP where
   guard := .inp iOutReady
   writes := fun _ => none
-  calls := [⟨⟨3, by decide⟩, fun j => Fin.elim0 j⟩]
+  calls := [⟨design.acs.get ⟨3, by decide⟩, fun j => Fin.elim0 j⟩]
 
 /-- `stage1 : f2.enq (g f1.first); f1.deq` -/
 def stage1 : RuleC design ΔP where
   guard := .const 1
   writes := fun _ => none
-  calls := [⟨⟨2, by decide⟩, fun | ⟨0, _⟩ => gE f1First⟩, ⟨⟨1, by decide⟩, fun j => Fin.elim0 j⟩]
+  calls := [⟨design.acs.get ⟨2, by decide⟩, fun | ⟨0, _⟩ => gE f1First⟩, ⟨design.acs.get ⟨1, by decide⟩, fun j => Fin.elim0 j⟩]
 
 /-- `input : inValid => f1.enq inData` -/
 def input : RuleC design ΔP where
   guard := .inp iInValid
   writes := fun _ => none
-  calls := [⟨⟨0, by decide⟩, fun | ⟨0, _⟩ => .inp iInData⟩]
+  calls := [⟨design.acs.get ⟨0, by decide⟩, fun | ⟨0, _⟩ => .inp iInData⟩]
 
 def schedC : List (RuleC design ΔP) := [output, stage1, input]
 
 /-- The observations, as one returned bit vector: `in_ok ++ out_ok ++ out_data ++ out_valid`
 (most significant first). -/
-def outOk : EC design ΔP 1 := .and (.inp iOutReady) f2Valid
-def stage1Ok : EC design ΔP 1 := .and f1Valid (.or (.not f2Full) outOk)
-def inOk : EC design ΔP 1 := .and (.inp iInValid) (.or (.not f1Full) stage1Ok)
+def outOk : EC ΓP ΔP 1 := .and (.inp iOutReady) f2Valid
+def stage1Ok : EC ΓP ΔP 1 := .and f1Valid (.or (.not f2Full) outOk)
+def inOk : EC ΓP ΔP 1 := .and (.inp iInValid) (.or (.not f1Full) stage1Ok)
 
-def outC : EC design ΔP 35 := .cat (.cat (.cat inOk outOk) f2First) f2Valid
+def outC : EC ΓP ΔP 35 := .cat (.cat (.cat inOk outOk) f2First) f2Valid
 
 /-- The returned expression (port 0 reads only). -/
 def outE : E ΓP ΔP 35 := outC.val.erase
@@ -191,7 +191,7 @@ theorem flatten_sched : flattenAll schedC = .ok sched := by
     flattenOk, h1, h2, h3]
 
 /-- The returned observations flatten to `outE` (all reads at port 0). -/
-theorem flatten_out : flattenOut outC = .ok outE := by
+theorem flatten_out : flattenOut design outC = .ok outE := by
   unfold flattenOut
   have h1 : outC.reads.find? design.owned = none := by decide +kernel
   have h2 : (List.finRange ΓP.length).find? (fun i => outC.val.uses .p1 i) = none := by

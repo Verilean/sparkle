@@ -99,13 +99,13 @@ def design1 : Design G := Design.ofInsts [inst1]
 def deqC : RuleC design1 Fifo.Δ where
   guard := .inp Fifo.iDeqReady
   writes := fun _ => none
-  calls := [⟨⟨1, by decide⟩, fun j => Fin.elim0 j⟩]
+  calls := [⟨design1.acs.get ⟨1, by decide⟩, fun j => Fin.elim0 j⟩]
 
 /-- `enq` rule: `enqValid => f.enq enqData`. -/
 def enqC : RuleC design1 Fifo.Δ where
   guard := .inp Fifo.iEnqValid
   writes := fun _ => none
-  calls := [⟨⟨0, by decide⟩, fun | ⟨0, _⟩ => .inp Fifo.iEnqData⟩]
+  calls := [⟨design1.acs.get ⟨0, by decide⟩, fun | ⟨0, _⟩ => .inp Fifo.iEnqData⟩]
 
 def schedC : List (RuleC design1 Fifo.Δ) := [deqC, enqC]
 

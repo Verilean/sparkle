@@ -53,15 +53,15 @@ section
 variable {D : Design Γ}
 
 /-- The substituted term evaluates to the call-by-value result. -/
-theorem EC.val_denote (v : Port → St Γ) (x : In Δ) {w : Nat} (e : EC D Δ w) :
+theorem EC.val_denote (v : Port → St Γ) (x : In Δ) {w : Nat} (e : EC Γ Δ w) :
     e.val.denote v x = e.denote v x := by
   induction e with
   | const n => rfl
   | regAt p i => rfl
   | inp j => rfl
-  | vcall c args ih =>
+  | vcall ce args ih =>
     simp only [EC.val, EC.denote, EP.inst_denote, ih]
-  | vvalid c args ih =>
+  | vvalid ce args ih =>
     simp only [EC.val, EC.denote, EP.inst_denote, ih]
   | _ => simp_all [EC.val, EC.denote, EP.denote]
 
@@ -98,24 +98,24 @@ theorem all_used_iff {n : Nat} (used : Fin n → Bool) (Q : Fin n → Bool) :
     · exact Or.inl (by simpa using hu)
 
 /-- The collected call guards hold iff the directly evaluated call guards hold. -/
-theorem EC.gds_cg (v : Port → St Γ) (x : In Δ) {w : Nat} (e : EC D Δ w) :
+theorem EC.gds_cg (v : Port → St Γ) (x : In Δ) {w : Nat} (e : EC Γ Δ w) :
     (∀ g ∈ e.gds, g.denote v x = 1#1) ↔ e.cg v x = true := by
   induction e with
   | const n => simp [EC.gds, EC.cg]
   | regAt p i => simp [EC.gds, EC.cg]
   | inp j => simp [EC.gds, EC.cg]
-  | vcall c args ih =>
+  | vcall ce args ih =>
     simp only [EC.gds, EC.cg, List.forall_mem_cons, Bool.and_eq_true, decide_eq_true_eq,
       EP.inst_denote, EC.val_denote]
     rw [forall_flatMap_used (fun g => g.denote v x = 1#1)
-      (fun j => (D.vc c).m.guard.usesInp j || (D.vc c).m.body.usesInp j) (fun j => (args j).gds),
+      (fun j => ce.m.guard.usesInp j || ce.m.body.usesInp j) (fun j => (args j).gds),
       all_used_iff]
     refine and_congr Iff.rfl (forall_congr' fun j => imp_congr Iff.rfl ?_)
     exact ih j
-  | vvalid c args ih =>
+  | vvalid ce args ih =>
     simp only [EC.gds, EC.cg]
     rw [forall_flatMap_used (fun g => g.denote v x = 1#1)
-      (fun j => (D.vc c).m.guard.usesInp j) (fun j => (args j).gds), all_used_iff]
+      (fun j => ce.m.guard.usesInp j) (fun j => (args j).gds), all_used_iff]
     exact forall_congr' fun j => imp_congr Iff.rfl (ih j)
   | _ => simp_all [EC.gds, EC.cg, or_imp, forall_and, and_assoc]
 
@@ -129,22 +129,22 @@ theorem filterMap_congr' {α β : Type} (f g : α → Option β) (l : List α)
     simp only [List.filterMap_cons, h a (List.mem_cons_self ..),
       ih (fun b hb => h b (List.mem_cons_of_mem _ hb))]
 
-theorem ACall.gds_ok (a : ACall D Δ) (v : Port → St Γ) (x : In Δ) :
+theorem ACall.gds_ok (a : ACall Γ Δ) (v : Port → St Γ) (x : In Δ) :
     (∀ g ∈ a.gds, g.denote v x = 1#1) ↔ a.ok v x = true := by
   simp only [ACall.gds, ACall.ok, List.forall_mem_cons, Bool.and_eq_true, decide_eq_true_eq,
     EP.inst_denote, EC.val_denote]
-  rw [forall_flatMap_used (fun g => g.denote v x = 1#1) (fun j => (D.ac a.c).used j)
+  rw [forall_flatMap_used (fun g => g.denote v x = 1#1) (fun j => a.ce.used j)
     (fun j => (a.args j).gds), all_used_iff]
   refine and_congr Iff.rfl (forall_congr' fun j => imp_congr Iff.rfl ?_)
   exact EC.gds_cg v x (a.args j)
 
-theorem ACall.wv_wl (a : ACall D Δ) (v : Port → St Γ) (x : In Δ) (i : Fin Γ.length) :
+theorem ACall.wv_wl (a : ACall Γ Δ) (v : Port → St Γ) (x : In Δ) (i : Fin Γ.length) :
     a.wv v x i = (a.wl i).map fun pe => (pe.1, pe.2.denote v x) := by
   unfold ACall.wv ACall.wl
   rw [List.map_filterMap]
   apply filterMap_congr'
   intro kpe _
-  by_cases h : (D.ac a.c).ρ.f kpe.1 = i
+  by_cases h : a.ce.ρ.f kpe.1 = i
   · simp only [h, dite_true, Option.map_some, EP.denote_cast, EP.inst_denote, EC.val_denote]
     rfl
   · simp only [h, dite_false, Option.map_none]
@@ -428,7 +428,7 @@ theorem FL2_abort {rc : RuleC D Δ} {r : RuleP Γ Δ} (h : rc.flatten = .ok r) (
   refine ⟨hf, ?_, ?_, ?_⟩ <;> simp [runLog, firedFrom, hf]
 
 /-- A call guard is false if it is one of the action calls' or the value calls'. -/
-theorem callsOk_false_of_call {rc : RuleC D Δ} {a : ACall D Δ} (ha : a ∈ rc.calls)
+theorem callsOk_false_of_call {rc : RuleC D Δ} {a : ACall Γ Δ} (ha : a ∈ rc.calls)
     (v : Port → St Γ) (x : In Δ) (hg : a.ok v x = false) : rc.callsOk v x = false := by
   unfold RuleC.callsOk
   simp only [Bool.and_eq_false_iff, List.all_eq_false]
@@ -452,7 +452,7 @@ theorem FL2_commit {rc : RuleC D Δ} {r : RuleP Γ Δ} (h : rc.flatten = .ok r) 
     cases p <;> simp [RuleC.upd, RuleC.wv_wl, hw]
 
 /-- The writes of one action call are among those that commit. -/
-theorem ACall.wv_sub_wv {rc : RuleC D Δ} {a : ACall D Δ} (ha : a ∈ rc.calls) (v : Port → St Γ)
+theorem ACall.wv_sub_wv {rc : RuleC D Δ} {a : ACall Γ Δ} (ha : a ∈ rc.calls) (v : Port → St Γ)
     (x : In Δ) (i : Fin Γ.length) {pb : Port × BitVec (Γ.get i)} (hb : pb ∈ a.wv v x i) :
     pb ∈ rc.wv v x i := by
   unfold RuleC.wv
@@ -461,7 +461,7 @@ theorem ACall.wv_sub_wv {rc : RuleC D Δ} {a : ACall D Δ} (ha : a ∈ rc.calls)
 /-! ### The returned value -/
 
 /-- A returned value method flattens to a stage (a) expression that has the call-by-value value. -/
-theorem flattenOut_denote {w : Nat} {o : EC D Δ w} {e : E Γ Δ w} (h : flattenOut o = .ok e)
+theorem flattenOut_denote {w : Nat} {o : EC Γ Δ w} {e : E Γ Δ w} (h : flattenOut D o = .ok e)
     (s : St Γ) (x : In Δ) : e.denote s x = o.denote (fun _ => s) x := by
   unfold flattenOut at h
   split at h
