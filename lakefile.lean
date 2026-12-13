@@ -2370,3 +2370,10 @@ lean_lib «Sparkle.Gaa.Lower» where
 -- T4 plus the #verify_elab_deep endpoint check on the returned IR
 lean_lib «Tests.Gaa.T4Test» where
   roots := #[`Tests.Gaa.T4Test]
+
+-- GAA unit C: per-rule invariants over input streams (GCD)
+lean_lib «Sparkle.Gaa.Invariants» where
+  roots := #[`Sparkle.Gaa.Invariants]
+
+lean_lib «Tests.Gaa.InvTest» where
+  roots := #[`Tests.Gaa.InvTest]
