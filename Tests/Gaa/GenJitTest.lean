@@ -24,17 +24,29 @@ namespace Tests.Gaa.GenJitTest
 /-- The input valuation `vals` (one number per input, in order). -/
 def mkIn (Δ : List Nat) (vals : List Nat) : In Δ := fun j => BitVec.ofNat _ (vals.getD j.val 0)
 
+/-- A state kept as a table (iterating `cycle` on closures would re-evaluate every earlier
+cycle on every read: exponential in the number of cycles). -/
+abbrev Tbl := List (Σ w : Nat, BitVec w)
+
+def ofTbl {Γ : List Nat} (tbl : Tbl) : St Γ := fun i =>
+  if h : (tbl.getD i.val ⟨0, 0#0⟩).1 = Γ.get i then h ▸ (tbl.getD i.val ⟨0, 0#0⟩).2
+  else BitVec.ofNat _ 0
+
+def toTbl {Γ : List Nat} (s : St Γ) : Tbl :=
+  (List.finRange Γ.length).map fun i => ⟨Γ.get i, s i⟩
+
 /-- Reference: outputs of the `cycle` iterate, and the number of cycles in which at least two
 rules fire. -/
 def refRun {Γ Δ : List Nat} {w : Nat} (sys : Sys Γ Δ w) (ins : List (List Nat)) :
     List (BitVec w) × Nat :=
   let (_, outs, multi) := ins.foldl
-    (fun (acc : St Γ × List (BitVec w) × Nat) vals =>
-      let (s, outs, multi) := acc
+    (fun (acc : Tbl × List (BitVec w) × Nat) vals =>
+      let (tbl, outs, multi) := acc
+      let s : St Γ := ofTbl tbl
       let x := mkIn Δ vals
-      (cycle sys.sched s x, outs ++ [sys.out.denote s x],
+      (toTbl (cycle sys.sched s x), outs ++ [sys.out.denote s x],
         if (fired sys.sched s x).length ≥ 2 then multi + 1 else multi))
-    (sys.init, [], 0)
+    (toTbl sys.init, [], 0)
   (outs, multi)
 
 /-- A small deterministic generator of varied stimuli. -/
@@ -78,7 +90,11 @@ def runCounter (ok : IO.Ref Bool) : IO Unit := do
 
 def runGcd (ok : IO.Ref Bool) : IO Unit := do
   let (want, _) := refRun gcdSys gcdIns
+  IO.println s!"  gcd ref done ({want.length})"
+  (← IO.getStdout).flush
   let sim ← gcdSig.Sim.load
+  IO.println "  gcd loaded"
+  (← IO.getStdout).flush
   let mut t := 0
   for (vals, w) in gcdIns.zip want do
     let inp : gcdSig.Sim.SimInput :=
