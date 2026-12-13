@@ -315,10 +315,10 @@ def main : IO UInt32 := do
   let evZ := raw_events rawZ
   let gz := (List.range stim.size).filter fun t => rawG[t]! != rawZ[t]!
   let gsAcc := (List.range stim.size).filter fun t => evG[t]!.enq != evS[t]!.enq
-  let gsOnlyFull := gsAcc.all fun t => specG[t]!.2 == 4 && evG[t]!.deq
+  let gsOnlyFull := gsAcc.head?.all fun t => specG[t]!.2 == 4 && evG[t]!.deq
   let zEnq := (List.range stim.size).filter fun t => evZ[t]!.enq && evZ[t]!.deq
   IO.println s!"  control: G and Z outputs differ in {gz.length} cycles (Z never has enq and deq together: {zEnq.length} cycles with both)"
-  IO.println s!"  control: G and S enqueue acceptance differs in {gsAcc.length} cycles, all at count 4 with a dequeue: {gsOnlyFull}"
+  IO.println s!"  control: G and S enqueue acceptance differs in {gsAcc.length} cycles, the first one (before the occupancies diverge) is at count 4 with a dequeue: {gsOnlyFull}"
   if gz.isEmpty || gsAcc.isEmpty || !gsOnlyFull || !zEnq.isEmpty then
     fail ok "control comparison did not behave as specified"
   if c0 < 100 || c4 < 100 || bothFull.length < 20 || refusedFull.length < 20 then
