@@ -27,8 +27,10 @@ import Lean
 
   Reads and writes: `r` is `r@0`; `r@1` reads at port 1; `r <~ e` writes at port 0, `r <~@1 e`
   at port 1.  A conditional `if c then r <~ a` without `else` holds `r` (read at the port of the
-  write) in the untaken branch: `mux c a r`.  All right-hand sides read the cycle-start state
-  (as in the core), also after a `<~` earlier in the same rule.
+  write) in the untaken branch: `mux c a r`.  All right-hand sides and the guard read the rule's view
+  (as in the core): a port-0 read sees the cycle-start value, a port-1 read the value written at
+  port 0 by an earlier fired rule of the same cycle (else the cycle-start value).  A `<~` earlier
+  in the same rule is not visible to the rule's own reads (its writes are simultaneous).
 -/
 
 namespace Sparkle.Gaa.RulesDo
@@ -427,6 +429,8 @@ def elabRules (stx : Syntax) : CommandElabM Unit := do
       let nm := it[1].getId
       if st.ctx.regs.any (·.1 == nm) || st.ctx.inps.any (·.1 == nm) then
         throwErrorAt it[1] "rules do: duplicate declaration of `{nm}`"
+      if st.ctx.lets.any (·.1 == nm) then
+        throwErrorAt it[1] "rules do: `reg {nm}` clashes with the earlier `let {nm}`"
       let w ← tyWidth it[3]
       let e ← elabEx {} ⟨it[5]⟩ (some w)
       let .const ew v := e | throwErrorAt it[5] "rules do: the initial value of `{nm}` must be a literal"

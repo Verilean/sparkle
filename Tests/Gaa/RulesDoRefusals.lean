@@ -114,6 +114,15 @@ rules lt3 (go : Bool) do
   schedule [a]
   return r
 
+/-- error: rules do: `reg r` clashes with the earlier `let r` -/
+#guard_msgs in
+rules lt4 (go : Bool) do
+  let r := 7#8
+  reg r : BitVec 8 := 0#8
+  rule tick when go => r <~ r + 1
+  schedule [tick]
+  return r
+
 -- disallowed helpers and terms
 def myAdd (a b : BitVec 8) : BitVec 8 := a + b
 
