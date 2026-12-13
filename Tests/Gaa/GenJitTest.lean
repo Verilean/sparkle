@@ -50,7 +50,7 @@ def counterIns : List (List Nat) :=
   (rands 7 cycles).map fun r => [r % 2, (r / 2) % 2]
 
 def gcdIns : List (List Nat) :=
-  (rands 11 cycles).enum.map fun (t, r) =>
+  ((List.range cycles).zip (rands 11 cycles)).map fun (t, r) =>
     let load := if t = 0 ∨ t = 20 ∨ t = 41 then 1 else 0
     [load, 1 + r % 255, 1 + (r / 256) % 255]
 

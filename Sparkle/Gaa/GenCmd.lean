@@ -118,6 +118,24 @@ private partial def genE (ports : Array (TSyntax `term)) (e : Expr) : MetaM (TSy
         <$> $x : $(← tyS (hi - lo + 1))))
   | _ => throwError "gaa_circuit: unsupported expression constructor {c}"
 
+/-- Guard syntax, mirroring `E.sigB`. -/
+private partial def genB (ports : Array (TSyntax `term)) (e : Expr) : MetaM (TSyntax `term) := do
+  let e ← whnfD e
+  let c := e.getAppFn.constName?.getD Name.anonymous
+  let a := e.getAppArgs
+  let bin : MetaM (TSyntax `term × TSyntax `term) := do
+    return (← genE ports a[3]!, ← genE ports a[4]!)
+  match c with
+  | ``E.eq => let (x, y) ← bin; `(Sparkle.Core.Signal.Signal.beq $x $y)
+  | ``E.lt => let (x, y) ← bin; `((BitVec.ult · ·) <$> $x <*> $y)
+  | ``E.le => let (x, y) ← bin; `((BitVec.ule · ·) <$> $x <*> $y)
+  | ``E.slt => let (x, y) ← bin; `((BitVec.slt · ·) <$> $x <*> $y)
+  | ``E.sle => let (x, y) ← bin; `((BitVec.sle · ·) <$> $x <*> $y)
+  | ``E.and => `($(← genB ports a[3]!) &&& $(← genB ports a[4]!))
+  | ``E.or => `($(← genB ports a[3]!) ||| $(← genB ports a[4]!))
+  | ``E.not => `(~~~$(← genB ports a[3]!))
+  | _ => `(Sparkle.Core.Signal.Signal.beq $(← genE ports e) $(← one1))
+
 /-- Fin literal `⟨i, _⟩ : Fin Γ.length`. -/
 private def finLit (Γ : Expr) (i : Nat) : MetaM Expr := do
   let len ← mkAppM ``List.length #[Γ]
@@ -151,7 +169,7 @@ def genSys (sys : Expr) (portNames : Array Ident) : MetaM (TSyntax `term) := do
   let mut wfs : Array (TSyntax `term) := #[]
   for k in [:rules.length] do
     let guard := rulesW[k]!.getAppArgs[2]!
-    let mut w ← `(Sparkle.Core.Signal.Signal.beq $(← genE ports guard) $(← one1))
+    let mut w ← genB ports guard
     for q in [:k] do
       let c ← isTrue (← mkAppM ``compatible #[rules[q]!, rules[k]!])
       unless c do

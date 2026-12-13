@@ -88,10 +88,19 @@ def _root_.Sparkle.Gaa.E.sig (s : ∀ i : Fin Γ.length, SigW (Γ.get i)) (x : �
   | _, .cat a b => a.sig s x ++ b.sig s x
   | _, .slice a hi lo => (fun (v : BitVec _) => v.extractLsb' lo (hi - lo + 1)) <$> a.sig s x
 
-/-- Guard signal. -/
-def E.sigB (s : ∀ i : Fin Γ.length, SigW (Γ.get i)) (x : ∀ j : Fin Δ.length, SigW (Δ.get j))
-    (g : E Γ Δ 1) : Signal defaultDomain Bool :=
-  g.sig s x === (Signal.pure 1#1 : SigW 1)
+/-- Guard signal: comparisons and 1-bit `and`/`or`/`not` are kept as `Bool` signals, the rest
+is the expression compared with `1`.  Meaningful for width 1 (the guards). -/
+def _root_.Sparkle.Gaa.E.sigB (s : ∀ i : Fin Γ.length, SigW (Γ.get i))
+    (x : ∀ j : Fin Δ.length, SigW (Δ.get j)) : {w : Nat} → E Γ Δ w → Signal defaultDomain Bool
+  | _, .eq a b => a.sig s x === b.sig s x
+  | _, .lt a b => (BitVec.ult · ·) <$> a.sig s x <*> b.sig s x
+  | _, .le a b => (BitVec.ule · ·) <$> a.sig s x <*> b.sig s x
+  | _, .slt a b => (BitVec.slt · ·) <$> a.sig s x <*> b.sig s x
+  | _, .sle a b => (BitVec.sle · ·) <$> a.sig s x <*> b.sig s x
+  | _, .and a b => a.sigB s x &&& b.sigB s x
+  | _, .or a b => a.sigB s x ||| b.sigB s x
+  | _, .not a => ~~~(a.sigB s x)
+  | _, g => g.sig s x === Signal.pure (BitVec.ofNat _ 1)
 
 /-- Will-fire signals, in schedule order.  `acc` holds the earlier rules with theirs. -/
 def wfs (G : Rule Γ Δ → Signal defaultDomain Bool) :

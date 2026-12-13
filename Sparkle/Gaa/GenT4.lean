@@ -68,6 +68,62 @@ theorem E.sig_val (s : ∀ i : Fin Γ.length, SigW (Γ.get i))
   | cat a b iha ihb => exact congr2 (· ++ ·) iha ihb
   | slice a hi lo iha => exact congrArg (fun u => u.extractLsb' lo (hi - lo + 1)) iha
 
+theorem bv_beq_decide {n : Nat} (a b : BitVec n) : (a == b) = decide (a = b) := by
+  by_cases h : a = b <;> simp [h]
+
+theorem bv1_and (a b : BitVec 1) : (a &&& b = 1#1) ↔ (a = 1#1 ∧ b = 1#1) := by
+  revert a b; decide
+
+theorem bv1_or (a b : BitVec 1) : (a ||| b = 1#1) ↔ (a = 1#1 ∨ b = 1#1) := by
+  revert a b; decide
+
+theorem bv1_not (a : BitVec 1) : (~~~a = 1#1) ↔ ¬ a = 1#1 := by
+  revert a; decide
+
+theorem E.sigB_val (s : ∀ i : Fin Γ.length, SigW (Γ.get i))
+    (x : ∀ j : Fin Δ.length, SigW (Δ.get j)) (t : Nat) :
+    ∀ {w : Nat} (g : E Γ Δ w), w = 1 → (g.sigB s x).val t =
+      decide (g.denote (fun i => (s i).val t) (fun j => (x j).val t) = BitVec.ofNat w 1) := by
+  intro w g
+  induction g with
+  | and a b iha ihb =>
+    intro hw; subst hw
+    show ((a.sigB s x).val t && (b.sigB s x).val t) = _
+    rw [iha rfl, ihb rfl]; simp [E.denote, bv1_and]
+  | or a b iha ihb =>
+    intro hw; subst hw
+    show ((a.sigB s x).val t || (b.sigB s x).val t) = _
+    rw [iha rfl, ihb rfl]; simp [E.denote, bv1_or]
+  | not a iha =>
+    intro hw; subst hw
+    show (!(a.sigB s x).val t) = _
+    rw [iha rfl]; simp [E.denote, bv1_not]
+  | eq a b iha ihb =>
+    intro _
+    show ((a.sig s x).val t == (b.sig s x).val t) = _
+    rw [E.sig_val, E.sig_val]; simp only [E.denote]; split <;> simp_all
+  | lt a b iha ihb =>
+    intro _
+    show BitVec.ult ((a.sig s x).val t) ((b.sig s x).val t) = _
+    rw [E.sig_val, E.sig_val]; simp [E.denote, BitVec.ult_eq_decide, BitVec.lt_def]
+  | le a b iha ihb =>
+    intro _
+    show BitVec.ule ((a.sig s x).val t) ((b.sig s x).val t) = _
+    rw [E.sig_val, E.sig_val]; simp [E.denote, BitVec.ule_eq_decide, BitVec.le_def]
+  | slt a b iha ihb =>
+    intro _
+    show BitVec.slt ((a.sig s x).val t) ((b.sig s x).val t) = _
+    rw [E.sig_val, E.sig_val]; simp [E.denote, BitVec.slt_eq_decide]
+  | sle a b iha ihb =>
+    intro _
+    show BitVec.sle ((a.sig s x).val t) ((b.sig s x).val t) = _
+    rw [E.sig_val, E.sig_val]; simp [E.denote, BitVec.sle_eq_decide]
+  | _ =>
+    intro _
+    first
+    | (show ((E.sig s x _).val t == BitVec.ofNat _ 1) = _
+       rw [E.sig_val]; exact bv_beq_decide _ _)
+
 /-! ### Will-fire signals = `fired` -/
 
 /-- The rules whose will-fire signal is high at cycle `t`. -/
@@ -231,10 +287,9 @@ theorem Sys.T4_toSignal {w : Nat} (sys : Sys Γ Δ w)
         (E.sigB (fun i => projT Γ i s) x r.guard).val t =
           r.guardV (ofT Γ (s.val t)) (inAt x t) := by
       intro r
-      show (((r.guard.sig _ x).val t == 1#1)) = _
-      rw [E.sig_val]
-      simp only [Rule.guardV, beq_iff_eq]
-      simp only [projT_val]; rfl
+      show (E.sigB _ x r.guard).val t = _
+      rw [E.sigB_val _ _ _ _ rfl]
+      simp only [Rule.guardV, projT_val]; rfl
     have hk := wfs_kept (fun r => E.sigB (fun i => projT Γ i s) x r.guard)
       (ofT Γ (s.val t)) (inAt x t) t hG sys.sched [] [] rfl
     show _ = cycle sys.sched (ofT Γ (s.val t)) (inAt x t) i
