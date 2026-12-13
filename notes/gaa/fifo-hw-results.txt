@@ -1,0 +1,92 @@
+# raw outputs (this worktree)
+
+## gaa-fifohw-jit-test
+=== GAA pipeline FIFO: JIT comparison (G generated, H hand, S SyncFIFO, Z all-port-0) ===
+(a) sustained
+  sustained: 1000 cycles, warm-up 8, window 992
+    G: accepted enq 992, accepted deq (transfers) 992, per cycle 992/992, data order ok
+    H: accepted enq 992, accepted deq (transfers) 992, per cycle 992/992, data order ok
+    S: accepted enq 992, accepted deq (transfers) 992, per cycle 992/992, data order ok
+    Z: accepted enq 496, accepted deq (transfers) 496, per cycle 496/992, data order ok
+(a') full start
+  full start: 1004 cycles, warm-up 12, window 992
+    G: accepted enq 992, accepted deq (transfers) 992, per cycle 992/992, data order ok
+    H: accepted enq 992, accepted deq (transfers) 992, per cycle 992/992, data order ok
+    S: accepted enq 992, accepted deq (transfers) 992, per cycle 992/992, data order ok
+    Z: accepted enq 496, accepted deq (transfers) 496, per cycle 496/992, data order ok
+(b) empty / full / back-pressure
+    empty G: accepted enq 1, accepted deq 1, data order ok
+    empty H: accepted enq 1, accepted deq 1, data order ok
+    empty S: accepted enq 1, accepted deq 1, data order ok
+    empty Z: accepted enq 1, accepted deq 1, data order ok
+    full G: accepted enq 5, accepted deq 5, data order ok
+      cycle 16 (full, enq + deq offered): enq accepted true, deq accepted true
+    full H: accepted enq 5, accepted deq 5, data order ok
+      cycle 16 (full, enq + deq offered): enq accepted true, deq accepted true
+    full S: accepted enq 4, accepted deq 4, data order ok
+      cycle 16 (full, enq + deq offered): enq accepted false, deq accepted true
+    full Z: accepted enq 4, accepted deq 4, data order ok
+      cycle 16 (full, enq + deq offered): enq accepted false, deq accepted true
+    back-pressure G: accepted enq 103, accepted deq 99, data order ok
+    back-pressure H: accepted enq 103, accepted deq 99, data order ok
+    back-pressure S: accepted enq 103, accepted deq 99, data order ok
+    back-pressure Z: accepted enq 103, accepted deq 99, data order ok
+random stimulus (4000 cycles)
+  G vs H: 0 mismatching cycles of 4000; G vs spec: 0; Z vs spec: 0
+  S vs list-queue model: 0 mismatching cycles
+  coverage: count 0 in 951 cycles, count 4 in 1653, full + deq + enq both accepted in 638, enq refused by a full FIFO in 784
+  control: G and Z outputs differ in 3350 cycles (Z never has enq and deq together: 0 cycles with both)
+  control: G and S enqueue acceptance differs in 227 cycles, the first one (before the occupancies diverge) is at count 4 with a dequeue: true
+ALL PASS
+
+## #gaa_assert_axioms and #gaa_cost lines (build log)
+Tests/Gaa/FifoTest.lean:114:19: gaa_assert_axioms: Sparkle.Gaa.Fifo.isTrace_trace ok, axioms: [propext, Quot.sound]
+Tests/Gaa/FifoTest.lean:116:19: gaa_assert_axioms: Sparkle.Gaa.Fifo.IsTrace.events_fired ok, axioms: [propext, Quot.sound]
+Tests/Gaa/FifoTest.lean:117:19: gaa_assert_axioms: Sparkle.Gaa.Fifo.IsTrace.queue_step ok, axioms: [propext, Classical.choice, Quot.sound]
+Tests/Gaa/FifoTest.lean:118:19: gaa_assert_axioms: Sparkle.Gaa.Fifo.IsTrace.first_head ok, axioms: [propext, Quot.sound]
+Tests/Gaa/FifoTest.lean:119:19: gaa_assert_axioms: Sparkle.Gaa.Fifo.IsTrace.conservation ok, axioms: [propext, Classical.choice, Quot.sound]
+Tests/Gaa/FifoTest.lean:120:19: gaa_assert_axioms: Sparkle.Gaa.Fifo.IsTrace.length_le ok, axioms: [propext, Quot.sound]
+Tests/Gaa/FifoTest.lean:121:19: gaa_assert_axioms: Sparkle.Gaa.Fifo.full_both ok, axioms: [propext, Quot.sound]
+Tests/Gaa/FifoTest.lean:122:19: gaa_assert_axioms: Sparkle.Gaa.Fifo.empty_no_deq ok, axioms: [propext, Quot.sound]
+Tests/Gaa/FifoTest.lean:123:19: gaa_assert_axioms: Sparkle.Gaa.Fifo.fifo_inv_cycle ok, axioms: [propext, Quot.sound]
+Tests/Gaa/FifoTest.lean:124:19: gaa_assert_axioms: Sparkle.Gaa.Fifo.sched0_at_most_one ok, axioms: [propext, Quot.sound]
+Tests/Gaa/InvTest.lean:8:19: gaa_assert_axioms: Sparkle.Gaa.trace_inv ok, axioms: [propext, Quot.sound]
+Tests/Gaa/InvTest.lean:9:19: gaa_assert_axioms: Sparkle.Gaa.trace_inv_interval ok, axioms: [propext, Quot.sound]
+Tests/Gaa/InvTest.lean:10:19: gaa_assert_axioms: Sparkle.Gaa.T3_sub ok, axioms: [propext, Quot.sound]
+Tests/Gaa/InvTest.lean:11:19: gaa_assert_axioms: Sparkle.Gaa.Examples.gcd_kept ok, axioms: [propext, Classical.choice, Quot.sound]
+Tests/Gaa/InvTest.lean:12:19: gaa_assert_axioms: Sparkle.Gaa.Examples.gcd_correct ok, axioms: [propext, Classical.choice, Quot.sound]
+Tests/Gaa/InvTest.lean:13:19: gaa_assert_axioms: Sparkle.Gaa.Examples.gcd_step_decreases ok, axioms: [propext, Classical.choice, Quot.sound]
+Tests/Gaa/InvTest.lean:14:19: gaa_assert_axioms: Sparkle.Gaa.Examples.gcd_latency ok, axioms: [propext, Classical.choice, Quot.sound]
+Tests/Gaa/InvTest.lean:78:19: gaa_assert_axioms: Tests.Gaa.InvTest.sample_kept ok, axioms: [propext, Classical.choice, Quot.sound]
+Tests/Gaa/InvTest.lean:79:19: gaa_assert_axioms: Tests.Gaa.InvTest.sample_correct ok, axioms: [propext, Classical.choice, Quot.sound]
+Tests/Gaa/SignalTransferTest.lean:9:19: gaa_assert_axioms: Sparkle.Gaa.FifoSignal.isTrace ok, axioms: [propext, Classical.choice, Quot.sound]
+Tests/Gaa/SignalTransferTest.lean:9:50: gaa_assert_axioms: Sparkle.Gaa.FifoSignal.out_val ok, axioms: [propext, Classical.choice, Quot.sound]
+Tests/Gaa/SignalTransferTest.lean:10:2: gaa_assert_axioms: Sparkle.Gaa.FifoSignal.events_fired ok, axioms: [propext, Classical.choice, Quot.sound]
+Tests/Gaa/SignalTransferTest.lean:10:38: gaa_assert_axioms: Sparkle.Gaa.FifoSignal.queue_step ok, axioms: [propext, Classical.choice, Quot.sound]
+Tests/Gaa/SignalTransferTest.lean:11:2: gaa_assert_axioms: Sparkle.Gaa.FifoSignal.first_head ok, axioms: [propext, Classical.choice, Quot.sound]
+Tests/Gaa/SignalTransferTest.lean:11:36: gaa_assert_axioms: Sparkle.Gaa.FifoSignal.conservation ok, axioms: [propext, Classical.choice, Quot.sound]
+Tests/Gaa/SignalTransferTest.lean:12:2: gaa_assert_axioms: Sparkle.Gaa.FifoSignal.length_le ok, axioms: [propext, Classical.choice, Quot.sound]
+Tests/Gaa/SignalTransferTest.lean:12:35: gaa_assert_axioms: Sparkle.Gaa.FifoSignal.events_fired0 ok, axioms: [propext, Classical.choice, Quot.sound]
+Tests/Gaa/SignalTransferTest.lean:13:2: gaa_assert_axioms: Sparkle.Gaa.FifoSignal.firedP0_eq ok, axioms: [propext, Quot.sound]
+Tests/Gaa/SignalTransferTest.lean:15:19: gaa_assert_axioms: Sparkle.Gaa.GcdSignal.isTrace ok, axioms: [propext, Classical.choice, Quot.sound]
+Tests/Gaa/SignalTransferTest.lean:15:49: gaa_assert_axioms: Sparkle.Gaa.GcdSignal.gcd_kept ok, axioms: [propext, Classical.choice, Quot.sound]
+Tests/Gaa/SignalTransferTest.lean:16:2: gaa_assert_axioms: Sparkle.Gaa.GcdSignal.gcd_correct ok, axioms: [propext, Classical.choice, Quot.sound]
+Tests/Gaa/SignalTransferTest.lean:16:36: gaa_assert_axioms: Sparkle.Gaa.GcdSignal.gcd_latency ok, axioms: [propext, Classical.choice, Quot.sound]
+Tests/Gaa/SignalTransferTest.lean:19:19: gaa_assert_axioms: Sparkle.Gaa.FifoCircuit.fifoSig.eq_toSignal ok, axioms: [propext, Classical.choice, Quot.sound]
+Tests/Gaa/SignalTransferTest.lean:19:63: gaa_assert_axioms: Sparkle.Gaa.FifoCircuit.fifoSig.T4 ok, axioms: [propext, Classical.choice, Quot.sound]
+Tests/Gaa/SignalTransferTest.lean:20:2: gaa_assert_axioms: Sparkle.Gaa.FifoCircuit.fifoSig0.eq_toSignal ok, axioms: [propext, Classical.choice, Quot.sound]
+Tests/Gaa/SignalTransferTest.lean:20:47: gaa_assert_axioms: Sparkle.Gaa.FifoCircuit.fifoSig0.T4 ok, axioms: [propext, Classical.choice, Quot.sound]
+Tests/Gaa/FifoHwCost.lean:91:10: COST Sparkle.Gaa.FifoCircuit.fifoSig raw: area 422 (regCost=1: 555), depth 10, register bits 133, memory cell bits 0, statements 135; operator nodes/area Sparkle.IR.AST.Operator.mux:25/371, Sparkle.IR.AST.Operator.eq:19/32, Sparkle.IR.AST.Operator.not:4/4, Sparkle.IR.AST.Operator.and:4/4, Sparkle.IR.AST.Operator.add:3/7, Sparkle.IR.AST.Operator.sub:1/3, Sparkle.IR.
+Tests/Gaa/FifoHwCost.lean:91:10: COST Sparkle.Gaa.FifoCircuit.fifoSig optimized: area 519 (regCost=1: 652), depth 13, register bits 133, memory cell bits 0, statements 26; operator nodes/area Sparkle.IR.AST.Operator.eq:19/32, Sparkle.IR.AST.Operator.and:42/112, Sparkle.IR.AST.Operator.not:4/4, Sparkle.IR.AST.Operator.mux:14/360, Sparkle.IR.AST.Operator.add:3/7, Sparkle.IR.AST.Operator.sub:1/3, Spa
+Tests/Gaa/FifoHwCost.lean:92:10: COST Sparkle.Gaa.FifoHand.handFifo raw: area 273 (regCost=1: 406), depth 8, register bits 133, memory cell bits 0, statements 104; operator nodes/area Sparkle.IR.AST.Operator.eq:9/20, Sparkle.IR.AST.Operator.not:2/2, Sparkle.IR.AST.Operator.and:6/6, Sparkle.IR.AST.Operator.add:3/7, Sparkle.IR.AST.Operator.mux:12/234, Sparkle.IR.AST.Operator.or:1/1, Sparkle.IR.AST.O
+Tests/Gaa/FifoHwCost.lean:92:10: COST Sparkle.Gaa.FifoHand.handFifo optimized: area 362 (regCost=1: 495), depth 12, register bits 133, memory cell bits 0, statements 23; operator nodes/area Sparkle.IR.AST.Operator.and:27/97, Sparkle.IR.AST.Operator.not:2/2, Sparkle.IR.AST.Operator.eq:9/20, Sparkle.IR.AST.Operator.mux:10/232, Sparkle.IR.AST.Operator.add:3/7, Sparkle.IR.AST.Operator.or:1/1, Sparkle.
+Tests/Gaa/FifoHwCost.lean:93:10: COST syncTop raw: area 226 (regCost=1: 233), depth 7, register bits 7, memory cell bits 128, statements 48; operator nodes/area Sparkle.IR.AST.Operator.eq:2/6, Sparkle.IR.AST.Operator.not:4/4, Sparkle.IR.AST.Operator.and:4/4, Sparkle.IR.AST.Operator.add:3/7, Sparkle.IR.AST.Operator.mux:6/74, Sparkle.IR.AST.Operator.sub:1/3
+Tests/Gaa/FifoHwCost.lean:93:10: COST syncTop optimized: area 244 (regCost=1: 251), depth 10, register bits 7, memory cell bits 128, statements 17; operator nodes/area Sparkle.IR.AST.Operator.eq:2/6, Sparkle.IR.AST.Operator.not:4/4, Sparkle.IR.AST.Operator.and:14/22, Sparkle.IR.AST.Operator.mux:6/74, Sparkle.IR.AST.Operator.add:3/7, Sparkle.IR.AST.Operator.sub:1/3
+Tests/Gaa/FifoHwCost.lean:94:10: COST Sparkle.Gaa.FifoCircuit.fifoSig0 raw: area 423 (regCost=1: 556), depth 6, register bits 133, memory cell bits 0, statements 137; operator nodes/area Sparkle.IR.AST.Operator.mux:25/371, Sparkle.IR.AST.Operator.eq:18/29, Sparkle.IR.AST.Operator.not:6/6, Sparkle.IR.AST.Operator.and:6/6, Sparkle.IR.AST.Operator.add:3/7, Sparkle.IR.AST.Operator.sub:1/3, Sparkle.IR.
+Tests/Gaa/FifoHwCost.lean:94:10: COST Sparkle.Gaa.FifoCircuit.fifoSig0 optimized: area 523 (regCost=1: 656), depth 10, register bits 133, memory cell bits 0, statements 27; operator nodes/area Sparkle.IR.AST.Operator.eq:18/29, Sparkle.IR.AST.Operator.and:45/117, Sparkle.IR.AST.Operator.not:6/6, Sparkle.IR.AST.Operator.mux:14/360, Sparkle.IR.AST.Operator.add:3/7, Sparkle.IR.AST.Operator.sub:1/3, Sp
+
+## yosys
+Sparkle_Gaa_FifoCircuit_fifoSig: generic cells 274 (ff 133), gate-level longest path length=11; LUT4 mapping: lut cells 112, longest path (LUT levels) length=3
+Sparkle_Gaa_FifoHand_handFifo: generic cells 268 (ff 133), gate-level longest path length=12; LUT4 mapping: lut cells 113, longest path (LUT levels) length=3
+Tests_Gaa_FifoHwCost_syncTop: generic cells 258 (ff 135), gate-level longest path length=6; LUT4 mapping: lut cells 114, longest path (LUT levels) length=3
+Sparkle_Gaa_FifoCircuit_fifoSig0: generic cells 264 (ff 133), gate-level longest path length=8; LUT4 mapping: lut cells 109, longest path (LUT levels) length=3

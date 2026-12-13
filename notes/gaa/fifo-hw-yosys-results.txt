@@ -1,4 +1,0 @@
-Sparkle_Gaa_FifoCircuit_fifoSig: generic cells 274 (ff 133), gate-level longest path length=11; LUT4 mapping: lut cells 112, longest path (LUT levels) length=3
-Sparkle_Gaa_FifoHand_handFifo: generic cells 268 (ff 133), gate-level longest path length=12; LUT4 mapping: lut cells 113, longest path (LUT levels) length=3
-Tests_Gaa_FifoHwCost_syncTop: generic cells 258 (ff 135), gate-level longest path length=6; LUT4 mapping: lut cells 114, longest path (LUT levels) length=3
-Sparkle_Gaa_FifoCircuit_fifoSig0: generic cells 264 (ff 133), gate-level longest path length=8; LUT4 mapping: lut cells 109, longest path (LUT levels) length=3

@@ -14,3 +14,7 @@ import Sparkle.Gaa.AxiomCheck
 
 #gaa_assert_axioms Sparkle.Gaa.GcdSignal.isTrace Sparkle.Gaa.GcdSignal.gcd_kept
   Sparkle.Gaa.GcdSignal.gcd_correct Sparkle.Gaa.GcdSignal.gcd_latency
+
+-- the generated circuits themselves: `eq_toSignal` (kernel `rfl` to the unfolding of `SysP.toSignal`) and T4P
+#gaa_assert_axioms Sparkle.Gaa.FifoCircuit.fifoSig.eq_toSignal Sparkle.Gaa.FifoCircuit.fifoSig.T4
+  Sparkle.Gaa.FifoCircuit.fifoSig0.eq_toSignal Sparkle.Gaa.FifoCircuit.fifoSig0.T4
