@@ -2399,7 +2399,7 @@ lean_exe «gaa-genp-jit-test» where
 
 -- the pipeline FIFO: generated vs hand-written vs SyncFIFO vs all-port-0, through the JIT
 lean_lib «Tests.Gaa.FifoHwJit» where
-  roots := #[`Tests.Gaa.FifoHwJit]
+  roots := #[`Tests.Gaa.FifoHwJit, `Tests.Gaa.FifoHwCost]
 
 lean_exe «gaa-fifohw-jit-test» where
   root := `Tests.Drivers.GaaFifoHwJitTestMain
