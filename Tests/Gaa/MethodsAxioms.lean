@@ -20,7 +20,7 @@ open Sparkle.Gaa Sparkle.Gaa.Methods
 
 -- the visit-level corollary, FL2, the returned value
 #gaa_assert_axioms flattenAll_ok runLog_flatten firedFrom_flatten flatten_visit flatten_runLog
-  FL2_abort FL2_commit flattenOut_denote
+  FL2_abort FL2_abort_call FL2_abort_guard FL2_commit flattenOut_denote
 
 -- method calls in any calling context
 #gaa_assert_axioms call_guard call_view_agree commit_upd_none commit_upd_single call_write_value

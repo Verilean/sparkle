@@ -42,37 +42,37 @@ def gE (e : EC ΓP ΔP 32) : EC ΓP ΔP 32 := .add (.mul e (.const 3)) (.const 7
 
 def gFun (v : BitVec 32) : BitVec 32 := v * 3 + 7
 
--- value methods (indices in `design.vcs`): f1.first 0, f1.full 1, f2.first 2, f2.full 3
--- action methods (indices in `design.acs`): f1.enq 0, f1.deq 1, f2.enq 2, f2.deq 3
+-- The callees are those of `design` (`design.vcs`: f1.first, f1.full, f2.first, f2.full;
+-- `design.acs`: f1.enq, f1.deq, f2.enq, f2.deq); `callees_of_design` checks it.
 
 abbrev iInValid : Fin ΔP.length := ⟨0, by decide⟩
 abbrev iInData : Fin ΔP.length := ⟨1, by decide⟩
 abbrev iOutReady : Fin ΔP.length := ⟨2, by decide⟩
 
-def f1First : EC ΓP ΔP 32 := .vcall (design.vcs.get ⟨0, by decide⟩) (fun j => Fin.elim0 j)
-def f1Full : EC ΓP ΔP 1 := .vcall (design.vcs.get ⟨1, by decide⟩) (fun j => Fin.elim0 j)
-def f2First : EC ΓP ΔP 32 := .vcall (design.vcs.get ⟨2, by decide⟩) (fun j => Fin.elim0 j)
-def f2Full : EC ΓP ΔP 1 := .vcall (design.vcs.get ⟨3, by decide⟩) (fun j => Fin.elim0 j)
-def f1Valid : EC ΓP ΔP 1 := .vvalid (design.vcs.get ⟨0, by decide⟩) (fun j => Fin.elim0 j)
-def f2Valid : EC ΓP ΔP 1 := .vvalid (design.vcs.get ⟨2, by decide⟩) (fun j => Fin.elim0 j)
+def f1First : EC ΓP ΔP 32 := FifoT.vcallFirst 0 0 ρ1
+def f1Full : EC ΓP ΔP 1 := FifoT.vcallFull 0 1 ρ1
+def f2First : EC ΓP ΔP 32 := FifoT.vcallFirst 1 0 ρ2
+def f2Full : EC ΓP ΔP 1 := FifoT.vcallFull 1 1 ρ2
+def f1Valid : EC ΓP ΔP 1 := FifoT.vvalidFirst 0 0 ρ1
+def f2Valid : EC ΓP ΔP 1 := FifoT.vvalidFirst 1 0 ρ2
 
 /-- `output : outReady => f2.deq` -/
 def output : RuleC design ΔP where
   guard := .inp iOutReady
   writes := fun _ => none
-  calls := [⟨design.acs.get ⟨3, by decide⟩, fun j => Fin.elim0 j⟩]
+  calls := [FifoT.callDeq 1 1 ρ2]
 
 /-- `stage1 : f2.enq (g f1.first); f1.deq` -/
 def stage1 : RuleC design ΔP where
   guard := .const 1
   writes := fun _ => none
-  calls := [⟨design.acs.get ⟨2, by decide⟩, fun | ⟨0, _⟩ => gE f1First⟩, ⟨design.acs.get ⟨1, by decide⟩, fun j => Fin.elim0 j⟩]
+  calls := [FifoT.callEnq 1 0 ρ2 (gE f1First), FifoT.callDeq 0 1 ρ1]
 
 /-- `input : inValid => f1.enq inData` -/
 def input : RuleC design ΔP where
   guard := .inp iInValid
   writes := fun _ => none
-  calls := [⟨design.acs.get ⟨0, by decide⟩, fun | ⟨0, _⟩ => .inp iInData⟩]
+  calls := [FifoT.callEnq 0 0 ρ1 (.inp iInData)]
 
 def schedC : List (RuleC design ΔP) := [output, stage1, input]
 
@@ -88,6 +88,19 @@ def outC : EC ΓP ΔP 35 := .cat (.cat (.cat inOk outOk) f2First) f2Valid
 def outE : E ΓP ΔP 35 := outC.val.erase
 
 def init : St ΓP := fun _ => BitVec.ofNat _ 0
+
+/-- The callees written in the rules are the entries of the design's tables
+(`design.vcs`: f1.first, f1.full, f2.first, f2.full; `design.acs`: f1.enq, f1.deq, f2.enq, f2.deq). -/
+theorem callees_of_design :
+    design.vcs.get ⟨0, by decide⟩ = (⟨0, 0, FifoT.G, ρ1, FifoT.firstM⟩ : VCallee ΓP) ∧
+    design.vcs.get ⟨1, by decide⟩ = (⟨0, 1, FifoT.G, ρ1, FifoT.fullM⟩ : VCallee ΓP) ∧
+    design.vcs.get ⟨2, by decide⟩ = (⟨1, 0, FifoT.G, ρ2, FifoT.firstM⟩ : VCallee ΓP) ∧
+    design.vcs.get ⟨3, by decide⟩ = (⟨1, 1, FifoT.G, ρ2, FifoT.fullM⟩ : VCallee ΓP) ∧
+    design.acs.get ⟨0, by decide⟩ = (⟨0, 0, FifoT.G, ρ1, FifoT.enqM⟩ : ACallee ΓP) ∧
+    design.acs.get ⟨1, by decide⟩ = (⟨0, 1, FifoT.G, ρ1, FifoT.deqM⟩ : ACallee ΓP) ∧
+    design.acs.get ⟨2, by decide⟩ = (⟨1, 0, FifoT.G, ρ2, FifoT.enqM⟩ : ACallee ΓP) ∧
+    design.acs.get ⟨3, by decide⟩ = (⟨1, 1, FifoT.G, ρ2, FifoT.deqM⟩ : ACallee ΓP) :=
+  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 theorem refusal_output : output.refusal = none := by decide +kernel
 theorem refusal_stage1 : stage1.refusal = none := by decide +kernel

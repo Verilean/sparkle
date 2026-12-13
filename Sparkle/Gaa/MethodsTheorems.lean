@@ -435,6 +435,20 @@ theorem callsOk_false_of_call {rc : RuleC D Δ} {a : ACall Γ Δ} (ha : a ∈ rc
   right
   exact ⟨a, ha, by simp [hg]⟩
 
+/-- FL2, for a false guard of one action call. -/
+theorem FL2_abort_call {rc : RuleC D Δ} {r : RuleP Γ Δ} (h : rc.flatten = .ok r) (L : Log Γ)
+    (s : St Γ) (x : In Δ) {a : ACall Γ Δ} (ha : a ∈ rc.calls) (hg : a.ok (L.view s) x = false) :
+    r.fires L s x = false ∧ runLog s x L [r] = L ∧ firedFrom s x L [r] = [] ∧
+      (runLog s x L [r]).commit s = L.commit s :=
+  FL2_abort h L s x (callsOk_false_of_call ha _ _ hg)
+
+/-- FL2, for a false guard of a value call in the rule's own guard. -/
+theorem FL2_abort_guard {rc : RuleC D Δ} {r : RuleP Γ Δ} (h : rc.flatten = .ok r) (L : Log Γ)
+    (s : St Γ) (x : In Δ) (hg : rc.guard.cg (L.view s) x = false) :
+    r.fires L s x = false ∧ runLog s x L [r] = L ∧ firedFrom s x L [r] = [] ∧
+      (runLog s x L [r]).commit s = L.commit s :=
+  FL2_abort h L s x (by simp [RuleC.callsOk, hg])
+
 /-- If it fires, all writes of the caller and of every call are committed together. -/
 theorem FL2_commit {rc : RuleC D Δ} {r : RuleP Γ Δ} (h : rc.flatten = .ok r) (L : Log Γ)
     (s : St Γ) (x : In Δ) (hf : r.fires L s x = true) :

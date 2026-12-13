@@ -167,16 +167,6 @@ theorem full_body (w : Port → St G) (t : St G) (hv : ∀ k, w .p0 k = t k) (a 
 section Context
 variable {Γ Δ : List Nat} {D : Design Γ}
 
-/-- `f.enq e` of the instance placed at `ρ` (`n`: instance number, `j`: method number). -/
-def callEnq (n j : Nat) (ρ : Ren G Γ) (e : EC Γ Δ 32) : ACall Γ Δ :=
-  ⟨⟨n, j, G, ρ, enqM⟩, fun | ⟨0, _⟩ => e⟩
-
-def callDeq (n j : Nat) (ρ : Ren G Γ) : ACall Γ Δ :=
-  ⟨⟨n, j, G, ρ, deqM⟩, fun i => Fin.elim0 i⟩
-
-def vcallFirst (n j : Nat) (ρ : Ren G Γ) : EC Γ Δ 32 :=
-  .vcall ⟨n, j, G, ρ, firstM⟩ (fun i => Fin.elim0 i)
-
 variable {rc : RuleC D Δ} {L : Log Γ} {s : St Γ} {x : In Δ}
 
 /-- `enq` in any calling context: the guard is "not full" of the prefix queue, and the queue after

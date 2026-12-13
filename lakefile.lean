@@ -2362,7 +2362,7 @@ lean_lib «Sparkle.Gaa» where
     `Sparkle.Gaa.Fifo, `Sparkle.Gaa.FifoTheorems,
     `Sparkle.Gaa.Methods, `Sparkle.Gaa.MethodsTheorems,
     `Sparkle.Gaa.MethodsContext, `Sparkle.Gaa.MethodsFifo, `Sparkle.Gaa.MethodsFifoLemmas, `Sparkle.Gaa.MethodsPipe,
-    `Sparkle.Gaa.MethodsPipeTheorems]
+    `Sparkle.Gaa.MethodsPipeTheorems, `Sparkle.Gaa.MethodsPipeLocal]
 
 lean_lib «Sparkle.Gaa.MethodsGen» where
   roots := #[`Sparkle.Gaa.MethodsPipeGen, `Sparkle.Gaa.MethodsPipeCircuit]

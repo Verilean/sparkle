@@ -157,6 +157,33 @@ theorem sched_flatten : flattenAll schedC = .ok Fifo.fifoSched := by
   simp only [schedC, flattenAll, deq_flatten, enq_flatten]
   rfl
 
+/-! ### Calls of the template's methods (the callee of an instance, placed at `ρ`) -/
+
+section Calls
+variable {Γ Δ : List Nat}
+
+/-- `f.enq e` of the instance placed at `ρ` (`n`: instance number, `j`: method number in the
+template, as in `Design.ofInsts`). -/
+def callEnq (n j : Nat) (ρ : Ren G Γ) (e : EC Γ Δ 32) : ACall Γ Δ :=
+  ⟨⟨n, j, G, ρ, enqM⟩, fun | ⟨0, _⟩ => e⟩
+
+def callDeq (n j : Nat) (ρ : Ren G Γ) : ACall Γ Δ :=
+  ⟨⟨n, j, G, ρ, deqM⟩, fun i => Fin.elim0 i⟩
+
+/-- `f.first`, a value call. -/
+def vcallFirst (n j : Nat) (ρ : Ren G Γ) : EC Γ Δ 32 :=
+  .vcall ⟨n, j, G, ρ, firstM⟩ (fun i => Fin.elim0 i)
+
+/-- `f.first.valid`: the guard of `first` as a value. -/
+def vvalidFirst (n j : Nat) (ρ : Ren G Γ) : EC Γ Δ 1 :=
+  .vvalid ⟨n, j, G, ρ, firstM⟩ (fun i => Fin.elim0 i)
+
+/-- `f.full`, a value call. -/
+def vcallFull (n j : Nat) (ρ : Ren G Γ) : EC Γ Δ 1 :=
+  .vcall ⟨n, j, G, ρ, fullM⟩ (fun i => Fin.elim0 i)
+
+end Calls
+
 /-! ### The effect of the methods on the abstract queue -/
 
 /-- `head` and `count` at their widths. -/
