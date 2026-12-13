@@ -226,7 +226,7 @@ Counter: **equal to the hand version (5 vs 5), not shorter; it is no longer long
 | command | exit | count / note |
 |---|---|---|
 | `kjob lake build Sparkle.Gaa.GenPCmd` (after the generator change) | 0 | "Build completed successfully (239 jobs)." (one first attempt: 1 error, a nested `←`, fixed) |
-| `kjob lake build Sparkle.Gaa.RulesDo Sparkle.Gaa.RulesDoConflicts Sparkle.Gaa.RulesDoExamples` | 0 | "(255 jobs)."; 25 `ok, axioms` lines |
+| `kjob lake build Sparkle.Gaa.RulesDo Sparkle.Gaa.RulesDoConflicts Sparkle.Gaa.RulesDoExamples` | 0 | "(255 jobs)."; 23 `ok, axioms` lines |
 | `kjob lake build Sparkle.Gaa.Gen Sparkle.Gaa.GenCmd Sparkle.Gaa.Examples Sparkle.Gaa.GenExamples Sparkle.Gaa.GenP Sparkle.Gaa.GenPCmd Sparkle.Gaa.GenPExamples Tests.Gaa.GenCmdTest Tests.Gaa.GenPAxioms Tests.Gaa.RulesDoRefusals Tests.Gaa.RulesDoControls Tests.Gaa.RulesDoLines Tests.Gaa.RulesDo20` | 0 | "(267 jobs)." |
 | `kjob lake build Tests.Gaa.GenVedCounter Tests.Gaa.GenVedGcd Tests.Gaa.GenVedMf Tests.Gaa.GenVedPair Tests.Gaa.GenVedPFwd Tests.Gaa.GenVedPOw Tests.Gaa.GenPJitTest Tests.Gaa.GenJitTest` | 0 | "(377 jobs)."; 6 `#verify_elab_deep` PROVEN, 22 `ok, axioms` |
 | `kjob lake exe gaa-gen-jit-test`, `kjob lake exe gaa-genp-jit-test` | 0, 0 | "ALL PASS" both |
@@ -235,7 +235,7 @@ Counter: **equal to the hand version (5 vs 5), not shorter; it is no longer long
 | `kjob lake build Tests.Gaa.RulesDoShare` | 0 (after fixing the expected counts: the first run had `3`/`2` guesses for the IR counts, which were wrong, see 2) | counts above |
 | `kjob lake build Tests.Gaa.GenStatements Tests.Gaa.RulesDoControls Tests.Gaa.RulesDoLines Tests.Gaa.RulesDoRefusals` | 0 (after replacing `String.trim` in `#gaa_lines`) | 22 statement `example`s, controls, 4 line counts, 28 refusals |
 | `kjob lake build Tests.Gaa.RulesDoShareVed` | 1, 1, then 0 | first two: U1 REFUSED with an input-vector `let` (on and off, see 2); final (register-based `let`): "(367 jobs)." |
-| **final:** the two GAA CI steps in one command: `kjob lake build` of all 33 modules of the rule-core/generator step and `Sparkle.Gaa.RulesDo Sparkle.Gaa.RulesDoConflicts Sparkle.Gaa.RulesDoExamples Tests.Gaa.RulesDoRefusals Tests.Gaa.RulesDoControls Tests.Gaa.RulesDoLines Tests.Gaa.RulesDo20 Tests.Gaa.GenCircuit20 Tests.Gaa.RulesDoShare Tests.Gaa.GenStatements Tests.Gaa.RulesDoShareVed` | 0 | "Build completed successfully (419 jobs).", 108 `ok, axioms` lines, 14 PROVEN, 0 REFUSED (19.9 s: the modules were cached from the runs above) |
+| **final:** the two GAA CI steps in one command: `kjob lake build` of all 31 modules of the rule-core/generator step and `Sparkle.Gaa.RulesDo Sparkle.Gaa.RulesDoConflicts Sparkle.Gaa.RulesDoExamples Tests.Gaa.RulesDoRefusals Tests.Gaa.RulesDoControls Tests.Gaa.RulesDoLines Tests.Gaa.RulesDo20 Tests.Gaa.GenCircuit20 Tests.Gaa.RulesDoShare Tests.Gaa.GenStatements Tests.Gaa.RulesDoShareVed` | 0 | "Build completed successfully (419 jobs).", 108 `ok, axioms` lines, 14 PROVEN, 0 REFUSED (19.9 s: the modules were cached from the runs above) |
 
 CI: the step "Build GAA rules do surface syntax …" now builds also `Tests.Gaa.GenCircuit20 Tests.Gaa.RulesDoShare Tests.Gaa.GenStatements Tests.Gaa.RulesDoShareVed` (lakefile: `Tests.Gaa.RulesDo` gets three roots, new lib `Tests.Gaa.RulesDoShareVed`). The generator CI step is unchanged (its module list did not change).
 
