@@ -1,9 +1,15 @@
-import Sparkle.Gaa.FifoCircuit
-import Sparkle.Verification.CostCmd
+import Sparkle
+import Sparkle.Compiler.Elab
+import Sparkle.Core.JIT
+import Sparkle.Core.SimTyped
 import Sparkle.Library.Queue.SyncFIFO
-open Sparkle.Gaa.FifoCircuit
-open Sparkle.Verification.Cost
-#verify_cost fifoSig { area := 0, depth := 0 }
-#verify_cost fifoSig0 { area := 0, depth := 0 }
-def syncTop (enqValid : Sparkle.Core.Signal.Signal Sparkle.Core.Domain.defaultDomain Bool) (enqData : Sparkle.Core.Signal.Signal Sparkle.Core.Domain.defaultDomain (BitVec 32)) (deqReady : Sparkle.Core.Signal.Signal Sparkle.Core.Domain.defaultDomain Bool) := Sparkle.Library.Queue.SyncFIFO.syncFIFO enqValid enqData deqReady
-#verify_cost syncTop { area := 0, depth := 0 }
+import Sparkle.Gaa.FifoHand
+open Sparkle.Core.Domain Sparkle.Core.Signal
+def syncTop (enqValid : Signal defaultDomain Bool) (enqData : Signal defaultDomain (BitVec 32)) (deqReady : Signal defaultDomain Bool) := Sparkle.Library.Queue.SyncFIFO.syncFIFO enqValid enqData deqReady
+#sim syncTop
+#print syncTop.Sim.SimOutput
+#print syncTop.Sim.SimInput
+open Sparkle.Gaa.FifoHand
+#sim handFifo
+#print handFifo.Sim.SimOutput
+#print handFifo.Sim.SimInput

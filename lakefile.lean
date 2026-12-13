@@ -2397,6 +2397,14 @@ lean_exe «gaa-genp-jit-test» where
   root := `Tests.Drivers.GaaGenPJitTestMain
   supportInterpreter := true
 
+-- the pipeline FIFO: generated vs hand-written vs SyncFIFO vs all-port-0, through the JIT
+lean_lib «Tests.Gaa.FifoHwJit» where
+  roots := #[`Tests.Gaa.FifoHwJit]
+
+lean_exe «gaa-fifohw-jit-test» where
+  root := `Tests.Drivers.GaaFifoHwJitTestMain
+  supportInterpreter := true
+
 -- GAA unit C: per-rule invariants over input streams (GCD)
 lean_lib «Sparkle.Gaa.Invariants» where
   roots := #[`Sparkle.Gaa.Invariants]
