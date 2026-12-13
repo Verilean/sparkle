@@ -2,7 +2,7 @@ import Sparkle.Gaa.Examples
 import Sparkle.Gaa.GenCmd
 
 /-!
-  GAA unit A: the three example rule systems as `Sys` values, and their circuits,
+  GAA unit A: the four example rule systems as `Sys` values, and their circuits,
   all produced by `gaa_circuit` (no hand-written circuit).  Each `X.T4` is the general
   theorem `Sys.T4_toSignal` instantiated (generated, one line).
 -/

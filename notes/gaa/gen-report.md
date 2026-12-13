@@ -11,7 +11,7 @@ Second probe: emitting the loop by hand as `Signal.loop`/`bundle2` text synthesi
 
 **Route 2 chosen.** `gaa_circuit f (x y …) := sys` (`Sparkle/Gaa/GenCmd.lean`) reads the rule system with `whnf` (rules, guards, writes, `compatible`, initial values) and emits a `circuit do` definition `f`, plus two theorems:
 - `f.eq_toSignal : f x y = sys.toSignal (InsT.get _ (x, (y, ())))` proved by `rfl` (kernel-checked: the emitted text is the unfolding of `toSignal`). Nothing is proved by hand per design.
-- `f.T4 := f.eq_toSignal ▸ Sys.T4_toSignal _ _` (generated one-liner).
+- `f.T4 := Sys.T4_of_eq … f.eq_toSignal (Sys.T4_toSignal _ _)` (generated one-liner; round 1 used `▸`).
 
 Recipe (design §5.2): `WILL_FIRE_r = guard_r ∧ ⋀{¬WILL_FIRE_q | q earlier, ¬compatible q r}`; register `i <~ mux WF_r1 v_r1 (mux WF_r2 v_r2 … i)`; guards kept as `Bool` signals (`E.sigB`) so comparisons use `(BitVec.ult · ·) <$> a <*> b`; 1-bit inputs are `Signal Bool` ports (a `BitVec 1` port made `ShapeStmt` of the VED contract false), 1-bit values inside expressions go through `Signal.mux b 1 0`.
 

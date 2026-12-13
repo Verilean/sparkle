@@ -3,8 +3,9 @@ import Sparkle.Gaa.AxiomCheck
 
 /-!
   Controls for `gaa_circuit`: a normal input elaborates with no message at all (the earlier
-  `index out of bounds` panic came from the `▸` in the generated `f.T4`, now replaced by
-  `Sys.T4_of_eq`), and malformed inputs are refused with an explicit error.
+  `index out of bounds` panic came from `genB` indexing `a[3]!` eagerly for every `E`
+  constructor; the operands are now built only in the arms that need them), and malformed
+  inputs are refused with an explicit error.
 -/
 
 namespace Tests.Gaa.GenCmdTest
