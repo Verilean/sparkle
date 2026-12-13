@@ -1,0 +1,24 @@
+import Tools.VedU1Deep
+import Sparkle.Gaa.GenPCmd
+namespace Tests.Gaa.RC
+open Lean Elab Command Term Meta
+open Sparkle.Core.Domain Sparkle.Core.Signal Sparkle.Core
+open Tools.VedU1Contract Tools.VedU1Entry Tools.VedU1Deep
+open Sparkle.Gaa Sparkle.Gaa.Gen
+attribute [local simp] Tools.VedU1Lemmas.ult_decide Tools.VedU1Lemmas.ule_decide
+abbrev G : List Nat := [1,2,8]
+abbrev I : List Nat := [1, 8, 1]
+def rd (p : Port) (i : Nat) (h : i < G.length := by decide) : EP G I (G.get ⟨i,h⟩) := .regAt p ⟨i, h⟩
+def deqR : RuleP G I :=
+  .ofList (.and (.inp ⟨2, by decide⟩) (.not (.eq (rd .p0 1) (.const 0))))
+    [⟨⟨1,by decide⟩, .p0, .sub (rd .p0 1) (.const 1)⟩]
+def enqR : RuleP G I :=
+  .ofList (.and (.inp ⟨0, by decide⟩) (.not (.eq (rd .p1 1) (.const 2))))
+    [⟨⟨1,by decide⟩, .p1, .add (rd .p1 1) (.const 1)⟩,
+     ⟨⟨2,by decide⟩, .p1, .inp ⟨1, by decide⟩⟩]
+def sys : SysP G I 2 := ⟨fun _ => BitVec.ofNat _ 0, [deqR, enqR], E.reg ⟨1,by decide⟩⟩
+gaa_circuitP sig (enqValid enqData deqReady) := sys
+set_option sparkle.deepNoNative true in
+#verify_elab_deep sig
+#ved_u1_deep sig
+end Tests.Gaa.RC

@@ -9,6 +9,7 @@
   number of cycles in compiled code.
 -/
 import Sparkle.Gaa.FifoTheorems
+import Sparkle.Gaa.AxiomCheck
 namespace Sparkle.Gaa.Fifo.FTest
 open Sparkle.Gaa Sparkle.Gaa.Fifo
 
@@ -110,16 +111,16 @@ example (l : Script) (t : Nat) :
 
 /-! ### Axioms -/
 
-#print axioms isTrace_trace
+#gaa_assert_axioms isTrace_trace
 
-#print axioms IsTrace.events_fired
-#print axioms IsTrace.queue_step
-#print axioms IsTrace.first_head
-#print axioms IsTrace.conservation
-#print axioms IsTrace.length_le
-#print axioms full_both
-#print axioms empty_no_deq
-#print axioms fifo_inv_cycle
-#print axioms sched0_at_most_one
+#gaa_assert_axioms IsTrace.events_fired
+#gaa_assert_axioms IsTrace.queue_step
+#gaa_assert_axioms IsTrace.first_head
+#gaa_assert_axioms IsTrace.conservation
+#gaa_assert_axioms IsTrace.length_le
+#gaa_assert_axioms full_both
+#gaa_assert_axioms empty_no_deq
+#gaa_assert_axioms fifo_inv_cycle
+#gaa_assert_axioms sched0_at_most_one
 
 end Sparkle.Gaa.Fifo.FTest

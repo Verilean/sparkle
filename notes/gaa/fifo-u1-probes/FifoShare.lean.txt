@@ -1,0 +1,23 @@
+import Tools.VedU1Deep
+import Sparkle.Gaa.FifoCircuit
+import Sparkle.Gaa.AxiomCheck
+
+/-!
+  The generated pipeline FIFO `fifoSig` (`gaa_circuitP`, port-annotated rules) through the returned-IR
+  check `#verify_elab_deep` + `#ved_u1_deep` (U1Stmt), joined with the general T4P in one endpoint theorem.
+-/
+
+namespace Tests.Gaa.FifoShare
+
+open Lean Elab Command Term Meta
+open Sparkle.Core.Domain Sparkle.Core.Signal Sparkle.Core
+open Tools.VedU1Contract Tools.VedU1Entry Tools.VedU1Deep
+open Sparkle.Gaa.Gen Sparkle.Gaa.FifoCircuit
+
+attribute [local simp] Tools.VedU1Lemmas.ult_decide Tools.VedU1Lemmas.ule_decide
+
+set_option sparkle.deepNoNative true in
+set_option sparkle.deepShare true in
+#verify_elab_deep fifoSig
+
+end Tests.Gaa.FifoShare

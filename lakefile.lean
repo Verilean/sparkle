@@ -2368,13 +2368,13 @@ lean_lib «Tests.Gaa.AxiomCheckTest» where
   roots := #[`Tests.Gaa.AxiomCheckTest]
 
 lean_lib «Tests.Gaa.CoreTest» where
-  roots := #[`Tests.Gaa.CoreTest, `Tests.Gaa.PortsTest, `Tests.Gaa.FifoTest]
+  roots := #[`Tests.Gaa.CoreTest, `Tests.Gaa.PortsTest, `Tests.Gaa.FifoTest, `Tests.Gaa.SignalTransferTest]
 
 -- GAA unit A: generator (`gaa_circuit`), general T4, example circuits, tests
 lean_lib «Sparkle.Gaa.Gen» where
   roots := #[`Sparkle.Gaa.Gen, `Sparkle.Gaa.GenT4, `Sparkle.Gaa.GenCmd, `Sparkle.Gaa.Examples,
     `Sparkle.Gaa.GenExamples, `Sparkle.Gaa.GenP, `Sparkle.Gaa.GenPT4, `Sparkle.Gaa.GenPCmd,
-    `Sparkle.Gaa.GenPExamples]
+    `Sparkle.Gaa.GenPExamples, `Sparkle.Gaa.FifoCircuit, `Sparkle.Gaa.FifoSignal, `Sparkle.Gaa.GcdSignal, `Sparkle.Gaa.FifoHand]
 
 -- the generated circuits through the returned-IR check (VED U1) and the endpoint theorems
 lean_lib «Tests.Gaa.GenVed» where
@@ -2395,6 +2395,14 @@ lean_lib «Tests.Gaa.GenPJitTest» where
 
 lean_exe «gaa-genp-jit-test» where
   root := `Tests.Drivers.GaaGenPJitTestMain
+  supportInterpreter := true
+
+-- the pipeline FIFO: generated vs hand-written vs SyncFIFO vs all-port-0, through the JIT
+lean_lib «Tests.Gaa.FifoHwJit» where
+  roots := #[`Tests.Gaa.FifoHwJit, `Tests.Gaa.FifoHwCost]
+
+lean_exe «gaa-fifohw-jit-test» where
+  root := `Tests.Drivers.GaaFifoHwJitTestMain
   supportInterpreter := true
 
 -- GAA unit C: per-rule invariants over input streams (GCD)
