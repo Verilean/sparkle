@@ -83,8 +83,7 @@ theorem flattenAll_of_free {Γ Δ : List Nat} {D : Design Γ} :
     ∀ (l : List (RuleC D Δ)), refusalFree l = true → flattenAll l = .ok (l.map flattenOk)
   | [], _ => rfl
   | rc :: rs, h => by
-    simp only [refusalFree, List.all_cons, Bool.and_eq_true, Option.isNone_iff_eq_none,
-      decide_eq_true_eq] at h
+    simp only [refusalFree, List.all_cons, Bool.and_eq_true, Option.isNone_iff_eq_none] at h
     have h1 := (RuleC.flatten_ok_iff rc).2 h.1
     have h2 := flattenAll_of_free rs (by simpa [refusalFree] using h.2)
     simp only [flattenAll, h1, h2, List.map_cons, flattenOk]
