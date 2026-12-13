@@ -356,3 +356,218 @@ goals) 9 s. Earlier single-module builds of Methods, MethodsTheorems, MethodsFif
 * Surface syntax for methods (waits for `rules do`); the refusals that need it are checked on the names
   and signatures a surface elaborator would pass (`RawCall`).
 * Separately compiled modules, action-value methods, path-sensitive call guards (§7).
+
+# Surface syntax (unit E, part 2)
+
+Branch `kjob/gaa-msyn` (from `feat/gaa-core` 5086d45e). No `sorry`, no `native_decide`, no `bv_decide`, no
+raised budget (no `set_option maxHeartbeats` in any new file), no new axiom; every generated and main theorem
+is under `#gaa_assert_axioms` (allowlist `propext, Classical.choice, Quot.sound`). `Elab.lean` and `Tools/*`
+are not edited. Not pushed; no state change of the Issue.
+
+Files: `Sparkle/Gaa/RulesDo.lean` (syntax and elaborator; the `rules do` of unit B, extended),
+`Sparkle/Gaa/MethodsSurface.lean` (what the elaborator needs from the core), `Sparkle/Gaa/MethodsRulesFifo.lean`
+(the FIFO as a `rules module`), `Sparkle/Gaa/MethodsRulesPipe.lean` (the pipeline in `rules do`, the equalities,
+the theorems on its circuit); tests `Tests/Gaa/MethodsRules{Refusals,Controls,Size,Ved}.lean`, one added block
+in `Tests/Gaa/MethodsJitTest.lean`; lakefile libs `Sparkle.Gaa.RulesDo` (two more roots), `Sparkle.Gaa` (one more
+root), `Tests.Gaa.MethodsRules` (new), `Tests.Gaa.MethodsVed` (one more root, not in CI); one new CI step.
+
+## Grammar
+
+```
+rules module NAME do                         -- a module template
+  reg r : BitVec 8 := 0#8                    -- Bool | BitVec n, literal init
+  let t := <expr>                            -- substituted, as in `rules do`
+  method m (p : BitVec 32) when <guard> => r <~ <expr>; s <~@1 <expr>     -- action method
+  method v : BitVec 32 when <guard> := <expr>                              -- value method ("when" optional)
+  -- no rule, schedule or return; `inst g : T` is accepted by the parser and refused (below)
+
+rules NAME (inValid : Bool) (inData : BitVec 32) (outReady : Bool) do      -- as before
+  inst f : NAME'                             -- instance of a module template; its registers are `f.r`
+  reg … ; let … ; rule a when g => stmts ; schedule […] ; return <expr>    -- as before, plus:
+  stmt ::= … | f.m <arg> <arg> …             -- action call: top-level statement of a rule only
+  expr ::= … | f.v <arg> …                   -- value call (arguments as `term:max`; parenthesize)
+         | f.v.valid <arg> …                 -- the guard of a value method; `return` only
+```
+
+Method statements are those of a rule (writes with ports, `let`, `if`/`else` with the hold). Parameters are
+read like inputs; register reads `r`, `r@1` as in a rule. `return` may use `f.v` (total, evaluated on the
+cycle-start state, its guard is not ANDed anywhere) and `f.v.valid`. Without an `inst` item, a `rules` command
+is the unit B command (all its tests are unchanged and pass). `module` and `inst` are non-reserved words (a
+first version made `module` a scoped keyword; it broke an identifier of `RulesDoShare.lean`, build exit 1,
+fixed).
+
+## How it elaborates
+
+* `rules module NAME` emits `NAME.Γ` (abbrev), `NAME.inits`, `NAME.method.<m>` (`AMeth` / `VMeth`, the
+  expressions as `EP` terms over the template registers and the parameters) and `NAME : Template`
+  (`name`, `regs`, `regNames`, `vms`, `ams`, `nested`); it keeps a copy of the checked terms (`TplInfo`) in an
+  environment extension, which `inst` reads (also from another module).
+* `rules NAME … do` with `inst` items: registers `f.r` are appended to the design registers in item order
+  (so `f1`, `f2` of the pipeline are registers 0-5 and 6-11, as in `Pipe.ρ1`, `Pipe.ρ2`).
+  Emitted: `NAME.ren.<f>` (`Ren.at`), `NAME.insts`, `NAME.design := Design.ofInsts NAME.insts`; per rule
+  `NAME.ruleC.<r> : RuleC NAME.design NAME.Δ` (callees are `NAME.design.acs.get k` / `.vcs.get k`); the
+  returned expression `NAME.outC : EC …`.
+* **The refusals come from the core.** The elaborator evaluates (`Lean.Meta.evalExpr`) `RuleC.flattenMsg`
+  on each `ruleC` and `flattenOutMsg` on `outC` (so the core's `flatten` and `flattenOut` decide), and
+  `resolveMsg` (the core's `resolveCall`) on every written call, with the instance, method, widths of the
+  elaborated arguments and where the call stands (`stmt`, `branch`, `expr`), and `checkTemplatesMsg`
+  (`Template.check` and `checkTemplates`) on a skeleton of the template (`Template.sk`: names, signatures,
+  calls, nested; the core functions only look at these). The error is `rules do: <FlattenError.msg>` (or
+  `rules module: …`) at the rule name / the call / the module name.
+* **Flattening, emitted and checked.** For an accepted rule the elaborator writes the flattened `RuleP`
+  out (`NAME.rule.<r>`; the same substitution as `EP.inst` / `EC.val` / `EC.gds` / `RuleC.toP`, computed on the
+  checked terms, so that the circuit generator and its sharing see an ordinary `SysP`) and the returned
+  expression (`NAME.out`), and proves by `rfl` that `flatten` returns them: `NAME.flatten_rule.<r> : flattenOk
+  NAME.ruleC.<r> = NAME.rule.<r>`, `NAME.refusalFree` (`decide +kernel`), `NAME.flatten_sched : flattenAll
+  NAME.schedC = .ok NAME.sched`, `NAME.flatten_out : flattenOut NAME.design NAME.outC = .ok NAME.out`,
+  `NAME.disjoint : checkDisjoint NAME.insts = none`. A bug of the elaborator's substitution is a kernel
+  error here, not a wrong circuit. Then `NAME.sys : SysP` and the circuit `NAME` with `NAME.eq_toSignal` and
+  `NAME.T4` through the `rules do` emission (`gaa.shareLets`, shared subterms).
+
+## Refusals (each `#guard_msgs` on the exact message, 23 of them in `Tests/Gaa/MethodsRulesRefusals.lean`; control = accepted design)
+
+| §4 case | source | message (after `rules do: ` / `rules module: `) | control |
+|---|---|---|---|
+| same action method twice | `f.enq d; f.enq d` | `refused: the same action method (instance 0, method 0) is called twice in one rule` | `sm3`: `f.enq d; g.enq d` |
+| same value method twice | `y <~ f.first + f.first` | `refused: the same value method (instance 0, method 0) is called twice in one rule` | `sm3` |
+| two calls write one register | `f.enq d; f.deq` | `refused: two calls in one rule write the same register 1` | `cw2`: `f.enq d; g.deq` |
+| rule and call write one register | `f.enq d; f.count <~ 1` | `refused: the rule and a call it makes both write register 1` | `ce2`: own register |
+| direct write | `f.head <~ 1` | `refused: the rule writes register 0 of an instance directly` | |
+| direct read | `y <~ f.count` | `refused: the rule reads register 1 of an instance directly` | |
+| `return` reads port 1 | `return p.peek` (`r@1`) | `refused: the returned value method reads register 0 at port 1` | `rp2`: port 0 |
+| … through an argument | `return p.idp p.peek` | same | |
+| action call in `if` | `if go then f.deq` | `refused: action call f.deq inside if/match (only top-level action calls)` | `ab2`: top level |
+| action call in an expression | `y <~ f.enq d` | `refused: action method f.enq used inside an expression` | `ab2` (value call in an expression) |
+| unknown instance | `g.enq d` | `refused: unknown instance g` | |
+| unknown method (statement, expression) | `f.foo d`, `y <~ f.bar` | `refused: unknown method f.foo` / `f.bar` | |
+| wrong arity | `f.enq`, `f.deq d` | `refused: wrong number of arguments (expected 1, got 0)` / `(expected 0, got 1)` | |
+| wrong width | `f.enq d` with `d : BitVec 8` | `refused: argument 0 has width 8, expected 32` | |
+| method calls a method | `method b … := a + 1`; `… => r <~ v; a` | `rules module: refused: method Bad.b calls another method` (`Bad2.t`) | `Ok` |
+| recursion | `inst me : Rec` in `Rec` | `rules module: refused: template Rec instantiates itself (recursion)` | |
+| nested template (extra, not in E) | `inst i : Fifo` in `Outer` | `rules module: refused: template Outer instantiates template Fifo inside (not in this version)` | |
+
+Errors of the surface that are not in the core's list (own messages, controls `vd1`, `vs1`, `Bad3`): a
+`f.m.valid` in a rule (`` `f.m.valid` is only allowed in `return` (rule `a`) ``; control `vd2`: in `return`, also
+through a `let`), a value method used as a statement, an item other than `reg`/`let`/`inst`/`method` in a module.
+**Not writable in the surface:** `instancesOverlap` (placements are generated, one after the other, so they
+are disjoint; the check runs as the theorem `NAME.disjoint`, `decide +kernel`); a method call whose arity or
+widths differ *inside* an unused argument (the core's `resolveCall` sees every written call).
+**Limit:** a rule-local `let` that holds a value call and is used twice is substituted twice, so the core sees two
+call sites and refuses it as `sameMethodTwice` (the core counts source call sites; in `return`, where the core
+does not count sites, a `let` of calls can be used any number of times: the pipeline does this).
+
+Semantic controls on surface designs (`Tests/Gaa/MethodsRulesControls.lean`, 28 `#guard`): unused argument
+`k.k1 x` gives no read of `x` after a write of `x@0` (2 rules fire) and `k.idm x` does (1 fires); a value call in
+an unused argument vanishes (fires on an empty FIFO) and in an untaken `mux` branch it stays (does not fire,
+fires when non-empty); two instances `f.enq d; g.enq e` fire together (counts 1 and 1, data 11 and 22); a full
+FIFO holds the caller's own register as well (`x <~ x + 1; f.enq 9`: both change with room, nothing with `count = 4`);
+`y <~ f.first; f.deq` reads the start view (`y = 7`, the queue advances); `[consume, produce]` on one FIFO fire
+together when full and neither with `consume` low; `return f.first.valid` is 0 on an empty FIFO and 1 on a
+non-empty one; the surface pipeline fires all three rules with both FIFOs full.
+
+## The equalities (`MethodsRulesFifo.lean`, `MethodsRulesPipe.lean`)
+
+```
+Fifo_eq            : Fifo = FifoT.tpl                       -- rfl  (the Template value: names, regs, regNames, vms, ams)
+pipeRules_insts    : pipeRules.insts = [Pipe.f1, Pipe.f2]   -- rfl
+pipeRules_design   : pipeRules.design = Pipe.design         -- rfl
+pipeRules_ΓΔ       : pipeRules.Γ = Pipe.ΓP ∧ pipeRules.Δ = Pipe.ΔP, pipeRules_init : pipeRules.init = Pipe.init   -- rfl
+pipeRules_output   : pipeRules.ruleC.output = Pipe.output   -- rfl;   pipeRules_outC : pipeRules.outC = Pipe.outC  -- rfl
+pipeRules_input / _stage1 : pipeRules.ruleC.input = Pipe.input, … stage1 = Pipe.stage1   -- simp only + congr + funext
+pipeRules_schedC   : pipeRules.schedC = Pipe.schedC
+pipeRules_sched    : pipeRules.sched = Pipe.sched           -- rfl  (the flattened rules rO rS rI)
+pipeRules_out      : pipeRules.out = Pipe.outE              -- rfl
+pipeRules_sys      : pipeRules.sys = Pipe.sys               -- rfl
+```
+The `match` functions of the call arguments are the only part that is not `rfl` for the elaborator (the two
+sides have their own `match_1` constants; the kernel accepts them); `input` and `stage1` are proved by
+`congr` and `funext` per argument. `pipeRules.T4` is the general T4P for `pipeRules.sys`; `pipeRules_T4` turns
+it into `SysP.T4 Pipe.sys …` by rewriting with `pipeRules_sys`, and the theorems of `MethodsPipeCircuit.lean` apply:
+
+```lean
+theorem pipeRules_conservation (iv id rdy t) :
+    (Pipe.acceptedC (Pipe.pipeIns iv id rdy) (pipeRules iv id rdy) t).map Pipe.gFun =
+      Pipe.emittedC (pipeRules iv id rdy) t ++ Pipe.q2 (Pipe.sys.state (Pipe.pipeIns iv id rdy) t) ++
+        (Pipe.q1 (Pipe.sys.state (Pipe.pipeIns iv id rdy) t)).map Pipe.gFun :=
+  Pipe.circuit_conservation (pipeRules_T4 iv id rdy) t
+```
+likewise `pipeRules_events`, `pipeRules_stage1_ready`, `pipeRules_bounds`. The circuit itself is also run:
+`gaa-methods-jit-test` has the surface circuit `pipeRules` through the JIT on the same four scripts, equal to the
+`cycleP` iterate and to the hand-flattened `pipeSig` (8 new checks, `ALL PASS`). `pipeRules` and `pipeSig` are
+different `def`s (the emission shares subterms in one), their equality is the JIT comparison, not `rfl`.
+
+## Line counts
+
+Non-blank, non-comment lines of the definitions, and non-whitespace characters.
+
+| part | surface | hand (`RuleC` level) |
+|---|---|---|
+| FIFO template | `rules module Fifo`: 20 lines, 474 chars | `FifoT` abbrevs, `enqM`, `deqM`, `firstM`, `fullM`, `tpl` (`MethodsFifo.lean` 22-87): 51 lines, 1369 chars; plus the call builders `callEnq`…`vcallFull` (162-185): 13 lines, 421 chars |
+| pipeline | `rules pipeRules`: 11 lines, 393 chars | `MethodsPipe.lean` 21-89 (placements, instances, design, `gE`, `gFun`, callee abbreviations, `output`/`stage1`/`input`, `schedC`, `outOk`…`outC`, `outE`): 41 lines, 1418 chars |
+| total | **31 lines, 867 chars** | **105 lines, 3208 chars** |
+
+Not counted on the hand side: the written-out flattened rules and their proofs (`MethodsPipe.lean` 109-217,
+76 lines, 2818 chars) and the one-instance flattening proofs of `MethodsFifo.lean` (91-159, 52 lines); the surface
+command generates and proves these (`NAME.rule.*`, `flatten_*`).
+
+## Term size and the returned-IR check
+
+`Expr.sizeWithoutSharing` of the elaborated `def` (`Tests/Gaa/MethodsRulesSize.lean`, `#guard_msgs`):
+
+| circuit | nodes | depth |
+|---|---|---|
+| `pipeSig` (`gaa_circuitP`, no sharing; the 254 640 of the core report) | 254 640 | 133 |
+| `pipeSig0` (all ports at 0) | 251 936 | 121 |
+| **`pipeRules` (surface, `rules do` sharing)** | **197 290** | 139 |
+
+The sharing saves 22.5 % of the nodes; the circuits that close the VED check are ≤ 5 216 nodes, so `pipeRules` is
+37 times above the largest of them. (The `circuit do` text still copies each shared `let` into every statement:
+syntax-report round 2, "floor 3", here 65 statements.)
+
+**U1 attempt, once** (`Tests/Gaa/MethodsRulesVed.lean`, `#verify_elab_deep pipeRules` with
+`sparkle.deepNoNative true`, then `#ved_u1_deep pipeRules`, the `pipeSig` file's pattern; no budget raised, no
+tool changed): `kjob lake build Tests.Gaa.MethodsRulesVed` **exit 1**, module time **530 s**, command wall time
+9 min 16 s (includes building the dependencies), peak RSS 4 428 312 kB. `#verify_elab_deep`: 32 errors
+`(deterministic) timeout` (4 `isDefEq` and 13 `whnf` and 13 `synthesize pending MVars` at 200 000 heartbeats, 1 `whnf`
+at 1 600 000), ending `generated proof pipeRules_deep_trace FAILED (sorryAx)`. `#ved_u1_deep`: `VED U1 REFUSED …
+[proof]: errors were logged while elaborating the proof; first: simp failed: maximum number of steps exceeded`
+(for `pipeSig` the command had nothing to start from, `Unknown constant pipeSig.ved_u1`; here the deep trace
+constant is unknown and the U1 proof is attempted and refused at the `simp` step limit). The endpoint theorem
+`pipeRules_endpoint` is therefore not produced (its statement is in the file). Same failure class as `pipeSig`
+(element 3 of the core report's cause: one `simp` script over the whole term); a 22 % smaller term does not change it.
+For the fan-out fix: the measurement is on `pipeRules`, whose statements are 4 data writes of `f2` in `stage1`
+(each with the 4.3 k-character `f1.first` argument) plus the returned expression; sharing within a statement is
+done, sharing across statements is what `circuit do` does not offer.
+
+## Commands (exit code, count line)
+
+All with `kjob lake build` / `kjob lake exe` in the worktree.
+
+| command | exit | count line / result | time |
+|---|---|---|---|
+| `Sparkle.Gaa.MethodsSurface` | 0 | `Build completed successfully (54 jobs).`  | |
+| `Sparkle.Gaa.RulesDo` (during development, 5 builds) | 1 ×4, 0 | errors: missing `Ex` cases, `evalExpr` unsafe, a doc comment before `mutual`, a structure instance; last `(278 jobs).` | |
+| `Sparkle.Gaa.RulesDoConflicts … Tests.Gaa.GenStatements` (8 modules: the `rules do` regression) after the first change | 1 | `RulesDoShare.lean:42` `module` was a keyword: fixed (`&"module "`) | |
+| same 8 modules + `MethodsRulesPipe`, after the fix | 0 | `Build completed successfully (289 jobs).` | |
+| `Tests.Gaa.MethodsRulesRefusals` | 0 | `(259 jobs).`, 23 `#guard_msgs`, 11 `ok, axioms` | |
+| **A** `Sparkle.Gaa.MethodsSurface Sparkle.Gaa.RulesDo Sparkle.Gaa.MethodsRulesFifo Sparkle.Gaa.MethodsRulesPipe Tests.Gaa.MethodsRulesRefusals Tests.Gaa.MethodsRulesControls Tests.Gaa.MethodsRulesSize` (the new CI step) | 0 | `Build completed successfully (273 jobs).`, 49 `ok, axioms` lines | 29 s |
+| **B** the `rules do` CI step: `Sparkle.Gaa.RulesDo Sparkle.Gaa.RulesDoConflicts Sparkle.Gaa.RulesDoExamples Tests.Gaa.RulesDoRefusals Tests.Gaa.RulesDoControls Tests.Gaa.RulesDoLines Tests.Gaa.RulesDo20 Tests.Gaa.GenCircuit20 Tests.Gaa.RulesDoShare Tests.Gaa.GenStatements Tests.Gaa.RulesDoShareVed` | 0 | `Build completed successfully (389 jobs).`, 68 `ok, axioms` lines | 119 s |
+| **C** the unit E core CI step (14 modules, `Sparkle.Gaa.Methods` … `Tests.Gaa.MethodsJitTest`) | 0 | `Build completed successfully (283 jobs).`, 95 `ok, axioms` lines | 21 s |
+| `kjob lake exe gaa-methods-jit-test` | 0 | `ALL PASS` (23 `ok` lines, 8 new for the surface circuit) | 21 s |
+| `Tests.Gaa.MethodsRulesVed` (not in CI) | **1** | U1 not closed, see above | 530 s (module), 9 min 16 s |
+| `Tests.Gaa.MethodsJitTest` (first edit) | 1, 1, 0 | `pipeRules.Sim` name resolution, `open … (x)` syntax; final `(273 jobs).` | |
+
+Not run: the first GAA CI step (generator, VED, Fifo) — none of its files is changed (`RulesDo.lean` is not in it).
+Module time: `MethodsRulesPipe` (surface pipeline with its circuit and the theorems on it) 5.6 s.
+
+## Not done / limits
+
+* **U1 of the pipeline is still open** (above): the size is the cause, the surface syntax does not change it.
+* Only the first error of a command is reported (as in unit B).
+* The error position of a core refusal that is not tied to one call (`flatten`'s) is the rule name; of
+  `flattenOut`, the `return` item. The messages contain register / instance / method *numbers* (the core's
+  `FlattenError` has no names there).
+* A `let` holding a value call, used twice in one rule, is refused as `sameMethodTwice` (limit above).
+* `#gaa_conflicts` was not run on designs with instances.
+* A template cannot instantiate another one (refused, as the design says); a template's methods cannot call
+  methods (refused); action-value methods, separately compiled modules, path-sensitive guards: not in E.

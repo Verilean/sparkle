@@ -191,6 +191,9 @@ jobs:
     - name: "Run the GAA two-stage pipeline circuits (ported and all-port-0) through the JIT against the cycleP iterate, with the throughput and back-pressure controls"
       run: lake exe gaa-methods-jit-test
 
+    - name: "Build GAA unit E surface syntax: rules module / inst / calls in rules do (RuleC, core flatten and its refusals as source errors), FIFO template and two-stage pipeline equal to the core values, theorems on the surface circuit, semantic controls, axiom assertions"
+      run: lake build Sparkle.Gaa.MethodsSurface Sparkle.Gaa.RulesDo Sparkle.Gaa.MethodsRulesFifo Sparkle.Gaa.MethodsRulesPipe Tests.Gaa.MethodsRulesRefusals Tests.Gaa.MethodsRulesControls Tests.Gaa.MethodsRulesSize
+
     # ---- iverilog round-trip ----
     # End-to-end: Sparkle → SystemVerilog → iverilog → vvp → value
     # check.  Catches emitter defects (e.g. `0'd0`, `(a+1)[7:0]`) that
