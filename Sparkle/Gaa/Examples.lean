@@ -1,8 +1,8 @@
 import Sparkle.Gaa.Core
 
 /-!
-  GAA stage (b): the rule systems of the two examples, as stage (a) `Rule`
-  values.  The circuits of `Sparkle/Gaa/Lower.lean` are written from these.
+  GAA: the rule systems of the examples, as stage (a) `Rule` values.  The circuits are
+  generated from these by `gaa_circuit` (`Sparkle/Gaa/GenExamples.lean`).
 
   Counter: one 8-bit register `cnt`, inputs `inc`, `dec` (1 bit each);
   rules `up: inc => cnt <~ cnt + 1`, `down: dec => cnt <~ cnt - 1`;
