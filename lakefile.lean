@@ -2446,7 +2446,7 @@ lean_lib «Tests.Gaa.RulesDo» where
     `Tests.Gaa.GenStatements]
 
 lean_lib «Tests.Gaa.MethodsRules» where
-  roots := #[`Tests.Gaa.MethodsRulesRefusals, `Tests.Gaa.MethodsRulesControls]
+  roots := #[`Tests.Gaa.MethodsRulesRefusals, `Tests.Gaa.MethodsRulesControls, `Tests.Gaa.MethodsRulesSize]
 
 lean_lib «Tests.Gaa.RulesDoShareVed» where
   roots := #[`Tests.Gaa.RulesDoShareVed]
