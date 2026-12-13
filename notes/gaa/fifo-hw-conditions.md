@@ -23,6 +23,10 @@ Throughput run (a): `enqValid = 1`, `deqReady = 1` in every cycle, 1000 cycles, 
 window = cycles 8..999 (992 cycles). Reported: accepted enqueues, accepted dequeues ("transfers"), per window,
 and transfers/cycle. The data check runs over all 1000 cycles.
 
+Throughput run (a'), full start: 4 cycles `(1,0)` (fills the FIFO), then 1000 cycles `(1,1)`; warm-up 8 of
+those cycles; window = the remaining 992. Same counts and data check. (Added to the frozen conditions before the
+first run; it asks whether the full + deq + enq cycle matters in the sustained case.)
+
 Separate runs (b), each from the reset state, offered input `(enqValid, deqReady)` per cycle:
 - empty: cycle 0 `(1,1)`, then 63 cycles `(0,1)`. Expect one enqueue, one dequeue (cycle 1, value of cycle 0 data);
   no dequeue in cycle 0 for any design.
