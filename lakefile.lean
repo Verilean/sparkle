@@ -2358,7 +2358,8 @@ lean_exe «g2-point-hw-busy-start-probe» where
 
 -- GAA stage (a): typed rule core and scheduler theorems (notes/gaa/design.md)
 lean_lib «Sparkle.Gaa» where
-  roots := #[`Sparkle.Gaa.Core, `Sparkle.Gaa.Theorems, `Sparkle.Gaa.Ports, `Sparkle.Gaa.PortsTheorems]
+  roots := #[`Sparkle.Gaa.Core, `Sparkle.Gaa.Theorems, `Sparkle.Gaa.Ports, `Sparkle.Gaa.PortsTheorems,
+    `Sparkle.Gaa.Fifo, `Sparkle.Gaa.FifoTheorems]
 
 lean_lib «Sparkle.Gaa.AxiomCheck» where
   roots := #[`Sparkle.Gaa.AxiomCheck]
@@ -2367,7 +2368,7 @@ lean_lib «Tests.Gaa.AxiomCheckTest» where
   roots := #[`Tests.Gaa.AxiomCheckTest]
 
 lean_lib «Tests.Gaa.CoreTest» where
-  roots := #[`Tests.Gaa.CoreTest, `Tests.Gaa.PortsTest]
+  roots := #[`Tests.Gaa.CoreTest, `Tests.Gaa.PortsTest, `Tests.Gaa.FifoTest]
 
 -- GAA unit A: generator (`gaa_circuit`), general T4, example circuits, tests
 lean_lib «Sparkle.Gaa.Gen» where
