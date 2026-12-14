@@ -702,7 +702,7 @@ def buildDeepWith (stmtDecl decl : Name) (tbl : DeclTable) (nm : Names) (m : Spa
         if let some (.assign _ rc) := stmts[c]? then
           for n in Sparkle.IR.Reorder.refsOf rc do
             if regNames.contains n && !boundNames.contains n then boundNames := boundNames.push n
-      for c in chain do
+      for c in chain.push j do
         let vId ← freshId "v"
         let hvId ← freshId "hv"
         let eId ← freshId "he"
