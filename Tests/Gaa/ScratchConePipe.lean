@@ -14,7 +14,6 @@ attribute [local simp] Tools.VedU1Lemmas.ult_decide Tools.VedU1Lemmas.ule_decide
 set_option sparkle.deepNoNative true in
 #verify_elab_deep pipeSig
 
-set_option ved.u1.proofHeartbeats 40000000 in
 set_option sparkle.vedConeSplit true in
 set_option sparkle.vedStageMarks true in
 #ved_u1_deep pipeSig
