@@ -275,6 +275,17 @@ elab "ved_pack_slots" : tactic => withMainContext do
         evalTactic (← `(tactic| try simp only [$(← Term.exprToSyntax pf):term]))
         break
 
+open Lean Elab Tactic in
+/-- `ved_stage "label"`: a measurement marker (only emitted when `sparkle.vedStageMarks` is set): time, heartbeats (in thousands),
+the resident and peak memory of the process, the number of goals. -/
+elab "ved_stage " l:str : tactic => do
+  let status ← try IO.FS.readFile "/proc/self/status" catch _ => pure ""
+  let field (k : String) : String :=
+    match (status.splitOn "\n").find? (·.startsWith k) with
+    | some ln => ((ln.drop k.length).trimAscii).toString
+    | none => "?"
+  IO.eprintln s!"VEDSTAGE {l.getString} t={← IO.monoMsNow} hb={(← IO.getNumHeartbeats) / 1000}k rss={field "VmRSS:"} peak={field "VmHWM:"} goals={(← getGoals).length}"
+
 /-- The script builder: registers `ved_inpU` / `ved_irS` (under the checker's
 base) and returns the proof script of `U1Stmt C M stmtDecl`, built from the
 DeepElab constants of `decl`.  The entry passes the same declaration for
@@ -446,6 +457,9 @@ def buildDeepWith (stmtDecl decl : Name) (tbl : DeclTable) (nm : Names) (m : Spa
   -- `envF wire = value` per statement of the registers' and the output's cones (a few lines each), then the goals are
   -- rewritten with them.  See `notes/gaa/u1-fanout-report.md`, round 3.
   if sparkle.vedConeSplit.get (← getOptions) then
+    let marksOn := sparkle.vedStageMarks.get (← getOptions)
+    let marks : String → TermElabM (Array (TSyntax `tactic)) := fun l => do
+      if marksOn then return #[← `(tactic| ved_stage $(Syntax.mkStrLit l))] else return #[]
     let b0 := orderBody m.body
     let stmts := b0.toArray
     let mut needed : Std.HashSet String := {}
@@ -540,9 +554,9 @@ def buildDeepWith (stmtDecl decl : Name) (tbl : DeclTable) (nm : Names) (m : Spa
         nextLemmas := nextLemmas.push (← `(Lean.Parser.Tactic.simpLemma| $rId:ident))
       | _ => pure ()
     let coneMain ← `(tactic| (
-      refine ⟨by decide, by decide, by decide, ⟨$B, by decide⟩, ?_⟩
-      apply outputs_of_order $B (by decide)
-      apply outputs_of_step $C $M $B $f $O (by decide) (fun ins s st => $inv)
+      refine ⟨by decide +kernel, by decide +kernel, by decide +kernel, ⟨$B, by decide +kernel⟩, ?_⟩
+      apply outputs_of_order $B (by decide +kernel)
+      apply outputs_of_step $C $M $B $f $O (by decide +kernel) (fun ins s st => $inv)
       · intro ins hok
         simp [st0, $C:ident, contractOf, regsOf, $M:ident, encodeInit, mask, declWidth,
           $irS:ident, Cdo.irState, $inits:ident, $nmC:ident, List.lookup, -Fin.isValue]
@@ -552,10 +566,13 @@ def buildDeepWith (stmtDecl decl : Name) (tbl : DeclTable) (nm : Names) (m : Spa
         $hRTacs*
         $hlTacs*
         simp [$C:ident, contractOf, Contract.dataInputs, $M:ident, declWidth] at hin hrst
+        $[$(← marks "C0 intro")]*
         $coneTacs*
+        $[$(← marks "C1 facts")]*
         refine ⟨$envFId, $nextsId, mems, $hstepId, ?_, ?_⟩
         · simp only [$O:ident, List.mem_singleton, forall_eq]
           simp only [$[$eqLemmas],*]
+          $[$(← marks "O1 out inlined")]*
           try rw [if_pos rfl]
           all_goals simp [srcOf, $C:ident, contractOf, applyIns, OTy.obs, PTy.obs, $nmC:ident]
           all_goals rw [$trace:ident]
@@ -564,8 +581,11 @@ def buildDeepWith (stmtDecl decl : Name) (tbl : DeclTable) (nm : Names) (m : Spa
           all_goals $outSimp:tactic
           all_goals try simp only [$[$hRs],*]
           all_goals try simp only [$[$hMods],*]
+          $[$(← marks "O2 out before closers")]*
           all_goals (first | omega | $fanTac:tactic | ((repeat' split) <;> omega) | ((repeat' split) <;> simp_all <;> omega))
+          $[$(← marks "O3 out closed")]*
         · $splitK:tactic
+          $[$(← marks "N0 split")]*
           all_goals simp only [$nmC:ident]
           all_goals simp [-Fin.isValue]
           all_goals simp only [$[$nextLemmas],*]
@@ -578,8 +598,10 @@ def buildDeepWith (stmtDecl decl : Name) (tbl : DeclTable) (nm : Names) (m : Spa
             $nmC:ident, -Fin.isValue, -Fin.reduceFinMk, -Fin.reduceSucc, -Fin.reduceOfNat, reduceFinVal, natJoin, widthOf, mask, Nat.shiftRight_eq_div_pow, or_mod _ _ _ _ rfl,
             $[$inpL],*, Signal.map, cond_eq_ite, bne_iff_ne, ne_eq] at $locs* ⊢
           all_goals (try simp only [$[$hRs],*])
-          all_goals (first | omega | $fanTac:tactic | ((repeat' split) <;> omega) | ((repeat' split) <;> simp_all <;> omega))))
-    let tacsC := #[pre] ++ hltTacs ++ #[coneMain]
+          $[$(← marks "N1 goals normalised")]*
+          all_goals ($[$(← marks "N goal")]*; first | omega | $fanTac:tactic | ((repeat' split) <;> omega) | ((repeat' split) <;> simp_all <;> omega))
+          $[$(← marks "N2 all closed")]*))
+    let tacsC := (← marks "C-1 script start") ++ #[pre] ++ (← marks "C-0 after pre") ++ hltTacs ++ (← marks "C-0b after hlt") ++ #[coneMain]
     return (← `(by $[$tacsC]*))
   let tacs := #[pre] ++ hltTacs ++ #[mainTac]
   `(by $[$tacs]*)

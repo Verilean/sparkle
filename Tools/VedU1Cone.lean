@@ -33,6 +33,11 @@ register_option sparkle.vedConeSplit : Bool := {
   descr := "#ved_u1_deep: evaluate one cycle per statement (cone mode) instead of one simp over the whole body"
 }
 
+register_option sparkle.vedStageMarks : Bool := {
+  defValue := false
+  descr := "#ved_u1_deep (cone mode): print the time, heartbeats and memory at each stage of the generated script to stderr"
+}
+
 /-- The register outputs of a body. -/
 def regOuts : List Stmt → List String
   | [] => []
