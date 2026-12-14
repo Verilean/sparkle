@@ -3,10 +3,11 @@ import Sparkle.Gaa.MethodsRulesPipe
 import Sparkle.Gaa.AxiomCheck
 
 /-!
-  GAA unit E, part 2: one attempt of the returned-IR check on the surface pipeline circuit
-  `pipeRules` (`rules do` with instances and sharing): `#verify_elab_deep` and `#ved_u1_deep`.
-  A measurement for the U1 fan-out work; no budget is raised and no tool is changed.  Not part of CI
-  (lib `Tests.Gaa.MethodsRulesVed`).  Result: `notes/gaa/methods-report.md`, "Surface syntax".
+  GAA unit E, part 2: the returned-IR check on the surface pipeline circuit `pipeRules` (`rules do` with instances and
+  sharing): `#verify_elab_deep` and `#ved_u1_deep` in cone mode (option `sparkle.vedConeSplit`, off by default), as for the
+  generated `pipeSig` (`Tests/Gaa/GenVedPipe.lean`).  The 8 000 000-heartbeat budget of the proof script is unchanged.
+  Not part of CI (lib `Tests.Gaa.MethodsVed`: about 18 minutes).  History: `notes/gaa/methods-report.md`,
+  "Surface syntax"; `notes/gaa/u1-fanout-report.md`, rounds 3 and 4.
 -/
 
 namespace Tests.Gaa.MethodsRulesVed
@@ -18,9 +19,12 @@ open Sparkle.Gaa.Gen Sparkle.Gaa.Methods.Surface
 
 attribute [local simp] Tools.VedU1Lemmas.ult_decide Tools.VedU1Lemmas.ule_decide
 
+set_option maxHeartbeats 4000000 in
 set_option sparkle.deepNoNative true in
+set_option sparkle.deepFanOut true in
 #verify_elab_deep pipeRules
 
+set_option sparkle.vedConeSplit true in
 #ved_u1_deep pipeRules
 
 /-- IR output = `pipeRules` (U1Stmt); `pipeRules` = the `cycleP` iterate of the flattened schedule. -/

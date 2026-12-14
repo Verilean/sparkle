@@ -529,7 +529,12 @@ def buildDeepWith (stmtDecl decl : Name) (tbl : DeclTable) (nm : Names) (m : Spa
   -- Cone mode (option `sparkle.vedConeSplit`, default off: the script above is then generated unchanged).  Instead of ONE
   -- `simp` that evaluates the whole body (`stepModule`), the facts of `Tools.VedU1Cone.step_cone` are used: one equation
   -- `envF wire = value` per statement of the registers' and the output's cones (a few lines each), then the goals are
-  -- rewritten with them.  See `notes/gaa/u1-fanout-report.md`, round 3.
+  -- rewritten with them.  Round 4 additions (still only in this mode):
+  -- * the packed register word: every read of a register out of the concatenation chain is proved once, by `omega` from the
+  --   chain's few statements, to be the register (`findSlotReads`, `hs_*`), so that the chain is not inlined everywhere;
+  -- * the cone facts (all about `envF`) are dropped (`clear`) before the closers: their `simp [*]` / `simp_all` read the context;
+  -- * the register goals meet in one `simp` (`ite01`, `ite_mod`, the range facts of the registers) before the old closers.
+  -- See `notes/gaa/u1-fanout-report.md`, rounds 3 and 4.
   if sparkle.vedConeSplit.get (← getOptions) then
     let marksOn := sparkle.vedStageMarks.get (← getOptions)
     let marks : String → TermElabM (Array (TSyntax `tactic)) := fun l => do
