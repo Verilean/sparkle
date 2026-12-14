@@ -114,6 +114,20 @@ theorem runLog_sched : runLog s x Log.empty sched = L3 s x := by
 theorem cycle_L3 : cycleP sched s x = (L3 s x).commit s := by
   unfold cycleP; rw [runLog_sched]
 
+/-- Three rules visited in order: which of them fire, from the firing values of each one in the logs it can see.
+Stated for any rule set (no `simp` on the concrete pipeline terms, which older Lean versions do not rewrite). -/
+theorem firedFrom_three {Γ Δ : List Nat} {s : St Γ} {x : In Δ} {r1 r2 r3 : RuleP Γ Δ} {L : Log Γ}
+    {b1 b2 b3 : Bool} (h1 : r1.fires L s x = b1)
+    (h2t : b1 = true → r2.fires (r1.upd L s x) s x = b2) (h2f : b1 = false → r2.fires L s x = b2)
+    (h3tt : b1 = true → b2 = true → r3.fires (r2.upd (r1.upd L s x) s x) s x = b3)
+    (h3tf : b1 = true → b2 = false → r3.fires (r1.upd L s x) s x = b3)
+    (h3ft : b1 = false → b2 = true → r3.fires (r2.upd L s x) s x = b3)
+    (h3ff : b1 = false → b2 = false → r3.fires L s x = b3) :
+    firedFrom s x L [r1, r2, r3] =
+      (if b1 then [r1] else []) ++ (if b2 then [r2] else []) ++ (if b3 then [r3] else []) := by
+  cases b1 <;> cases b2 <;> cases b3 <;>
+    simp [firedFrom, h1, h2t, h2f, h3tt, h3tf, h3ft, h3ff]
+
 /-- The rules that fire, in order. -/
 theorem firedP_sched : firedP sched s x =
     (if oF s x then [rO] else []) ++ (if sF s x then [rS] else []) ++ (if iF s x then [rI] else []) := by
@@ -134,8 +148,7 @@ theorem firedP_sched : firedP sched s x =
     fun h h' => by
       have := rI_fires_L2 s x; simpa [L2, L1, h, h'] using this
   unfold firedP sched
-  cases hO : oF s x <;> cases hS : sF s x <;> cases hI : iF s x <;>
-    simp [firedFrom, rO_fires, hO, hS, hI, rS_A, rS_B, rI_AA, rI_AB, rI_BA, rI_BB]
+  exact firedFrom_three (rO_fires s x) rS_A rS_B rI_AA rI_AB rI_BA rI_BB
 
 /-! ### The next state -/
 
@@ -293,18 +306,26 @@ theorem rS_ne_rI : rS ≠ rI := fun h => by
   have := congrArg (fun r : RuleP ΓP ΔP => (r.writes ⟨0, by decide⟩).isSome) h
   revert this; decide +kernel
 
+/-- Membership in a list of at most three distinct elements, one per flag (any element type). -/
+theorem mem_three_1 {α : Type _} {r b c : α} (hb : r ≠ b) (hc : r ≠ c) (p q t : Bool) :
+    (p = true ↔ r ∈ (if p then [r] else []) ++ (if q then [b] else []) ++ (if t then [c] else [])) := by
+  cases p <;> cases q <;> cases t <;> simp [hb, hc]
+
+theorem mem_three_2 {α : Type _} {r a c : α} (ha : r ≠ a) (hc : r ≠ c) (p q t : Bool) :
+    (q = true ↔ r ∈ (if p then [a] else []) ++ (if q then [r] else []) ++ (if t then [c] else [])) := by
+  cases p <;> cases q <;> cases t <;> simp [ha, hc]
+
+theorem mem_three_3 {α : Type _} {r a b : α} (ha : r ≠ a) (hb : r ≠ b) (p q t : Bool) :
+    (t = true ↔ r ∈ (if p then [a] else []) ++ (if q then [b] else []) ++ (if t then [r] else [])) := by
+  cases p <;> cases q <;> cases t <;> simp [ha, hb]
+
 /-- The three event conditions are the three firings. -/
 theorem events_fired :
     (oF s x = true ↔ rO ∈ firedP sched s x) ∧ (sF s x = true ↔ rS ∈ firedP sched s x) ∧
       (iF s x = true ↔ rI ∈ firedP sched s x) := by
   rw [firedP_sched]
-  have a := rO_ne_rS
-  have b := rO_ne_rI
-  have c := rS_ne_rI
-  have a' := Ne.symm a
-  have b' := Ne.symm b
-  have c' := Ne.symm c
-  refine ⟨?_, ?_, ?_⟩ <;> cases oF s x <;> cases sF s x <;> cases iF s x <;> simp [*]
+  exact ⟨mem_three_1 rO_ne_rS rO_ne_rI _ _ _, mem_three_2 (Ne.symm rO_ne_rS) rS_ne_rI _ _ _,
+    mem_three_3 (Ne.symm rO_ne_rI) (Ne.symm rS_ne_rI) _ _ _⟩
 
 /-- `stage1` fires iff `f1` is not empty and `f2` is not full after `output`. -/
 theorem stage1_ready (h : Inv s) :
