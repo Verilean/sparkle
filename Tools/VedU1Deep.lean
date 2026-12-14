@@ -361,7 +361,12 @@ def findSlotReads (m : Sparkle.IR.AST.Module) (b0 : List Stmt) : Array (Nat × S
   let sample (k : Nat) (n : String) : Nat := Id.run do
     let mut acc := 0
     for c in [0:we n / 32 + 1] do
-      acc := acc * 4294967296 + (hash (n, k, c)).toNat % 4294967296
+      -- (the low bits of `hash` are constant for these names: mix, take the high half)
+      let h : UInt64 := hash (n, k, c)
+      let z := (h ^^^ (h >>> 30)) * 0xbf58476d1ce4e5b9
+      let z := (z ^^^ (z >>> 27)) * 0x94d049bb133111eb
+      let z := z ^^^ (z >>> 31)
+      acc := acc * 4294967296 + (z >>> 16).toNat % 4294967296
     return acc % 2 ^ we n
   let mut runs : Array (Env) := #[]
   for k in [0:8] do
