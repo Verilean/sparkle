@@ -275,40 +275,10 @@ elab "ved_pack_slots" : tactic => withMainContext do
         evalTactic (← `(tactic| try simp only [$(← Term.exprToSyntax pf):term]))
         break
 
-open Lean in
-/-- The operator skeleton of a Nat term (debugging only, see `ved_stage`): arithmetic nodes are shown, everything else is an atom. -/
-partial def vedSkel (e : Lean.Expr) (d : Nat) : String :=
-  if d == 0 then "…" else
-  let f := e.getAppFn
-  let a := e.getAppArgs
-  match f.constName? with
-  | some n =>
-    if a.size == 6 && [``HAdd.hAdd, ``HMul.hMul, ``HMod.hMod, ``HDiv.hDiv, ``HOr.hOr, ``HAnd.hAnd, ``HXor.hXor, ``HPow.hPow,
-        ``HShiftRight.hShiftRight, ``HShiftLeft.hShiftLeft].contains n then
-      s!"({vedSkel a[4]! (d - 1)} {n.toString.drop 1 |>.takeWhile (· != '.') |>.toString |>.take 4} {vedSkel a[5]! (d - 1)})"
-    else if n == ``ite && a.size == 5 then
-      s!"[if {vedSkel a[1]! (d - 1)} then {vedSkel a[3]! (d - 1)} else {vedSkel a[4]! (d - 1)}]"
-    else if n == ``OfNat.ofNat && a.size == 3 then (match a[1]! with | .lit (.natVal v) => s!"{if v < 100000 then toString v else "L"}" | _ => "n")
-    else if n == ``Eq && a.size == 3 then s!"({vedSkel a[1]! (d - 1)} = {vedSkel a[2]! (d - 1)})"
-    else if n == ``Ne && a.size == 3 then s!"({vedSkel a[1]! (d - 1)} ≠ {vedSkel a[2]! (d - 1)})"
-    else if n == ``Not && a.size == 1 then s!"¬{vedSkel a[0]! (d - 1)}"
-    else if n == ``Nat.succ || n == ``Fin.succ then "S"
-    else if n == ``Sparkle.IR.Semantics.mask then "mask"
-    else s!"<{n.toString.drop (n.toString.length - 12)}>"
-  | none =>
-    match e with
-    | .forallE _ t b _ => s!"({vedSkel t (d - 1)} → {vedSkel b (d - 1)})"
-    | .mdata _ b => vedSkel b d
-    | .fvar _ => "v"
-    | .lit _ => "l"
-    | .app _ _ => "?app"
-    | .proj .. => "?proj"
-    | .lam .. => "?lam"
-    | _ => "?"
-
 open Lean Elab Tactic in
-/-- `ved_stage "label"`: a measurement marker (only emitted when `sparkle.vedStageMarks` is set): time, heartbeats (in thousands),
-the resident and peak memory of the process, the number of goals. -/
+/-- `ved_stage "label"`: a measurement marker (only emitted when `sparkle.vedStageMarks` is set): time, heartbeats (in thousands)
+since the start of the command (the budget `ved.u1.proofHeartbeats` counts from there), the resident and peak memory of the
+process, the number of goals. -/
 elab "ved_stage " l:str : tactic => do
   let status ← try IO.FS.readFile "/proc/self/status" catch _ => pure ""
   let field (k : String) : String :=
@@ -316,35 +286,8 @@ elab "ved_stage " l:str : tactic => do
     | some ln => ((ln.drop k.length).trimAscii).toString
     | none => "?"
   let c ← readThe Core.Context
-  IO.eprintln s!"VEDSTAGE {l.getString} t={← IO.monoMsNow} hb={(← IO.getNumHeartbeats) / 1000}k init={c.initHeartbeats / 1000}k max={c.maxHeartbeats / 1000}k rss={field "VmRSS:"} peak={field "VmHWM:"} goals={(← getGoals).length}"
-  if let some path ← IO.getEnv "VED_STAGE_GOAL" then
-    if let g :: _ ← getGoals then
-      let s ← Meta.ppGoal g
-      IO.FS.writeFile (path ++ "." ++ l.getString.replace " " "_") (toString s)
-  if let some path ← IO.getEnv "VED_STAGE_SKEL" then
-    if let g :: _ ← getGoals then
-      IO.FS.writeFile (path ++ ".skel." ++ l.getString.replace " " "_") (vedSkel (← instantiateMVars (← g.getType)) 40)
-  if let some path ← IO.getEnv "VED_STAGE_ITE" then
-    if let g :: _ ← getGoals then
-      let t ← instantiateMVars (← g.getType)
-      let rec findIte (e : Lean.Expr) : Option Lean.Expr :=
-        if e.isAppOfArity ``ite 5 && (e.getArg! 1).isAppOfArity ``Eq 3 && ((e.getArg! 1).getArg! 1).isAppOfArity ``ite 5
-            && ((e.getArg! 1).getArg! 1 |>.getArg! 3).isAppOfArity ``OfNat.ofNat 3 && ((e.getArg! 1).getArg! 1 |>.getArg! 1).isAppOfArity ``Eq 3
-            && !(((e.getArg! 1).getArg! 1 |>.getArg! 1).getArg! 1).isAppOf ``ite then some e
-        else match e with
-          | .app f a => (findIte f).orElse fun _ => findIte a
-          | .lam _ t b _ => (findIte t).orElse fun _ => findIte b
-          | .mdata _ b => findIte b
-          | _ => none
-      match findIte t with
-      | some e =>
-        let s ← withOptions (fun o => o.setBool `pp.explicit true) (Meta.ppExpr e)
-        IO.FS.writeFile (path ++ "." ++ l.getString.replace " " "_") (toString s)
-      | none => IO.FS.writeFile (path ++ "." ++ l.getString.replace " " "_") "none"
-  if let some path ← IO.getEnv "VED_STAGE_LOG" then
-    let hbNow ← IO.getNumHeartbeats
-    let tNow ← IO.monoMsNow
-    IO.FS.withFile path .append fun h => h.putStrLn s!"{l.getString} hb={hbNow / 1000 - c.initHeartbeats / 1000}k t={tNow}"
+  let hb ← IO.getNumHeartbeats
+  IO.eprintln s!"VEDSTAGE {l.getString} t={← IO.monoMsNow} hb={(hb - c.initHeartbeats) / 1000}k of {c.maxHeartbeats / 1000}k rss={field "VmRSS:"} peak={field "VmHWM:"} goals={(← getGoals).length}"
 
 open Sparkle.IR.AST Sparkle.IR.Semantics in
 /-- Cone mode: the packed register word.  The synthesizer packs the registers into one wide word (a chain of `concat` wires) and
