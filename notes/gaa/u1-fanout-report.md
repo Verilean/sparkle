@@ -68,3 +68,71 @@ With the fixes the FIFO U1 proof script elaborates completely (the six register 
 * Pair U1 (2 registers: outside this fix; its earlier failure is unchanged).
 * The cone-sharing route (`sparkle.deepShare`) and its `_sdeep` facts were not touched.
 * No RSS measurement; the rest of the `Tests.Ved` corpus was not rebuilt locally.
+
+# Round 2 (issue sparkle-gaa-u1, worktree kjob/gaa-u1b)
+
+## Result
+
+| item | status |
+|---|---|
+| `#ved_u1_deep fifoSig` gives `U1Stmt`; endpoint `fifo_endpoint : T4 ∧ U1Stmt` and `#gaa_assert_axioms` (eq_toSignal, T4, ved_u1, fifo_endpoint: all `[propext, Classical.choice, Quot.sound]`) | **done**, `Tests/Gaa/GenVedFifo.lean`, in lakefile (`Tests.Gaa.GenVed`) and the GAA CI step of `.github/workflows/build.yml` |
+| `#ved_u1_deep pairSig` gives `U1Stmt`; endpoint `pair_endpoint` and asserts | **done**, `Tests/Gaa/GenVedPair.lean` (already in lakefile and CI): 44 s for the module, was 8 M heartbeats / 6 to 10 min and failing |
+| pipeline `pipeSig` U1 | **not closed**; blocker measured below |
+
+## Cause of the FIFO kernel failure (found by measurement, not by guess)
+
+* The previous round's "kernel deep recursion" bisection was done with `sorry` stubs. This round instrumented the script (debug tactic, removed, patch kept in `notes/gaa/fifo-u1-probes/ved_stage_markers.patch.txt` for the stage markers): after every step, take the proof term the step assigned, abstract it over its new goals and run `addDecl` on it alone.
+* **A first version of that check was wrong and is worth knowing**: `addDecl` of a theorem inside a tactic is checked asynchronously unless `Elab.async` is false, so the first "kernel ok" for every step was meaningless (the entry itself sets `Elab.async false`, which is why only the entry failed). With `Elab.async false`: steps A (srcOf simp), B (`rw trace`), C (unfold), D (`simp only [CExpr.compile, out]`) check; **E, the one `simp [evalExpr, … natJoin, widthOf, mask, shiftRight_eq_div_pow, or_mod, inpL]` over the output goal, fails with `deep recursion detected`** (proof term depth 207, 17 830 distinct nodes: not deep by itself; it is the single-call proof the kernel cannot check).
+* Splitting that one call into three calls with the same lemmas (E1: evaluation `evalExpr/evalList/evalOp/envOfC/weOfC/chainMap/finRange/_nm/reduceFinVal`; E2: `natJoin, widthOf, mask`; E3: `shiftRight_eq_div_pow, or_mod, inpL`) makes every step check: E1 16 935 nodes, E2 3 190, E3 2 466, whole output branch and next-state branch checked on their own, and the full theorem is accepted by the entry's kernel call.
+* The concatenation probes (`notes/gaa/fifo-u1-probes/CatProbe1..4.lean.txt`: n 32-bit registers read by `++`, one Bool enable) do **not** reproduce it: n = 1 U1 OK 24 s, n = 3 OK 24 s, n = 4 OK 27 s (n = 2 is outside the fan-out trigger and fails in the trace, 105 s; that is the pair situation). So the packed read plus the `++` of plain registers is not the cause; the FIFO output (two flag bits and a 4-way mux over `head`) is what makes the single simp proof unusable.
+
+## The fix (additive)
+
+All in `Tools/VedU1Deep.lean`, only for the fan-out shape:
+
+1. `outSimp`: for the shape the output-branch simp is the three calls above (each `try`, so a call without progress does not fail); every other shape keeps the one call, text unchanged.
+2. The shape (`fanShape`) is now `(k ≥ 3 and a Bool data input) or (k ≥ 2 and at least 3 Bool data inputs)`. The second clause is new and is what closes `pairSig` (2 registers, inputs `ea eb ec` Bool, `d`): `fanTac` and the 4 000 000 step limit of the module simp apply to it (the same as for FIFO). No budget (heartbeat, recursion depth) was changed; the only limit that differs is that one `simp` step limit, for the shape.
+
+Why existing rows cannot change: a generated script differs from the old one only when `fanShape` holds. Rows with k = 1 are never in it. Rows with k = 2 are in it only with three or more Bool data inputs: `gcdSig` (one Bool `load`), `mfSig` (2 inputs), `fwdSig` (1 input) are not, and were rebuilt (below) unchanged. Within the shape `fanTac` is only reached after `omega` failed. The `Tests.Ved` modules that use `Tools.VedU1Deep` were rebuilt.
+
+## Before / after
+
+| design | before | after |
+|---|---|---|
+| `fifoSig` `#ved_u1_deep` | script 40 s, kernel `deep recursion` (the whole module 5 min 20 s, rc 1) | U1 OK; the GAA set below 5 min 8 s with it |
+| `pairSig` `#ved_u1_deep` | FAIL, 8 M heartbeats, 6 min 02 s | U1 OK; `GenVedPair` module 44 s, rc 0 |
+
+RSS was not measured (no limit was raised for these two).
+
+## Pipeline (`pipeSig`): blocker, measured
+
+`#verify_elab_deep pipeSig` with `sparkle.deepFanOut`, in `Tests/Gaa/MethodsVedPipe.lean` (the file is unchanged in the commit; the options were a probe): the main trace is not what fails. The cone-fidelity step theorems (`pipeSig_deep_step__tmp_a_34` is the first reported, 36 timeout errors, `whnf`, `isDefEq`, `synthesize pending MVars` at the 200 000 stage limit) fail, 861 s, rc 1. `#ved_u1_deep pipeSig` does not need those, and it starts. Stage timings of the generated U1 script (debug markers, 8 M budget, `Tests.Gaa.MethodsVedPipe`, 915 s, rc 1):
+
+| stage | time | heartbeats |
+|---|---|---|
+| one-cycle `simp [stepModule, evalAssigns, … ]` of the whole 65-statement body, ONE goal | **492 s** | **3.7 M** |
+| output branch: `outSimp` | 7 s | 0.07 M |
+| output branch: closers (`omega`/`fanTac`) | 41 s | **1.47 M** |
+| next-state branch: `refine ⟨12 goals⟩`, then the per-register closers | not finished | the remaining of the 8 M budget; `VED U1 REFUSED … [proof] … maximum number of heartbeats (8000000)` at `whnf` |
+
+A measurement with the budget raised only in the probe (`set_option ved.u1.proofHeartbeats 80000000`, not committed): the process was killed with **exit 137 (memory) after 20 min 25 s** (`kjob lake` total 20 min 58 s) while in the 12 register goals, so more budget is not a way to a result, and none was kept. What is needed is the split asked for: the one-cycle `simp` over the whole body must not be one goal (3.7 M of the 8 M heartbeats and 8 minutes, before any register goal). That means evaluating the body per register cone in the script (`stepModule` unfolded once as a lemma per register slot, proved separately and combined), which changes the generated script of every row that uses `buildDeepWith` unless it is gated by size; it was not done in this round. Probe: `notes/gaa/fifo-u1-probes/ved_stage_markers.patch.txt` (stage markers, apply to `Tools/VedU1Deep.lean`, then `kjob lake build Tests.Gaa.MethodsVedPipe`). The surface version (`MethodsRulesPipe`, 197 290 nodes) was not run again.
+
+## Commands (exit code, count line)
+
+| command | rc | count line |
+|---|---|---|
+| `kjob lake build Tests.Gaa.GenVedFifo` (probe copied from `notes/…/GenVedFifoU1.lean.txt`, baseline) | 1 | `VED U1 REFUSED … [kernel]: (kernel) deep recursion detected`, 5 m 20 s |
+| `kjob lake build Tests.Gaa.CatProbe1..4` (n = 1..4; n = 2..4 with `deepFanOut`) | 0, 1, 0, 0 | `VED U1 OK` for n = 1, 3, 4 (24 s, 24 s, 27 s); n = 2 trace heartbeat failure (105 s) |
+| about 8 builds of `Tests.Gaa.GenVedFifo` with the step-kernel instrumentation (10 to 14 min each) | 1 | last: `VEDKERNEL E bigsimp: FAIL deep recursion`; then with E split in three: every step ok, build completed |
+| `kjob lake build Tests.Gaa.GenVedPair` (with `fanShape` widened, U1 in the file) | 0 | `VED U1 OK … pairSig.ved_u1`, 44 s for the module on rerun (with the endpoint) |
+| `kjob lake build Tests.Gaa.MethodsVedPipe` (`deepFanOut`, default 8 M) | 1 | `#verify_elab_deep … pipeSig_deep_step__tmp_a_34 FAILED`, `U1 REFUSED … 8000000`, 861 s |
+| same with stage markers | 1 | `S3 … 492 s`, `U1 REFUSED … 8000000`, 915 s |
+| same with `proofHeartbeats 80000000` (probe only) | 1 | `Lean exited with code 137`, 1268 s |
+| final: `kjob lake build Tests.Gaa.GenVedFifo Tests.Gaa.VedBoolFanout Tests.Gaa.GenVedFifoTrace Tests.Gaa.GenVedCounter Tests.Gaa.GenVedGcd Tests.Gaa.GenVedMf Tests.Gaa.GenVedPair Tests.Gaa.GenVedPFwd Tests.Gaa.GenVedPOw Tests.Gaa.GenPAxioms Tests.Gaa.GenCmdTest` | 0 | `Build completed successfully (385 jobs).` 11 × `VED U1 OK` (fifoSig, pairSig, owSig, fwdSig, counterSig, mfSig, gcdSig, 4 probes), 308 s |
+| final: `kjob lake build Tests.Ved.U1MultiRegCheck Tests.Ved.DeepNameCheck Tests.Ved.U2HierRegCheck Tests.Ved.U2HierNestedInlineCheck Tests.Ved.H2OpenParentProbe` | 0 | `Build completed successfully (429 jobs).` 106 s |
+
+## Not done
+
+* Pipeline U1 (above): the per-register split of the one-cycle simp, and the `_deep_step__tmp_a_*` fidelity theorems of `#verify_elab_deep` at the 200 000 stage limit.
+* The full `Tests.Ved.*` VED run (CI, after the coordinator pushes); no RSS measurement for FIFO/pair.
+* Not changed: `Sparkle/Compiler/Elab.lean`, `Tools/DeepElab.lean`, generated theorem names and statements.
