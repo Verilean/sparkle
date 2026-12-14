@@ -2455,4 +2455,4 @@ lean_lib «Tests.Gaa.RulesDoShareVed» where
   roots := #[`Tests.Gaa.RulesDoShareVed]
 
 lean_lib «Tests.Gaa.ScratchU1c» where
-  roots := #[`Tests.Gaa.ScratchCone, `Tests.Gaa.ScratchConePipe, `Tests.Gaa.ScratchIte]
+  roots := #[`Tests.Gaa.ScratchCone, `Tests.Gaa.ScratchConePipe]
