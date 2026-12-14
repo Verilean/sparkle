@@ -381,6 +381,24 @@ def buildDeepWith (stmtDecl decl : Name) (tbl : DeclTable) (nm : Names) (m : Spa
   -- the one-cycle evaluation of the module's body: `simp`'s default 100000 steps (`Simp.Config.maxSteps`) for every shape that
   -- already closes; the Bool-input fan-out shape evaluates every register cone once per Bool-derived select
   let stepMax : Lean.TSyntax `num := Syntax.mkNumLit (toString (if k ≥ 3 && tbl.ins.any (· matches .bit) then 4000000 else 100000))
+  -- The output goal of the fan-out shape reads a 34-bit concatenation (flags and a 4-way mux over 32-bit registers) out of
+  -- the packed register word.  One `simp` call over all of these lemmas gives a proof the kernel cannot check (`deep recursion
+  -- detected`, measured step by step: each of the three calls below checks, the single call does not).  For that shape the
+  -- same lemmas are applied in three calls; every other shape keeps the single call.
+  let outSimp : Lean.TSyntax `tactic ←
+    if k ≥ 3 && tbl.ins.any (· matches .bit) then
+      `(tactic| (
+        try simp [Sparkle.IR.Semantics.evalExpr, Sparkle.IR.Semantics.evalExpr.go,
+          Sparkle.IR.Semantics.evalList, Sparkle.IR.Semantics.evalOp, envOfC, weOfC, chainMap, List.finRange,
+          $nmC:ident, -Fin.isValue, -Fin.reduceFinMk, -Fin.reduceSucc, -Fin.reduceOfNat, reduceFinVal] at $locs* ⊢
+        try simp [natJoin, widthOf, mask, -Fin.isValue, -Fin.reduceFinMk, -Fin.reduceSucc, -Fin.reduceOfNat] at $locs* ⊢
+        try simp [Nat.shiftRight_eq_div_pow, or_mod _ _ _ _ rfl,
+          $[$inpL],*, -Fin.isValue, -Fin.reduceFinMk, -Fin.reduceSucc, -Fin.reduceOfNat] at $locs* ⊢))
+    else
+      `(tactic| simp [Sparkle.IR.Semantics.evalExpr, Sparkle.IR.Semantics.evalExpr.go,
+          Sparkle.IR.Semantics.evalList, Sparkle.IR.Semantics.evalOp, envOfC, weOfC, chainMap, List.finRange,
+          $nmC:ident, -Fin.isValue, -Fin.reduceFinMk, -Fin.reduceSucc, -Fin.reduceOfNat, reduceFinVal, natJoin, widthOf, mask, Nat.shiftRight_eq_div_pow, or_mod _ _ _ _ rfl,
+          $[$inpL],*] at $locs* ⊢)
   let mainTac ← `(tactic| (
       refine ⟨by decide, by decide, by decide, ⟨$B, by decide⟩, ?_⟩
       apply outputs_of_order $B (by decide)
@@ -404,10 +422,7 @@ def buildDeepWith (stmtDecl decl : Name) (tbl : DeclTable) (nm : Names) (m : Spa
           all_goals rw [$trace:ident]
           all_goals unfold $irS:ident $inpU:ident at $locs*
           all_goals simp only [CExpr.compile, $out:ident]
-          all_goals simp [Sparkle.IR.Semantics.evalExpr, Sparkle.IR.Semantics.evalExpr.go,
-            Sparkle.IR.Semantics.evalList, Sparkle.IR.Semantics.evalOp, envOfC, weOfC, chainMap, List.finRange,
-            $nmC:ident, -Fin.isValue, -Fin.reduceFinMk, -Fin.reduceSucc, -Fin.reduceOfNat, reduceFinVal, natJoin, widthOf, mask, Nat.shiftRight_eq_div_pow, or_mod _ _ _ _ rfl,
-            $[$inpL],*] at $locs* ⊢
+          all_goals $outSimp:tactic
           all_goals try simp only [$[$hRs],*]
           all_goals try simp only [$[$hMods],*]
           all_goals (first | omega | $fanTac:tactic | ((repeat' split) <;> omega) | ((repeat' split) <;> simp_all <;> omega))
