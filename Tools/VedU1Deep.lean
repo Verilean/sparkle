@@ -363,8 +363,10 @@ def buildDeepWith (stmtDecl decl : Name) (tbl : DeclTable) (nm : Names) (m : Spa
   -- later input slots stay stuck under `-Fin.reduceSucc`, and `simp_all` below then exhausts the recursion
   -- depth / heartbeats (once per register).  Tried right after `omega` (the `split` closers after it blow up on these goals before ever
   -- reaching a later alternative); for every other shape the alternative is `fail`, i.e. the closer order is unchanged.
+  -- the shape: Bool input(s) shared by many registers.  Two registers count when three or more Bool inputs (the pair example)
+  let fanShape : Bool := (k ≥ 3 && tbl.ins.any (· matches .bit)) || (k ≥ 2 && (tbl.ins.filter (· matches .bit)).length ≥ 3)
   let fanTac : Lean.TSyntax `tactic ←
-    if k ≥ 3 && tbl.ins.any (· matches .bit) then do
+    if fanShape then do
       -- a mask select `(m &&& a) ||| (~~~m &&& b)` leaves `lit &&& x` / `x &&& lit` with `lit = 2 ^ w - 1`
       let mut andL : Array (TSyntax ``Lean.Parser.Tactic.simpLemma) := #[]
       for w in (widths.eraseDups) do
@@ -380,13 +382,13 @@ def buildDeepWith (stmtDecl decl : Name) (tbl : DeclTable) (nm : Names) (m : Spa
     else `(tactic| fail)
   -- the one-cycle evaluation of the module's body: `simp`'s default 100000 steps (`Simp.Config.maxSteps`) for every shape that
   -- already closes; the Bool-input fan-out shape evaluates every register cone once per Bool-derived select
-  let stepMax : Lean.TSyntax `num := Syntax.mkNumLit (toString (if k ≥ 3 && tbl.ins.any (· matches .bit) then 4000000 else 100000))
+  let stepMax : Lean.TSyntax `num := Syntax.mkNumLit (toString (if fanShape then 4000000 else 100000))
   -- The output goal of the fan-out shape reads a 34-bit concatenation (flags and a 4-way mux over 32-bit registers) out of
   -- the packed register word.  One `simp` call over all of these lemmas gives a proof the kernel cannot check (`deep recursion
   -- detected`, measured step by step: each of the three calls below checks, the single call does not).  For that shape the
   -- same lemmas are applied in three calls; every other shape keeps the single call.
   let outSimp : Lean.TSyntax `tactic ←
-    if k ≥ 3 && tbl.ins.any (· matches .bit) then
+    if fanShape then
       `(tactic| (
         try simp [Sparkle.IR.Semantics.evalExpr, Sparkle.IR.Semantics.evalExpr.go,
           Sparkle.IR.Semantics.evalList, Sparkle.IR.Semantics.evalOp, envOfC, weOfC, chainMap, List.finRange,
