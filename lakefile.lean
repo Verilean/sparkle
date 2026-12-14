@@ -569,6 +569,9 @@ lean_lib «Tools.VedU1PackedSeq3» where
 lean_lib «Tools.VedU1PackedEntry» where
   roots := #[`Tools.VedU1PackedEntry]
 
+lean_lib «Tools.VedU1Cone» where
+  roots := #[`Tools.VedU1Cone]
+
 lean_lib «Tools.VedU1Deep» where
   roots := #[`Tools.VedU1Deep]
 
