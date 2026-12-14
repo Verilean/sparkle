@@ -1617,6 +1617,7 @@ theorem zipFoldW_we_congr (we we' : WEnv) :
       exact zipFoldW_we_congr we we' as' (fun b hb => h b (by simp [hb]))
         vs' _
 
+-- Strict linting needs more heartbeats to elaborate this proof.
 set_option maxHeartbeats 1000000 in
 theorem evalOp_we_congr (we we' : WEnv) (o : Operator) :
     ∀ (args : List Expr),
@@ -1650,7 +1651,7 @@ theorem evalOp_we_congr (we we' : WEnv) (o : Operator) :
              | nil => simp_all [evalOp]
              | cons v2 u2 =>
                cases u2 with
-               | nil => simp_all [evalOp, -evalOp.eq_13]
+               | nil => simp_all [evalOp]
                | cons v3 u3 =>
                  cases u3 with
                  | nil => simp_all [evalOp]
