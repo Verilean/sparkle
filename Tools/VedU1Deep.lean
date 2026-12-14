@@ -317,6 +317,10 @@ elab "ved_stage " l:str : tactic => do
     | none => "?"
   let c ← readThe Core.Context
   IO.eprintln s!"VEDSTAGE {l.getString} t={← IO.monoMsNow} hb={(← IO.getNumHeartbeats) / 1000}k init={c.initHeartbeats / 1000}k max={c.maxHeartbeats / 1000}k rss={field "VmRSS:"} peak={field "VmHWM:"} goals={(← getGoals).length}"
+  if let some path ← IO.getEnv "VED_STAGE_GOAL" then
+    if let g :: _ ← getGoals then
+      let s ← Meta.ppGoal g
+      IO.FS.writeFile (path ++ "." ++ l.getString.replace " " "_") (toString s)
   if let some path ← IO.getEnv "VED_STAGE_SKEL" then
     if let g :: _ ← getGoals then
       IO.FS.writeFile (path ++ ".skel." ++ l.getString.replace " " "_") (vedSkel (← instantiateMVars (← g.getType)) 40)
