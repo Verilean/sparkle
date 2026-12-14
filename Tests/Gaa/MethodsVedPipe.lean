@@ -6,6 +6,10 @@ import Sparkle.Gaa.AxiomCheck
   The generated `pipeSig` (the flattened two-stage pipeline, `gaa_circuitP`) through the
   returned-IR check: `#verify_elab_deep` + `#ved_u1_deep` (U1Stmt), joined with the general T4P in
   one endpoint theorem.
+
+  This file is the attempt with the default script: `#verify_elab_deep` stops at 200 000 heartbeats and `#ved_u1_deep` at the
+  8 000 000-heartbeat budget.  It does not build.  `Tests/Gaa/GenVedPipe.lean` is the same circuit with `sparkle.deepFanOut`,
+  `maxHeartbeats 4000000` for the deep bundle and cone mode (`sparkle.vedConeSplit`) for the U1 script: it builds.
 -/
 
 namespace Tests.Gaa.MethodsVedPipe

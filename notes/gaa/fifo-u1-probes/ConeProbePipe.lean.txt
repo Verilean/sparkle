@@ -1,3 +1,4 @@
+-- probe (round 3/4): cone mode with the stage markers on pipeSig; the committed test is Tests/Gaa/GenVedPipe.lean
 import Tools.VedU1Deep
 import Sparkle.Gaa.MethodsPipeGen
 import Sparkle.Gaa.AxiomCheck
@@ -11,7 +12,9 @@ open Sparkle.Gaa.Gen Sparkle.Gaa.Methods.Pipe
 
 attribute [local simp] Tools.VedU1Lemmas.ult_decide Tools.VedU1Lemmas.ule_decide
 
+set_option maxHeartbeats 4000000 in
 set_option sparkle.deepNoNative true in
+set_option sparkle.deepFanOut true in
 #verify_elab_deep pipeSig
 
 set_option sparkle.vedConeSplit true in

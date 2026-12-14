@@ -170,6 +170,18 @@ theorem regNexts_cone (we : WEnv) (mems : MEnv) :
   | .memory .. :: _, _, h => by simp [coneFlat] at h
   | .inst .. :: _, _, h => by simp [coneFlat] at h
 
+/-- The two spellings of a Bool-as-Nat condition meet here: the circuit reads a wire that is `if c then 0 else 1`, the trace compares
+that wire with `0` once more. -/
+theorem ite01 (c : Prop) [Decidable c] [inst : Decidable ((if c then 0 else 1 : Nat) = 0)] :
+    @ite Nat ((if c then 0 else 1 : Nat) = 0) inst 0 1 = (if c then 0 else 1 : Nat) := by
+  by_cases h : c <;> simp [h]
+
+/-- `%` goes through an `if` (the next-state goal of a register: the whole selected value is reduced modulo the register width,
+and every branch is a register value that is already below it). -/
+theorem ite_mod (c : Prop) [Decidable c] (a b m : Nat) :
+    (if c then a else b) % m = if c then a % m else b % m := by
+  by_cases h : c <;> simp [h]
+
 /-- One cycle of a flat body: the equations of the combinational environment and of the register
 updates, with no evaluation of the body. -/
 theorem step_cone (we : WEnv) (B : List Stmt) (hB : coneFlat B = true) (env0 : Env) (mems : MEnv) :

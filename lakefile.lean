@@ -2391,13 +2391,18 @@ lean_lib «Sparkle.Gaa.Gen» where
 
 -- the generated circuits through the returned-IR check (VED U1) and the endpoint theorems
 lean_lib «Tests.Gaa.GenVed» where
-  roots := #[`Tests.Gaa.GenVedCounter, `Tests.Gaa.GenVedGcd, `Tests.Gaa.GenVedPair, `Tests.Gaa.GenVedMf, `Tests.Gaa.GenCmdTest,
+  roots := #[`Tests.Gaa.GenVedCounter, `Tests.Gaa.GenVedGcd, `Tests.Gaa.GenVedPair, `Tests.Gaa.GenVedPairCone, `Tests.Gaa.GenVedMf, `Tests.Gaa.GenCmdTest,
     `Tests.Gaa.GenVedPFwd, `Tests.Gaa.GenVedPOw, `Tests.Gaa.GenPAxioms, `Tests.Gaa.VedBoolFanout, `Tests.Gaa.GenVedFifoTrace, `Tests.Gaa.GenVedFifo, `Tests.Gaa.VedFanBudget]
 
--- GAA unit E: the pipeline through the returned-IR check.  NOT in CI: `#verify_elab_deep` runs out
--- of budget on the 254k-node circuit (notes/gaa/methods-report.md, "U1").
+-- GAA unit E: the pipeline through the returned-IR check.  NOT in CI (about 18 minutes each).
+-- `MethodsVedPipe` is the attempt with the default script (it does not build, notes/gaa/methods-report.md, "U1");
+-- `GenVedPipe` (generated `pipeSig`) and `MethodsRulesVed` (surface `pipeRules`) use `sparkle.deepFanOut` and cone mode
+-- (`sparkle.vedConeSplit`) and build (notes/gaa/u1-fanout-report.md, rounds 3 and 4).
+lean_lib «Tests.Gaa.GenVedPipe» where
+  roots := #[`Tests.Gaa.GenVedPipe, `Tests.Gaa.MethodsRulesVed]
+
 lean_lib «Tests.Gaa.MethodsVed» where
-  roots := #[`Tests.Gaa.MethodsVedPipe, `Tests.Gaa.MethodsRulesVed]
+  roots := #[`Tests.Gaa.MethodsVedPipe]
 
 -- the generated circuits through the JIT, against the `cycle` iterate
 lean_lib «Tests.Gaa.GenJitTest» where
@@ -2453,6 +2458,3 @@ lean_lib «Tests.Gaa.MethodsRules» where
 
 lean_lib «Tests.Gaa.RulesDoShareVed» where
   roots := #[`Tests.Gaa.RulesDoShareVed]
-
-lean_lib «Tests.Gaa.ScratchU1c» where
-  roots := #[`Tests.Gaa.ScratchCone, `Tests.Gaa.ScratchConePipe]

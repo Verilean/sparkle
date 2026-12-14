@@ -276,15 +276,89 @@ elab "ved_pack_slots" : tactic => withMainContext do
         break
 
 open Lean Elab Tactic in
-/-- `ved_stage "label"`: a measurement marker (only emitted when `sparkle.vedStageMarks` is set): time, heartbeats (in thousands),
-the resident and peak memory of the process, the number of goals. -/
+/-- `ved_stage "label"`: a measurement marker (only emitted when `sparkle.vedStageMarks` is set): time, heartbeats (in thousands)
+since the start of the command (the budget `ved.u1.proofHeartbeats` counts from there), the resident and peak memory of the
+process, the number of goals. -/
 elab "ved_stage " l:str : tactic => do
   let status ← try IO.FS.readFile "/proc/self/status" catch _ => pure ""
   let field (k : String) : String :=
     match (status.splitOn "\n").find? (·.startsWith k) with
     | some ln => ((ln.drop k.length).trimAscii).toString
     | none => "?"
-  IO.eprintln s!"VEDSTAGE {l.getString} t={← IO.monoMsNow} hb={(← IO.getNumHeartbeats) / 1000}k rss={field "VmRSS:"} peak={field "VmHWM:"} goals={(← getGoals).length}"
+  let c ← readThe Core.Context
+  let hb ← IO.getNumHeartbeats
+  IO.eprintln s!"VEDSTAGE {l.getString} t={← IO.monoMsNow} hb={(hb - c.initHeartbeats) / 1000}k of {c.maxHeartbeats / 1000}k rss={field "VmRSS:"} peak={field "VmHWM:"} goals={(← getGoals).length}"
+
+open Sparkle.IR.AST Sparkle.IR.Semantics in
+/-- Cone mode: the packed register word.  The synthesizer packs the registers into one wide word (a chain of `concat` wires) and
+every read of a register is a `slice` of a chain of `slice`/`concat`/`ref` wires over it.  Inlined, every such read is a big sum of
+all the registers (the goal the closers could not handle: the output goal of `pipeSig`).  This finds the wires `X = slice (ref S) hi lo`
+whose value equals one register `r` (the same value on every one of 8 pseudo-random assignments of the registers and inputs),
+with the indices of the statements of the chain below `S` (only `ref`/`concat`/`slice` wires: plain arithmetic).  The result is a
+candidate only: the script proves `envF X = st r` by `omega` from those statements and the registers' bounds, so a wrong
+candidate makes the script fail, never a wrong theorem.  Entries are `(index of X's statement, X, r, chain indices)`. -/
+def findSlotReads (m : Sparkle.IR.AST.Module) (b0 : List Stmt) : Array (Nat × String × String × Array Nat) := Id.run do
+  let we := Tools.VedU1Contract.declWidth m
+  let regs : List String := b0.filterMap fun st => match st with | .register o .. => some o | _ => none
+  let leaves := regs ++ m.inputs.map (·.name)
+  let sample (k : Nat) (n : String) : Nat := Id.run do
+    let mut acc := 0
+    for c in [0:we n / 32 + 1] do
+      -- (the low bits of `hash` are constant for these names: mix, take the high half)
+      let h : UInt64 := hash (n, k, c)
+      let z := (h ^^^ (h >>> 30)) * 0xbf58476d1ce4e5b9
+      let z := (z ^^^ (z >>> 27)) * 0x94d049bb133111eb
+      let z := z ^^^ (z >>> 31)
+      acc := acc * 4294967296 + (z >>> 16).toNat % 4294967296
+    return acc % 2 ^ we n
+  let mut runs : Array (Env) := #[]
+  for k in [0:8] do
+    let env0 : Env := fun n => if leaves.contains n then sample k n else 0
+    match evalAssigns we (fun _ _ => 0) b0 env0 with
+    | some e => runs := runs.push e
+    | none => return #[]
+  let stmts := b0.toArray
+  let defIdx : Std.HashMap String Nat := Id.run do
+    let mut h : Std.HashMap String Nat := {}
+    for j in [0:stmts.size] do
+      if let some (.assign l _) := stmts[j]? then h := h.insert l j
+    return h
+  let rec okPack : Sparkle.IR.AST.Expr → Bool
+    | .ref _ => true
+    | .concat args => args.attach.all fun ⟨a, _⟩ => okPack a
+    | .slice e _ _ => okPack e
+    | _ => false
+  let mut out : Array (Nat × String × String × Array Nat) := #[]
+  for j in [0:stmts.size] do
+    let some (.assign l (.slice (.ref S) _ _)) := stmts[j]? | continue
+    unless defIdx.contains S do continue
+    let some r := regs.find? (fun r => we r == we l && runs.all fun e => e l == e r) | continue
+    -- the chain below `S`
+    let mut todo : List String := [S]
+    let mut seen : Std.HashSet String := {}
+    let mut chain : Array Nat := #[]
+    let mut ok := true
+    let mut fuel := stmts.size + 1
+    while ok && fuel > 0 do
+      fuel := fuel - 1
+      match todo with
+      | [] => fuel := 0
+      | n :: rest =>
+        todo := rest
+        if seen.contains n then continue
+        seen := seen.insert n
+        match defIdx[n]? with
+        | none => pure ()
+        | some c =>
+          match stmts[c]? with
+          | some (.assign _ rhs) =>
+            if okPack rhs then
+              chain := chain.push c
+              todo := Sparkle.IR.Reorder.refsOf rhs ++ todo
+            else ok := false
+          | _ => ok := false
+    if ok && !chain.isEmpty then out := out.push (j, l, r, chain.qsort (· < ·))
+  return out
 
 /-- The script builder: registers `ved_inpU` / `ved_irS` (under the checker's
 base) and returns the proof script of `U1Stmt C M stmtDecl`, built from the
@@ -455,11 +529,16 @@ def buildDeepWith (stmtDecl decl : Name) (tbl : DeclTable) (nm : Names) (m : Spa
   -- Cone mode (option `sparkle.vedConeSplit`, default off: the script above is then generated unchanged).  Instead of ONE
   -- `simp` that evaluates the whole body (`stepModule`), the facts of `Tools.VedU1Cone.step_cone` are used: one equation
   -- `envF wire = value` per statement of the registers' and the output's cones (a few lines each), then the goals are
-  -- rewritten with them.  See `notes/gaa/u1-fanout-report.md`, round 3.
+  -- rewritten with them.  Round 4 additions (still only in this mode):
+  -- * the packed register word: every read of a register out of the concatenation chain is proved once, by `omega` from the
+  --   chain's few statements, to be the register (`findSlotReads`, `hs_*`), so that the chain is not inlined everywhere;
+  -- * the cone facts (all about `envF`) are dropped (`clear`) before the closers: their `simp [*]` / `simp_all` read the context;
+  -- * the register goals meet in one `simp` (`ite01`, `ite_mod`, the range facts of the registers) before the old closers.
+  -- See `notes/gaa/u1-fanout-report.md`, rounds 3 and 4.
   if sparkle.vedConeSplit.get (← getOptions) then
     let marksOn := sparkle.vedStageMarks.get (← getOptions)
     let marks : String → TermElabM (Array (TSyntax `tactic)) := fun l => do
-      if marksOn then return #[← `(tactic| ved_stage $(Syntax.mkStrLit l))] else return #[]
+      if marksOn then return #[← `(tactic| ved_stage $(Syntax.mkStrLit l))] else return #[← `(tactic| skip)]
     let b0 := orderBody m.body
     let stmts := b0.toArray
     let mut needed : Std.HashSet String := {}
@@ -470,16 +549,29 @@ def buildDeepWith (stmtDecl decl : Name) (tbl : DeclTable) (nm : Names) (m : Spa
         for n in Sparkle.IR.Reorder.refsOf i do needed := needed.insert n
       | _ => pure ()
     for p in m.outputs do needed := needed.insert p.name
+    let written : Std.HashSet String := b0.foldl (fun acc st => match st with | .assign l _ => acc.insert l | _ => acc) {}
+    -- the reads of the packed register word: `X = slice … ` equal to one register (see `findSlotReads`)
+    let slotAt : Std.HashMap Nat (String × String × Array Nat) :=
+      (findSlotReads m b0).foldl (fun h (j, l, r, ch) => h.insert j (l, r, ch)) {}
     let mut needStmt : Array Bool := Array.replicate stmts.size false
+    let mut slotNeed : Array Nat := #[]
     for jj in [0:stmts.size] do
       let j := stmts.size - 1 - jj
       match stmts[j]? with
       | some (.assign l r) =>
         if needed.contains l then
-          needStmt := needStmt.set! j true
-          for n in Sparkle.IR.Reorder.refsOf r do needed := needed.insert n
+          if let some (_, reg, chain) := slotAt[j]? then
+            slotNeed := slotNeed.push j
+            needed := needed.insert reg
+            for c in chain do
+              if let some (.assign _ rc) := stmts[c]? then
+                for n in Sparkle.IR.Reorder.refsOf rc do
+                  unless written.contains n do needed := needed.insert n
+          else
+            needStmt := needStmt.set! j true
+            for n in Sparkle.IR.Reorder.refsOf r do needed := needed.insert n
       | _ => pure ()
-    let written : Std.HashSet String := b0.foldl (fun acc st => match st with | .assign l _ => acc.insert l | _ => acc) {}
+    slotNeed := slotNeed.reverse
     -- the names whose width the equations need
     let mut widthNames : Array String := #[]
     let addW := fun (arr : Array String) (n : String) => if arr.contains n then arr else arr.push n
@@ -497,24 +589,45 @@ def buildDeepWith (stmtDecl decl : Name) (tbl : DeclTable) (nm : Names) (m : Spa
           widthNames := addW widthNames l
           for n in Sparkle.IR.Reorder.refsOf r do widthNames := addW widthNames n
         | _ => pure ()
+    for j in slotNeed do
+      if let some (l, reg, chain) := slotAt[j]? then
+        widthNames := addW (addW widthNames l) reg
+        for c in chain do
+          if let some (.assign lc rc) := stmts[c]? then
+            widthNames := addW widthNames lc
+            for n in Sparkle.IR.Reorder.refsOf rc do widthNames := addW widthNames n
     for p in m.outputs do widthNames := addW widthNames p.name
+    -- the width facts, in chunks of 40: one conjunction of more than about 100 conjuncts is past `synthInstance.maxSize`
+    -- (the `Decidable` instance of `by decide +kernel`)
+    let mut hWChunks : Array Term := #[]
     let mut hWty : Term ← `(True)
+    let mut inChunk := 0
     for n in widthNames.reverse do
       hWty ← `(declWidth $M $(quote n) = $(quote (declWidth m n)) ∧ $hWty)
+      inChunk := inChunk + 1
+      if inChunk == 40 then
+        hWChunks := hWChunks.push hWty
+        hWty ← `(True)
+        inChunk := 0
+    if inChunk > 0 then hWChunks := hWChunks.push hWty
     let envFId ← freshId "envF"
     let nextsId ← freshId "nexts"
     let hstepId ← freshId "hstep"
     let hkeepId ← freshId "hkeep"
     let hasgId ← freshId "hasg"
     let hregId ← freshId "hreg"
-    let hWId ← freshId "hW"
+    let hWIds ← hWChunks.mapM fun _ => freshId "hW"
+    let hWLem ← hWIds.mapM fun h => `(Lean.Parser.Tactic.simpLemma| $h:ident)
     let mut coneTacs : Array (TSyntax `tactic) := #[]
     let mut eqLemmas : Array (TSyntax ``Lean.Parser.Tactic.simpLemma) := #[]
     let mut nextLemmas : Array (TSyntax ``Lean.Parser.Tactic.simpLemma) := #[]
+    -- the cone facts (every one speaks of `envF`): dropped before the closers, whose `simp [*]` / `simp_all` read the context
+    let mut clearIds : Array Ident := #[]
     coneTacs := coneTacs.push (← `(tactic|
       obtain ⟨$envFId:ident, $nextsId:ident, $hstepId:ident, $hkeepId:ident, $hasgId:ident, $hregId:ident⟩ :=
         Tools.VedU1Cone.step_cone (declWidth $M) $B (by decide +kernel) (seedIn $M ins s st) mems))
-    coneTacs := coneTacs.push (← `(tactic| have $hWId:ident : $hWty := by decide +kernel))
+    for (h, ty) in hWIds.zip hWChunks do
+      coneTacs := coneTacs.push (← `(tactic| have $h:ident : $ty := by decide +kernel))
     let inputNames := m.inputs.map (·.name)
     -- the names read but not written: inputs and registers
     for n in needed.toList.toArray.qsort (· < ·) do
@@ -528,6 +641,45 @@ def buildDeepWith (stmtDecl decl : Name) (tbl : DeclTable) (nm : Names) (m : Spa
           coneTacs := coneTacs.push (← `(tactic| have $kId:ident : $envFId $nq = st $nq := by
             rw [$hkeepId $nq (by decide +kernel)]; simp only [seedIn]; rw [if_neg (by decide +kernel)]))
         eqLemmas := eqLemmas.push (← `(Lean.Parser.Tactic.simpLemma| $kId:ident))
+        clearIds := clearIds.push kId
+    -- the register names by index (`hR_i`, `hl_i` speak of `nm ⟨i, _⟩`)
+    let mut regNames : Array String := #[]
+    for i in [0:k] do
+      let e := Lean.mkApp3 (Lean.mkConst ``Fin.mk) (Lean.mkNatLit 0) (Lean.mkNatLit i) (Lean.mkConst ``True.intro)
+      let r ← Meta.whnf (Lean.mkApp (Lean.mkConst (deepNameAt ns decl "_nm")) e)
+      match r with
+      | .lit (.strVal nmStr) => regNames := regNames.push nmStr
+      | _ => throwError "cone mode: cannot evaluate the name of register {i}"
+    for j in slotNeed do
+      let some (l, reg, chain) := slotAt[j]? | continue
+      let hsId ← freshId "hs"
+      let mut tacs : Array (TSyntax `tactic) := #[]
+      let mut boundNames : Array String := #[reg]
+      for c in chain do
+        if let some (.assign _ rc) := stmts[c]? then
+          for n in Sparkle.IR.Reorder.refsOf rc do
+            if regNames.contains n && !boundNames.contains n then boundNames := boundNames.push n
+      for c in chain.push j do
+        let vId ← freshId "v"
+        let hvId ← freshId "hv"
+        let eId ← freshId "he"
+        tacs := tacs.push (← `(tactic| obtain ⟨$vId:ident, $hvId:ident, $eId:ident⟩ := $hasgId $(quote c) _ _ rfl))
+        tacs := tacs.push (← `(tactic| simp [Sparkle.IR.Semantics.evalExpr, Sparkle.IR.Semantics.evalExpr.go,
+          Sparkle.IR.Semantics.evalList, Sparkle.IR.Semantics.evalOp, Sparkle.IR.Semantics.widthOf, $[$hWLem],*, mask,
+          or_mod _ _ _ _ rfl, Nat.shiftRight_eq_div_pow] at $hvId:ident))
+        tacs := tacs.push (← `(tactic| subst $hvId:ident))
+      for n in boundNames do
+        let some i := regNames.findIdx? (· == n) | continue
+        let bId ← freshId "hb"
+        let wS := Syntax.mkNumLit (toString widths[i]!)
+        tacs := tacs.push (← `(tactic| have $bId:ident : st $(quote n) < 2 ^ $wS := by
+          have h := $(hlIds[i]!)
+          rw [← $(hRIds[i]!)] at h
+          exact h))
+      tacs := tacs.push (← `(tactic| first | omega | fail $(quote s!"cone mode: slot read {l} = {reg}")))
+      coneTacs := coneTacs.push (← `(tactic| have $hsId:ident : $envFId $(quote l) = st $(quote reg) := by $[$tacs]*))
+      eqLemmas := eqLemmas.push (← `(Lean.Parser.Tactic.simpLemma| $hsId:ident))
+      clearIds := clearIds.push hsId
     for j in [0:stmts.size] do
       match stmts[j]? with
       | some (.assign _ _) =>
@@ -537,21 +689,23 @@ def buildDeepWith (stmtDecl decl : Name) (tbl : DeclTable) (nm : Names) (m : Spa
           let eId ← freshId "he"
           coneTacs := coneTacs.push (← `(tactic| obtain ⟨$vId:ident, $hvId:ident, $eId:ident⟩ := $hasgId $(quote j) _ _ rfl))
           coneTacs := coneTacs.push (← `(tactic| simp [Sparkle.IR.Semantics.evalExpr, Sparkle.IR.Semantics.evalExpr.go,
-            Sparkle.IR.Semantics.evalList, Sparkle.IR.Semantics.evalOp, Sparkle.IR.Semantics.widthOf, $hWId:ident, mask,
+            Sparkle.IR.Semantics.evalList, Sparkle.IR.Semantics.evalOp, Sparkle.IR.Semantics.widthOf, $[$hWLem],*, mask,
             or_mod _ _ _ _ rfl, Nat.shiftRight_eq_div_pow] at $hvId:ident))
           coneTacs := coneTacs.push (← `(tactic| subst $hvId:ident))
           eqLemmas := eqLemmas.push (← `(Lean.Parser.Tactic.simpLemma| $eId:ident))
+          clearIds := clearIds.push eId
       | some (.register ..) =>
         let uId ← freshId "u"
         let huId ← freshId "hu"
         let rId ← freshId "hr"
         coneTacs := coneTacs.push (← `(tactic| obtain ⟨$uId:ident, $huId:ident, $rId:ident⟩ := $hregId $(quote j) _ _ _ _ _ rfl))
         coneTacs := coneTacs.push (← `(tactic| simp [Sparkle.IR.Semantics.evalExpr, Sparkle.IR.Semantics.evalExpr.go,
-          Sparkle.IR.Semantics.evalList, Sparkle.IR.Semantics.evalOp, Sparkle.IR.Semantics.widthOf, $hWId:ident, mask,
+          Sparkle.IR.Semantics.evalList, Sparkle.IR.Semantics.evalOp, Sparkle.IR.Semantics.widthOf, $[$hWLem],*, mask,
           or_mod _ _ _ _ rfl, Nat.shiftRight_eq_div_pow] at $huId:ident))
         coneTacs := coneTacs.push (← `(tactic| subst $huId:ident))
-        coneTacs := coneTacs.push (← `(tactic| simp only [$hWId:ident] at $rId:ident))
+        coneTacs := coneTacs.push (← `(tactic| simp only [$[$hWLem],*] at $rId:ident))
         nextLemmas := nextLemmas.push (← `(Lean.Parser.Tactic.simpLemma| $rId:ident))
+        clearIds := clearIds.push rId
       | _ => pure ()
     let coneMain ← `(tactic| (
       refine ⟨by decide +kernel, by decide +kernel, by decide +kernel, ⟨$B, by decide +kernel⟩, ?_⟩
@@ -582,6 +736,10 @@ def buildDeepWith (stmtDecl decl : Name) (tbl : DeclTable) (nm : Names) (m : Spa
           all_goals try simp only [$[$hRs],*]
           all_goals try simp only [$[$hMods],*]
           $[$(← marks "O2 out before closers")]*
+          all_goals (try clear $clearIds*)
+          all_goals (try clear $hstepId $hkeepId $hasgId $hregId $hWIds*)
+          all_goals (try clear $nextsId $envFId)
+          $[$(← marks "O2c facts dropped")]*
           all_goals (first | omega | $fanTac:tactic | ((repeat' split) <;> omega) | ((repeat' split) <;> simp_all <;> omega))
           $[$(← marks "O3 out closed")]*
         · $splitK:tactic
@@ -598,8 +756,11 @@ def buildDeepWith (stmtDecl decl : Name) (tbl : DeclTable) (nm : Names) (m : Spa
             $nmC:ident, -Fin.isValue, -Fin.reduceFinMk, -Fin.reduceSucc, -Fin.reduceOfNat, reduceFinVal, natJoin, widthOf, mask, Nat.shiftRight_eq_div_pow, or_mod _ _ _ _ rfl,
             $[$inpL],*, Signal.map, cond_eq_ite, bne_iff_ne, ne_eq] at $locs* ⊢
           all_goals (try simp only [$[$hRs],*])
+          all_goals (try clear $clearIds*)
+          all_goals (try clear $hstepId $hkeepId $hasgId $hregId $hWIds*)
+          all_goals (try clear $nextsId $envFId)
           $[$(← marks "N1 goals normalised")]*
-          all_goals ($[$(← marks "N goal")]*; first | omega | $fanTac:tactic | ((repeat' split) <;> omega) | ((repeat' split) <;> simp_all <;> omega))
+          all_goals ($[$(← marks "N goal")]*; (try simp only [Tools.VedU1Cone.ite01]); (try simp only [Fin.reduceSucc, Fin.isValue]); $[$(← marks "G1 reduceSucc")]*; (try simp [-Fin.isValue, Tools.VedU1Cone.ite01]); (try simp only [Tools.VedU1Cone.ite01]); $[$(← marks "G2 simp")]*; (try simp [Sparkle.IR.Semantics.widthOf.go]); (try ved_widthof); (try ved_pack_slots); $[$(← marks "G4 pack")]*; (try simp only [apply_ite BitVec.toNat, BitVec.toNat_ofNat, Nat.reducePow, Nat.reduceMod, Tools.VedU1Cone.ite01]); $[$(← marks "G5 ite")]*; (try simp [-Fin.isValue, Tools.VedU1Cone.ite_mod, Nat.mod_mod, Nat.mod_eq_of_lt, hrst, *]); $[$(← marks "G6 mod")]*; first | done | (first | omega | $fanTac:tactic | ((repeat' split) <;> omega) | ((repeat' split) <;> simp_all <;> omega)))
           $[$(← marks "N2 all closed")]*))
     let tacsC := (← marks "C-1 script start") ++ #[pre] ++ (← marks "C-0 after pre") ++ hltTacs ++ (← marks "C-0b after hlt") ++ #[coneMain]
     return (← `(by $[$tacsC]*))
