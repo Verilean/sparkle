@@ -295,7 +295,16 @@ partial def vedSkel (e : Lean.Expr) (d : Nat) : String :=
     else if n == ``Nat.succ || n == ``Fin.succ then "S"
     else if n == ``Sparkle.IR.Semantics.mask then "mask"
     else s!"<{n.toString.drop (n.toString.length - 12)}>"
-  | none => if e.isFVar then "v" else if e.isLit then "l" else "?"
+  | none =>
+    match e with
+    | .forallE _ t b _ => s!"({vedSkel t (d - 1)} → {vedSkel b (d - 1)})"
+    | .mdata _ b => vedSkel b d
+    | .fvar _ => "v"
+    | .lit _ => "l"
+    | .app _ _ => "?app"
+    | .proj .. => "?proj"
+    | .lam .. => "?lam"
+    | _ => "?"
 
 open Lean Elab Tactic in
 /-- `ved_stage "label"`: a measurement marker (only emitted when `sparkle.vedStageMarks` is set): time, heartbeats (in thousands),
@@ -627,6 +636,8 @@ def buildDeepWith (stmtDecl decl : Name) (tbl : DeclTable) (nm : Names) (m : Spa
     let mut coneTacs : Array (TSyntax `tactic) := #[]
     let mut eqLemmas : Array (TSyntax ``Lean.Parser.Tactic.simpLemma) := #[]
     let mut nextLemmas : Array (TSyntax ``Lean.Parser.Tactic.simpLemma) := #[]
+    -- the cone facts (every one speaks of `envF`): dropped before the closers, whose `simp [*]` / `simp_all` read the context
+    let mut clearIds : Array Ident := #[]
     coneTacs := coneTacs.push (← `(tactic|
       obtain ⟨$envFId:ident, $nextsId:ident, $hstepId:ident, $hkeepId:ident, $hasgId:ident, $hregId:ident⟩ :=
         Tools.VedU1Cone.step_cone (declWidth $M) $B (by decide +kernel) (seedIn $M ins s st) mems))
@@ -644,6 +655,7 @@ def buildDeepWith (stmtDecl decl : Name) (tbl : DeclTable) (nm : Names) (m : Spa
           coneTacs := coneTacs.push (← `(tactic| have $kId:ident : $envFId $nq = st $nq := by
             rw [$hkeepId $nq (by decide +kernel)]; simp only [seedIn]; rw [if_neg (by decide +kernel)]))
         eqLemmas := eqLemmas.push (← `(Lean.Parser.Tactic.simpLemma| $kId:ident))
+        clearIds := clearIds.push kId
     -- the register names by index (`hR_i`, `hl_i` speak of `nm ⟨i, _⟩`)
     let mut regNames : Array String := #[]
     for i in [0:k] do
@@ -678,6 +690,7 @@ def buildDeepWith (stmtDecl decl : Name) (tbl : DeclTable) (nm : Names) (m : Spa
       tacs := tacs.push (← `(tactic| omega))
       coneTacs := coneTacs.push (← `(tactic| have $hsId:ident : $envFId $(quote l) = st $(quote reg) := by $[$tacs]*))
       eqLemmas := eqLemmas.push (← `(Lean.Parser.Tactic.simpLemma| $hsId:ident))
+      clearIds := clearIds.push hsId
     for j in [0:stmts.size] do
       match stmts[j]? with
       | some (.assign _ _) =>
@@ -691,6 +704,7 @@ def buildDeepWith (stmtDecl decl : Name) (tbl : DeclTable) (nm : Names) (m : Spa
             or_mod _ _ _ _ rfl, Nat.shiftRight_eq_div_pow] at $hvId:ident))
           coneTacs := coneTacs.push (← `(tactic| subst $hvId:ident))
           eqLemmas := eqLemmas.push (← `(Lean.Parser.Tactic.simpLemma| $eId:ident))
+          clearIds := clearIds.push eId
       | some (.register ..) =>
         let uId ← freshId "u"
         let huId ← freshId "hu"
@@ -702,6 +716,7 @@ def buildDeepWith (stmtDecl decl : Name) (tbl : DeclTable) (nm : Names) (m : Spa
         coneTacs := coneTacs.push (← `(tactic| subst $huId:ident))
         coneTacs := coneTacs.push (← `(tactic| simp only [$hWId:ident] at $rId:ident))
         nextLemmas := nextLemmas.push (← `(Lean.Parser.Tactic.simpLemma| $rId:ident))
+        clearIds := clearIds.push rId
       | _ => pure ()
     let coneMain ← `(tactic| (
       refine ⟨by decide +kernel, by decide +kernel, by decide +kernel, ⟨$B, by decide +kernel⟩, ?_⟩
@@ -748,8 +763,11 @@ def buildDeepWith (stmtDecl decl : Name) (tbl : DeclTable) (nm : Names) (m : Spa
             $nmC:ident, -Fin.isValue, -Fin.reduceFinMk, -Fin.reduceSucc, -Fin.reduceOfNat, reduceFinVal, natJoin, widthOf, mask, Nat.shiftRight_eq_div_pow, or_mod _ _ _ _ rfl,
             $[$inpL],*, Signal.map, cond_eq_ite, bne_iff_ne, ne_eq] at $locs* ⊢
           all_goals (try simp only [$[$hRs],*])
+          all_goals (try clear $clearIds*)
+          all_goals (try clear $hstepId $hkeepId $hasgId $hregId $hWId)
+          all_goals (try clear $nextsId $envFId)
           $[$(← marks "N1 goals normalised")]*
-          all_goals ($[$(← marks "N goal")]*; (try simp only [Fin.reduceSucc, Fin.isValue]); $[$(← marks "G1 reduceSucc")]*; (try simp [-Fin.isValue]); $[$(← marks "G2 simp")]*; (try simp [Sparkle.IR.Semantics.widthOf.go]); (try ved_widthof); (try ved_pack_slots); $[$(← marks "G4 pack")]*; (try simp only [apply_ite BitVec.toNat, BitVec.toNat_ofNat, Nat.reducePow, Nat.reduceMod]); $[$(← marks "G5 ite")]*; first | omega | $fanTac:tactic | ((repeat' split) <;> omega) | ((repeat' split) <;> simp_all <;> omega))
+          all_goals ($[$(← marks "N goal")]*; (try simp only [Tools.VedU1Cone.ite01]); (try simp only [Fin.reduceSucc, Fin.isValue]); $[$(← marks "G1 reduceSucc")]*; (try simp [-Fin.isValue]); $[$(← marks "G2 simp")]*; (try simp [Sparkle.IR.Semantics.widthOf.go]); (try ved_widthof); (try ved_pack_slots); $[$(← marks "G4 pack")]*; (try simp only [apply_ite BitVec.toNat, BitVec.toNat_ofNat, Nat.reducePow, Nat.reduceMod]); $[$(← marks "G5 ite")]*; first | ($[$(← marks "H1 omega")]*; omega) | ($[$(← marks "H2 fanTac")]*; $fanTac:tactic) | ((repeat' split) <;> omega) | ((repeat' split) <;> simp_all <;> omega))
           $[$(← marks "N2 all closed")]*))
     let tacsC := (← marks "C-1 script start") ++ #[pre] ++ (← marks "C-0 after pre") ++ hltTacs ++ (← marks "C-0b after hlt") ++ #[coneMain]
     return (← `(by $[$tacsC]*))
