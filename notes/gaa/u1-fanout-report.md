@@ -1,8 +1,9 @@
 # VED U1 for a Bool input port shared by three or more registers (issue sparkle-gaa-u1)
 
-> **Current status (feat/gaa-core 1dcf70d9):** the FIFO U1 with its endpoint and the pair U1 were closed in round 2
-> (below; `Tests/Gaa/GenVedFifo.lean`, `Tests/Gaa/GenVedPair.lean`, both in CI). The round 1 table records the state after
-> round 1. The pipeline (`pipeSig`) is still open: round 2 has the measured blocker, round 3 is in progress.
+> **Current status (round 4):** the FIFO U1 (`Tests/Gaa/GenVedFifo.lean`) and the pair U1 (`Tests/Gaa/GenVedPair.lean`) were closed in
+> round 2 and are in CI. The pipeline U1 (`pipeSig`, generated, and `pipeRules`, surface) is closed in round 4 in cone mode
+> (`Tests/Gaa/GenVedPipe.lean`, `Tests/Gaa/MethodsRulesVed.lean`, about 18 minutes each, so outside CI; the fast regression
+> row of cone mode is `Tests/Gaa/GenVedPairCone.lean`, in CI). See "Round 3 and 4" at the end.
 > `ved_fan_budget` has its own controls in `Tests/Gaa/VedFanBudget.lean` (cap, fallback in `first`, ambient limit).
 
 Base `1af899ac` (feat/gaa-core). No `sorry`, no `native_decide`, no `bv_decide` in the new code and tests (the only grep hit is a doc comment in `Tools/VedU1Deep.lean`). `Sparkle/Compiler/Elab.lean` and the `Methods*` files are untouched. Nothing was pushed.
@@ -141,3 +142,91 @@ A measurement with the budget raised only in the probe (`set_option ved.u1.proof
 * Pipeline U1 (above): the per-register split of the one-cycle simp, and the `_deep_step__tmp_a_*` fidelity theorems of `#verify_elab_deep` at the 200 000 stage limit.
 * The full `Tests.Ved.*` VED run (CI, after the coordinator pushes); no RSS measurement for FIFO/pair.
 * Not changed: `Sparkle/Compiler/Elab.lean`, `Tools/DeepElab.lean`, generated theorem names and statements.
+
+# Round 3 and 4 (issue sparkle-gaa-u1, worktrees kjob/gaa-u1c and kjob/gaa-u1d)
+
+## Result
+
+| item | status |
+|---|---|
+| `#ved_u1_deep pipeSig` gives `U1Stmt` (generated pipeline, 12 registers, 65-statement body) | **done**, with `set_option sparkle.vedConeSplit true in`; budget `ved.u1.proofHeartbeats` unchanged (8 000 000); the script uses 4.0 M |
+| endpoint `pipe_endpoint : T4 ∧ U1Stmt` and `#gaa_assert_axioms pipeSig.eq_toSignal pipeSig.T4 pipeSig.ved_u1 pipe_endpoint` (all `[propext, Classical.choice, Quot.sound]`) | **done**, `Tests/Gaa/GenVedPipe.lean`; lib `Tests.Gaa.GenVedPipe`; **not in the CI step** (18 min, over the 10 min limit) |
+| `#verify_elab_deep pipeSig` (12 register cones + out, the `_deep_step_*` fidelity theorems) | **PROVEN**, `axioms clean`; needs `set_option maxHeartbeats 4000000` and `sparkle.deepFanOut` (the 200 000 default of the step theorems and no fan-out option were the round-2 failure) |
+| surface version `pipeRules` (`MethodsRulesPipe`): `#verify_elab_deep` + cone-mode `#ved_u1_deep` + endpoint | **done**, `Tests/Gaa/MethodsRulesVed.lean`, same options, 17 min 56 s, rc 0 (lib `Tests.Gaa.GenVedPipe`, not in CI) |
+| fast regression row of cone mode: `pairSig` in cone mode | **added**, `Tests/Gaa/GenVedPairCone.lean`, in lakefile (`Tests.Gaa.GenVed`) and the GAA CI step |
+| scratch probes `Tests/Gaa/ScratchCone.lean`, `ScratchConePipe.lean`, lib `Tests.Gaa.ScratchU1c` | **removed**; text kept in `notes/gaa/fifo-u1-probes/ConeProbePair.lean.txt`, `ConeProbePipe.lean.txt` |
+
+## Cone mode (round 3, commits e7c0ea97, 0bdb2edc, 90f4e768) and its gate
+
+* Option `sparkle.vedConeSplit` (default **off**): in `buildDeepWith` the one-cycle `simp [stepModule, evalAssigns, …]` over the whole body is replaced by the facts of `Tools.VedU1Cone.step_cone` (a flat body with unique writes, no memories or instances, decided by `coneFlat` with `decide +kernel`): `envF` of every name the body does not write, one equation `envF wire = value` per statement, one next-value equation per register. Each statement of a register's or the output's cone is evaluated alone (a few lines), then the goals are rewritten with the equations.
+* Option `sparkle.vedStageMarks` (default **off**): `ved_stage "label"` lines on stderr (time, heartbeats **since the start of the command**, which is what `maxHeartbeats` counts, resident and peak memory, number of goals).
+* Why existing rows cannot change: the cone script is built only inside `if sparkle.vedConeSplit.get …`; with the option off the generated text is the old one (checked with `git diff 0dfef820 -- Tools/VedU1Deep.lean`: every removed line is inside the cone branch or the marker tactic). `Tools/VedU1Cone.lean` only gains lemmas (`ite01`, `ite_mod`). `Tools/DeepElab.lean` and `Sparkle/Compiler/Elab.lean` are untouched. No generated theorem name or statement changed.
+
+## Measurement: where the budget went after O2
+
+The budget `maxHeartbeats` counts from the start of the command (`initHeartbeats`), not from the script start, and the markers of round 3 printed the global counter (5.8 M at script start); relative to the command start the script starts at 0.01 M. Cone mode at 0dfef820 on `pipeSig`, default 8 M, markers on, `Tests.Gaa.ScratchConePipe` (probe), rc 1 `VED U1 REFUSED … timeout at whnf, maximum number of heartbeats (8000000)`, 667 s:
+
+| stage (before) | time | heartbeats since command start |
+|---|---|---|
+| C0 intro (`outputs_of_step`, initial state, `hin`/`hrst`) | +51 s | 0.63 M |
+| C1 facts (165 statement equations) | +51 s | 1.70 M |
+| O1 / O2 (output inlined, `outSimp`) | +8 s | 1.83 M |
+| `omega` on the output goal (fails) | 16 s | 1.97 M |
+| `fanTac` on the output goal | the rest (> 6.0 M, about 6 min) | budget exhausted at 8.0 M |
+| peak resident memory of the Lean process | | 10.9 GB (at C0) |
+
+Why: (1) the output goal read each register as `(… % 2^k / 2^s) % 2^w` out of the 266-bit packed register word (a chain of 12 `concat` wires and 7 `slice` wires), so every read inlined a sum of all twelve registers and the output goal had 160 000 characters; (2) the context held about 170 cone facts about `envF`, and the closers `fanTac` (`simp [… *]`, `simp_all`) read the whole context at every split leaf.
+
+## The fix (all inside the cone branch)
+
+1. **Slot reads of the packed word** (`findSlotReads`): the wires `X = slice (ref S) hi lo` whose value equals one register on 8 pseudo-random assignments, with the chain of `ref`/`concat`/`slice` wires below `S`. For each needed one the script proves `envF X = st r` by `omega` from the chain's statements and the registers' bounds (a small separately checked lemma `hs_*`; a wrong candidate makes the script fail, never the theorem), and the chain below it is not inlined. 13 lemmas for `pipeSig`.
+2. **Drop the cone facts before the closers** (`clear` of `hk`, `hs`, `he`, `hr`, `hstep`, `hkeep`, `hasg`, `hreg`, `hW`, `nexts`, `envF`), in the output branch and in every register goal. Then `fanTac` reads a context of about 40 hypotheses.
+3. **Register goals meet in one `simp`** before the old closers: `Tools.VedU1Cone.ite_mod` (`%` through `if`), `Tools.VedU1Cone.ite01` (`(if (if c then 0 else 1) = 0 then 0 else 1) = if c then 0 else 1`, left by `apply_ite BitVec.toNat`), `Nat.mod_eq_of_lt` with the registers' range facts, `hrst`. After this nine of the twelve register goals are closed and the closers (`omega`, `fanTac`, …) run only on a goal that is still open (`first | done | …`).
+4. The width facts `hW` are stated in chunks of 40: one conjunction of about 150 conjuncts is past `synthInstance.maxSize` for the `Decidable` instance of `decide +kernel`.
+5. With the marks off the marker is `skip` (an empty tactic splice broke the identifiers after it: found with `pairSig`).
+
+Things measured on the way that did not matter or did not work: `Eq.trans_lt` does not exist in core (the `have` failed silently inside the slot lemma; the fix is `rw [← hR_i] at h`); the first version of `findSlotReads` took the low bits of `hash` (constant for these names: it matched the 2-bit register `a_82` to `a_34`; fixed by mixing and taking the high half); the slot lemma first lacked the slot wire's own equation (omega counterexample); `Nat.mod_mod_self` does not exist (`Nat.mod_mod`); a `try simp [...]` with an unknown name is silent, so lemma names were checked in a small file.
+
+## Before / after (the same command, `Tests.Gaa.ScratchConePipe` / `Tests.Gaa.GenVedPipe`, markers on, `#ved_u1_deep pipeSig`)
+
+| stage | before: time, heartbeats (M) | after: time, heartbeats (M) |
+|---|---|---|
+| C0 intro | 51 s, 0.63 | 54 s, 0.63 |
+| C1 facts (after: with the 13 slot lemmas, about 1.1 M of it) | 51 s, 1.70 | 83 s, 2.77 |
+| O1 + O2 (output inlined, `outSimp`) | 8 s, 1.83 | 8 s, 2.89 |
+| facts dropped | not done | 0.1 s, 2.89 |
+| output closers | **> 6.0 M, exhausted at 8.0 M** | 1.4 s, 2.92 |
+| N0 split into 12 register goals | not reached | 2.92 |
+| N1 goals normalised (`simp` over 12 goals) | not reached | 65 s, 3.92 |
+| 12 register goals (per goal) | not reached (the first ones 0.06 to 0.58 M each before the context was cleared) | 8.5 s in all, 3.92 → 4.02 (0.004 to 0.008 M each) |
+| script total | refused at 8.0 M | **4.02 M**, 219 s |
+| peak resident memory of the Lean process | 10.9 GB | 10.9 GB (at C0, unchanged) |
+
+`Tests.Gaa.GenVedPipe` (final tree, `kjob lake build`): rc 0, 18 min 00 s (module 17 min 48 s), 375 jobs, `VED U1 OK … pipeSig.ved_u1: [Classical.choice, Quot.sound, propext]`, peak 11.9 GB (sum over the `lean`/`lake` processes, 3 s sampling). Of this about 13.7 min is `#verify_elab_deep` (alone, with the two options: 824 s, rc 0, peak 10.9 GB) and about 3.6 min the U1 script. `Tests.Gaa.MethodsRulesVed` (surface `pipeRules`): rc 0, 17 min 56 s, 383 jobs, peak 11.8 GB. `Tests.Gaa.GenVedPairCone`: part of the 13-module build below (the pair module alone is about a minute).
+
+## Commands (exit code, count line)
+
+All builds with `kjob lake build` from a guard script (`setsid nohup`, sum of `lean`/`lake` RSS every 3 s, kill above 20 GB, `timeout 1500`).
+
+| command | rc | count line / result |
+|---|---|---|
+| `Tests.Gaa.ScratchU1c` (the lib name, not a module) | 1 | `no such file or directory`, 15 s (target error) |
+| `Tests.Gaa.ScratchConePipe` (cone mode, markers, default budget), 3 runs at 0dfef820 and with the extra markers | 1 | `VED U1 REFUSED … timeout at whnf, maximum number of heartbeats (8000000)`, 664 to 673 s; the table above |
+| same with `ved.u1.proofHeartbeats 40000000` and `16000000` (two probes with raised budget, markers, goal dumps) | 1 | `Lean exited with code 137` both times (about 11 min and 10 min); the guard's own summary line was missing in these two logs, so I do not know whether its kill or the memory limit fired. No budget was kept; after these two no further raised-budget probe was run |
+| about 20 probe builds of `Tests.Gaa.ScratchConePipe` with the changes above (markers per closer, goal skeletons, per-goal costs) | 1 each | `VED U1 REFUSED` for the intermediate states, 517 to 776 s; last one before the final: script closed at 4.02 M, refused `[audit] depends on sorry` because the `#verify_elab_deep` of that probe had no fan-out option |
+| `Tests.Gaa.ScratchIte` (verify only: `maxHeartbeats 4000000`, `deepNoNative`, no fan-out) | 1 | `pipeSig_deep_trace FAILED (sorryAx)`, timeout at 1 600 000, 872 s |
+| same with `sparkle.deepFanOut` | 0 | `Build completed successfully (373 jobs)`, `PROVEN`, 824 s, peak 10.9 GB |
+| `Tests.Gaa.GenVedPipe` (first, markers off) | 1 | `VED U1 REFUSED … Unknown identifier envF` (empty splice), 14 m 33 s |
+| `Tests.Gaa.ScratchCone` (pair, markers off, then on, then off with the fix) | 1, 0, 0 | `Unknown identifier envF`; `VED U1 OK`; `VED U1 OK` (`Build completed successfully (353 jobs)`) |
+| `Tests.Gaa.GenVedPipe` (final tree) | 0 | `Build completed successfully (375 jobs)`, `VED U1 OK`, `pipe_endpoint ok`, 18 m 00 s, peak 11.9 GB |
+| `Tests.Gaa.ScratchSurface` (probe) then `Tests.Gaa.MethodsRulesVed` (final tree) | 0, 0 | `Build completed successfully (383 jobs)`, `VED U1 OK … pipeRules.ved_u1`, `pipeRules_endpoint ok`, 18 m 06 s and 17 m 56 s |
+| `Tests.Gaa.GenVedFifo VedBoolFanout GenVedFifoTrace GenVedCounter GenVedGcd GenVedMf GenVedPair GenVedPairCone GenVedPFwd GenVedPOw GenPAxioms GenCmdTest VedFanBudget` (final tree) | 0 | `Build completed successfully (391 jobs)`, 12 × `VED U1 OK` (owSig, fwdSig, mfSig, counterSig, pairSig (default and cone), 4 probes, fifoSig, gcdSig), 313 s, peak 15.5 GB |
+| `Tests.Ved.U1MultiRegCheck DeepNameCheck U2HierRegCheck U2HierNestedInlineCheck H2OpenParentProbe` (final tree) | 0 | `Build completed successfully (431 jobs)`, 109 s |
+
+## Not done
+
+* `Tests.Gaa.GenVedPipe` and `Tests.Gaa.MethodsRulesVed` are **not in the GAA CI step**: 18 minutes each, over the 10 minute limit. They are in the lib `Tests.Gaa.GenVedPipe`. About 14 minutes of it is `#verify_elab_deep` (the 12 `_deep_step_*` cone-fidelity theorems and the trace); I did not profile that part or reduce it (`Tools/DeepElab.lean` untouched).
+* `Tests/Gaa/MethodsVedPipe.lean` (the default-script attempt) still does not build; its header now says so and points to `GenVedPipe.lean`.
+* Cone mode is not the default (an option, off). The slot-read candidates come from sampling (8 pseudo-random assignments); a wrong candidate makes the script fail with `cone mode: slot read X = r`, it cannot make a wrong theorem.
+* Raised-budget probes: two were run and died with exit 137 (above); no raised budget is committed.
+* No `sorry`, `native_decide` or `bv_decide` in the new code (the `native_decide` inside the generated `#verify_elab_deep` fidelity proofs is the existing DeepElab text and is off under `sparkle.deepNoNative`).
