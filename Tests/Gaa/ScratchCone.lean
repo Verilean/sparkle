@@ -15,7 +15,6 @@ set_option sparkle.deepNoNative true in
 #verify_elab_deep pairSig
 
 set_option sparkle.vedConeSplit true in
-set_option sparkle.vedStageMarks true in
 #ved_u1_deep pairSig
 
 end Tests.Gaa.ScratchCone

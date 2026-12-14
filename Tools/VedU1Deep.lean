@@ -533,7 +533,7 @@ def buildDeepWith (stmtDecl decl : Name) (tbl : DeclTable) (nm : Names) (m : Spa
   if sparkle.vedConeSplit.get (← getOptions) then
     let marksOn := sparkle.vedStageMarks.get (← getOptions)
     let marks : String → TermElabM (Array (TSyntax `tactic)) := fun l => do
-      if marksOn then return #[← `(tactic| ved_stage $(Syntax.mkStrLit l))] else return #[]
+      if marksOn then return #[← `(tactic| ved_stage $(Syntax.mkStrLit l))] else return #[← `(tactic| skip)]
     let b0 := orderBody m.body
     let stmts := b0.toArray
     let mut needed : Std.HashSet String := {}
