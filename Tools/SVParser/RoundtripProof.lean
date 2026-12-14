@@ -312,7 +312,7 @@ theorem sliceEncode_sem (we : WEnv) (env : Env) (x : Sparkle.IR.AST.Expr)
     have hlo32 : ((lo : Int) % 4294967296).toNat % 4294967296 = lo := by
       omega
     simp [hne, evalExpr, evalList, evalOp, evalExpr.go, widthOf, mask, Nat.shiftRight_zero,
-      hx, hn, mask, Nat.shiftRight_zero, Nat.zero_shiftLeft,
+      hx, hn, Nat.zero_shiftLeft,
       hlo32,
       hdvd (hi + 1 - lo) (Sparkle.IR.Semantics.widthOf we x)
         (by omega),
@@ -555,8 +555,8 @@ theorem biasOperand_sem (we : WEnv) (env : Env) (z : Sparkle.IR.AST.Expr)
         (.const (Int.ofNat (2 ^ (w - 1))) w),
       eval_binop_pair we env .and z (.const (Int.ofNat (2 ^ w - 1)) w),
       hz, hMc, hSBc]
-  simp [evalOp, Sparkle.IR.Semantics.widthOf, hwz, mask, Nat.and_two_pow_sub_one_eq_mod, Nat.mod_eq_of_lt hv,
-    Nat.and_two_pow_sub_one_eq_mod, Nat.mod_eq_of_lt hxor]
+  simp [evalOp, Sparkle.IR.Semantics.widthOf, hwz, mask, Nat.and_two_pow_sub_one_eq_mod,
+    Nat.mod_eq_of_lt hv, Nat.mod_eq_of_lt hxor]
 
 open Sparkle.IR.Semantics in
 /-- The semantic fragment (see `roundtrip_sem`). -/

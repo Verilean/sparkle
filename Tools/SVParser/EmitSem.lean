@@ -1571,7 +1571,7 @@ theorem emit_sem {wof : String → Option Nat} {we : WEnv} {env : Env}
         simp [Int.ofNat_eq_natCast]
       have hkwne : ((kw == 0) = true) = False := by
         simp only [beq_iff_eq, eq_iff_iff, iff_false]; omega
-      simp only [hnn, if_false, hkwne, if_false,
+      simp only [hnn, if_false, hkwne,
         Tools.SVParser.EmitAst.binOpOf, Option.bind_some,
         Option.some_inj] at hsb'
       obtain ⟨hwa, hva⟩ := iha sva hsa
@@ -1609,8 +1609,7 @@ theorem emit_sem {wof : String → Option Nat} {we : WEnv} {env : Env}
         rw [htn] at hsb'
         rw [hsb'] at hvbAt
         simp only [evalAt, Option.bind_eq_bind, hvbAt, hvb',
-          Option.map_some, Option.bind_some, hvc, hvcv,
-          Option.bind_some]
+          Option.map_some, Option.bind_some, hvc, hvcv]
         -- the inner mask (at the shl's width) is absorbed: it lands
         -- below `widthOf c`, so the outer mask is a no-op on it
         have habs : ∀ x : Nat,
@@ -2070,14 +2069,10 @@ theorem emit_sem {wof : String → Option Nat} {we : WEnv} {env : Env}
         simp [hwx, hstab]
       rw [hSV]
       -- IR side: slice of the zero-extension concat
-      have hc0 : evalExpr we env (.const 0 w) = some 0 := by
-        simp only [evalExpr, Option.some_inj]
-        simp [Int.zero_emod, Int.zero_add, Int.emod_self, mask]
       have hIR : evalExpr we env
           (.slice (.concat [.const 0 w, x]) (w - 1) 0)
           = some (mask w (mask (Sparkle.IR.Semantics.widthOf we x) vx)) := by
         simp only [evalExpr, evalList, hvxv, Option.bind_eq_bind, Option.bind_some, Option.some_inj,
-          Option.bind_some, Option.some_inj,
           Sparkle.IR.Semantics.evalExpr.go]
         simp [mask, Nat.shiftRight_zero, Nat.shiftLeft_eq, hsucc,
           Nat.zero_mod, Nat.sub_zero]
