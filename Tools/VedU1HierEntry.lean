@@ -336,13 +336,13 @@ def checkU1H (decl : Name) (stmt : Lean.Expr) (m : Sparkle.IR.AST.Module) (d : D
       try discard <| checkU1E cdecl base cstmt cm .generated
       catch e => refuse decl "child" m!"child {cm.name}: {e.toMessageData}"
       kids := kids ++ [{ c := cm, decl := cdecl, nDom := cdom, tbl := ctbl, nm := Names.ofBase base }]
-    let text := "by\n" ++ scriptText nm stmt.getAppFn.constName! stmt.getAppNumArgs m kids
     let t1 ← IO.monoMsNow
     -- the full expected statement, with the ORIGINAL constant
     let expected := mkAppN (Lean.mkConst ``U1HStmt)
       #[Lean.mkConst nm.contract, Lean.mkConst nm.mod, Lean.mkConst nm.design, stmt]
     try check expected catch e => refuse decl "type" e.toMessageData
     unless ← isProp expected do refuse decl "type" m!"expected statement is not a Prop"
+    let text := "by\n" ++ scriptText nm stmt.getAppFn.constName! stmt.getAppNumArgs m kids
     if (← IO.getEnv "VED_HIER_DEBUG").isSome then IO.eprintln text
     let stx ← match Lean.Parser.runParserCategory (← getEnv) `term text "<ved_u1_hier>" with
       | .ok s => pure s
