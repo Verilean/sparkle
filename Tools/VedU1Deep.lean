@@ -723,7 +723,7 @@ def buildDeepWith (stmtDecl decl : Name) (tbl : DeclTable) (nm : Names) (m : Spa
           have h := $(hlIds[i]!)
           rw [← $(hRIds[i]!)] at h
           exact h))
-      tacs := tacs.push (← `(tactic| omega))
+      tacs := tacs.push (← `(tactic| first | omega | fail $(quote s!"cone mode: slot read {l} = {reg}")))
       coneTacs := coneTacs.push (← `(tactic| have $hsId:ident : $envFId $(quote l) = st $(quote reg) := by $[$tacs]*))
       eqLemmas := eqLemmas.push (← `(Lean.Parser.Tactic.simpLemma| $hsId:ident))
       clearIds := clearIds.push hsId
