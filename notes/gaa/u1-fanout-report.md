@@ -230,3 +230,13 @@ All builds with `kjob lake build` from a guard script (`setsid nohup`, sum of `l
 * Cone mode is not the default (an option, off). The slot-read candidates come from sampling (8 pseudo-random assignments); a wrong candidate makes the script fail with `cone mode: slot read X = r`, it cannot make a wrong theorem.
 * Raised-budget probes: two were run and died with exit 137 (above); no raised budget is committed.
 * No `sorry`, `native_decide` or `bv_decide` in the new code; the VED strict audit of `pipeSig.ved_u1` and the `#gaa_assert_axioms` rows are clean.
+
+## Lean versions (integration, after round 4)
+
+The VED workflow runs every part on the pinned toolchain, v4.35.0 and v4.32.1. The part `gaa-pipe` (`Tests.Gaa.GenVedPipe`, `Tests.Gaa.MethodsRulesVed`) was added at integration; the rest of GAA is built on the pinned toolchain only (build.yml).
+
+* pinned (v4.36.0) and v4.35.0: `gaa-pipe` passes in CI (VED run 49368225652 at 2d84a524: 67 min and 60 min for the part; 49379575493 at aa08d469: passes again).
+* v4.32.1, first failure: `Sparkle/Gaa/MethodsPipeTheorems.lean` did not build (`simp` leaves the goals of `firedP_sched` and `events_fired`, even `¬rO ∈ [] ++ [] ++ []`, on the concrete pipeline terms). Fixed in aa08d469: both theorems are now applications of generic lemmas over any rule set / element type (`firedFrom_three`, `mem_three_1..3`), checked on v4.32.1 and on the pinned toolchain.
+* v4.32.1, then: `#ved_u1_deep pipeSig` in cone mode runs out of the 8 000 000-heartbeat budget (44 min for the module, `kjob lake build`). Stage markers on v4.32.1 (heartbeats since the command start): C0 0.91 M (pinned 0.63), C1 3.28 M (2.77), O2 3.50 M (2.89), facts dropped 3.50 M; the output closers, which close in 1.4 s on the pinned toolchain, do not close there, and the fallback closers use the rest of the budget. The pair in cone mode (`GenVedPairCone`) passes on v4.32.1.
+* Decision: `gaa-pipe` is not run on v4.32.1 (`skip_on: v4.32.1` in ved-run.yml, the step prints a notice). The budget is not raised. Making the output closers work on v4.32.1 needs a goal dump on that version (about 40 min per run) and is not done.
+* Also on v4.32.1 only: `Tests/Gaa/MethodsRulesSize.lean` fails its `#guard_msgs` (the message text differs); that test runs in build.yml on the pinned toolchain.

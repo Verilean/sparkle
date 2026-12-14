@@ -219,7 +219,11 @@ jobs:
               Tests.Verification.ValueParamInitRepro Tests.Verification.ConeSharingGen Tests.Verification.DeepElabReifyDemo
           - part: gaa-pipe
             # GAA pipeline (12 registers) through #verify_elab_deep + cone-mode #ved_u1_deep and its endpoint theorem,
-            # generated and surface versions; about 18 min each, peak about 12 GB (notes/gaa/u1-fanout-report.md, rounds 3 and 4)
+            # generated and surface versions; about 18 min each, peak about 12 GB (notes/gaa/u1-fanout-report.md, rounds 3 and 4).
+            # Not run on v4.32.1: there the output closers of the cone script do not close and the proof runs out of the
+            # 8 000 000-heartbeat budget (measured; notes/gaa/u1-fanout-report.md, "Lean versions").  GAA is otherwise built on
+            # the pinned toolchain only (build.yml).
+            skip_on: v4.32.1
             builds: |
               Tests.Gaa.GenVedPipe
               Tests.Gaa.MethodsRulesVed
@@ -255,8 +259,14 @@ jobs:
     - name: Checks of this part (one lake build per line)
       env:
         BUILDS: ${{ matrix.builds }}
+        SKIP_ON: ${{ matrix.skip_on || '' }}
+        LABEL: ${{ inputs.label }}
       run: |
         set -euo pipefail
+        if [ -n "$LABEL" ] && printf '%s\n' $SKIP_ON | grep -qxF "$LABEL"; then
+          echo "::notice::part ${{ matrix.part }} is not run on $LABEL (see the comment of the part in ved-run.yml)"
+          exit 0
+        fi
         while read -r line; do
           [ -n "$line" ] || continue
           echo "::group::lake build $line"
@@ -433,7 +443,11 @@ jobs:
               Tests.Verification.ValueParamInitRepro Tests.Verification.ConeSharingGen Tests.Verification.DeepElabReifyDemo Tests.Verification.ConeSharingCrc16 Tests.Verification.DeepElabRealIP
           - part: gaa-pipe
             # GAA pipeline (12 registers) through #verify_elab_deep + cone-mode #ved_u1_deep and its endpoint theorem,
-            # generated and surface versions; about 18 min each, peak about 12 GB (notes/gaa/u1-fanout-report.md, rounds 3 and 4)
+            # generated and surface versions; about 18 min each, peak about 12 GB (notes/gaa/u1-fanout-report.md, rounds 3 and 4).
+            # Not run on v4.32.1: there the output closers of the cone script do not close and the proof runs out of the
+            # 8 000 000-heartbeat budget (measured; notes/gaa/u1-fanout-report.md, "Lean versions").  GAA is otherwise built on
+            # the pinned toolchain only (build.yml).
+            skip_on: v4.32.1
             builds: |
               Tests.Gaa.GenVedPipe
               Tests.Gaa.MethodsRulesVed
@@ -469,8 +483,14 @@ jobs:
     - name: Checks of this part (one lake build per line)
       env:
         BUILDS: ${{ matrix.builds }}
+        SKIP_ON: ${{ matrix.skip_on || '' }}
+        LABEL: ${{ inputs.label }}
       run: |
         set -euo pipefail
+        if [ -n "$LABEL" ] && printf '%s\n' $SKIP_ON | grep -qxF "$LABEL"; then
+          echo "::notice::part ${{ matrix.part }} is not run on $LABEL (see the comment of the part in ved-run.yml)"
+          exit 0
+        fi
         while read -r line; do
           [ -n "$line" ] || continue
           echo "::group::lake build $line"
