@@ -2391,7 +2391,7 @@ lean_lib «Sparkle.Gaa.Gen» where
 
 -- the generated circuits through the returned-IR check (VED U1) and the endpoint theorems
 lean_lib «Tests.Gaa.GenVed» where
-  roots := #[`Tests.Gaa.GenVedCounter, `Tests.Gaa.GenVedGcd, `Tests.Gaa.GenVedPair, `Tests.Gaa.GenVedMf, `Tests.Gaa.GenCmdTest,
+  roots := #[`Tests.Gaa.GenVedCounter, `Tests.Gaa.GenVedGcd, `Tests.Gaa.GenVedPair, `Tests.Gaa.GenVedPairCone, `Tests.Gaa.GenVedMf, `Tests.Gaa.GenCmdTest,
     `Tests.Gaa.GenVedPFwd, `Tests.Gaa.GenVedPOw, `Tests.Gaa.GenPAxioms, `Tests.Gaa.VedBoolFanout, `Tests.Gaa.GenVedFifoTrace, `Tests.Gaa.GenVedFifo, `Tests.Gaa.VedFanBudget]
 
 -- GAA unit E: the pipeline through the returned-IR check.  NOT in CI (about 18 minutes each).
