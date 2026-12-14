@@ -107,6 +107,8 @@ on:
       - 'IP/YOLOv8/Primitives/MaxPool.lean'
       - 'IP/YOLOv8/Primitives/Requantize.lean'
       - 'IP/YOLOv8/Types.lean'
+      - 'Tests/Gaa/GenVedPipe.lean'
+      - 'Tests/Gaa/MethodsRulesVed.lean'
       - 'Tests/IP/Bus/CANopenHWTest.lean'
       - 'Tests/IP/Bus/DroneCANHWTest.lean'
       - 'Tests/IP/Bus/PCIeTest.lean'

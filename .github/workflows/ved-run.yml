@@ -217,6 +217,12 @@ jobs:
               Tests.Ved.U1KTabCheck
               Tests.Ved.U1RconCheck
               Tests.Verification.ValueParamInitRepro Tests.Verification.ConeSharingGen Tests.Verification.DeepElabReifyDemo
+          - part: gaa-pipe
+            # GAA pipeline (12 registers) through #verify_elab_deep + cone-mode #ved_u1_deep and its endpoint theorem,
+            # generated and surface versions; about 18 min each, peak about 12 GB (notes/gaa/u1-fanout-report.md, rounds 3 and 4)
+            builds: |
+              Tests.Gaa.GenVedPipe
+              Tests.Gaa.MethodsRulesVed
     steps:
     - name: Checkout code
       uses: actions/checkout@v4
@@ -425,6 +431,12 @@ jobs:
           - part: deep-all
             builds: |
               Tests.Verification.ValueParamInitRepro Tests.Verification.ConeSharingGen Tests.Verification.DeepElabReifyDemo Tests.Verification.ConeSharingCrc16 Tests.Verification.DeepElabRealIP
+          - part: gaa-pipe
+            # GAA pipeline (12 registers) through #verify_elab_deep + cone-mode #ved_u1_deep and its endpoint theorem,
+            # generated and surface versions; about 18 min each, peak about 12 GB (notes/gaa/u1-fanout-report.md, rounds 3 and 4)
+            builds: |
+              Tests.Gaa.GenVedPipe
+              Tests.Gaa.MethodsRulesVed
     steps:
     - name: Checkout code
       uses: actions/checkout@v4

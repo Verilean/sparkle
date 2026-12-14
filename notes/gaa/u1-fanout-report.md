@@ -150,9 +150,9 @@ A measurement with the budget raised only in the probe (`set_option ved.u1.proof
 | item | status |
 |---|---|
 | `#ved_u1_deep pipeSig` gives `U1Stmt` (generated pipeline, 12 registers, 65-statement body) | **done**, with `set_option sparkle.vedConeSplit true in`; budget `ved.u1.proofHeartbeats` unchanged (8 000 000); the script uses 4.0 M |
-| endpoint `pipe_endpoint : T4 ∧ U1Stmt` and `#gaa_assert_axioms pipeSig.eq_toSignal pipeSig.T4 pipeSig.ved_u1 pipe_endpoint` (all `[propext, Classical.choice, Quot.sound]`) | **done**, `Tests/Gaa/GenVedPipe.lean`; lib `Tests.Gaa.GenVedPipe`; **not in the CI step** (18 min, over the 10 min limit) |
+| endpoint `pipe_endpoint : T4 ∧ U1Stmt` and `#gaa_assert_axioms pipeSig.eq_toSignal pipeSig.T4 pipeSig.ved_u1 pipe_endpoint` (all `[propext, Classical.choice, Quot.sound]`) | **done**, `Tests/Gaa/GenVedPipe.lean`; lib `Tests.Gaa.GenVedPipe`; not in the build.yml GAA step (18 min, over its 10 min limit); in CI as the VED part `gaa-pipe` (ved-run.yml, added at integration) |
 | `#verify_elab_deep pipeSig` (12 register cones + out, the `_deep_step_*` fidelity theorems) | **PROVEN**, `axioms clean`; needs `set_option maxHeartbeats 4000000` and `sparkle.deepFanOut` (the 200 000 default of the step theorems and no fan-out option were the round-2 failure) |
-| surface version `pipeRules` (`MethodsRulesPipe`): `#verify_elab_deep` + cone-mode `#ved_u1_deep` + endpoint | **done**, `Tests/Gaa/MethodsRulesVed.lean`, same options, 17 min 56 s, rc 0 (lib `Tests.Gaa.GenVedPipe`, not in CI) |
+| surface version `pipeRules` (`MethodsRulesPipe`): `#verify_elab_deep` + cone-mode `#ved_u1_deep` + endpoint | **done**, `Tests/Gaa/MethodsRulesVed.lean`, same options, 17 min 56 s, rc 0 (lib `Tests.Gaa.GenVedPipe`, VED part `gaa-pipe`) |
 | fast regression row of cone mode: `pairSig` in cone mode | **added**, `Tests/Gaa/GenVedPairCone.lean`, in lakefile (`Tests.Gaa.GenVed`) and the GAA CI step |
 | scratch probes `Tests/Gaa/ScratchCone.lean`, `ScratchConePipe.lean`, lib `Tests.Gaa.ScratchU1c` | **removed**; text kept in `notes/gaa/fifo-u1-probes/ConeProbePair.lean.txt`, `ConeProbePipe.lean.txt` |
 
@@ -225,7 +225,7 @@ All builds with `kjob lake build` from a guard script (`setsid nohup`, sum of `l
 
 ## Not done
 
-* `Tests.Gaa.GenVedPipe` and `Tests.Gaa.MethodsRulesVed` are **not in the GAA CI step**: 18 minutes each, over the 10 minute limit. They are in the lib `Tests.Gaa.GenVedPipe`. About 14 minutes of it is `#verify_elab_deep` (the 12 `_deep_step_*` cone-fidelity theorems and the trace); I did not profile that part or reduce it (`Tools/DeepElab.lean` untouched).
+* `Tests.Gaa.GenVedPipe` and `Tests.Gaa.MethodsRulesVed` are not in the build.yml GAA step (18 minutes each, over its 10 minute limit); at integration they were added to the VED workflow as the part `gaa-pipe` (ved-pr and ved-full, own runner). They are in the lib `Tests.Gaa.GenVedPipe`. About 14 minutes of it is `#verify_elab_deep` (the 12 `_deep_step_*` cone-fidelity theorems and the trace); I did not profile that part or reduce it (`Tools/DeepElab.lean` untouched).
 * `Tests/Gaa/MethodsVedPipe.lean` (the default-script attempt) still does not build; its header now says so and points to `GenVedPipe.lean`.
 * Cone mode is not the default (an option, off). The slot-read candidates come from sampling (8 pseudo-random assignments); a wrong candidate makes the script fail with `cone mode: slot read X = r`, it cannot make a wrong theorem.
 * Raised-budget probes: two were run and died with exit 137 (above); no raised budget is committed.

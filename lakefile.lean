@@ -2394,7 +2394,7 @@ lean_lib «Tests.Gaa.GenVed» where
   roots := #[`Tests.Gaa.GenVedCounter, `Tests.Gaa.GenVedGcd, `Tests.Gaa.GenVedPair, `Tests.Gaa.GenVedPairCone, `Tests.Gaa.GenVedMf, `Tests.Gaa.GenCmdTest,
     `Tests.Gaa.GenVedPFwd, `Tests.Gaa.GenVedPOw, `Tests.Gaa.GenPAxioms, `Tests.Gaa.VedBoolFanout, `Tests.Gaa.GenVedFifoTrace, `Tests.Gaa.GenVedFifo, `Tests.Gaa.VedFanBudget]
 
--- GAA unit E: the pipeline through the returned-IR check.  NOT in CI (about 18 minutes each).
+-- GAA unit E: the pipeline through the returned-IR check.  Not in build.yml (about 18 minutes each): the VED workflow runs them as the part `gaa-pipe` (ved-run.yml, ved-pr and ved-full).
 -- `MethodsVedPipe` is the attempt with the default script (it does not build, notes/gaa/methods-report.md, "U1");
 -- `GenVedPipe` (generated `pipeSig`) and `MethodsRulesVed` (surface `pipeRules`) use `sparkle.deepFanOut` and cone mode
 -- (`sparkle.vedConeSplit`) and build (notes/gaa/u1-fanout-report.md, rounds 3 and 4).

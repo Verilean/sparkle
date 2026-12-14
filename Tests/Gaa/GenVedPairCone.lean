@@ -5,7 +5,7 @@ import Sparkle.Gaa.AxiomCheck
 /-!
   The generated `pairSig` through `#ved_u1_deep` in cone mode (option `sparkle.vedConeSplit`, off by default: every other test
   of this directory uses the default script).  The fast regression row of the mode that closes the pipeline
-  (`Tests/Gaa/GenVedPipe.lean`, about 18 minutes, not in CI).  See `notes/gaa/u1-fanout-report.md`, rounds 3 and 4.
+  (`Tests/Gaa/GenVedPipe.lean`, about 18 minutes, CI part `gaa-pipe` of the VED workflow).  See `notes/gaa/u1-fanout-report.md`, rounds 3 and 4.
 -/
 
 namespace Tests.Gaa.GenVedPairCone
