@@ -284,7 +284,12 @@ elab "ved_stage " l:str : tactic => do
     match (status.splitOn "\n").find? (·.startsWith k) with
     | some ln => ((ln.drop k.length).trimAscii).toString
     | none => "?"
-  IO.eprintln s!"VEDSTAGE {l.getString} t={← IO.monoMsNow} hb={(← IO.getNumHeartbeats) / 1000}k rss={field "VmRSS:"} peak={field "VmHWM:"} goals={(← getGoals).length}"
+  let c ← readThe Core.Context
+  IO.eprintln s!"VEDSTAGE {l.getString} t={← IO.monoMsNow} hb={(← IO.getNumHeartbeats) / 1000}k init={c.initHeartbeats / 1000}k max={c.maxHeartbeats / 1000}k rss={field "VmRSS:"} peak={field "VmHWM:"} goals={(← getGoals).length}"
+  if let some path ← IO.getEnv "VED_STAGE_GOAL" then
+    if let g :: _ ← getGoals then
+      let s ← Meta.ppGoal g
+      IO.FS.writeFile (path ++ "." ++ l.getString.replace " " "_") (toString s)
 
 /-- The script builder: registers `ved_inpU` / `ved_irS` (under the checker's
 base) and returns the proof script of `U1Stmt C M stmtDecl`, built from the
@@ -582,7 +587,7 @@ def buildDeepWith (stmtDecl decl : Name) (tbl : DeclTable) (nm : Names) (m : Spa
           all_goals try simp only [$[$hRs],*]
           all_goals try simp only [$[$hMods],*]
           $[$(← marks "O2 out before closers")]*
-          all_goals (first | omega | $fanTac:tactic | ((repeat' split) <;> omega) | ((repeat' split) <;> simp_all <;> omega))
+          all_goals (first | ($[$(← marks "O2a omega")]*; omega) | ($[$(← marks "O2b fanTac")]*; $fanTac:tactic) | ($[$(← marks "O2c split omega")]*; (repeat' split) <;> omega) | ($[$(← marks "O2d split simp_all")]*; (repeat' split) <;> simp_all <;> omega))
           $[$(← marks "O3 out closed")]*
         · $splitK:tactic
           $[$(← marks "N0 split")]*
