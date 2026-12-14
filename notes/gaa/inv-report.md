@@ -66,7 +66,7 @@ theorem gcd_latency (x) (st) (hst) (t0) (hload : inLoad (x t0) = 1#1)
       (regA (st t) = 0 ∨ regB (st t) = 0) ∧ regA (st t) + regB (st t) = Nat.gcd (inA (x t0)) (inB (x t0))
 ```
 
-## Axioms (`#print axioms` in `Tests/Gaa/InvTest.lean`)
+## Axioms (`#gaa_assert_axioms` in `Tests/Gaa/InvTest.lean`; allowlist propext, Classical.choice, Quot.sound, a failure stops the build)
 - `trace_inv`, `trace_inv_interval`, `T3_sub`: `propext, Quot.sound`.
 - `gcd_kept`, `gcd_correct`, `gcd_step_decreases`, `gcd_latency`, and the sample theorems: `propext, Classical.choice, Quot.sound`.
 No `sorry`; no `native_decide`.
@@ -89,9 +89,12 @@ re-evaluates its history on every register read (exponential); `runV` forces eac
 - `kjob lake build Sparkle.Gaa.Invariants Tests.Gaa.InvTest` → exit 0, `Build completed successfully (11 jobs).`
 - `kjob lake build Tests.Gaa.InvTest` (earlier run) → exit 0, `Build completed successfully (11 jobs).`
 
-## Left for the Signal transfer (after unit A's general T4)
-- State the invariant on the generated Signal's register sequence: `GcdInv g` over `(a t, b t)` read from the
-  Signal. T4 gives `Signal registers = IsTrace gcdSched x st` (cycle-by-cycle equality with `cycle gcdSched`); then
-  `gcd_kept`, `gcd_correct`, `gcd_latency` transfer by rewriting `st` — one line each.
-- Map the stream: `x t` from the Signal inputs (`load`, `ia`, `ib`), and the initial state `gcdInit` to the reset value.
-- Move the generic lemmas into `Theorems.lean` and the two `lean_lib` entries to the final lakefile layout.
+## Signal transfer (done later, in the FIFO hardware unit)
+This section originally listed the transfer as left over. It was done after the general T4/T4P:
+- GCD: `Sparkle/Gaa/GcdSignal.lean` restates `gcd_kept`, `gcd_correct`, `gcd_latency` on the registers of the
+  generated Signal loop (`gcdSys.state` of the Signal inputs `load`, `ia`, `ib`), one application of `isTrace` each.
+- FIFO: `Sparkle/Gaa/FifoSignal.lean` restates the FIFO theorems (events = firings, queue step, first = head,
+  conservation, `length_le` (count at most 4)) on the generated `fifoSig`.
+- Both are checked by `#gaa_assert_axioms` in `Tests/Gaa/SignalTransferTest.lean`; details in
+  `notes/gaa/fifo-hw-report.md` §2.
+- The generic lemmas stay in `Invariants.lean`; they were not moved into `Theorems.lean`.
