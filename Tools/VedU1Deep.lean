@@ -1,6 +1,7 @@
 import Tools.VedU1Entry
 import Tools.DeepElab
 import Tools.VedU1Loop
+import Tools.VedU1Cone
 
 /-!
 # U1 entry with the DeepElab generator (`#ved_u1_deep decl`)
@@ -73,7 +74,7 @@ namespace Tools.VedU1Deep
 open Lean Meta Elab Term
 open Sparkle.IR.AST Sparkle.IR.Type Sparkle.IR.Semantics
 open Sparkle.Core.Domain Sparkle.Core.Signal
-open Tools.VedU1Contract Tools.VedU1Entry
+open Tools.VedU1Contract Tools.VedU1Entry Tools.VedU1Cone
 
 /-- The name `#verify_elab_deep decl` gives a fact in namespace `ns`: DeepElab
 declares `{last component of decl}{suffix}` in the CURRENT namespace. -/
@@ -440,6 +441,146 @@ def buildDeepWith (stmtDecl decl : Name) (tbl : DeclTable) (nm : Names) (m : Spa
             $[$inpL],*, Signal.map, cond_eq_ite, bne_iff_ne, ne_eq] at $locs* ⊢
           all_goals (try simp only [$[$hRs],*])
           all_goals (first | omega | $fanTac:tactic | ((repeat' split) <;> omega) | ((repeat' split) <;> simp_all <;> omega))))
+  -- Cone mode (option `sparkle.vedConeSplit`, default off: the script above is then generated unchanged).  Instead of ONE
+  -- `simp` that evaluates the whole body (`stepModule`), the facts of `Tools.VedU1Cone.step_cone` are used: one equation
+  -- `envF wire = value` per statement of the registers' and the output's cones (a few lines each), then the goals are
+  -- rewritten with them.  See `notes/gaa/u1-fanout-report.md`, round 3.
+  if sparkle.vedConeSplit.get (← getOptions) then
+    let b0 := orderBody m.body
+    let stmts := b0.toArray
+    let mut needed : Std.HashSet String := {}
+    for st in b0 do
+      match st with
+      | .register _ _ (rs, _) i _ =>
+        needed := needed.insert rs
+        for n in Sparkle.IR.Reorder.refsOf i do needed := needed.insert n
+      | _ => pure ()
+    for p in m.outputs do needed := needed.insert p.name
+    let mut needStmt : Array Bool := Array.replicate stmts.size false
+    for jj in [0:stmts.size] do
+      let j := stmts.size - 1 - jj
+      match stmts[j]? with
+      | some (.assign l r) =>
+        if needed.contains l then
+          needStmt := needStmt.set! j true
+          for n in Sparkle.IR.Reorder.refsOf r do needed := needed.insert n
+      | _ => pure ()
+    let written : Std.HashSet String := b0.foldl (fun acc st => match st with | .assign l _ => acc.insert l | _ => acc) {}
+    -- the names whose width the equations need
+    let mut widthNames : Array String := #[]
+    let addW := fun (arr : Array String) (n : String) => if arr.contains n then arr else arr.push n
+    for st in b0 do
+      match st with
+      | .register o _ (rs, _) i _ =>
+        widthNames := addW widthNames o
+        widthNames := addW widthNames rs
+        for n in Sparkle.IR.Reorder.refsOf i do widthNames := addW widthNames n
+      | _ => pure ()
+    for j in [0:stmts.size] do
+      if needStmt[j]! then
+        match stmts[j]? with
+        | some (.assign l r) =>
+          widthNames := addW widthNames l
+          for n in Sparkle.IR.Reorder.refsOf r do widthNames := addW widthNames n
+        | _ => pure ()
+    for p in m.outputs do widthNames := addW widthNames p.name
+    let mut hWty : Term ← `(True)
+    for n in widthNames.reverse do
+      hWty ← `(declWidth $M $(quote n) = $(quote (declWidth m n)) ∧ $hWty)
+    let envFId ← freshId "envF"
+    let nextsId ← freshId "nexts"
+    let hstepId ← freshId "hstep"
+    let hkeepId ← freshId "hkeep"
+    let hasgId ← freshId "hasg"
+    let hregId ← freshId "hreg"
+    let hWId ← freshId "hW"
+    let mut coneTacs : Array (TSyntax `tactic) := #[]
+    let mut eqLemmas : Array (TSyntax ``Lean.Parser.Tactic.simpLemma) := #[]
+    let mut nextLemmas : Array (TSyntax ``Lean.Parser.Tactic.simpLemma) := #[]
+    coneTacs := coneTacs.push (← `(tactic|
+      obtain ⟨$envFId:ident, $nextsId:ident, $hstepId:ident, $hkeepId:ident, $hasgId:ident, $hregId:ident⟩ :=
+        Tools.VedU1Cone.step_cone (declWidth $M) $B (by decide +kernel) (seedIn $M ins s st) mems))
+    coneTacs := coneTacs.push (← `(tactic| have $hWId:ident : $hWty := by decide +kernel))
+    let inputNames := m.inputs.map (·.name)
+    -- the names read but not written: inputs and registers
+    for n in needed.toList.toArray.qsort (· < ·) do
+      unless written.contains n do
+        let kId ← freshId "hk"
+        let nq := quote n
+        if inputNames.contains n then
+          coneTacs := coneTacs.push (← `(tactic| have $kId:ident : $envFId $nq = ins s $nq := by
+            rw [$hkeepId $nq (by decide +kernel)]; simp only [seedIn]; rw [if_pos (by decide +kernel)]))
+        else
+          coneTacs := coneTacs.push (← `(tactic| have $kId:ident : $envFId $nq = st $nq := by
+            rw [$hkeepId $nq (by decide +kernel)]; simp only [seedIn]; rw [if_neg (by decide +kernel)]))
+        eqLemmas := eqLemmas.push (← `(Lean.Parser.Tactic.simpLemma| $kId:ident))
+    for j in [0:stmts.size] do
+      match stmts[j]? with
+      | some (.assign _ _) =>
+        if needStmt[j]! then
+          let vId ← freshId "v"
+          let hvId ← freshId "hv"
+          let eId ← freshId "he"
+          coneTacs := coneTacs.push (← `(tactic| obtain ⟨$vId:ident, $hvId:ident, $eId:ident⟩ := $hasgId $(quote j) _ _ rfl))
+          coneTacs := coneTacs.push (← `(tactic| simp [Sparkle.IR.Semantics.evalExpr, Sparkle.IR.Semantics.evalExpr.go,
+            Sparkle.IR.Semantics.evalList, Sparkle.IR.Semantics.evalOp, Sparkle.IR.Semantics.widthOf, $hWId:ident, mask,
+            or_mod _ _ _ _ rfl, Nat.shiftRight_eq_div_pow] at $hvId:ident))
+          coneTacs := coneTacs.push (← `(tactic| subst $hvId:ident))
+          eqLemmas := eqLemmas.push (← `(Lean.Parser.Tactic.simpLemma| $eId:ident))
+      | some (.register ..) =>
+        let uId ← freshId "u"
+        let huId ← freshId "hu"
+        let rId ← freshId "hr"
+        coneTacs := coneTacs.push (← `(tactic| obtain ⟨$uId:ident, $huId:ident, $rId:ident⟩ := $hregId $(quote j) _ _ _ _ _ rfl))
+        coneTacs := coneTacs.push (← `(tactic| simp [Sparkle.IR.Semantics.evalExpr, Sparkle.IR.Semantics.evalExpr.go,
+          Sparkle.IR.Semantics.evalList, Sparkle.IR.Semantics.evalOp, Sparkle.IR.Semantics.widthOf, $hWId:ident, mask,
+          or_mod _ _ _ _ rfl, Nat.shiftRight_eq_div_pow] at $huId:ident))
+        coneTacs := coneTacs.push (← `(tactic| subst $huId:ident))
+        coneTacs := coneTacs.push (← `(tactic| simp only [$hWId:ident] at $rId:ident))
+        nextLemmas := nextLemmas.push (← `(Lean.Parser.Tactic.simpLemma| $rId:ident))
+      | _ => pure ()
+    let coneMain ← `(tactic| (
+      refine ⟨by decide, by decide, by decide, ⟨$B, by decide⟩, ?_⟩
+      apply outputs_of_order $B (by decide)
+      apply outputs_of_step $C $M $B $f $O (by decide) (fun ins s st => $inv)
+      · intro ins hok
+        simp [st0, $C:ident, contractOf, regsOf, $M:ident, encodeInit, mask, declWidth,
+          $irS:ident, Cdo.irState, $inits:ident, $nmC:ident, List.lookup, -Fin.isValue]
+      · intro ins hok s st mems $hRId
+        have hin := hok.1 s
+        have hrst := hok.2 s
+        $hRTacs*
+        $hlTacs*
+        simp [$C:ident, contractOf, Contract.dataInputs, $M:ident, declWidth] at hin hrst
+        $coneTacs*
+        refine ⟨$envFId, $nextsId, mems, $hstepId, ?_, ?_⟩
+        · simp only [$O:ident, List.mem_singleton, forall_eq]
+          simp only [$[$eqLemmas],*]
+          try rw [if_pos rfl]
+          all_goals simp [srcOf, $C:ident, contractOf, applyIns, OTy.obs, PTy.obs, $nmC:ident]
+          all_goals rw [$trace:ident]
+          all_goals unfold $irS:ident $inpU:ident at $locs*
+          all_goals simp only [CExpr.compile, $out:ident]
+          all_goals $outSimp:tactic
+          all_goals try simp only [$[$hRs],*]
+          all_goals try simp only [$[$hMods],*]
+          all_goals (first | omega | $fanTac:tactic | ((repeat' split) <;> omega) | ((repeat' split) <;> simp_all <;> omega))
+        · $splitK:tactic
+          all_goals simp only [$nmC:ident]
+          all_goals simp [-Fin.isValue]
+          all_goals simp only [$[$nextLemmas],*]
+          all_goals simp only [$[$eqLemmas],*]
+          all_goals unfold $irS:ident at *
+          all_goals simp only [Cdo.irState, $next:ident, CExpr.compile]
+          all_goals unfold $inpU:ident at *
+          all_goals simp [Sparkle.IR.Semantics.evalExpr, Sparkle.IR.Semantics.evalExpr.go,
+            Sparkle.IR.Semantics.evalList, Sparkle.IR.Semantics.evalOp, envOfC, weOfC, chainMap, List.finRange,
+            $nmC:ident, -Fin.isValue, -Fin.reduceFinMk, -Fin.reduceSucc, -Fin.reduceOfNat, reduceFinVal, natJoin, widthOf, mask, Nat.shiftRight_eq_div_pow, or_mod _ _ _ _ rfl,
+            $[$inpL],*, Signal.map, cond_eq_ite, bne_iff_ne, ne_eq] at $locs* ⊢
+          all_goals (try simp only [$[$hRs],*])
+          all_goals (first | omega | $fanTac:tactic | ((repeat' split) <;> omega) | ((repeat' split) <;> simp_all <;> omega))))
+    let tacsC := #[pre] ++ hltTacs ++ #[coneMain]
+    return (← `(by $[$tacsC]*))
   let tacs := #[pre] ++ hltTacs ++ #[mainTac]
   `(by $[$tacs]*)
 
