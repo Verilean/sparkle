@@ -6,7 +6,8 @@ import Sparkle.Gaa.AxiomCheck
   GAA unit E, part 2: the returned-IR check on the surface pipeline circuit `pipeRules` (`rules do` with instances and
   sharing): `#verify_elab_deep` and `#ved_u1_deep` in cone mode (option `sparkle.vedConeSplit`, off by default), as for the
   generated `pipeSig` (`Tests/Gaa/GenVedPipe.lean`).  The 8 000 000-heartbeat budget of the proof script is unchanged.
-  Not part of CI (lib `Tests.Gaa.MethodsVed`: about 18 minutes).  History: `notes/gaa/methods-report.md`,
+  About 18 minutes: not in build.yml; CI runs it in the VED workflow, part `gaa-pipe` (lib `Tests.Gaa.GenVedPipe`; not on
+  Lean v4.32.1, see `notes/gaa/u1-fanout-report.md`, "Lean versions").  History: `notes/gaa/methods-report.md`,
   "Surface syntax"; `notes/gaa/u1-fanout-report.md`, rounds 3 and 4.
 -/
 

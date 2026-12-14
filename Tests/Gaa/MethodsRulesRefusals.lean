@@ -242,6 +242,49 @@ rules module Outer do
   inst i : Fifo
   method m : BitVec 8 := r
 
+-- a module-level let that calls a method (also through an expression or a further let)
+
+/-- error: rules module: refused: `let alias` calls the method ready (methods cannot be called in a module-level let) -/
+#guard_msgs in
+rules module LetCall do
+  reg r : BitVec 1 := 0#1
+  method ready : BitVec 1 := 1#1
+  let alias := ready
+  method readAlias : BitVec 1 := alias
+
+/-- error: rules module: refused: `let x` calls the method ready (methods cannot be called in a module-level let) -/
+#guard_msgs in
+rules module LetCall2 do
+  reg r : BitVec 8 := 0#8
+  method ready : BitVec 8 := r
+  let x := ready + 1#8
+  let y := x
+  method m : BitVec 8 := y
+
+-- control: pure module-level lets (also chained) are accepted
+rules module LetPure do
+  reg r : BitVec 8 := 0#8
+  let x := r + 1#8
+  let y := x
+  method m : BitVec 8 := y
+  method tick => r <~ y
+
+-- a register and a module-level let with the same name, in both orders
+
+/-- error: rules module: `reg r` has the name of the let `r` declared before it -/
+#guard_msgs in
+rules module LetReg do
+  let r := 7#8
+  reg r : BitVec 8 := 0#8
+  method peek : BitVec 8 := r
+
+/-- error: rules module: `let r` shadows the register `r` -/
+#guard_msgs in
+rules module RegLet do
+  reg r : BitVec 8 := 0#8
+  let r := 7#8
+  method peek : BitVec 8 := r
+
 -- control: a template without calls and without instances is accepted
 rules module Ok do
   reg r : BitVec 8 := 0#8

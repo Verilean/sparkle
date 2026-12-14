@@ -1121,6 +1121,8 @@ def elabModule (stx : Syntax) : CommandElabM Unit := do
       let nm := it[1].getId
       if ctx.regs.any (·.1 == nm) then
         throwErrorAt it[1] "rules module: duplicate declaration of `{nm}`"
+      if ctx.lets.any (·.1 == nm) then
+        throwErrorAt it[1] "rules module: `reg {nm}` has the name of the let `{nm}` declared before it"
       let w ← tyWidth it[3]
       let e ← elabEx {} ⟨it[5]⟩ (some w)
       let .const ew v := e | throwErrorAt it[5] "rules module: the initial value of `{nm}` must be a literal"
@@ -1134,7 +1136,12 @@ def elabModule (stx : Syntax) : CommandElabM Unit := do
         throwErrorAt it[1] "rules module: `let {nm}` shadows the register `{nm}`"
       if ctx.lets.any (·.1 == nm) then
         throwErrorAt it[1] "rules module: `let {nm}` rebinds the let `{nm}`"
+      -- a module-level let is elaborated once, outside every method: a method call in it would be read as a
+      -- placeholder and its call record lost, so it is refused here (an alias of such a let cannot exist)
+      callLog.set #[]
       let e ← elabEx ctx ⟨it[3]⟩ none
+      if let some m := (← callLog.get)[0]? then
+        throwErrorAt it[3] "rules module: refused: `let {nm}` calls the method {m} (methods cannot be called in a module-level let)"
       ctx := { ctx with lets := (nm, e) :: ctx.lets }
     else if k == ``itInst then
       -- an instance inside a template: not in this version (the core's `checkTemplates` refuses it)

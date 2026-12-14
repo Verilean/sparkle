@@ -276,6 +276,10 @@ pins (see [How_To_Use.md](docs/reference/How_To_Use.md)).  "Supported" means
 the library and the whole VED check set (the per-circuit proofs and the strict
 axiom audit) pass on that version; a change that breaks one supported version
 fails CI.  IP Tests, Downstream and the tutorial run on the pinned version.
+The guarded-atomic-action (GAA) library and its tests are built on the pinned
+version only (build.yml); its pipeline returned-IR proofs (VED part `gaa-pipe`)
+run on v4.36.0 and v4.35.0 and are not proved on v4.32.1
+(`notes/gaa/u1-fanout-report.md`, "Lean versions").
 
 ## Quick Start
 
