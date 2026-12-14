@@ -320,6 +320,23 @@ elab "ved_stage " l:str : tactic => do
   if let some path ← IO.getEnv "VED_STAGE_SKEL" then
     if let g :: _ ← getGoals then
       IO.FS.writeFile (path ++ ".skel." ++ l.getString.replace " " "_") (vedSkel (← instantiateMVars (← g.getType)) 40)
+  if let some path ← IO.getEnv "VED_STAGE_ITE" then
+    if let g :: _ ← getGoals then
+      let t ← instantiateMVars (← g.getType)
+      let rec findIte (e : Lean.Expr) : Option Lean.Expr :=
+        if e.isAppOfArity ``ite 5 && (e.getArg! 1).isAppOfArity ``Eq 3 && ((e.getArg! 1).getArg! 1).isAppOfArity ``ite 5
+            && ((e.getArg! 1).getArg! 1 |>.getArg! 3).isAppOfArity ``OfNat.ofNat 3 && ((e.getArg! 1).getArg! 1 |>.getArg! 1).isAppOfArity ``Eq 3
+            && !(((e.getArg! 1).getArg! 1 |>.getArg! 1).getArg! 1).isAppOf ``ite then some e
+        else match e with
+          | .app f a => (findIte f).orElse fun _ => findIte a
+          | .lam _ t b _ => (findIte t).orElse fun _ => findIte b
+          | .mdata _ b => findIte b
+          | _ => none
+      match findIte t with
+      | some e =>
+        let s ← withOptions (fun o => o.setBool `pp.explicit true) (Meta.ppExpr e)
+        IO.FS.writeFile (path ++ "." ++ l.getString.replace " " "_") (toString s)
+      | none => IO.FS.writeFile (path ++ "." ++ l.getString.replace " " "_") "none"
   if let some path ← IO.getEnv "VED_STAGE_LOG" then
     let hbNow ← IO.getNumHeartbeats
     let tNow ← IO.monoMsNow
@@ -623,16 +640,27 @@ def buildDeepWith (stmtDecl decl : Name) (tbl : DeclTable) (nm : Names) (m : Spa
             widthNames := addW widthNames lc
             for n in Sparkle.IR.Reorder.refsOf rc do widthNames := addW widthNames n
     for p in m.outputs do widthNames := addW widthNames p.name
+    -- the width facts, in chunks of 40: one conjunction of more than about 100 conjuncts is past `synthInstance.maxSize`
+    -- (the `Decidable` instance of `by decide +kernel`)
+    let mut hWChunks : Array Term := #[]
     let mut hWty : Term ← `(True)
+    let mut inChunk := 0
     for n in widthNames.reverse do
       hWty ← `(declWidth $M $(quote n) = $(quote (declWidth m n)) ∧ $hWty)
+      inChunk := inChunk + 1
+      if inChunk == 40 then
+        hWChunks := hWChunks.push hWty
+        hWty ← `(True)
+        inChunk := 0
+    if inChunk > 0 then hWChunks := hWChunks.push hWty
     let envFId ← freshId "envF"
     let nextsId ← freshId "nexts"
     let hstepId ← freshId "hstep"
     let hkeepId ← freshId "hkeep"
     let hasgId ← freshId "hasg"
     let hregId ← freshId "hreg"
-    let hWId ← freshId "hW"
+    let hWIds ← hWChunks.mapM fun _ => freshId "hW"
+    let hWLem ← hWIds.mapM fun h => `(Lean.Parser.Tactic.simpLemma| $h:ident)
     let mut coneTacs : Array (TSyntax `tactic) := #[]
     let mut eqLemmas : Array (TSyntax ``Lean.Parser.Tactic.simpLemma) := #[]
     let mut nextLemmas : Array (TSyntax ``Lean.Parser.Tactic.simpLemma) := #[]
@@ -641,7 +669,8 @@ def buildDeepWith (stmtDecl decl : Name) (tbl : DeclTable) (nm : Names) (m : Spa
     coneTacs := coneTacs.push (← `(tactic|
       obtain ⟨$envFId:ident, $nextsId:ident, $hstepId:ident, $hkeepId:ident, $hasgId:ident, $hregId:ident⟩ :=
         Tools.VedU1Cone.step_cone (declWidth $M) $B (by decide +kernel) (seedIn $M ins s st) mems))
-    coneTacs := coneTacs.push (← `(tactic| have $hWId:ident : $hWty := by decide +kernel))
+    for (h, ty) in hWIds.zip hWChunks do
+      coneTacs := coneTacs.push (← `(tactic| have $h:ident : $ty := by decide +kernel))
     let inputNames := m.inputs.map (·.name)
     -- the names read but not written: inputs and registers
     for n in needed.toList.toArray.qsort (· < ·) do
@@ -679,7 +708,7 @@ def buildDeepWith (stmtDecl decl : Name) (tbl : DeclTable) (nm : Names) (m : Spa
         let eId ← freshId "he"
         tacs := tacs.push (← `(tactic| obtain ⟨$vId:ident, $hvId:ident, $eId:ident⟩ := $hasgId $(quote c) _ _ rfl))
         tacs := tacs.push (← `(tactic| simp [Sparkle.IR.Semantics.evalExpr, Sparkle.IR.Semantics.evalExpr.go,
-          Sparkle.IR.Semantics.evalList, Sparkle.IR.Semantics.evalOp, Sparkle.IR.Semantics.widthOf, $hWId:ident, mask,
+          Sparkle.IR.Semantics.evalList, Sparkle.IR.Semantics.evalOp, Sparkle.IR.Semantics.widthOf, $[$hWLem],*, mask,
           or_mod _ _ _ _ rfl, Nat.shiftRight_eq_div_pow] at $hvId:ident))
         tacs := tacs.push (← `(tactic| subst $hvId:ident))
       for n in boundNames do
@@ -700,7 +729,7 @@ def buildDeepWith (stmtDecl decl : Name) (tbl : DeclTable) (nm : Names) (m : Spa
           let eId ← freshId "he"
           coneTacs := coneTacs.push (← `(tactic| obtain ⟨$vId:ident, $hvId:ident, $eId:ident⟩ := $hasgId $(quote j) _ _ rfl))
           coneTacs := coneTacs.push (← `(tactic| simp [Sparkle.IR.Semantics.evalExpr, Sparkle.IR.Semantics.evalExpr.go,
-            Sparkle.IR.Semantics.evalList, Sparkle.IR.Semantics.evalOp, Sparkle.IR.Semantics.widthOf, $hWId:ident, mask,
+            Sparkle.IR.Semantics.evalList, Sparkle.IR.Semantics.evalOp, Sparkle.IR.Semantics.widthOf, $[$hWLem],*, mask,
             or_mod _ _ _ _ rfl, Nat.shiftRight_eq_div_pow] at $hvId:ident))
           coneTacs := coneTacs.push (← `(tactic| subst $hvId:ident))
           eqLemmas := eqLemmas.push (← `(Lean.Parser.Tactic.simpLemma| $eId:ident))
@@ -711,10 +740,10 @@ def buildDeepWith (stmtDecl decl : Name) (tbl : DeclTable) (nm : Names) (m : Spa
         let rId ← freshId "hr"
         coneTacs := coneTacs.push (← `(tactic| obtain ⟨$uId:ident, $huId:ident, $rId:ident⟩ := $hregId $(quote j) _ _ _ _ _ rfl))
         coneTacs := coneTacs.push (← `(tactic| simp [Sparkle.IR.Semantics.evalExpr, Sparkle.IR.Semantics.evalExpr.go,
-          Sparkle.IR.Semantics.evalList, Sparkle.IR.Semantics.evalOp, Sparkle.IR.Semantics.widthOf, $hWId:ident, mask,
+          Sparkle.IR.Semantics.evalList, Sparkle.IR.Semantics.evalOp, Sparkle.IR.Semantics.widthOf, $[$hWLem],*, mask,
           or_mod _ _ _ _ rfl, Nat.shiftRight_eq_div_pow] at $huId:ident))
         coneTacs := coneTacs.push (← `(tactic| subst $huId:ident))
-        coneTacs := coneTacs.push (← `(tactic| simp only [$hWId:ident] at $rId:ident))
+        coneTacs := coneTacs.push (← `(tactic| simp only [$[$hWLem],*] at $rId:ident))
         nextLemmas := nextLemmas.push (← `(Lean.Parser.Tactic.simpLemma| $rId:ident))
         clearIds := clearIds.push rId
       | _ => pure ()
@@ -764,7 +793,7 @@ def buildDeepWith (stmtDecl decl : Name) (tbl : DeclTable) (nm : Names) (m : Spa
             $[$inpL],*, Signal.map, cond_eq_ite, bne_iff_ne, ne_eq] at $locs* ⊢
           all_goals (try simp only [$[$hRs],*])
           all_goals (try clear $clearIds*)
-          all_goals (try clear $hstepId $hkeepId $hasgId $hregId $hWId)
+          all_goals (try clear $hstepId $hkeepId $hasgId $hregId $hWIds*)
           all_goals (try clear $nextsId $envFId)
           $[$(← marks "N1 goals normalised")]*
           all_goals ($[$(← marks "N goal")]*; (try simp only [Tools.VedU1Cone.ite01]); (try simp only [Fin.reduceSucc, Fin.isValue]); $[$(← marks "G1 reduceSucc")]*; (try simp [-Fin.isValue]); $[$(← marks "G2 simp")]*; (try simp [Sparkle.IR.Semantics.widthOf.go]); (try ved_widthof); (try ved_pack_slots); $[$(← marks "G4 pack")]*; (try simp only [apply_ite BitVec.toNat, BitVec.toNat_ofNat, Nat.reducePow, Nat.reduceMod]); $[$(← marks "G5 ite")]*; first | ($[$(← marks "H1 omega")]*; omega) | ($[$(← marks "H2 fanTac")]*; $fanTac:tactic) | ((repeat' split) <;> omega) | ((repeat' split) <;> simp_all <;> omega))
