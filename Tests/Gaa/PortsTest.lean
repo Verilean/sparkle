@@ -1,10 +1,11 @@
 /-
   GAA unit D tests: the controls of notes/gaa/ports-design.md §6 on concrete
-  small rule systems (x = y = z = 0 at the start), and `#print axioms` for the
+  small rule systems (x = y = z = 0 at the start), and `#gaa_assert_axioms` (allowlist, fails the build) for the
   main theorems.  One block per control, named as in the table.
 -/
 import Sparkle.Gaa.PortsTheorems
 import Sparkle.Gaa.Examples
+import Sparkle.Gaa.AxiomCheck
 
 namespace Sparkle.Gaa.PTest
 open Sparkle.Gaa
@@ -199,11 +200,11 @@ example (r : Rule XG []) : r.lift0.erase = r := erase_lift0 r
 
 /-! ### Axioms -/
 
-#print axioms T1P
-#print axioms T2P
-#print axioms T3P
-#print axioms Compat
-#print axioms erase_lift0
-#print axioms visit_steps
+#gaa_assert_axioms T1P
+#gaa_assert_axioms T2P
+#gaa_assert_axioms T3P
+#gaa_assert_axioms Compat
+#gaa_assert_axioms erase_lift0
+#gaa_assert_axioms visit_steps
 
 end Sparkle.Gaa.PTest
