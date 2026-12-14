@@ -1,0 +1,28 @@
+import Tools.VedU1Deep
+import Sparkle.Core.CircuitMonad
+import Sparkle.Core.CircuitDo
+open Lean Elab Command Term Meta
+open Sparkle.Core.Domain Sparkle.Core.Signal Sparkle.Core
+open Tools.VedU1Contract Tools.VedU1Entry Tools.VedU1Deep
+attribute [local simp] Tools.VedU1Lemmas.ult_decide Tools.VedU1Lemmas.ule_decide
+namespace Tests.Gaa.CatProbe4
+def sigCat (en : Signal defaultDomain Bool) (d : Signal defaultDomain (BitVec 32)) : Signal defaultDomain (BitVec 128) :=
+  circuit do
+    let h0 ← Signal.reg (BitVec.ofNat 32 0)
+    let h1 ← Signal.reg (BitVec.ofNat 32 0)
+    let h2 ← Signal.reg (BitVec.ofNat 32 0)
+    let h3 ← Signal.reg (BitVec.ofNat 32 0)
+    let r0 := (h0 : Signal defaultDomain (BitVec 32))
+    let r1 := (h1 : Signal defaultDomain (BitVec 32))
+    let r2 := (h2 : Signal defaultDomain (BitVec 32))
+    let r3 := (h3 : Signal defaultDomain (BitVec 32))
+    h0 <~ (Signal.mux en d r0 : Signal defaultDomain (BitVec 32))
+    h1 <~ (Signal.mux en d r1 : Signal defaultDomain (BitVec 32))
+    h2 <~ (Signal.mux en d r2 : Signal defaultDomain (BitVec 32))
+    h3 <~ (Signal.mux en d r3 : Signal defaultDomain (BitVec 32))
+    return ((r0 ++ r1 ++ r2 ++ r3) : Signal defaultDomain (BitVec 128))
+set_option sparkle.deepFanOut true in
+set_option sparkle.deepNoNative true in
+#verify_elab_deep sigCat
+#ved_u1_deep sigCat
+end Tests.Gaa.CatProbe4
