@@ -715,7 +715,10 @@ def buildDeepWith (stmtDecl decl : Name) (tbl : DeclTable) (nm : Names) (m : Spa
         let some i := regNames.findIdx? (· == n) | continue
         let bId ← freshId "hb"
         let wS := Syntax.mkNumLit (toString widths[i]!)
-        tacs := tacs.push (← `(tactic| have $bId:ident : st $(quote n) < 2 ^ $wS := Eq.trans_lt $(hRIds[i]!) $(hlIds[i]!)))
+        tacs := tacs.push (← `(tactic| have $bId:ident : st $(quote n) < 2 ^ $wS := by
+          have h := $(hlIds[i]!)
+          rw [← $(hRIds[i]!)] at h
+          exact h))
       tacs := tacs.push (← `(tactic| omega))
       coneTacs := coneTacs.push (← `(tactic| have $hsId:ident : $envFId $(quote l) = st $(quote reg) := by $[$tacs]*))
       eqLemmas := eqLemmas.push (← `(Lean.Parser.Tactic.simpLemma| $hsId:ident))
@@ -796,7 +799,7 @@ def buildDeepWith (stmtDecl decl : Name) (tbl : DeclTable) (nm : Names) (m : Spa
           all_goals (try clear $hstepId $hkeepId $hasgId $hregId $hWIds*)
           all_goals (try clear $nextsId $envFId)
           $[$(← marks "N1 goals normalised")]*
-          all_goals ($[$(← marks "N goal")]*; (try simp only [Tools.VedU1Cone.ite01]); (try simp only [Fin.reduceSucc, Fin.isValue]); $[$(← marks "G1 reduceSucc")]*; (try simp [-Fin.isValue]); $[$(← marks "G2 simp")]*; (try simp [Sparkle.IR.Semantics.widthOf.go]); (try ved_widthof); (try ved_pack_slots); $[$(← marks "G4 pack")]*; (try simp only [apply_ite BitVec.toNat, BitVec.toNat_ofNat, Nat.reducePow, Nat.reduceMod]); $[$(← marks "G5 ite")]*; first | ($[$(← marks "H1 omega")]*; omega) | ($[$(← marks "H2 fanTac")]*; $fanTac:tactic) | ((repeat' split) <;> omega) | ((repeat' split) <;> simp_all <;> omega))
+          all_goals ($[$(← marks "N goal")]*; (try simp only [Tools.VedU1Cone.ite01]); (try simp only [Fin.reduceSucc, Fin.isValue]); $[$(← marks "G1 reduceSucc")]*; (try simp [-Fin.isValue, Tools.VedU1Cone.ite01]); (try simp only [Tools.VedU1Cone.ite01]); $[$(← marks "G2 simp")]*; (try simp [Sparkle.IR.Semantics.widthOf.go]); (try ved_widthof); (try ved_pack_slots); $[$(← marks "G4 pack")]*; (try simp only [apply_ite BitVec.toNat, BitVec.toNat_ofNat, Nat.reducePow, Nat.reduceMod]); $[$(← marks "G5 ite")]*; first | ($[$(← marks "H1 omega")]*; omega) | ($[$(← marks "H2 fanTac")]*; $fanTac:tactic) | ((repeat' split) <;> omega) | ((repeat' split) <;> simp_all <;> omega))
           $[$(← marks "N2 all closed")]*))
     let tacsC := (← marks "C-1 script start") ++ #[pre] ++ (← marks "C-0 after pre") ++ hltTacs ++ (← marks "C-0b after hlt") ++ #[coneMain]
     return (← `(by $[$tacsC]*))
