@@ -4,6 +4,11 @@ Branch `kjob/gaa-fifohw`, base `b5ccd895` (feat/gaa-core). Report commit: the co
 No `sorry`, no `native_decide`, no `bv_decide` in the new files (grepped, rc 1). `Sparkle/Compiler/Elab.lean` and the
 `RulesDo*` files are untouched. No `Tests.Ved.*` was built.
 
+> **Current status (feat/gaa-core 1dcf70d9):** the FIFO returned-IR U1 is now closed. `Tests/Gaa/GenVedFifo.lean` has
+> `#ved_u1_deep fifoSig` and `fifo_endpoint : T4 ∧ U1Stmt`, asserted and run in the GAA CI step; the FIFO trace theorem is
+> `Tests/Gaa/GenVedFifoTrace.lean`. How it was closed: `notes/gaa/u1-fanout-report.md`, rounds 1 and 2. The "not closed"
+> rows below are the state when this report was written and are kept as the record of the measured causes.
+
 ## Summary
 
 | item | status |

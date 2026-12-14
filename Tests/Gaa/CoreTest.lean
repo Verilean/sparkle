@@ -1,8 +1,9 @@
 /-
   GAA stage (a) tests: the controls of notes/gaa/design.md §3.3 that apply to
-  the core, a counter with up/down rules, and `#print axioms` for T1-T3.
+  the core, a counter with up/down rules, and `#gaa_assert_axioms` (allowlist, fails the build) for T1-T3.
 -/
 import Sparkle.Gaa.Theorems
+import Sparkle.Gaa.AxiomCheck
 
 namespace Sparkle.Gaa.Test
 open Sparkle.Gaa
@@ -130,8 +131,8 @@ example (s : St HG) : (s ⟨1, by decide⟩).toNat ≤ 1 →
 
 /-! ### Axioms -/
 
-#print axioms T1
-#print axioms T2
-#print axioms T3
+#gaa_assert_axioms T1
+#gaa_assert_axioms T2
+#gaa_assert_axioms T3
 
 end Sparkle.Gaa.Test

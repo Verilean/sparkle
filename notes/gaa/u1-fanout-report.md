@@ -1,5 +1,10 @@
 # VED U1 for a Bool input port shared by three or more registers (issue sparkle-gaa-u1)
 
+> **Current status (feat/gaa-core 1dcf70d9):** the FIFO U1 with its endpoint and the pair U1 were closed in round 2
+> (below; `Tests/Gaa/GenVedFifo.lean`, `Tests/Gaa/GenVedPair.lean`, both in CI). The round 1 table records the state after
+> round 1. The pipeline (`pipeSig`) is still open: round 2 has the measured blocker, round 3 is in progress.
+> `ved_fan_budget` has its own controls in `Tests/Gaa/VedFanBudget.lean` (cap, fallback in `first`, ambient limit).
+
 Base `1af899ac` (feat/gaa-core). No `sorry`, no `native_decide`, no `bv_decide` in the new code and tests (the only grep hit is a doc comment in `Tools/VedU1Deep.lean`). `Sparkle/Compiler/Elab.lean` and the `Methods*` files are untouched. Nothing was pushed.
 
 ## Result
