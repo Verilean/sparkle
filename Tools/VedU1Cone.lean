@@ -80,8 +80,7 @@ theorem evalAssigns_cone (we : WEnv) (mems : MEnv) :
       (∀ l r, Stmt.assign l r ∈ B → ∃ v, evalExpr we envF r = some v ∧ envF l = v)
   | [], env0, _ => ⟨env0, rfl, fun n _ => rfl, fun l r h => absurd h (by simp)⟩
   | .assign l r :: rest, env0, h => by
-    simp only [coneFlat, Bool.and_eq_true, Bool.not_eq_true', List.all_eq_true, List.contains_iff_mem,
-      decide_eq_true_eq, Bool.not_eq_true] at h
+    simp only [coneFlat, Bool.and_eq_true, Bool.not_eq_true', List.all_eq_true] at h
     obtain ⟨⟨⟨⟨hok, hself⟩, hrestW⟩, hreads⟩, hflat⟩ := h
     obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp (evalOk_isSome we env0 r hok)
     obtain ⟨envF, hrun, hkeep, hprops⟩ :=
@@ -108,7 +107,7 @@ theorem evalAssigns_cone (we : WEnv) (mems : MEnv) :
           have h1 := hkeep n (hrd n hn)
           have hnl : n ≠ l := fun hh => by
             have : l ∈ refsOf r := hh ▸ hn
-            simp [List.contains_iff_mem, this] at hself
+            simp [this] at hself
           rw [h1]
           simp [hnl]
         · rw [hkeep l hl]; simp
