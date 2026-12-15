@@ -70,6 +70,51 @@ example : let instr := Instruction.ADD ⟨3, by omega⟩ ⟨1, by omega⟩ ⟨2,
           instr.destReg?.isSome = true :=
   writes_has_dest _ rfl
 
+-- Test: Opcode decoding is total on 3-bit values
+example (bits : BitVec 3) : ∃ opc, Opcode.fromBitVec bits = some opc :=
+  opcode_decode_total bits
+
+-- Test: LDI format and branch opcode theorems
+example (rd : RegId) (imm : Imm8) :
+    (Instruction.encode (Instruction.LDI rd imm) >>> 13) &&& 0b111 = 0b000 :=
+  ldi_format rd imm
+
+example (instr : Instruction) (h : instr.isBranch = true) :
+    let opc := (Instruction.encode instr >>> 13) &&& 0b111
+    opc = 0b110 ∨ opc = 0b111 :=
+  branch_opcode instr h
+
+-- Test: Encode-decode roundtrip, characterization, validity, and JMP counterexample
+example (instr : Instruction) (hvalid : instr.hasValidAddr) :
+    Instruction.decode (Instruction.encode instr) = some instr :=
+  encode_decode_id instr hvalid
+
+example (instr : Instruction) :
+    Instruction.decode (Instruction.encode instr) = some instr ↔ instr.hasValidAddr :=
+  encode_decode_id_iff instr
+
+example : (Instruction.LDI ⟨1, by omega⟩ 42).hasValidAddr := by simp
+
+example : (Instruction.JMP 0x100).hasValidAddr := by simp
+
+example (word : Word) (instr : Instruction) (h : Instruction.decode word = some instr) :
+    instr.hasValidAddr :=
+  decode_hasValidAddr word instr h
+
+example (word : Word) (instr : Instruction) (h : Instruction.decode word = some instr) :
+    ∃ i, Instruction.decode (Instruction.encode i) = some i :=
+  decode_valid word instr h
+
+example (instr : Instruction) (rd : RegId) (h : instr.destReg? = some rd) :
+    ∃ instr', Instruction.decode (Instruction.encode instr) = some instr' ∧
+              instr'.destReg? = some rd :=
+  encode_preserves_dest instr rd h
+
+example :
+    Instruction.decode (Instruction.encode (Instruction.JMP 0x2000)) ≠
+      some (Instruction.JMP 0x2000) :=
+  encode_decode_jmp_counterexample
+
 -- Main: Display test results
 def main : IO Unit := do
   IO.println "=== ISA Correctness Proofs - Test Results ===\n"
@@ -101,7 +146,5 @@ def main : IO Unit := do
   IO.println ""
 
   IO.println "Status: ISA correctness framework established ✓"
-  IO.println "Note: Some complex proofs use 'sorry' placeholders"
-  IO.println "      Full proofs require detailed BitVec manipulation lemmas"
 
 #eval main
