@@ -26,29 +26,29 @@ def All2 {α β : Type} (R : α → β → Prop) : List α → List β → Prop
 
 theorem all2_append {α β : Type} {R : α → β → Prop} : ∀ {l1 l2 : List α} {m1 m2 : List β},
     All2 R l1 m1 → All2 R l2 m2 → All2 R (l1 ++ l2) (m1 ++ m2)
-  | [], l2, [], m2, _, h2 => h2
-  | a :: as, l2, b :: bs, m2, ⟨h, hs⟩, h2 => ⟨h, all2_append hs h2⟩
+  | [], _, [], _, _, h2 => h2
+  | _ :: _, _, _ :: _, _, ⟨h, hs⟩, h2 => ⟨h, all2_append hs h2⟩
   | [], _, _ :: _, _, h, _ => h.elim
   | _ :: _, _, [], _, h, _ => h.elim
 
 theorem all2_map_left {α α' β : Type} {R : α' → β → Prop} (g : α → α') :
     ∀ {l : List α} {m : List β}, All2 R (l.map g) m → All2 (fun a b => R (g a) b) l m
   | [], [], _ => trivial
-  | a :: as, b :: bs, ⟨h, hs⟩ => ⟨h, all2_map_left g hs⟩
+  | _ :: _, _ :: _, ⟨h, hs⟩ => ⟨h, all2_map_left g hs⟩
   | [], _ :: _, h => h.elim
   | _ :: _, [], h => h.elim
 
 theorem all2_map_left' {α α' β : Type} {R : α' → β → Prop} (g : α → α') :
     ∀ {l : List α} {m : List β}, All2 (fun a b => R (g a) b) l m → All2 R (l.map g) m
   | [], [], _ => trivial
-  | a :: as, b :: bs, ⟨h, hs⟩ => ⟨h, all2_map_left' g hs⟩
+  | _ :: _, _ :: _, ⟨h, hs⟩ => ⟨h, all2_map_left' g hs⟩
   | [], _ :: _, h => h.elim
   | _ :: _, [], h => h.elim
 
 theorem all2_imp {α β : Type} {R S : α → β → Prop} (h : ∀ a b, R a b → S a b) :
     ∀ {l : List α} {m : List β}, All2 R l m → All2 S l m
   | [], [], _ => trivial
-  | a :: as, b :: bs, ⟨h1, hs⟩ => ⟨h a b h1, all2_imp h hs⟩
+  | a :: _, b :: _, ⟨h1, hs⟩ => ⟨h a b h1, all2_imp h hs⟩
   | [], _ :: _, h => h.elim
   | _ :: _, [], h => h.elim
 
@@ -288,7 +288,7 @@ theorem srcOf_packed (pc : PContract) (f : pc.tbl.Ty) (ins : Nat → String → 
       (InTy.mapOut (fun s => Signal.map pc.tbl.out.pack s) pc.tbl.ins f) =
       Signal.map pc.tbl.out.pack (applyIns pc.tbl.ins pc.inNames ins f) := applyIns_mapOut _ _ _ _ _
   simp only [srcOf, PContract.core, collapse, packedF, OTy.obs, PTy.obs,
-    List.zip_cons_cons, List.zip_nil_left, List.lookup, beq_self_eq_true, if_true, Option.getD_some]
+    List.zip_cons_cons, List.zip_nil_left, List.lookup, beq_self_eq_true, Option.getD_some]
   erw [e]
   exact OTy.toNat_pack _ _
 

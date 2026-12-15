@@ -61,7 +61,7 @@ theorem nextKeys_eq_regOuts : ∀ b : List Stmt, (∀ s ∈ b, isAsgInstReg s = 
 
 theorem applyH_root_cons (st : HSt) (nx : List (String × Nat)) (ys : Ups) : applyH st (([], nx) :: ys) [] = applyNexts (st []) nx := by
   funext n
-  simp [applyH, List.find?_cons]
+  simp [applyH]
 
 /-- Per-cycle facts of a successful trace: the cycle's root slice, its next list, and the next
 cycle's root slice. -/
@@ -97,7 +97,7 @@ theorem runHSTrace_next (d : Design) (arr : Module → List Stmt) (m : Module)
           have hk0 : 0 < k := by omega
           obtain ⟨S1, hS1⟩ : ∃ S1, sts'[0]? = some S1 := by
             cases sts' with
-            | nil => simp at hs0 <;> omega
+            | nil => simp at hs0; omega
             | cons a _ => exact ⟨a, rfl⟩
           have := hs0 hk0
           rw [hS1] at this

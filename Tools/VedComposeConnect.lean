@@ -312,12 +312,12 @@ theorem refs_slc (hi lo : Nat) (e : Expr) (x : String) (hx : x ∈ refs (slc hi 
     · have hslc : slc hi lo (.slice e h1 l1) = .slice (.slice e h1 l1) hi lo := by simp only [slc]; rw [if_neg hc]
       rw [hslc] at hx
       simpa [refs] using hx
-  | const _ _ => simpa [slc, refs] using hx
+  | const _ _ => simp [slc, refs] at hx
   | ref _ => simpa [slc, refs] using hx
   | op _ _ => simpa [slc, refs] using hx
   | concat _ => simpa [slc, refs] using hx
-  | sliceDim _ _ _ => simpa [slc, refs] using hx
-  | index _ _ => simpa [slc, refs] using hx
+  | sliceDim _ _ _ => simp [slc, refs] at hx
+  | index _ _ => simp [slc, refs] at hx
 
 def flatC : List Expr → Expr
   | [a, .concat rest] => .concat (a :: rest)
@@ -359,7 +359,7 @@ theorem refs_flat : ∀ n e x, x ∈ refs (flat n e) → x ∈ refs e := by
       simp only [flat, refs] at hx ⊢
       exact refsL_map_sub _ as (fun a _ y hy => ih a y hy) x (refs_flatC _ x hx)
     | slice e hi lo =>
-      simp only [flat, refs]
+      simp only [refs]
       simp only [flat] at hx
       exact ih e x (refs_slc _ _ _ x hx)
     | const _ _ => exact hx
@@ -786,7 +786,7 @@ theorem smGet_smOf {α : Type} (l : List (String × α)) (x : String) : smGet (s
     · subst hx; simp [List.lookup]
     · have hk : nameKey x ≠ nameKey a := fun h => hx (nameKey_inj h)
       have hb : (x == a) = false := by simpa using hx
-      simp [List.lookup, hk, hx, hb]
+      simp [List.lookup, hk, hb]
 
 /-- A name set. -/
 def setOf (l : List String) : VT Unit := smOf (l.map fun x => (x, ()))
@@ -822,7 +822,7 @@ theorem dw_find (x : String) : ∀ l : List Sparkle.IR.AST.Port,
     by_cases h : w.name = x
     · have hb : (w.name == x) = true := by simpa using h
       have hb' : (x == w.name) = true := by simpa using h.symm
-      cases w with | mk n ty => cases ty <;> simp_all [dwOf, List.lookup, List.find?_cons]
+      cases w with | mk n ty => cases ty <;> simp_all [dwOf]
     · have hb : (w.name == x) = false := by simpa using h
       have hb' : (x == w.name) = false := by simpa using Ne.symm h
       simp only [List.map_cons, List.lookup, List.find?_cons, hb, hb']

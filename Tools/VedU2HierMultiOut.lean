@@ -284,9 +284,9 @@ theorem instEvalS_succ_multi {d : Design} {m : Module} (arr : Module → List St
   unfold instEvalS
   simp only [hf, hinok, if_true]
   have : childRunS arr we c cs env (st [i]) = some E' := by
-    simp only [childRunS, childSeedS, he, Option.map_some, Option.bind_some]
+    simp only [childRunS, childSeedS, he, Option.map_some]
     exact hE'
-  simp only [this, Option.bind_some]
+  simp only [this]
   exact hl
 
 /-! copied from Tools/VedU2HierProj.lean (`stepHS_succ`): the shape hypothesis is `HierShapeK` -/
@@ -398,7 +398,7 @@ theorem runHS_proj_aux_multi (d : Design) (arr : Module → List Stmt) (m : Modu
         obtain ⟨nx, hnx, hyeq⟩ : ∃ nx, regNexts (declWidth c') (fun _ _ => 0) (arr c') envC = some nx ∧
             y = ([i], nx) := by
           unfold childNexts at hyc
-          simp only [hf, hinok, if_true, hrunC, Option.bind_some] at hyc
+          simp only [hf, hinok, if_true, hrunC] at hyc
           cases hn : regNexts (declWidth c') (fun _ _ => 0) (arr c') envC with
           | none => simp [hn] at hyc
           | some nx => simp [hn] at hyc; exact ⟨nx, rfl, hyc.symm⟩
@@ -1481,7 +1481,7 @@ theorem lookup_zip_ext : ∀ (names : List String) (L1 L2 : List Nat), names.Nod
   | _ :: _, _ :: _, [], _, _, h, _ => by simp at h
   | n :: ns, a :: l1, b :: l2, hnd, hl1, hl2, h => by
     have hn := h n (List.mem_cons_self ..)
-    simp only [List.zip_cons_cons, List.lookup, beq_self_eq_true, if_true, Option.getD_some] at hn
+    simp only [List.zip_cons_cons, List.lookup, beq_self_eq_true, Option.getD_some] at hn
     subst hn
     have hnd' := List.nodup_cons.mp hnd
     have := lookup_zip_ext ns l1 l2 hnd'.2 (by simpa using hl1) (by simpa using hl2) (by

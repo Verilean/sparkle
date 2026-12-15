@@ -75,15 +75,15 @@ theorem maskOf_width (wof : String → Option Nat) (x : Expr) :
           simp only [Bool.and_eq_true, beq_iff_eq] at h
           simp [widthOf, h.1.2]
         · rfl
-      | [] => simp [maskOf]
-      | [_] => simp [maskOf]
-      | [_, .ref _] => simp [maskOf]
-      | [_, .op _ _] => simp [maskOf]
-      | [_, .concat _] => simp [maskOf]
-      | [_, .slice _ _ _] => simp [maskOf]
-      | [_, .sliceDim _ _ _] => simp [maskOf]
-      | [_, .index _ _] => simp [maskOf]
-      | _ :: _ :: _ :: _ => simp [maskOf]
+      | [] => simp
+      | [_] => simp
+      | [_, .ref _] => simp
+      | [_, .op _ _] => simp
+      | [_, .concat _] => simp
+      | [_, .slice _ _ _] => simp
+      | [_, .sliceDim _ _ _] => simp
+      | [_, .index _ _] => simp
+      | _ :: _ :: _ :: _ => simp
   | _ => simp [maskOf]
 
 /-- The identity mask evaluates to its operand on bounded environments. -/
@@ -136,15 +136,15 @@ theorem maskOf_eval (wof : String → Option Nat) (env : Env)
             simp only [Option.bind_some, evalOp, mask, and_pow_two_sub_one,
               Nat.mod_eq_of_lt hlt]
         · rfl
-      | [] => simp [maskOf]
-      | [_] => simp [maskOf]
-      | [_, .ref _] => simp [maskOf]
-      | [_, .op _ _] => simp [maskOf]
-      | [_, .concat _] => simp [maskOf]
-      | [_, .slice _ _ _] => simp [maskOf]
-      | [_, .sliceDim _ _ _] => simp [maskOf]
-      | [_, .index _ _] => simp [maskOf]
-      | _ :: _ :: _ :: _ => simp [maskOf]
+      | [] => simp
+      | [_] => simp
+      | [_, .ref _] => simp
+      | [_, .op _ _] => simp
+      | [_, .concat _] => simp
+      | [_, .slice _ _ _] => simp
+      | [_, .sliceDim _ _ _] => simp
+      | [_, .index _ _] => simp
+      | _ :: _ :: _ :: _ => simp
   | _ => simp [maskOf]
 
 mutual

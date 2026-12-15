@@ -168,7 +168,7 @@ theorem evalAssigns_fix (we : WEnv) (mems : MEnv) :
         obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp hsome'
         obtain ⟨E, hE, hframe, hfix⟩ := ih _ (fun n => if n = l then v else env0 n) hrest hrestok
         refine ⟨E, ?_, ?_, ?_⟩
-        · simp only [evalAssigns, hv, Option.bind_some]; exact hE
+        · simp only [evalAssigns, hv]; exact hE
         · intro n hn
           simp only [writesOf, List.flatMap_cons, List.mem_append, not_or] at hn
           have hn1 : n ∉ writesOf rest := hn.2
@@ -283,7 +283,7 @@ theorem applyNexts_nextsOf (we : WEnv) (E : Env) (st : String → Nat) :
       · subst h; simp [applyNexts, nextsOf, regOf]
       · simp only [nextsOf, regOf, h, if_false]
         rw [← ih]
-        simp [applyNexts, List.find?_cons, h]
+        simp [applyNexts, h]
     | assign l r => simpa [nextsOf, regOf] using ih
     | _ => simpa [nextsOf, regOf] using ih
 

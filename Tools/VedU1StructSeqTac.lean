@@ -67,7 +67,7 @@ partial def hasIdent (old : Name) (stx : Lean.Syntax) : Bool :=
 /-- every occurrence of the identifier `old` in `stx` replaced by `new` -/
 partial def swapIdent (old new : Name) (stx : Lean.Syntax) : Lean.Syntax :=
   match stx with
-  | .ident info _ n _ => if n.eraseMacroScopes == old then Lean.mkIdentFrom stx new else stx
+  | .ident _ _ n _ => if n.eraseMacroScopes == old then Lean.mkIdentFrom stx new else stx
   | .node info k args => .node info k (args.map (swapIdent old new))
   | _ => stx
 
@@ -109,9 +109,9 @@ macro_rules
   | `(tactic| ved_ss_core_simp [$ex,*] $[$loc]?) =>
     `(tactic| simp [stepModule, evalAssigns, regNexts, memNexts, Sparkle.IR.Semantics.evalExpr,
         Sparkle.IR.Semantics.evalList, Sparkle.IR.Semantics.evalExpr.go,
-        widthOf, seedIn, applyNexts, declWidth, srcOf, contractOf, applyIns, 
+        widthOf, seedIn, applyNexts, declWidth, srcOf, contractOf, applyIns,
         Signal.register, OTy.obs, PTy.obs, PTy.sig, mask, Tools.VedU1ScriptSeq.or_mod _ _ _ _ rfl,
-        Nat.shiftRight_eq_div_pow, Tools.VedU1Lemmas.evalOp_not_lit, 
+        Nat.shiftRight_eq_div_pow, Tools.VedU1Lemmas.evalOp_not_lit,
         Tools.VedU1Lemmas.compl_val,
         Tools.VedU1Lemmas.evalOp_and_lit, Tools.VedU1Lemmas.evalOp_or_lit,
         Tools.VedU1Lemmas.evalOp_xor_lit, Tools.VedU1Lemmas.and_val,

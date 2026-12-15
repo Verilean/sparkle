@@ -238,9 +238,9 @@ theorem runHSTrace_fst (d : Design) (arr : Module → List Stmt) (m : Module)
       have := ih (applyH st u)
       cases hr : runHSTrace d arr m seed k (applyH st u) with
       | none =>
-        rw [hr] at this; simp only [Option.map_none] at this; simp [hs, hr, ← this]
+        rw [hr] at this; simp only [Option.map_none] at this; simp [hr, ← this]
       | some q =>
-        rw [hr] at this; simp only [Option.map_some] at this; simp [hs, hr, ← this]
+        rw [hr] at this; simp only [Option.map_some] at this; simp [hr, ← this]
 
 /-- `runModule` with the pre-update state of every cycle (an auxiliary state history). -/
 def runModuleTrace (we : WEnv) (body : List Stmt) (seed : Nat → (String → Nat) → Env) :
@@ -267,9 +267,9 @@ theorem runModuleTrace_fst (we : WEnv) (body : List Stmt) (seed : Nat → (Strin
       have := ih (applyNexts st nx) mm
       cases hr : runModuleTrace we body seed k (applyNexts st nx) mm with
       | none =>
-        rw [hr] at this; simp only [Option.map_none] at this; simp [hs, hr, ← this]
+        rw [hr] at this; simp only [Option.map_none] at this; simp [hr, ← this]
       | some q =>
-        rw [hr] at this; simp only [Option.map_some] at this; simp [hs, hr, ← this]
+        rw [hr] at this; simp only [Option.map_some] at this; simp [hr, ← this]
 
 /-! ## Laws of the stateful instance evaluator -/
 
@@ -296,7 +296,7 @@ theorem instEvalS_some {d : Design} {arr : Module → List Stmt} {st : HSt} {we 
       cases hr : childRunS arr we c cs env (st [i]) with
       | none => simp [hr] at h
       | some envC =>
-        simp only [hr, Option.bind_some] at h
+        simp only [hr] at h
         exact ⟨c, envC, rfl, hok, hr, h⟩
     · simp [hok] at h
 
@@ -510,7 +510,7 @@ theorem runHS_leaf (d : Design) (arr : Module → List Stmt) (m : Module)
       have hmm := stepModule_leaf_some _ _ _ _ h e nx mm hs
       subst hmm
       obtain ⟨E0, hE0⟩ := stepModule_leaf_nexts _ _ _ _ e nx _ hs
-      simp only [Option.map_some, Option.bind_some]
+      simp only [Option.map_some]
       have hN' : ∀ n, n ∉ regOuts (arr m) → applyH st [([], nx)] [] n = 0 := by
         intro n hn
         rw [applyH_root]
@@ -582,9 +582,9 @@ theorem find_inst_decls : ∀ (l : List (String × String × List (String × Exp
     intro hnd x hx
     rw [List.map_cons, List.nodup_cons] at hnd
     rcases List.mem_cons.mp hx with rfl | hm
-    · simp [List.find?_cons]
+    · simp
     · have hne : y.2.1 ≠ x.2.1 := fun e => hnd.1 (List.mem_map.mpr ⟨x, hm, e.symm⟩)
-      simp [List.find?_cons, hne, ih hnd.2 x hm]
+      simp [hne, ih hnd.2 x hm]
 
 /-- The initial state at `[i]` of an instance is its resolved child's own initial state. -/
 theorem st0H_slice (d : Design) (m : Module) (mn i : String) (cs : List (String × Expr))

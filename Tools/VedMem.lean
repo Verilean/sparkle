@@ -234,7 +234,7 @@ def MemInv {dom : DomainConfig} {aw dw : Nat} (name : String) (init : BitVec aw 
 
 theorem ofNat_mask_eq (aw a : Nat) : BitVec.ofNat aw (a % 2 ^ aw) = BitVec.ofNat aw a := by
   apply BitVec.eq_of_toNat_eq
-  simp [BitVec.toNat_ofNat, Nat.mod_mod]
+  simp [BitVec.toNat_ofNat]
 
 /-- initially every word is 0 -/
 theorem MemInv.zero {dom : DomainConfig} {aw dw : Nat} (name : String)
@@ -296,8 +296,7 @@ theorem MemInv.write {dom : DomainConfig} {aw dw : Nat} {name : String} {init : 
   · have hw : we.val n = true := hev.mp hc
     rw [if_pos hc, mask_toNat, mask_toNat]
     by_cases hia : i = (wa.val n).toNat
-    · have e : BitVec.ofNat aw i = wa.val n := (ofNat_eq_iff i hi _).mpr hia
-      simp [hia, hw, e]
+    · simp [hia, hw]
     · have e : ¬ BitVec.ofNat aw i = wa.val n := fun e => hia ((ofNat_eq_iff i hi _).mp e)
       simp only [hia, and_false, if_false, hw, Bool.true_and, beq_iff_eq, e]
       exact h i hi
@@ -436,8 +435,7 @@ theorem MemInv.write_leaf {dom : DomainConfig} {aw dw : Nat} {name : String} {in
   rw [memState_succ]
   subst hav hdv
   by_cases hia : i = (wa.val n).toNat
-  · have e : BitVec.ofNat aw i = wa.val n := (ofNat_eq_iff i hi _).mpr hia
-    simp [hia, hen, e]
+  · simp [hia, hen]
   · have e : ¬ BitVec.ofNat aw i = wa.val n := fun e => hia ((ofNat_eq_iff i hi _).mp e)
     simp only [hia, and_false, if_false, hen, Bool.true_and, beq_iff_eq, e]
     exact h i hi
