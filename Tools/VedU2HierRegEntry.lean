@@ -313,7 +313,7 @@ partial def stateBitsOf (b : List Stmt) (regs : List String) (wd : String → Na
       | none => match asgOf b r with
         | some e' => stateBitsOf b regs wd f e' hi lo
         | none => none
-    | .slice inner h l => stateBitsOf b regs wd f inner (l + hi) (l + lo)
+    | .slice inner _ l => stateBitsOf b regs wd f inner (l + hi) (l + lo)
     | .concat es =>
       -- msb first: element widths, offsets from the right
       let ws : List (Option Nat) := es.map fun el => match el with
@@ -342,7 +342,6 @@ def scriptTextR (nm : HNames) (F : Name) (nDom : Nat) (tbl : DeclTable) (opn : O
   let kidA := kids.toArray
   let O := userName opn.openName
   let OE := userName opn.eqName
-  let CEq : String := match opn.callEqName with | some n => toString (userName n) | none => ""
   let FT := declTerm F nDom
   let T2 := "Tools.VedU2Hier"
   let ptag := match opn.port with | some p => s!"_{p}" | none => ""
@@ -486,7 +485,6 @@ def scriptTextR (nm : HNames) (F : Name) (nDom : Nat) (tbl : DeclTable) (opn : O
     L := L.push s!"  have hO{j} : Tools.VedU1Hier.instOuts {P.design} {sq ii.mn} {connsLit ii.cs} = [{", ".intercalate ((outsOf ii kidA[ii.kid]!).map fun (_, y) => sq y)}] := by decide"
   let hOl := ", ".intercalate (insts.zipIdx.map fun (_, j) => s!"hO{j}")
   -- the invariant: parent register slot i is `irS ins t i`
-  let regsTxt := "[" ++ ", ".intercalate (di.pm.map sq) ++ "]"
   let rTerm : String :=
     "(fun (ins : Nat → String → Nat) (t : Nat) (p : String → Nat) => " ++
       " ∧ ".intercalate ((List.range k).map fun i =>
@@ -968,7 +966,7 @@ def scriptTextR (nm : HNames) (F : Name) (nDom : Nat) (tbl : DeclTable) (opn : O
       L := L.push s!"      subst ho"
       L := L.push s!"      show E {sq "out"} = _"
       L := L.push s!"      rw [{(rootFact "out").getD "?"}]"
-      L := L.push s!"      try set_option linter.deprecated false in rw [if_pos rfl]"
+      L := L.push s!"      try rw [if_pos rfl]"
       L := L.push s!"      ved_clear_env"
       L := L.push s!"      all_goals simp {outCfg}[Tools.VedU1Contract.srcOf, Tools.VedU1Contract.contractOf, Tools.VedU1Contract.applyIns, {P.contract}, Tools.VedU1Contract.OTy.obs, Tools.VedU1Contract.PTy.obs, {OE}, Tools.VedU1Contract.PTy.sig]"
       L := L.push s!"      all_goals rw [{OTrace}]"
@@ -1005,7 +1003,7 @@ def scriptTextR (nm : HNames) (F : Name) (nDom : Nat) (tbl : DeclTable) (opn : O
   L := L.push s!"    simp (config := \{ maxSteps := 4000000, implicitDefEqProofs := false }) [hout, {P.outs}, Tools.VedU1Hier.evalAssignsI, Tools.VedU1Hier.cellVals, {T2}.oracleIE, {hOl}, {P.body}, Sparkle.IR.Semantics.regNexts, {T2}.regOuts, Tools.VedU1Contract.regsOf, {T2}.restrictTo, Tools.VedU1Contract.seedIn, {P.mod}, Tools.VedU1Contract.declWidth, Sparkle.IR.Semantics.evalExpr, Sparkle.IR.Semantics.evalExpr.go, Sparkle.IR.Semantics.evalList, Sparkle.IR.Semantics.evalOp, Sparkle.IR.Semantics.widthOf, Sparkle.IR.Semantics.widthOf.go, Tools.VedU1Hier.upd, Sparkle.IR.Semantics.mask, Sparkle.IR.Semantics.applyNexts, Tools.VedU1Entry.or_mod _ _ _ _ rfl, Nat.shiftRight_eq_div_pow, hrst]"
   L := L.push s!"    constructor"
   -- the output
-  L := L.push s!"    · try set_option linter.deprecated false in rw [if_pos rfl]"
+  L := L.push s!"    · try rw [if_pos rfl]"
   if st && opn.knot.isNone then
     -- H2c-state: the declaration IS the call on its closed argument; the output is the oracle value
     -- (`{CEq}` is the kernel equation `decl xs = g a`; the conversion itself is left to the kernel)
@@ -1079,7 +1077,7 @@ def phase1 (decl : Name) (stmt : Lean.Expr) (nDom : Nat) (m : Sparkle.IR.AST.Mod
   let nm := HNames.ofBase decl
   -- option `ved.compose.multiOut`: the output port names of a child with several output projections are its module's own
   let mo := ved.compose.multiOut.get (← getOptions)
-  let kON : DeclTable → Sparkle.IR.AST.Module → List String := fun tb cm =>
+  let kON : DeclTable → Sparkle.IR.AST.Module → List String := fun _ cm =>
     if mo && cm.outputs.length > 1 then cm.outputs.map (·.name) else ["out"]
   let tbl ← try readTableOfType decl (← inferType stmt) catch e => refuse decl "table" e.toMessageData
   unless tbl.out.flat.length == 1 do
@@ -1397,7 +1395,7 @@ def phase1 (decl : Name) (stmt : Lean.Expr) (nDom : Nat) (m : Sparkle.IR.AST.Mod
 
 /-- The second phase: the deep facts of the open parent exist; build the invariant's constants,
 the proof of `U2HRStmt`, and check it. -/
-def phase2 (decl : Name) (stmt : Lean.Expr) (nDom : Nat) (m : Sparkle.IR.AST.Module) (p1 : Phase1) :
+def phase2 (decl : Name) (stmt : Lean.Expr) (m : Sparkle.IR.AST.Module) (p1 : Phase1) :
     TermElabM (Name × Nat) := do
   let nm := HNames.ofBase decl
   let opn := p1.opn
@@ -1544,7 +1542,7 @@ def phase2 (decl : Name) (stmt : Lean.Expr) (nDom : Nat) (m : Sparkle.IR.AST.Mod
     let out := ls.zipIdx.flatMap fun (l, i) =>
       let tr := l.trimAsciiStart.toString
       if i > 0 && (marks.any (tr.startsWith ·) || (i < 45 && (tr.startsWith "have " || tr.startsWith "refine"))) then
-        [String.mk (List.replicate (l.length - tr.length) ' ') ++ (if hbOn then s!"ved_hb \"{i + 1}\"" else s!"ved_tick \"{i + 1}\""), l]
+        [String.ofList (List.replicate (l.length - tr.length) ' ') ++ (if hbOn then s!"ved_hb \"{i + 1}\"" else s!"ved_tick \"{i + 1}\""), l]
       else [l]
     pure ("\n".intercalate out)
   let stx ← match Lean.Parser.runParserCategory (← getEnv) `term text "<ved_u2_hier_reg>" with
@@ -1716,7 +1714,7 @@ def checkU2HRCore (decl : Name) (stmt : Lean.Expr) (nDom : Nat) (m : Sparkle.IR.
     -- H2e: a limit reached while the proof is elaborated (`maxHeartbeats`, `maxRecDepth`: runtime exceptions, which `catch`
     -- does not see) is a refusal at `[proof]`, like any other failure of the proof
     Tools.VedU2HierDbg.phaseLog "phase2 start"
-    let (thm, proofMs) ← liftTermElabM (tryCatchRuntimeEx (phase2 decl stmt nDom m p1) fun ex =>
+    let (thm, proofMs) ← liftTermElabM (tryCatchRuntimeEx (phase2 decl stmt m p1) fun ex =>
       if ex.isRuntime then refuse decl "proof" ex.toMessageData else throw ex)
     return (thm, p1.childMs, proofMs)
   catch e =>

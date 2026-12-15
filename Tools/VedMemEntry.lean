@@ -904,7 +904,7 @@ open Lean Elab Command in
 elab "#ved_u1_mem_packed " id:ident : command => do
   let decl ← Command.liftCoreM <| realizeGlobalConstNoOverload id
   Command.liftTermElabM do
-    let (m, _, thm, nDom) ← vedMemEntryS decl (packed := true)
+    let (_, _, thm, nDom) ← vedMemEntryS decl (packed := true)
     let r ← Tools.VedStrictAudit.strictAudit thm
     let spec := if nDom > 0 then " (specialised at defaultDomain)" else ""
     logInfo m!"VED U1 MEM PACKED OK {thm}{spec}: {Tools.VedStrictAudit.showNames r.axioms}"

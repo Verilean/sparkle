@@ -145,7 +145,6 @@ partial def s94Walk (e : Expr) (k : Expr → TacticM Unit) : TacticM Unit := do
     s94Walk e.appFn!.appArg! k
     s94Walk e.appArg! k
   else if e.isAppOfArity ``Exists 2 then
-    let α := e.appFn!.appArg!
     let p := e.appArg!
     match p with
     | .lam n t b bi => withLocalDecl n bi t fun x => s94Walk (b.instantiate1 x) k

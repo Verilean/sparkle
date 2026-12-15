@@ -29,3 +29,12 @@ jobs:
 
     - name: Lint Sparkle with warnings as errors
       run: lake --wfail lint Sparkle
+
+    - name: Lint Tools with warnings as errors (excluding docs and deprecation warnings)
+      run: |
+        # Tools has no umbrella target, so discover and lint each module separately.
+        # Keep deprecated-name warnings disabled while Lean 4.32.1 is supported;
+        # remove this exclusion once that compatibility is dropped.
+        find Tools -type f -name '*.lean' -print \
+          | sed 's#/#.#g; s#\.lean$##' \
+          | xargs -r -n 1 lake --wfail lint --linters=.all,-.missingDocs,-.deprecated

@@ -74,15 +74,14 @@ theorem concat_pivot (we : WEnv) (env : Env) (a : Expr) (rest : List Expr) :
     cases hR : evalList we env rest with
     | none => simp
     | some vs =>
-      simp only [hA, hR, Option.bind_some, Option.some_inj,
-        Option.bind_eq_bind]
+      simp only [Option.bind_some, Option.some_inj, Option.bind_eq_bind]
       have hlen : rest.length ≤ vs.length := by rw [evalList_length hR]; exact Nat.le_refl _
       have hfit : mask (widthOf.go we rest) (evalExpr.go we rest vs)
           = evalExpr.go we rest vs :=
         Nat.mod_eq_of_lt (go_lt we rest vs hlen)
       simp only [evalExpr.go, List.zip_cons_cons, List.foldl_cons,
-        List.foldl_nil, List.zip_nil_right, widthOf, widthOf.go,
-        Nat.zero_add, Nat.add_zero, Nat.shiftLeft_zero, Nat.or_zero,
+        List.foldl_nil, List.zip_nil_right, widthOf,
+        Nat.zero_add, Nat.shiftLeft_zero, Nat.or_zero,
         hfit, restW_eq we rest vs hlen]
 
 theorem norm2_width (we : WEnv) : ∀ (a b : Expr) (rest : List Expr),
@@ -137,11 +136,8 @@ theorem norm2_eval (we : WEnv) (env : Env) :
       | nil => rfl
       | cons v0 vs0 =>
         cases vs0 with
-        | nil => simp only [evalExpr.go, List.zip_cons_cons,
-            List.zip_nil_right, List.foldl_cons, List.foldl_nil]
+        | nil => simp only [evalExpr.go, List.zip_nil_right]
         | cons v1 vs1 =>
-          simp only [evalExpr.go, List.zip_cons_cons,
-            List.zip_nil_right, List.foldl_cons, List.foldl_nil,
-            widthOf.go, ihw]
+          simp only [evalExpr.go, List.zip_cons_cons, List.foldl_cons, ihw]
 
 end Tools.ConcatNorm

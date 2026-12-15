@@ -34,7 +34,7 @@ register_option ved.compose.noReach : Bool := {
 
 /-- The effective `noReach`: an explicit `ved.compose.noReach` (true or false) wins; unset, it is on exactly when `ved.compose.connect` is on. -/
 def noReachEff (o : Lean.Options) : Bool :=
-  match o.find `ved.compose.noReach with
+  match o.find? `ved.compose.noReach with
   | some (.ofBool b) => b
   | _ => o.getBool `ved.compose.connect false
 

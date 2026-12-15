@@ -87,7 +87,7 @@ theorem NTree.mem_ins (h h' : Nat) (s s' : Nat) (t : NTree) :
   | leaf =>
     simp only [NTree.ins, NTree.mem]
     by_cases hh : h = h'
-    · simp [hh, List.contains_iff_mem]
+    · simp [hh]
     · by_cases hlt : h < h' <;> simp [hh, hlt]
   | node k ns l r ihl ihr =>
     simp only [NTree.ins]
@@ -96,7 +96,7 @@ theorem NTree.mem_ins (h h' : Nat) (s s' : Nat) (t : NTree) :
       by_cases hh : h = h'
       · subst hh
         simp only [NTree.mem, if_true]
-        simp [List.contains_iff_mem]
+        simp
       · by_cases hlt : h < h' <;> simp [NTree.mem, hh, hlt]
     · by_cases hlt' : h' < k
       · simp only [hk, hlt', if_true, if_false, NTree.mem]
@@ -213,7 +213,7 @@ theorem regReads_some {d : Design} {s : Stmt} {rr : List String} (h : regReads s
   cases s <;> simp_all [regReads, allReadsHS, rdH, wrH]
 
 theorem regReads_none {d : Design} {s : Stmt} (h : regReads s = none) : allReadsHS d s = rdH d s := by
-  cases s <;> simp_all [regReads, allReadsHS, rdH, wrH]
+  cases s <;> simp_all [regReads, allReadsHS, rdH]
 
 /-- One pass in arrangement order: a non-register statement reads only names already defined and defines new ones. -/
 def pass (d : Design) : List Stmt → NTree → List String → Option (NTree × List String)

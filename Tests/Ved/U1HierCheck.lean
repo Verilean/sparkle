@@ -154,9 +154,9 @@ namespace) must be exactly as before the call. -/
 def expectRefused (decl : Name) (stage : String) (m : Sparkle.IR.AST.Module) (d : Design) :
     CommandElabM Unit := liftTermElabM do
   let before ← constsUnder decl
-  let (stmt, nDom) ← specialiseDomain decl
+  let (stmt, _) ← specialiseDomain decl
   let r ← try
-      discard <| checkU1H decl stmt nDom m d
+      discard <| checkU1H decl stmt m d
       pure none
     catch e => pure (some (← e.toMessageData.toString))
   let pre := s!"VED U1 REFUSED {decl} [{stage}]"

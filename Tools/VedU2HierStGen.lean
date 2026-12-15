@@ -143,7 +143,7 @@ def genOpenSt (decl : Name) (stmt : Lean.Expr) (nDom : Nat) (tbl : DeclTable) (k
     -- the open parent
     let e1 ← zetaReduce (← unfoldReaching kid.decl body0)
     let env ← getEnv
-    let (headFn, headArgs, S0) :=
+    let (headFn, _, S0) :=
       match e1.getAppFn with
       | .const n _ =>
         if env.isProjectionFn n && e1.getAppNumArgs > 0 then
@@ -162,7 +162,6 @@ def genOpenSt (decl : Name) (stmt : Lean.Expr) (nDom : Nat) (tbl : DeclTable) (k
       | none => S0
     let whole := S == S0
     let callTy ← inferType call
-    let argTys ← dargs.mapM (fun a => inferType a)
     withLocalDeclD `ved_o callTy fun o => do
       -- The child is replaced by the free signal `o`, but kept READING its argument (`mux (x === x) o o`):
       -- the registers the argument depends on stay alive in the synthesised open parent (a register that

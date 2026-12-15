@@ -370,7 +370,6 @@ elab "ved_pack_dag" : tactic => withMainContext do
     -- is not well typed up to cheap defeq (the kernel then decides the defeq of the two by unfolding `Nat.div` / `Nat.mod`: memory and
     -- `deep recursion`); a class is rewritten at all its spellings at once, by the proof of its first member
     let mut classes : Array (Lean.Expr × Lean.Expr × Lean.Expr × Array Lean.Expr) := #[]
-    let tc0 ← IO.monoMsNow
     for (x, f, pf) in proved do
       let tn0 ← IO.monoMsNow
       let xn ← normProj x
@@ -391,7 +390,6 @@ elab "ved_pack_dag" : tactic => withMainContext do
       Tools.VedMemLoop.dbgLog s!"pack_dag: class rewrite start xs={xs.size} x-tree={Tools.VedU1Loop.treeSizeVal x0} f-tree={Tools.VedU1Loop.treeSizeVal f} tgt-tree={Tools.VedU1Loop.treeSizeVal tgt} ms={(← IO.monoMsNow) - tr0}"
       if (tgt.find? isX).isSome then
         Tools.VedMemLoop.dbgLog s!"pack_dag: found in target ms={(← IO.monoMsNow) - tr0}"
-        let ty0 ← inferType x0
         let ty ← inferType x0
         let motive ← withLocalDeclD `ved_x ty fun xv =>
           mkLambdaFVars #[xv] (tgt.replace fun e => if isX e then some xv else none)

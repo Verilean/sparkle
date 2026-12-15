@@ -418,7 +418,7 @@ theorem skeleton_val (Fn : Nat → Form) (t : Nat) (ht : 1 ≤ t) (hv : ValidN F
     by_cases hj0 : j = 0
     · subst hj0; simp
     · have : ¬ (j + 1 = 1) := by omega
-      simp only [this, if_false, hj0, if_false]
+      simp only [this, if_false, hj0]
       have e : 3 * t + (j + 1) - 1 = 3 * t + j := by omega
       rw [e]
   have hcv : ∀ j, j ≤ t → E j = cv (fun i => if x = i then 1 else 0) (fun i => tbl.getD i 0 % 2 ^ w) t (last % 2 ^ w) j := by
