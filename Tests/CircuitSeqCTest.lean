@@ -10,6 +10,10 @@
     * `if (c) … else …`   → `if` inside a `step`;
     * `return e`          → a `result` register written in the last `step`.
 
+  Inside a condition (`while`, `if`), a register is used through a type
+  ascription `(r : Signal defaultDomain (BitVec w))`: the operators defined
+  directly on registers are not accepted by synthesis there.
+
   The program waits for `start`, runs, publishes the result, and waits again.
   Every example is checked against a Lean model of the C function: the value
   AND the cycle at which it appears.  With `start` high at cycle 1 and `k`
@@ -96,7 +100,7 @@ def mulSeq (start : Signal defaultDomain Bool) (x0 y0 : Signal defaultDomain (Bi
       r <~ 0#16
     while Signal.ult (Signal.pure 0#16) (y : Signal defaultDomain (BitVec 16)) do
       step
-        if (y &&& 1#16) === 1#16 then
+        if ((y : Signal defaultDomain (BitVec 16)) &&& 1#16) === 1#16 then
           r <~ r + x
         else
           r <~ r
@@ -135,7 +139,7 @@ def isqrtSeq (start : Signal defaultDomain Bool) (n0 : Signal defaultDomain (Bit
     step
       n <~ n0
       r <~ 0#16
-    while Signal.ult ((r + 1#16) * (r + 1#16)) (n + 1#16) do
+    while Signal.ult (((r : Signal defaultDomain (BitVec 16)) + 1#16) * ((r : Signal defaultDomain (BitVec 16)) + 1#16)) ((n : Signal defaultDomain (BitVec 16)) + 1#16) do
       step
         r <~ r + 1#16
     step
@@ -176,7 +180,7 @@ def collatzSeq (start : Signal defaultDomain Bool) (n0 : Signal defaultDomain (B
       c <~ 0#16
     while Signal.ult (Signal.pure 1#16) (n : Signal defaultDomain (BitVec 16)) do
       step
-        if (n &&& 1#16) === 1#16 then
+        if ((n : Signal defaultDomain (BitVec 16)) &&& 1#16) === 1#16 then
           n <~ n * 3#16 + 1#16
         else
           n <~ (n : Signal defaultDomain (BitVec 16)) >>> 1#16
