@@ -64,7 +64,7 @@ yosys/nextpnr reports and board runs at the recorded SHA.
     (row i, bytes 16i .. 16i+15), one `Signal.memory` with synchronous read. Whether it lands in BSRAM
     is a result of the fit step, not assumed here;
   - x: 64 × 8 bit, written by RUN, read combinationally (registers or LUT RAM, decided by fit);
-  - y: 64 × 16 bit; a 64-byte receive buffer for one chunk (§4.3).
+  - y: 64 × 16 bit; a 66-byte receive buffer for one frame payload (§4.2).
 - Compute, one MAC per cycle, row-major, sync-read RAM pipelined one ahead. With `m = 64i + j` the MAC
   index (0 ≤ m < 4096) and `c` the cycle after the compute start:
 
@@ -206,7 +206,7 @@ brought to the user with the measurements.
    against the Lean reference on shared vectors).
 3. **fit**: top wrapper (rPLL, pins, reset), pinned tools, synthesis + place and route on a build host:
    LUT/FF/BSRAM, Fmax, 0 hold violations; Verilator run of the top with the host encoder.
-4. **board link** (needs the board): link test of §4.3; decision if unreliable.
+4. **board link** (needs the board): link test of §4.5; decision if unreliable.
 5. **board end to end** (needs the board): weights + repeated runs + weight change, compare every y with
    the Python reference, record transfer and compute times, SHA, bitstream hash, tool versions, logs.
 6. **docs**: reproduction guide for a third party and the guarantee boundary (§5).
