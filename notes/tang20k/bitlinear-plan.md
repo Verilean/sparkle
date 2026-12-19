@@ -202,6 +202,11 @@ brought to the user with the measurements.
 - **Proofs planned (small, per unit)**: the accumulator bound (no overflow in 16 bits for any W, x);
   the core's result after a run equals `matvecSpec` (a `Signal`-level theorem for the core, if it fits
   the unit; otherwise stated as not proved).
+- **Status after the core unit (PR #231)**: proved only the integer bound, `psum_bound` / `row_bound` /
+  `psum_fits16` in `IP/Tang20K/MatVecSpec.lean` (every partial sum of a row fits in 16 bits for any W
+  and any x in -128..127). The core's result is checked against `matvecSpec` by JIT simulation tests
+  (`tang20k-matvec-core-test`, 15 cases) only; there is no `Signal`-level theorem that the core equals
+  `matvecSpec`, and none for the protocol layer.
 - **Not covered by proof**: the UART bit timing, the generated Verilog text, yosys/nextpnr, the rPLL,
   the BL616 bridge and the board. These are covered by simulation and board runs only, recorded with SHA,
   bitstream hash, tool versions and logs.

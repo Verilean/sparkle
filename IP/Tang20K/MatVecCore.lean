@@ -17,6 +17,9 @@
     run until the next `start`; `cycles` holds the length of the last run.
   The weight and x write ports must not be used while `busy` (the protocol
   layer guarantees it).
+  Proof boundary: only the integer bound (`MatVecSpec.psum_bound`) is proved;
+  agreement with `matvecSpec` is checked by JIT simulation
+  (Tests/Tang20K/MatVecCoreTest.lean), not by a `Signal`-level theorem.
 -/
 import Sparkle
 import Sparkle.Compiler.Elab

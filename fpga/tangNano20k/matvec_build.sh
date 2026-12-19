@@ -12,6 +12,7 @@ DEVICE_PACK="GW2A-18C"
 TOP="matvec_top"
 CST="matvec.cst"
 B=build
+FREQ_MHZ="13.5"   # clk_div = rPLL 27 MHz / 2 (matvec_top.v); nextpnr checks every clock against this
 
 case "${1:-build}" in
   flash)     exec openFPGALoader -b tangnano20k "$B/matvec.fs" ;;
@@ -27,9 +28,15 @@ yosys -p "read_verilog -sv $B/matvec.v; read_verilog -sv ${TOP}.v; \
 grep -A40 "Printing statistics" "$B/matvec_yosys.log" | grep -E "cells|LUT|DFF|ALU|BSRAM|SDP|DP|SP|RAM|MUX" | tail -25 || true
 
 echo "== nextpnr-himbaechel (--device $DEVICE_PNR) =="
-nextpnr-himbaechel --device "$DEVICE_PNR" --vopt family=GW2A-18C --vopt cst="$CST" \
+nextpnr-himbaechel --device "$DEVICE_PNR" --freq "$FREQ_MHZ" --vopt family=GW2A-18C --vopt cst="$CST" \
     --json "$B/matvec.json" --write "$B/matvec_pnr.json" > "$B/matvec_pnr.log" 2>&1
 grep -iE "utilisation|Info: +[A-Z_0-9]+: +[0-9]+/|Max frequency|hold|error" "$B/matvec_pnr.log" | tail -30 || true
+# The last (post-route) report for clk_div must pass at the board frequency, not the tool default.
+last=$(grep "Max frequency for clock 'clk_div'" "$B/matvec_pnr.log" | tail -1)
+case "$last" in
+  *"PASS at ${FREQ_MHZ}0 MHz"*|*"PASS at ${FREQ_MHZ} MHz"*) echo "timing: $last" ;;
+  *) echo "timing check failed (want PASS at $FREQ_MHZ MHz): ${last:-no clk_div report}" >&2; exit 1 ;;
+esac
 
 echo "== gowin_pack (-d $DEVICE_PACK) =="
 gowin_pack -d "$DEVICE_PACK" -o "$B/matvec.fs" "$B/matvec_pnr.json"

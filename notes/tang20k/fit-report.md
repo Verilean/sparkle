@@ -63,17 +63,24 @@ rPLL:       1/      2    50%
 BUFG:       1/     24     4%
 ```
 
-Timing (the clock was not constrained, so the tool checks against its default 12 MHz; the board runs
-the design at 13.5 MHz):
+Timing: `matvec_build.sh` passes `--freq 13.5` (the board clock `clk_div` = rPLL 27 MHz / 2), so nextpnr
+checks against 13.5 MHz rather than its default 12 MHz, and the script exits non-zero unless the
+post-route report for `clk_div` says `PASS at 13.50 MHz` (a run checked at 12 MHz, a FAIL, or a missing
+report is rejected):
 
 ```
-Max frequency for clock 'clk_div': 97.35 MHz (PASS at 12.00 MHz)
-Max frequency for clock 'clk_div': 157.26 MHz (PASS at 12.00 MHz)
+Max frequency for clock 'clk_div': 97.35 MHz (PASS at 13.50 MHz)
+Max frequency for clock 'clk_div': 157.26 MHz (PASS at 13.50 MHz)
 ```
+
+The constraint changed only the check: the placement and the bitstream hash are the same as the earlier
+pinned run without it (which reported `PASS at 12.00 MHz`).
 
 The last line is after routing. nextpnr-himbaechel reports setup timing only here; no hold analysis is
 claimed.
 
+- Not yet in the design (noted for the board units): the reset is not synchronised to `clk_div`
+  and the rPLL `LOCK` output is not used to hold the design in reset.
 - **Weights map to block RAM**: one `DPX9B` (BSRAM 1/46), as the contract hoped (§3); x, y and the
   receive buffer are distributed RAM (`RAM16SDP4` 40/648).
 - Bitstream: `gowin_pack -d GW2A-18C` → `build/matvec.fs`, sha256 `b9fb649db6098ca76d6a17be56138e2f45c3317abf0bf4a6ec7b5e92f117ab16` (not committed; rebuild with
