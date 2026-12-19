@@ -810,12 +810,30 @@ lean_exe «signal-loop-test» where
   root := `Tests.Drivers.SignalLoopTestMain
   supportInterpreter := true
 
+-- Verilator sim backend: loads via jit_vtable and agrees with the JIT and a
+-- Nat model; raw input masking; relative build directory reused.
+lean_exe «verilator-sim-test» where
+  root := `Tests.Sim.VerilatorSimTest
+  supportInterpreter := true
+
 -- Sim parity for the `circuit do` macro itself: counter, reset
 -- counter (if/else), two-register reset, hold semantics, 3-state
 -- FSM (match), and FSM-hold (match + hold).  Plus a duplicate-
 -- `<~` detection guard.
 lean_exe «circuit-do-test» where
   root := `Tests.Drivers.CircuitDoTestMain
+  supportInterpreter := true
+
+-- Multi-cycle `circuit seq do` programs: waitUntil / while / if / pause /
+-- halt traces, and a cross-check against a hand-written `circuit do` FSM.
+lean_exe «circuit-seq-test» where
+  root := `Tests.Drivers.CircuitSeqTestMain
+  supportInterpreter := true
+
+-- C-style programs (gcd, shift-add multiply, isqrt, Collatz) in
+-- `circuit seq do`, checked against Lean models of the C functions.
+lean_exe «circuit-seq-c-test» where
+  root := `Tests.Drivers.CircuitSeqCTestMain
   supportInterpreter := true
 
 -- Sim + synth check for the HList-based generic `runCircuitH`
