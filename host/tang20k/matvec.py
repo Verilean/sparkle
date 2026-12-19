@@ -213,12 +213,15 @@ class Device:
         self.link.drain()
         self.frames_sent += 1
 
-    def transact(self, cmd, payload=b""):
+    def transact(self, cmd, payload=b"", frame_limit=None):
         """Send one frame and check its response.  On a timeout wait for silence and
         resend (at most `resends` times); a response the contract does not allow
-        raises ProtocolError and is not retried."""
+        raises ProtocolError and is not retried.  No frame is sent once
+        `frames_sent` has reached `frame_limit` (ProtocolError)."""
         fr = frame(cmd, payload)
         for _ in range(self.resends + 1):
+            if frame_limit is not None and self.frames_sent >= frame_limit:
+                raise ProtocolError(f"frame budget used up ({frame_limit} frames sent)")
             self._write_all(fr)
             deadline = time.monotonic() + self.timeout
             head = self.link.read(5, deadline)
@@ -243,17 +246,15 @@ class Device:
     def upload(self, W):
         """Upload rule of the contract §4.3.  Returns True when the device acknowledged
         chunk 960 of one in-order load; False after `max_restarts` restarts; at most
-        16 * (max_restarts + 1) * 2 frames are sent in all."""
+        16 * (max_restarts + 1) * 2 frames are sent in all, resends included."""
         check_w(W)
         data = pack_w(W)
         budget = 16 * (self.max_restarts + 1) * 2
-        start = self.frames_sent
+        limit = self.frames_sent + budget
         for _ in range(self.max_restarts + 1):
             o = 0
             while True:
-                if self.frames_sent - start >= budget:
-                    raise ProtocolError(f"upload used its frame budget ({budget})")
-                st, _c, p = self.transact(CMD_LOAD, bytes([o & 0xFF, o >> 8]) + data[o:o + CHUNK])
+                st, _c, p = self.transact(CMD_LOAD, bytes([o & 0xFF, o >> 8]) + data[o:o + CHUNK], limit)
                 nxt = p[0] | (p[1] << 8)
                 if nxt != NO_LOAD and (nxt % CHUNK or nxt >= 1024):
                     raise ProtocolError(f"next offset {nxt:#x} is not a chunk offset")
@@ -473,6 +474,16 @@ def host_checks():
         dev = Device(FakeLink(mangle=m), timeout=0, max_restarts=1)
         return refuses(ProtocolError, lambda: dev.upload(W)) and dev.frames_sent == 64
     case("no progress: frame budget ends the upload", ping_pong)
+
+    def budget_with_resend():
+        # max_restarts 0 -> budget 32; responses 0 and 31 lost, so the 32nd frame's
+        # response is missing and a resend would be frame 33: it must not be sent
+        def m(i, r):
+            body = bytes([3, CMD_LOAD, 2, 0, 64, 0])
+            return b"\x5A" + body + bytes([sum(body) & 0xFF])
+        dev = Device(FakeLink(mangle=m, drop={0, 31}), timeout=0, max_restarts=0)
+        return refuses(ProtocolError, lambda: dev.upload(W)) and dev.frames_sent == 32
+    case("frame budget also bounds resends", budget_with_resend)
 
     def mangled(m, act):
         # refused on the first frame, not later by the frame budget
