@@ -1395,6 +1395,12 @@ lean_exe «mul-mod-ws-timing-hw-jit-test» where
   root := `Tests.Drivers.MulModWSTimingHWJITTestMain
   supportInterpreter := true
 
+-- End-to-end signatures of `signCoreSmall` on fixed public vectors (about
+-- 1.5e8 cycles each): manual/weekly workflow signer-e2e.yml, not per-PR CI.
+lean_exe «sign-core-small-e2e-jit» where
+  root := `Tests.Drivers.SignCoreSmallE2EJITMain
+  supportInterpreter := true
+
 lean_exe «policy-sign-demo-m2-test» where
   root := `Tests.Drivers.PolicySignDemoM2TestMain
   supportInterpreter := true

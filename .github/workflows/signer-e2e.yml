@@ -1,0 +1,50 @@
+name: Signer end-to-end (manual / weekly)
+
+# Whole-signature runs of `signCoreSmall` on fixed public vectors
+# (Tests/IP/Crypto/SignCoreSmallE2EJIT.lean, about 1.5e8 cycles each).
+# Too slow for per-PR CI; run by hand or weekly.  The log is uploaded as
+# an artifact named with the commit, so a reported result is tied to its SHA.
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 3 * * 1'
+
+jobs:
+  signer-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Elan
+        run: |
+          curl https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh -sSf | sh -s -- -y
+          echo "$HOME/.elan/bin" >> $GITHUB_PATH
+
+      - name: Resolve Lean toolchain
+        run: elan default $(cat lean-toolchain)
+
+      - name: Build cdc_runner.so (runtime dlopen target)
+        run: make -C c_src/cdc cdc_runner.so
+
+      - name: Expected values from the independent Python reference
+        run: python3 -I scripts/crypto/secp256k1_sign_ref.py | tee signer-e2e-reference.txt
+
+      - name: Build
+        run: lake build sign-core-small-e2e-jit
+
+      - name: Run (bounded inside the test; job timeout as a backstop)
+        run: |
+          set -o pipefail
+          echo "commit ${GITHUB_SHA}" | tee signer-e2e.log
+          timeout 12000 lake exe sign-core-small-e2e-jit 2>&1 | tee -a signer-e2e.log
+
+      - name: Keep the log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: signer-e2e-${{ github.sha }}
+          path: |
+            signer-e2e.log
+            signer-e2e-reference.txt
