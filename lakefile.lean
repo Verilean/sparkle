@@ -821,6 +821,12 @@ lean_exe «circuit-seq-test» where
   root := `Tests.Drivers.CircuitSeqTestMain
   supportInterpreter := true
 
+-- C-style programs (gcd, shift-add multiply, isqrt, Collatz) in
+-- `circuit seq do`, checked against Lean models of the C functions.
+lean_exe «circuit-seq-c-test» where
+  root := `Tests.Drivers.CircuitSeqCTestMain
+  supportInterpreter := true
+
 -- Sim + synth check for the HList-based generic `runCircuitH`
 -- — the sole register-DSL helper after the per-arity
 -- `runCircuit{1..4}` were removed.  Covers N=1..4 plus
