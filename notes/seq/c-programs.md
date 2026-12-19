@@ -7,8 +7,19 @@ Status: work note (Issue sparkle-seq-clight). Examples: Tests/CircuitSeqCTest.le
 Four C functions written statement by statement in `circuit seq do`: Euclid's GCD by subtraction,
 shift-and-add multiplication, integer square root by counting, and the Collatz step count.
 Each is checked against a Lean model of the C function on the value AND the cycle the value appears
-(20 cases: 5 gcd, 5 mul, 6 isqrt, 4 Collatz; up to 254 loop iterations). `#synthesizeVerilog` emits a
+(29 cases: 7 gcd, 7 mul, 9 isqrt, 6 Collatz; up to 255 loop iterations). `#synthesizeVerilog` emits a
 Verilog module for each.
+
+Contract: C `uintN_t` arithmetic, every value modulo 2^N after each operation, the same as `BitVec N`.
+The models compute on `Nat` and reduce modulo 2^N where the C code wraps, and return `none` when their
+fuel runs out; such a case fails the test (it is not a finished C run). Domains: gcd needs `a, b > 0`;
+isqrt holds for every 16-bit `n` (the loop test is written so it is exact in 16 bits, see the source
+comment; boundary cases 65024, 65025, 65535); mul is the product modulo 2^16 (cases 256*256 and
+65535*65535 wrap); Collatz is the 16-bit wrapping program (case 21845 wraps `3n+1` to 0), which equals the
+true Collatz count only while `3n+1 < 2^16`. These hold for the tested inputs, not proved for all inputs.
+
+Latency: the `result` register starts at all ones, a value no case expects, so "all ones at `s+3+k`, the
+result from `s+4+k`" checks the cycle also for results equal to 0.
 
 The translation is mechanical:
 
@@ -21,7 +32,8 @@ The translation is mechanical:
 | `if (c) A else B` inside the loop body | `if` inside the `step` |
 | `return e` | `result <~ e` in the last `step`, `return result` |
 
-Timing: start at cycle `s`, `k` iterations → result visible at `s + 4 + k`.
+Timing: start at cycle `s`, `k` iterations → result visible at `s + 4 + k` (for these programs: a load
+`step`, a single-`step` loop body, a publish `step`).
 
 ## 2. Limits met while writing them (on #138 at cbba5016)
 
@@ -35,18 +47,28 @@ Timing: start at cycle `s`, `k` iterations → result visible at `s + 4 + k`.
   rewritten, since a `step` is simultaneous.
 - No arrays/pointers (no memory access in a `step` was tried), no function calls, no `for`/`break`/
   `continue`, no early `return`.
+- Width overflow is easy to miss. A first version of isqrt tested `(r+1)^2 < n+1`, which is wrong at
+  `n = 65535` (`n+1` wraps to 0; the circuit published 0, the square root is 255). Review found it; the
+  boundary cases now cover it.
 
 ## 3. A Clight-subset front end: what it would need
 
 1. A C subset AST: integer locals with fixed widths, assignment, `if`, `while`, `return`; later
    arrays as `Signal.memory` ports.
-2. Scheduling: sequential C assignments → `step`s. The simple rule is one assignment per cycle;
+2. Arithmetic: C's integer promotions (operands narrower than `int` are computed in `int`), the
+   conversion back on assignment (truncation modulo 2^N for unsigned), comparisons after promotion, and
+   what is refused (signed overflow is undefined in C; division by zero). The lowering must pick widths
+   so that the circuit computes the promoted value, e.g. a 32-bit temporary for `(r+1)*(r+1)`.
+3. Termination: the source program may not end. The model is fuel-bounded; a fuel-exhausted model run is
+   "unknown", never a result. A theorem would be stated for runs that end within the fuel, plus the
+   cycle count.
+4. Scheduling: sequential C assignments → `step`s. The simple rule is one assignment per cycle;
    grouping independent assignments into one `step` (no read-after-write between them) is an
    optimisation with a clear correctness condition.
-3. Semantics and proof: a Lean model of the subset (big-step, with fuel), and a theorem that the
+5. Semantics and proof: a Lean model of the subset (big-step, with fuel), and a theorem that the
    generated program's result register equals the model's result after the model's cycle count. The
    examples above check this by simulation per input; the theorem would make it hold for every input.
-4. Memory: one read/write port per `step` per array, the same limits as `Signal.memory`.
+6. Memory: one read/write port per `step` per array, the same limits as `Signal.memory`.
 
 Proposed first unit if wanted: the AST + one-assignment-per-cycle lowering + the simulation check
 against the C model for these four programs, without the general theorem.
