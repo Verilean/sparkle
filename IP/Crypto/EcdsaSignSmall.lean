@@ -185,9 +185,10 @@ def nBv258 : BitVec 258 := BitVec.ofNat 258 Sparkle.IP.Crypto.Secp256k1ECDSA.n
     in 272-bit (17×16) registers that ROTATE 16 bits/cycle so each word reaches
     the ALU's fixed low slot with no wide select mux; only the ×2 doubling is a
     (free) 1-bit whole-register shift.  Per multiplier bit: DBL (1 cyc) →
-    reduce (17, +17 restore-on-borrow) → add (17) → reduce (17,+17).  Conditional
-    reduce = subtract m, and only if it borrowed (acc<m) add m back.  ~22k
-    cyc/mul → ~a few seconds/sign; every op is a shift/16-bit add. -/
+    reduce (17+17) → add (17) → reduce (17+17).  Reduce = subtract m, then
+    ALWAYS run the restore pass, adding m on borrow and 0 otherwise, so a mul
+    takes 256·86 cycles whatever its operands (constant time).  Every op is a
+    shift/16-bit add. -/
 @[hardware_module] def wMulModWS {dom : DomainConfig}
     (start : Signal dom Bool) (aIn bIn : Signal dom (BitVec 256))
     (modBv : Signal dom (BitVec 258)) :
@@ -201,10 +202,12 @@ def nBv258 : BitVec 258 := BitVec.ofNat 258 Sparkle.IP.Crypto.Secp256k1ECDSA.n
     let wcR  ← Signal.reg (0#5)        -- word counter 0..16
     let biR  ← Signal.reg (0#9)        -- bit counter 0..255
     let cR   ← Signal.reg (0#1)        -- carry/borrow between words
+    let brR  ← Signal.reg false        -- the last SUB pass borrowed (restore adds m)
     let runR ← Signal.reg false
     let doneR ← Signal.reg false
 
     let acc := (accR : Signal dom (BitVec 272))
+    let brSig := (brR : Signal dom Bool)
     let aSig := (aR : Signal dom (BitVec 272))
     let mSig := (mR : Signal dom (BitVec 272))
     let bSig := (bR : Signal dom (BitVec 256))
@@ -228,7 +231,8 @@ def nBv258 : BitVec 258 := BitVec.ofNat 258 Sparkle.IP.Crypto.Secp256k1ECDSA.n
     let accW := (acc.map (fun v => BitVec.extractLsb' 0 16 v) : Signal dom (BitVec 16))
     let mW   := (mSig.map (fun v => BitVec.extractLsb' 0 16 v) : Signal dom (BitVec 16))
     let aW   := (aSig.map (fun v => BitVec.extractLsb' 0 16 v) : Signal dom (BitVec 16))
-    let opW  := (Signal.mux phAdd (Signal.mux bMsb aW (Signal.pure 0#16)) mW : Signal dom (BitVec 16))
+    let resOp := (Signal.mux (isSub ||| brSig) mW (Signal.pure 0#16) : Signal dom (BitVec 16))
+    let opW  := (Signal.mux phAdd (Signal.mux bMsb aW (Signal.pure 0#16)) resOp : Signal dom (BitVec 16))
     let accW17 := (accW.map (fun v => BitVec.append (0#1) v) : Signal dom (BitVec 17))
     let opW17  := (opW.map (fun v => BitVec.append (0#1) v) : Signal dom (BitVec 17))
     let c17    := (cSig.map (fun v => BitVec.append (0#16) v) : Signal dom (BitVec 17))
@@ -255,14 +259,13 @@ def nBv258 : BitVec 258 := BitVec.ofNat 258 Sparkle.IP.Crypto.Secp256k1ECDSA.n
 
     -- next-phase logic.
     let borrow := (cNext === 1#1 : Signal dom Bool)
-    let bitDone := ((· || ·) <$> ((phS2 &&& lastWord) &&& (~~~borrow))
-                             <*> (phR2 &&& lastWord) : Signal dom Bool)
+    let bitDone := (phR2 &&& lastWord : Signal dom Bool)
     let phNext :=
       Signal.mux phDbl (Signal.pure 1#3)
-      <| Signal.mux phS1 (Signal.mux lastWord (Signal.mux borrow (Signal.pure 2#3) (Signal.pure 3#3)) (Signal.pure 1#3))
+      <| Signal.mux phS1 (Signal.mux lastWord (Signal.pure 2#3) (Signal.pure 1#3))
       <| Signal.mux phR1 (Signal.mux lastWord (Signal.pure 3#3) (Signal.pure 2#3))
       <| Signal.mux phAdd (Signal.mux lastWord (Signal.pure 4#3) (Signal.pure 3#3))
-      <| Signal.mux phS2 (Signal.mux lastWord (Signal.mux borrow (Signal.pure 5#3) (Signal.pure 0#3)) (Signal.pure 4#3))
+      <| Signal.mux phS2 (Signal.mux lastWord (Signal.pure 5#3) (Signal.pure 4#3))
         (Signal.mux phR2 (Signal.mux lastWord (Signal.pure 0#3) (Signal.pure 5#3)) (Signal.pure 0#3))
 
     let finish := (bitDone &&& lastBit : Signal dom Bool)
@@ -290,6 +293,7 @@ def nBv258 : BitVec 258 := BitVec.ofNat 258 Sparkle.IP.Crypto.Secp256k1ECDSA.n
     cR <~ Signal.mux start (Signal.pure 0#1)
             (Signal.mux (phDbl ||| (wordPh &&& lastWord)) (Signal.pure 0#1)
               (Signal.mux wordPh cNext cSig))
+    brR <~ Signal.mux (isSub &&& lastWord) borrow brSig
     runR <~ Signal.mux start (Signal.pure true) (Signal.mux finish (Signal.pure false) runSig)
     doneR <~ finish
 
@@ -846,6 +850,16 @@ def addIP : List UInstr :=
   , (2, 18, 63, 0), (2, 23, 63, 1), (2, 26, 63, 2)   -- writeback X3,Y3,Z3 → acc
   , (7, 0, 0, 0) ]
 
+/-- `addIP` with the writeback replaced, so all three add-phase programs take the
+    same time: `addCopyIP` loads base into acc (first set bit), `addDummyIP`
+    leaves acc untouched (clear bit) by writing r27..r29. -/
+def addCopyIP : List UInstr :=
+  addIP.take 29 ++ [ (2, 3, 63, 0), (2, 4, 63, 1), (2, 5, 63, 2), (7, 0, 0, 0) ]
+def addDummyIP : List UInstr :=
+  addIP.take 29 ++ [ (2, 18, 63, 27), (2, 23, 63, 28), (2, 26, 63, 29), (7, 0, 0, 0) ]
+-- The ladder is constant-time only while these stay the same length as `addIP`.
+example : addCopyIP.length = addIP.length ∧ addDummyIP.length = addIP.length := by decide
+
 /-- Copy base into acc (for the first set bit).  (4 instr.) -/
 def copyIP : List UInstr :=
   [ (2, 3, 63, 0), (2, 4, 63, 1), (2, 5, 63, 2), (7, 0, 0, 0) ]
@@ -875,7 +889,7 @@ def sProg : List UInstr := [ (2,0,63,36), (1,35,40,11), (4,41,11,11), (1,36,11,3
 /-- Combined ROM: point ops, exp subroutines, then the sign programs. -/
 def ladderRom : List UInstr :=
   dblIP ++ addIP ++ copyIP ++ sqrP ++ mulPp ++ sqrN ++ mulNn
-  ++ prepProg ++ affineProg ++ prepKProg ++ sProg
+  ++ prepProg ++ affineProg ++ prepKProg ++ sProg ++ addCopyIP ++ addDummyIP
 
 def offDBL : Nat := 0
 def offADD : Nat := dblIP.length
@@ -888,6 +902,10 @@ def offPREP : Nat := offMULN + mulNn.length
 def offAFFINE : Nat := offPREP + prepProg.length
 def offPREPK : Nat := offAFFINE + affineProg.length
 def offS : Nat := offPREPK + prepKProg.length
+def offADDCP : Nat := offS + sProg.length
+def offADDDM : Nat := offADDCP + addCopyIP.length
+/-- The HALT of `copyIP`: an empty program, the dummy step of public-exponent loops. -/
+def offHALT : Nat := offCOPY + 3
 
 /-- The shared micro-engine with the ladder ROM baked in, as a
     `@[hardware_module]` so the ladder controller instantiates it once
@@ -916,10 +934,11 @@ instance {dom : DomainConfig} :
 
 /-- Unified controller owning the *single* shared micro-engine.  Two modes:
 
-    * **loop** (`isLoop`): MSB-first square-and-multiply over the 256-bit
-      `scalar`, using offsets `offSq`/`offMu`/`offCp` (square each bit, multiply
-      on set bits, copy base→acc on the first set bit).  Drives the EC ladder
-      and Fermat inversion.
+    * **loop** (`isLoop`): MSB-first square-and-multiply-always over the 256-bit
+      `scalar`.  Every bit runs `offSq` then one of `offMu` (set bit), `offCp`
+      (first set bit: base→acc) or `offDm` (clear bit, result discarded), so
+      with equal-length programs the time does not depend on the scalar.
+      Drives the EC ladder and Fermat inversion.
     * **single** (`!isLoop`): run the straight-line program at `singleProg`
       once, to completion — the short affine / r / s sequences.
 
@@ -931,7 +950,7 @@ instance {dom : DomainConfig} :
     Signal fields, enabling the multi-output projection). -/
 @[hardware_module] def opCtrl {dom : DomainConfig}
     (isLoop : Signal dom Bool) (singleProg : Signal dom (BitVec 8))
-    (offSq offMu offCp : Signal dom (BitVec 8))
+    (offSq offMu offCp offDm : Signal dom (BitVec 8))
     (opStart : Signal dom Bool)
     (extLoadEn : Signal dom Bool) (extLoadAddr : Signal dom (BitVec 6))
     (extLoadData : Signal dom (BitVec 256))
@@ -966,17 +985,12 @@ instance {dom : DomainConfig} :
     let goSingle := (goStart &&& (~~~isLoop) : Signal dom Bool)
     let kMsb := ((fun k => BitVec.extractLsb' 255 1 k) <$> kSig : Signal dom (BitVec 1))
     let bit := (kMsb === 1#1)
-    let notInf := (~~~accInf : Signal dom Bool)
 
     -- ===== drive the shared micro-engine =====
-    -- Loop: square in sq-issue (unless acc=∞); multiply/copy in mul-issue only
-    -- when the bit is set.  Single: issue `singleProg` in single-issue.
-    let engRunStart :=
-      ((· || ·) <$>
-        (((· || ·) <$> (cDblIssue &&& notInf)
-                   <*> (cAddIssue &&& bit)) : Signal dom Bool)
-        <*> cSngIssue : Signal dom Bool)
-    let addProg := (Signal.mux accInf offCp offMu : Signal dom (BitVec 8))
+    -- Loop: always square, then always run an add-phase program (a square of
+    -- acc=∞ is overwritten by the later copy).  Single: issue `singleProg`.
+    let engRunStart := ((cDblIssue ||| cAddIssue) ||| cSngIssue : Signal dom Bool)
+    let addProg := (Signal.mux bit (Signal.mux accInf offCp offMu) offDm : Signal dom (BitVec 8))
     let loopProg := (Signal.mux cDblIssue offSq addProg : Signal dom (BitVec 8))
     let engProgStart := (Signal.mux cSngIssue singleProg loopProg : Signal dom (BitVec 8))
     let engLoadEn := (cIdle &&& extLoadEn : Signal dom Bool)
@@ -990,11 +1004,9 @@ instance {dom : DomainConfig} :
       Signal.mux cDone (Signal.pure (BitVec.ofNat 4 0) : Signal dom (BitVec 4))
       <| Signal.mux goLoop (Signal.pure (BitVec.ofNat 4 1) : Signal dom (BitVec 4))
       <| Signal.mux goSingle (Signal.pure (BitVec.ofNat 4 7) : Signal dom (BitVec 4))
-        (Signal.mux cDblIssue
-           (Signal.mux accInf (Signal.pure (BitVec.ofNat 4 3) : Signal dom (BitVec 4)) (Signal.pure (BitVec.ofNat 4 2) : Signal dom (BitVec 4)))
+        (Signal.mux cDblIssue (Signal.pure (BitVec.ofNat 4 2) : Signal dom (BitVec 4))
            (Signal.mux (cDblWait &&& engHalted) (Signal.pure (BitVec.ofNat 4 3) : Signal dom (BitVec 4))
-             (Signal.mux cAddIssue
-                (Signal.mux bit (Signal.pure (BitVec.ofNat 4 4) : Signal dom (BitVec 4)) (Signal.pure (BitVec.ofNat 4 5) : Signal dom (BitVec 4)))
+             (Signal.mux cAddIssue (Signal.pure (BitVec.ofNat 4 4) : Signal dom (BitVec 4))
                 (Signal.mux (cAddWait &&& engHalted) (Signal.pure (BitVec.ofNat 4 5) : Signal dom (BitVec 4))
                   (Signal.mux cNext
                      (Signal.mux atLastBit (Signal.pure (BitVec.ofNat 4 6) : Signal dom (BitVec 4)) (Signal.pure (BitVec.ofNat 4 1) : Signal dom (BitVec 4)))
@@ -1028,7 +1040,7 @@ def ladderCtrl {dom : DomainConfig}
     LadderOut dom :=
   let o := opCtrl (Signal.pure true) (Signal.pure 0#8)
     (Signal.pure (BitVec.ofNat 8 offDBL)) (Signal.pure (BitVec.ofNat 8 offADD))
-    (Signal.pure (BitVec.ofNat 8 offCOPY))
+    (Signal.pure (BitVec.ofNat 8 offADDCP)) (Signal.pure (BitVec.ofNat 8 offADDDM))
     ladderStart extLoadEn extLoadAddr extLoadData scalarLoadEn scalarIn probeAddr
   { probeVal := o.probeVal, halted := (~~~o.busy : Signal dom Bool) }
 
@@ -1046,7 +1058,7 @@ def expCtrl {dom : DomainConfig}
   let offSq := (Signal.mux modN (Signal.pure (BitVec.ofNat 8 offSQRN)) (Signal.pure (BitVec.ofNat 8 offSQRP)) : Signal dom (BitVec 8))
   let offMu := (Signal.mux modN (Signal.pure (BitVec.ofNat 8 offMULN)) (Signal.pure (BitVec.ofNat 8 offMULP)) : Signal dom (BitVec 8))
   let o := opCtrl (Signal.pure true) (Signal.pure 0#8) offSq offMu (Signal.pure (BitVec.ofNat 8 offCOPY))
-    expStart extLoadEn extLoadAddr extLoadData scalarLoadEn scalarIn probeAddr
+    (Signal.pure (BitVec.ofNat 8 offHALT)) expStart extLoadEn extLoadAddr extLoadData scalarLoadEn scalarIn probeAddr
   { probeVal := o.probeVal, halted := (~~~o.busy : Signal dom Bool) }
 
 /-! ## Top-level sign orchestrator. -/
@@ -1118,7 +1130,11 @@ def nMinus2Bv : BitVec 256 := BitVec.ofNat 256 (Sparkle.IP.Crypto.Secp256k1ECDSA
     -- external loads pass through only while the whole signer is idle.
     let opLoadEn := (mIdle &&& extLoadEn : Signal dom Bool)
 
-    let op := opCtrl opIsLoop opSingleProg opOffSq opOffMu (Signal.pure (BitVec.ofNat 8 offCOPY))
+    let opOffCp :=
+      (Signal.mux phL (Signal.pure (BitVec.ofNat 8 offADDCP)) (Signal.pure (BitVec.ofNat 8 offCOPY)) : Signal dom (BitVec 8))
+    let opOffDm :=
+      (Signal.mux phL (Signal.pure (BitVec.ofNat 8 offADDDM)) (Signal.pure (BitVec.ofNat 8 offHALT)) : Signal dom (BitVec 8))
+    let op := opCtrl opIsLoop opSingleProg opOffSq opOffMu opOffCp opOffDm
       opStart opLoadEn extLoadAddr extLoadData opScalarLoadEn opScalarIn probeAddr
     let opBusy := op.busy
 

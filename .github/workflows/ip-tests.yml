@@ -148,6 +148,7 @@ jobs:
               done-hw-jit-harness-test sha256-block-done-hw-jit-test
               sha256-stream-done-hw-jit-test hmac-sha256-done-hw-jit-test
               keccak256-sponge-done-hw-jit-test rfc6979-done-hw-jit-test
+              mul-mod-ws-timing-hw-jit-test
 
           # Cycle-accurate JIT co-sim of the remaining crypto cores (batch 3).
           # NOT in CI: fp381-mont-hw-jit-probe (JIT wide-multiply limitation), g2-point-hw-jit-test
