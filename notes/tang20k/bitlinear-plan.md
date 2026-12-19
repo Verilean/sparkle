@@ -1,6 +1,6 @@
 # Tang Nano 20K ternary matrix–vector unit: inventory and design contract
 
-Status: design for review, revision 3 after reviews of 2e85247d and cb19d6b5 (Issue
+Status: design frozen at 71c8e3f6 (reviewer), with two wording fixes; revision 3 after reviews of 2e85247d and cb19d6b5 (Issue
 sparkle-tang20k-bitlinear-plan, milestone sparkle-tang20k-bitlinear). §2 was accepted; §3 and §4 are
 revised.
 Base: main 5818b146. Paths below are on main.
@@ -120,8 +120,8 @@ The device handles one transaction at a time: **Receive → Check → Execute �
 - **Receive (Hunt/Collect).** In Hunt every byte other than `A5` is dropped. After `A5` it reads cmd and
   the two length bytes. If cmd is unknown, or the length is not the fixed length of cmd (so never more
   than 66), the frame is refused at once: the device collects nothing more and goes to *Drain*. Otherwise
-  it collects the payload and `sum` into the 66-byte receive buffer; nothing else is written while
-  receiving.
+  it collects the payload into the 66-byte receive buffer and `sum` into a separate register (a running
+  sum is compared with it); nothing else is written while receiving.
 - **Timeout.** If no byte arrives for 2 ms (27,000 cycles; about 23 byte times) in the middle of a frame,
   the partial frame is dropped silently and the device returns to Hunt.
 - **Check.** checksum, offset and preconditions are checked on the buffer (cmd and length were checked
@@ -194,7 +194,8 @@ brought to the user with the measurements.
     a restart at offset 0 in the middle, RUN in the middle of a load (`no weights`), reset in the middle
     — none validates old or partial weights;
   - error recovery: right after a `bad checksum`, `bad offset`, `bad length` and `unknown cmd` response,
-    a correct frame sent at once is accepted; an oversized length and a truncated frame are drained;
+    a correct frame sent at once is accepted; an oversized length is drained (Drain, then `bad length`); a truncated frame is dropped
+    silently after the 2 ms timeout and the device is back in Hunt;
   - transactions: bytes sent during compute/send are dropped and do not corrupt the response; a RUN
     response is sent once; READ_Y before any RUN, after reset and after a new load gives `no result`;
     repeated RUNs and a weight change between RUNs.
