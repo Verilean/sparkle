@@ -288,6 +288,15 @@ jobs:
           restore-keys: |
             lake-build-${{ runner.os }}-${{ hashFiles('lake-manifest.json', 'lean-toolchain') }}-
 
+      - name: Tang20K host reference vs Lean reference (bitnet group only)
+        # The Python reference of host/tang20k/matvec.py must agree with the
+        # Lean `matvecList` on the vectors the Lean side prints.
+        if: matrix.group == 'bitnet'
+        run: |
+          lake build tang20k-matvec-vectors
+          lake exe tang20k-matvec-vectors > tang20k-vectors.txt
+          python3 -I host/tang20k/matvec.py selftest tang20k-vectors.txt
+
       - name: Build + run group ${{ matrix.group }}
         # Disable GitHub Actions' default `-eo pipefail` so that
         # SIGPIPE during streaming log output (which earlier CI

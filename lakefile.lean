@@ -1689,6 +1689,11 @@ lean_exe «tang20k-matvec-proto-test» where
   root := `Tests.Drivers.Tang20KMatVecProtoTestMain
   supportInterpreter := true
 
+-- Test vectors of the Lean reference for the Python host reference (ip-tests.yml, bitnet group).
+lean_exe «tang20k-matvec-vectors» where
+  root := `Tests.Drivers.Tang20KMatVecVectorsMain
+  supportInterpreter := true
+
 lean_exe «golden-compare-test» where
   root := `Tests.Synthesis.GoldenCompare
   supportInterpreter := true
