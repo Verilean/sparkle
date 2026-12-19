@@ -1,6 +1,7 @@
 # Tang Nano 20K ternary matrix–vector unit: inventory and design contract
 
-Status: design for review (Issue sparkle-tang20k-bitlinear-plan, milestone sparkle-tang20k-bitlinear).
+Status: design for review, revision 2 after review of 2e85247d (Issue sparkle-tang20k-bitlinear-plan,
+milestone sparkle-tang20k-bitlinear). §2 was accepted; §3 and §4 are revised.
 Base: main 5818b146. Paths below are on main.
 
 Goal: a PC sends a 64×64 ternary weight matrix and a 64-element signed 8-bit vector over UART; the
@@ -30,7 +31,7 @@ and route. Out of scope at first: CUDA compatibility, a full LLM, SDRAM.
 - The signer's UART on the board is hand-written Verilog, not `uartRxHW`/`uartTxHW`. The Sparkle UART
   blocks are tested in simulation only; they have not run on the 20K.
 - Host→FPGA multi-byte transfer through the BL616 bridge was **flaky** in the signer work (single bytes
-  reliable, 32-byte sends sometimes lost). Weight upload is 1 KiB, so this is the main risk (§4.3).
+  reliable, 32-byte sends sometimes lost). Weight upload is 1 KiB, so this is the main risk (§4.5).
 - No weight-loading protocol over UART exists; no BitNet design for the Tang Nano exists.
 
 ### 1.3 Estimates only (not inherited)
@@ -48,45 +49,114 @@ yosys/nextpnr reports and board runs at the recorded SHA.
   +1 · −128 = −128), so y[i] ∈ [−8192, 8192]. +8192 does not fit in signed 14-bit (max 8191) and needs
   15 bits; **y is a signed 16-bit value** and the accumulator is 16-bit. Sign extension 8→16 before add/subtract. No overflow is possible (to be proved, §5).
 - Output order: y[0..63], little-endian 16-bit two's complement.
+- **Spec over codes.** The spec takes the 2-bit codes, not ternary values:
+  `decode : Fin 4 → Int`, `0 ↦ −1, 1 ↦ 0, 2 ↦ +1, 3 ↦ 0`, and `x : Fin 64 → Int` with the premise
+  `−128 ≤ x[j] ≤ 127` (the device receives bytes, so every x it sees satisfies it). For codes in
+  {0, 1, 2} this is the ternary product; code 3 is the extension "decodes to 0", stated once in the
+  spec, the Python reference and the device. The host tool refuses to send code 3; a test sends it
+  anyway to check the extension.
 
 ## 3. Hardware contract
 
 - Clock: rPLL 13.5 MHz as in the signer (known to route); a higher clock only after measurement.
-- Storage: weights 4096 × 2 bit = 8 Kib in one `Signal.memory` (sync read, expected BSRAM); x 64 × 8;
-  y 64 × 16 (registers or a small memory; decided by fit).
-- Compute: one MAC per cycle, row-major: for each i, acc := 0; for j: acc ± sx[j]; store y[i].
-  Cycle count of one run = 4096 MACs + per-row overhead + start/finish, fixed and reported by the
-  device (a cycle counter latched at done). Parallel lanes only after the 1-MAC version is on the board.
-- State: `weightsValid` (cleared by reset, set by a complete weight load), `busy` while computing.
-- Reset: power-on reset counter + the reset button (pin 88) clear `weightsValid` and the state machine.
+- Storage:
+  - weights: 1024 × 8 bit, one byte = 4 codes (code of column `4q + r` in bits `2r+1..2r`), row-major
+    (row i, bytes 16i .. 16i+15), one `Signal.memory` with synchronous read. Whether it lands in BSRAM
+    is a result of the fit step, not assumed here;
+  - x: 64 × 8 bit, written by RUN, read combinationally (registers or LUT RAM, decided by fit);
+  - y: 64 × 16 bit; a 64-byte receive buffer for one chunk (§4.3).
+- Compute, one MAC per cycle, row-major, sync-read RAM pipelined one ahead. With `m = 64i + j` the MAC
+  index (0 ≤ m < 4096) and `c` the cycle after the compute start:
+
+  | cycle | RAM address issued | RAM data valid | accumulator update | y write |
+  |---|---|---|---|---|
+  | c = 0 | byte ⌊0/4⌋ | – | – | – |
+  | c = m + 1, 0 ≤ m < 4095 | byte ⌊(m+1)/4⌋ | byte ⌊m/4⌋ | j = 0: acc := t(m); else acc := acc + t(m) | – |
+  | c = m + 1 with j = 63 | (as above) | | acc + t(m) is the row result | y[i] := acc + t(m) at the same edge |
+  | c = 4096 | – | byte 1023 | last MAC (row 63) | y[63] |
+  | c = 4097 | – | – | – | done, cycle counter latched |
+
+  `t(m) = decode(code(m)) · sext16(x[j])`, computed as add, subtract or keep. Starting each row with
+  `acc := t(m)` instead of clearing first keeps one MAC per cycle across row boundaries. So a run takes
+  4097 cycles from the compute start to `done` (to be confirmed by simulation; the device reports its
+  own count).
+- State: `weightsValid`, `loadNext` (next expected offset, or "no load in progress"), `resultValid`.
+  - reset (power-on counter or the button, pin 88): `weightsValid := 0`, no load in progress,
+    `resultValid := 0`, the protocol in Hunt (§4.2);
+  - a LOAD_W at offset 0 starts a load: `weightsValid := 0`, `resultValid := 0`;
+  - the last chunk of a load (offset 1008 accepted, so 1024 bytes in order): `weightsValid := 1`;
+  - a RUN that completes: `resultValid := 1`.
 
 ## 4. Host protocol (UART 115200 8-N-1)
 
 ### 4.1 Frames
 
-Host → device: `0xA5 cmd len_lo len_hi payload[len] sum` with `sum` = 8-bit sum of cmd, len bytes and
-payload. Device → host: `0x5A status cmd len_lo len_hi payload[len] sum`.
+Host → device: `A5 cmd len_lo len_hi payload[len] sum`; device → host: `5A status cmd len_lo len_hi
+payload[len] sum`. In both, `sum` is the 8-bit sum of every byte after the first (`cmd`/`status`, `cmd`,
+the two length bytes and the payload). Payloads are not escaped: `A5` and `5A` may appear inside a
+payload; frames are delimited by the length (§4.2).
 
-| cmd | payload | device action | response payload |
+| cmd | request payload | device action (only if the frame is valid, §4.2) | response payload |
 |---|---|---|---|
-| `0x01` ID | – | – | magic, version, rows, cols |
-| `0x02` LOAD_W chunk | offset (2 B, in bytes) + up to 64 B of codes (4 codes per byte, LSB first, row-major) | write the chunk; after the last byte of the matrix set `weightsValid` | bytes received so far |
-| `0x03` RUN | 64 B x | store x, compute, return y | 128 B y, then 4 B cycle count |
-| `0x04` READ_Y | – | – | 128 B y of the last run |
+| `01` ID | 0 B | none | 6 B: magic `B1 7A`, version, rows 64, cols 64, chunk size 64 |
+| `02` LOAD_W | 66 B: offset (2 B LE, a multiple of 64, < 1024) + 64 B codes | see §4.3 | 2 B: the next expected offset after this frame (`FFFF` = no load in progress) |
+| `03` RUN | 64 B: x[0..63] as signed bytes | needs `weightsValid`; store x, compute, store y | 132 B: y (128 B), cycle count (4 B LE) |
+| `04` READ_Y | 0 B | needs `resultValid` | 132 B: y and cycle count of the last completed RUN |
 
-Status: `0x00` ok, `0x01` bad checksum, `0x02` bad length/offset, `0x03` unknown cmd, `0x04` no weights
-(RUN before a complete LOAD_W), `0x05` busy. A frame with an error changes no state. Bytes received while
-`busy` are answered with `busy` after the run (no queueing). A new LOAD_W at any idle time replaces the
-weights; later RUNs use the new ones. `weightsValid` is cleared at the first chunk of a new load and set
-again when the last chunk arrives, so a half-loaded matrix is never used.
+Status: `00` ok, `01` bad checksum, `02` bad length (not the fixed length of the command), `03` bad
+offset (§4.3), `04` unknown cmd, `05` no weights, `06` no result. For every status other than `00` the
+response payload is empty except for LOAD_W, which always returns the next expected offset.
 
-### 4.2 Timing to report
+Sizes on the line: RUN = 69 B out + 138 B back; LOAD_W = 71 B out + 8 B back per chunk, 16 chunks;
+ID = 5 B out + 12 B back.
 
-- transfer: host wall time for LOAD_W (1 KiB + framing) and for each RUN (64 B out, 133 B back);
-  at 115200 8-N-1 that is about 90 ms and 17 ms of line time — dominant over compute;
-- compute: the device cycle count (expected about 4096 + overhead cycles, ≈ 0.3 ms at 13.5 MHz).
+### 4.2 Receiving, one transaction at a time
 
-### 4.3 Link risk and the first board step
+The device handles one transaction at a time: **Receive → Check → Execute → Send → Receive**.
+
+- **Receive (Hunt/Collect).** In Hunt every byte other than `A5` is dropped. After `A5` it collects
+  cmd and length; a length above 66 or not the fixed length of `cmd` is answered with `bad length`
+  after the line has been idle (below). The payload goes into the 66-byte receive buffer; nothing else
+  is written while receiving.
+- **Timeout and resync.** If no byte arrives for 2 ms (27,000 cycles; about 23 byte times) in the middle
+  of a frame, the partial frame is dropped silently and the device returns to Hunt. After a frame that
+  is answered with an error, the device also waits for 2 ms of idle line before Hunt, so the rest of a
+  corrupted frame is not read as a new one.
+- **Check.** checksum, length, command, offset and preconditions are checked on the buffer. On any error
+  nothing in weights, x, y, `weightsValid`, `loadNext` or `resultValid` changes, and an error response
+  is sent.
+- **Execute.** Only now are weights/x/y and the flags written (a chunk commit is 64 writes; a RUN is the
+  compute of §3).
+- **Send.** The response frame is sent in full.
+- **During Check/Execute/Send, received bytes are dropped** (no queue, no answer). The host must wait
+  for the response to a frame (or for a timeout of its own, e.g. 1 s) before sending the next frame.
+  A host that times out waits at least 2 ms of silence and retries; RUN and READ_Y are safe to repeat,
+  LOAD_W is made safe by §4.3.
+- A RUN response is sent once; a repeated RUN computes again (same x, same weights → same y).
+
+### 4.3 Weight upload: order and completeness
+
+- A load is a sequence of 16 chunks at offsets 0, 64, …, 960, in this order.
+- Offset 0 always starts a new load (also in the middle of another one): `weightsValid := 0`,
+  `resultValid := 0`, the chunk is committed, `loadNext := 64`.
+- A chunk at offset `o ≠ 0` is committed only if a load is in progress and `o = loadNext`; then
+  `loadNext := o + 64`, and when `o = 960` the load ends: `weightsValid := 1`, `loadNext := none`.
+- Any other offset (a gap, a jump ahead, a repeated chunk, or `o ≠ 0` with no load in progress) is
+  answered with `bad offset`, nothing is written, and the response carries `loadNext`.
+- Host rule: send chunk `o`; on `ok` continue with the returned offset; on `bad offset` continue from the
+  returned `loadNext` (this covers a lost acknowledgement: the repeated chunk is refused and the host
+  moves on); on `FFFF` or any other error restart from offset 0.
+- So `weightsValid = 1` exactly when the 16 chunks of one load were committed in order since the last
+  offset-0 chunk; a reset, a new offset-0 chunk or an incomplete load never validates old or partial
+  weights.
+
+### 4.4 Timing to report
+
+- transfer: host wall time of a full LOAD_W (16 × (71 + 8) B, about 110 ms of line time at 11,520 B/s)
+  and of a RUN (207 B, about 18 ms);
+- compute: the device cycle count (expected 4097, about 0.3 ms at 13.5 MHz).
+
+### 4.5 Link risk and the first board step
 
 Chunked writes with a per-chunk acknowledgement keep each write short and let the host read only after
 its write finished (the FTDI/BL616 recipe in §1.1). The first board issue is a link test alone (echo
@@ -96,14 +166,21 @@ brought to the user with the measurements.
 
 ## 5. Reference, tests and proof boundary
 
-- **Lean spec** `matvecSpec : (Fin 64 → Fin 64 → Tern) → (Fin 64 → Int) → Fin 64 → Int` and an
-  executable reference on `Int`.
+- **Lean spec** `matvecSpec : (Fin 64 → Fin 64 → Fin 4) → (Fin 64 → Int) → Fin 64 → Int` (codes and
+  `decode` of §2), an executable reference on `Int`, and a lemma that for codes in {0, 1, 2} it is the
+  ternary product.
 - **Host reference**: an independent Python integer implementation (no numpy) used by the board script.
-- **Tests (simulation, CI)**: the core against the spec for fixed vectors (all zero; all +1 with x=127;
-  all −1 with x=−128 → +8192; alternating signs; code 11; identity-like patterns; random seeds),
-  repeated runs, weight change between runs, RUN without weights; the protocol layer driven by a
-  simulated UART bit stream from the same host encoder logic (Lean side), with bad checksum, bad
-  length, unknown command and busy.
+- **Tests (simulation, CI)**:
+  - core vs spec: all zero; all +1 with x = −128 (−8192) and x = 127; all −1 with x = −128 (+8192);
+    alternating signs; code 3; identity-like patterns; seeded random matrices; the cycle count;
+  - protocol, driven by a simulated UART bit stream: every status code; a bad frame leaves weights, x,
+    y and the three flags unchanged; truncated frame + timeout + resync; `A5` inside a payload;
+  - upload: in-order load validates; a gap, a jump ahead, a repeated chunk (lost acknowledgement),
+    a restart at offset 0 in the middle, RUN in the middle of a load (`no weights`), reset in the middle
+    — none validates old or partial weights;
+  - transactions: bytes sent during compute/send are dropped and do not corrupt the response; a RUN
+    response is sent once; READ_Y before any RUN, after reset and after a new load gives `no result`;
+    repeated RUNs and a weight change between RUNs.
 - **Proofs planned (small, per unit)**: the accumulator bound (no overflow in 16 bits for any W, x);
   the core's result after a run equals `matvecSpec` (a `Signal`-level theorem for the core, if it fits
   the unit; otherwise stated as not proved).
@@ -121,8 +198,9 @@ brought to the user with the measurements.
 
 ## 7. Split into issues (each ends in something checkable)
 
-1. **core**: Lean spec + reference; 64×64 core with `Signal.memory` weights, 16-bit accumulator, cycle
-   counter; simulation tests vs spec; the bound theorem. (No board.)
+1. **core**: Lean spec + reference; 64×64 core with the byte-wide sync-read weight memory, 16-bit
+   accumulator, cycle counter, the cycle table of §3; simulation tests vs spec; the bound theorem.
+   (No board.)
 2. **protocol**: frame parser/encoder on `uartRxHW`/`uartTxHW`, `weightsValid`/`busy`/status; simulated
    bit-stream tests including errors; Python host tool + independent Python reference (unit-tested
    against the Lean reference on shared vectors).
