@@ -48,7 +48,8 @@ Timing: start at cycle `s`, `k` iterations → result visible at `s + 4 + k` (fo
 - No arrays/pointers (no memory access in a `step` was tried), no function calls, no `for`/`break`/
   `continue`, no early `return`.
 - Width overflow is easy to miss. A first version of isqrt tested `(r+1)^2 < n+1`, which is wrong at
-  `n = 65535` (`n+1` wraps to 0; the circuit published 0, the square root is 255). Review found it; the
+  `n = 65535` (`n+1` wraps to 0, so the loop test is false at once and 0 is published; the square root is
+  255). Review found it by derivation, not by a run; the
   boundary cases now cover it.
 
 ## 3. A Clight-subset front end: what it would need
