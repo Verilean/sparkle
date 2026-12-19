@@ -1,7 +1,8 @@
 # Tang Nano 20K ternary matrix–vector unit: inventory and design contract
 
-Status: design for review, revision 2 after review of 2e85247d (Issue sparkle-tang20k-bitlinear-plan,
-milestone sparkle-tang20k-bitlinear). §2 was accepted; §3 and §4 are revised.
+Status: design for review, revision 3 after reviews of 2e85247d and cb19d6b5 (Issue
+sparkle-tang20k-bitlinear-plan, milestone sparkle-tang20k-bitlinear). §2 was accepted; §3 and §4 are
+revised.
 Base: main 5818b146. Paths below are on main.
 
 Goal: a PC sends a 64×64 ternary weight matrix and a 64-element signed 8-bit vector over UART; the
@@ -84,7 +85,7 @@ yosys/nextpnr reports and board runs at the recorded SHA.
   - reset (power-on counter or the button, pin 88): `weightsValid := 0`, no load in progress,
     `resultValid := 0`, the protocol in Hunt (§4.2);
   - a LOAD_W at offset 0 starts a load: `weightsValid := 0`, `resultValid := 0`;
-  - the last chunk of a load (offset 1008 accepted, so 1024 bytes in order): `weightsValid := 1`;
+  - the last chunk of a load (offset 960 accepted, so 1024 bytes in order): `weightsValid := 1`;
   - a RUN that completes: `resultValid := 1`.
 
 ## 4. Host protocol (UART 115200 8-N-1)
@@ -92,8 +93,8 @@ yosys/nextpnr reports and board runs at the recorded SHA.
 ### 4.1 Frames
 
 Host → device: `A5 cmd len_lo len_hi payload[len] sum`; device → host: `5A status cmd len_lo len_hi
-payload[len] sum`. In both, `sum` is the 8-bit sum of every byte after the first (`cmd`/`status`, `cmd`,
-the two length bytes and the payload). Payloads are not escaped: `A5` and `5A` may appear inside a
+payload[len] sum`. In both, `sum` is the 8-bit sum of every byte between the first byte and `sum`
+itself (`cmd` or `status cmd`, the two length bytes, the payload); `sum` is not included. Payloads are not escaped: `A5` and `5A` may appear inside a
 payload; frames are delimited by the length (§4.2).
 
 | cmd | request payload | device action (only if the frame is valid, §4.2) | response payload |
@@ -104,7 +105,9 @@ payload; frames are delimited by the length (§4.2).
 | `04` READ_Y | 0 B | needs `resultValid` | 132 B: y and cycle count of the last completed RUN |
 
 Status: `00` ok, `01` bad checksum, `02` bad length (not the fixed length of the command), `03` bad
-offset (§4.3), `04` unknown cmd, `05` no weights, `06` no result. For every status other than `00` the
+offset (§4.3), `04` unknown cmd, `05` no weights, `06` no result. Checks run in this order and the first
+failing one decides the status: unknown cmd (cmd not 01–04), bad length, bad checksum, bad offset, no
+weights / no result. For every status other than `00` the
 response payload is empty except for LOAD_W, which always returns the next expected offset.
 
 Sizes on the line: RUN = 69 B out + 138 B back; LOAD_W = 71 B out + 8 B back per chunk, 16 chunks;
@@ -114,24 +117,28 @@ ID = 5 B out + 12 B back.
 
 The device handles one transaction at a time: **Receive → Check → Execute → Send → Receive**.
 
-- **Receive (Hunt/Collect).** In Hunt every byte other than `A5` is dropped. After `A5` it collects
-  cmd and length; a length above 66 or not the fixed length of `cmd` is answered with `bad length`
-  after the line has been idle (below). The payload goes into the 66-byte receive buffer; nothing else
-  is written while receiving.
-- **Timeout and resync.** If no byte arrives for 2 ms (27,000 cycles; about 23 byte times) in the middle
-  of a frame, the partial frame is dropped silently and the device returns to Hunt. After a frame that
-  is answered with an error, the device also waits for 2 ms of idle line before Hunt, so the rest of a
-  corrupted frame is not read as a new one.
-- **Check.** checksum, length, command, offset and preconditions are checked on the buffer. On any error
-  nothing in weights, x, y, `weightsValid`, `loadNext` or `resultValid` changes, and an error response
-  is sent.
-- **Execute.** Only now are weights/x/y and the flags written (a chunk commit is 64 writes; a RUN is the
-  compute of §3).
-- **Send.** The response frame is sent in full.
-- **During Check/Execute/Send, received bytes are dropped** (no queue, no answer). The host must wait
-  for the response to a frame (or for a timeout of its own, e.g. 1 s) before sending the next frame.
-  A host that times out waits at least 2 ms of silence and retries; RUN and READ_Y are safe to repeat,
-  LOAD_W is made safe by §4.3.
+- **Receive (Hunt/Collect).** In Hunt every byte other than `A5` is dropped. After `A5` it reads cmd and
+  the two length bytes. If cmd is unknown, or the length is not the fixed length of cmd (so never more
+  than 66), the frame is refused at once: the device collects nothing more and goes to *Drain*. Otherwise
+  it collects the payload and `sum` into the 66-byte receive buffer; nothing else is written while
+  receiving.
+- **Timeout.** If no byte arrives for 2 ms (27,000 cycles; about 23 byte times) in the middle of a frame,
+  the partial frame is dropped silently and the device returns to Hunt.
+- **Check.** checksum, offset and preconditions are checked on the buffer (cmd and length were checked
+  on arrival), in the order of §4.1. On any error nothing in weights, x, y, `weightsValid`, `loadNext` or
+  `resultValid` changes, and the device goes to *Drain*.
+- **Drain (error path only).** The device waits until the line has been idle for 2 ms, measured from the
+  last received byte, dropping anything that arrives, then sends the error response. So the rest of a
+  corrupted or oversized frame is consumed before the answer, and the answer comes only on a quiet line.
+- **Execute.** Only on the success path: weights/x/y and the flags are written (a chunk commit is 64
+  writes; a RUN is the compute of §3).
+- **Send.** The response frame is sent in full. **When the last byte of any response has been sent, the
+  device is in Hunt**, on the success and the error path alike.
+- **Bytes received during Check, Execute and Send are dropped** (no queue, no answer). The host sends one
+  frame and waits for its response before sending the next; it may send the next frame as soon as the
+  response is complete, including right after an error response. If its own timeout (e.g. 1 s) expires
+  without a response, it waits 2 ms of silence and resends; RUN and READ_Y are safe to repeat, LOAD_W is
+  made safe by §4.3.
 - A RUN response is sent once; a repeated RUN computes again (same x, same weights → same y).
 
 ### 4.3 Weight upload: order and completeness
@@ -143,9 +150,15 @@ The device handles one transaction at a time: **Receive → Check → Execute �
   `loadNext := o + 64`, and when `o = 960` the load ends: `weightsValid := 1`, `loadNext := none`.
 - Any other offset (a gap, a jump ahead, a repeated chunk, or `o ≠ 0` with no load in progress) is
   answered with `bad offset`, nothing is written, and the response carries `loadNext`.
-- Host rule: send chunk `o`; on `ok` continue with the returned offset; on `bad offset` continue from the
-  returned `loadNext` (this covers a lost acknowledgement: the repeated chunk is refused and the host
-  moves on); on `FFFF` or any other error restart from offset 0.
+- Host rule:
+  - send chunk `o`; on `ok` for `o = 960` the load is complete (the response carries `FFFF` because no
+    load is in progress any more); on `ok` for `o < 960` continue with the returned offset;
+  - on `bad offset` with a returned offset `< 1024`, continue from it (a lost acknowledgement: the
+    repeated chunk is refused and the host moves on);
+  - on `bad offset` with `FFFF` (no load in progress) or any other error, restart from offset 0.
+  - The acknowledgement of chunk 960 can be lost: the host resends 960, gets `bad offset` + `FFFF` and
+    restarts the whole load from offset 0. That is correct (the weights were already valid; the restart
+    invalidates them and loads them again), only slower.
 - So `weightsValid = 1` exactly when the 16 chunks of one load were committed in order since the last
   offset-0 chunk; a reset, a new offset-0 chunk or an incomplete load never validates old or partial
   weights.
@@ -173,11 +186,15 @@ brought to the user with the measurements.
 - **Tests (simulation, CI)**:
   - core vs spec: all zero; all +1 with x = −128 (−8192) and x = 127; all −1 with x = −128 (+8192);
     alternating signs; code 3; identity-like patterns; seeded random matrices; the cycle count;
-  - protocol, driven by a simulated UART bit stream: every status code; a bad frame leaves weights, x,
+  - protocol, driven by a simulated UART bit stream: every status code, one case each, with the check
+    order of §4.1; a bad frame leaves weights, x,
     y and the three flags unchanged; truncated frame + timeout + resync; `A5` inside a payload;
-  - upload: in-order load validates; a gap, a jump ahead, a repeated chunk (lost acknowledgement),
+  - upload: in-order load validates (`ok` at 960 ends it); a gap, a jump ahead, a repeated chunk (lost
+    acknowledgement), a lost acknowledgement of chunk 960 (resend → `bad offset` + `FFFF` → full reload),
     a restart at offset 0 in the middle, RUN in the middle of a load (`no weights`), reset in the middle
     — none validates old or partial weights;
+  - error recovery: right after a `bad checksum`, `bad offset`, `bad length` and `unknown cmd` response,
+    a correct frame sent at once is accepted; an oversized length and a truncated frame are drained;
   - transactions: bytes sent during compute/send are dropped and do not corrupt the response; a RUN
     response is sent once; READ_Y before any RUN, after reset and after a new load gives `no result`;
     repeated RUNs and a weight change between RUNs.
@@ -201,7 +218,7 @@ brought to the user with the measurements.
 1. **core**: Lean spec + reference; 64×64 core with the byte-wide sync-read weight memory, 16-bit
    accumulator, cycle counter, the cycle table of §3; simulation tests vs spec; the bound theorem.
    (No board.)
-2. **protocol**: frame parser/encoder on `uartRxHW`/`uartTxHW`, `weightsValid`/`busy`/status; simulated
+2. **protocol**: frame parser/encoder on `uartRxHW`/`uartTxHW`, `weightsValid`/`loadNext`/`resultValid`, the internal transaction state (Receive/Check/Execute/Drain/Send; there is no busy status on the wire), status; simulated
    bit-stream tests including errors; Python host tool + independent Python reference (unit-tested
    against the Lean reference on shared vectors).
 3. **fit**: top wrapper (rPLL, pins, reset), pinned tools, synthesis + place and route on a build host:
