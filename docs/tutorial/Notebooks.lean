@@ -19,6 +19,7 @@ import Notebooks.Gen.Ch11_Web3Signer
 import Notebooks.Gen.Ch12_ControlPrecision
 import Notebooks.Gen.Ch13_GpuSimulation
 import Notebooks.Gen.Ch14_HftMarketMaking
+import Notebooks.Gen.Ch15_Gaa
 import Display
 import Notebooks.Solutions.Ch02
 import Notebooks.Solutions.Ch03

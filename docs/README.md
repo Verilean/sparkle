@@ -52,6 +52,7 @@ the Markdown files in [`tutorial/md/`](tutorial/md/).
 | [`Ch12_ControlPrecision.md`](tutorial/md/Ch12_ControlPrecision.md) | Control, estimation and the engineering of precision |
 | [`Ch13_GpuSimulation.md`](tutorial/md/Ch13_GpuSimulation.md) | GPU simulation: Monte-Carlo sweeps and systolic arrays |
 | [`Ch14_HftMarketMaking.md`](tutorial/md/Ch14_HftMarketMaking.md) | A quoting engine with a proved position bound |
+| [`Ch15_Gaa.md`](tutorial/md/Ch15_Gaa.md) | Rules with guards (GAA, experimental): one proof per rule, carried to the circuit |
 
 The chapters are authored as plain Markdown in `docs/tutorial/md/`.
 Running `bash docs/tutorial/build-from-md.sh` regenerates the
