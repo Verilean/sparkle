@@ -48,7 +48,9 @@ The parts of a rule:
   in `a`.
 - **atomic update** (`a <~ ...; b <~ ...`): when the rule fires, *all* its
   writes happen in that cycle; when it does not fire, none of them does.
-  Every right-hand side reads the values from the start of the cycle.  There
+  In this example every right-hand side reads the values from the start of
+  the cycle (port 0; reading a value written earlier in the same cycle uses
+  port 1, `x@1`, see the FIFO in §15.7).  There
   is no state in which `a` has lost the token and `b` has not yet got it.
 - **schedule** (`schedule [ab, ba]`): the order in which rules are
   considered in a cycle.  It is also the priority order.  Without a
@@ -70,7 +72,8 @@ the two rules fire in the same cycle.
 
 The cycle rule is: go through the schedule; a rule fires when its guard is
 true and it does not conflict with a rule that already fired in this cycle.
-So when both requests are high, `ab` fires and `ba` waits.
+So when both requests are high and `a` holds a token, `ab` fires and `ba`
+waits; when `a` is 0, the guard of `ab` is false and `ba` fires.
 
 ## 15.3 A run, and the same circuit in RTL style
 
@@ -259,10 +262,13 @@ What you give up or must watch:
   no fairness or liveness theorem.
 - **Concurrency, area and delay depend on the schedule.**  Two rules fire
   in one cycle only if the schedule order allows it.  For the depth-4 FIFO
-  of `Sparkle/Gaa/Fifo.lean`, the version with forwarding ports moves 992
-  items in 992 cycles and the version without ports 496.  The ports version
-  is 274 yosys cells with a longest path of 11, against 268 and 12 for a
-  hand-written `circuit do` FIFO (notes/gaa/fifo-hw-report.md).
+  of `Sparkle/Gaa/Fifo.lean`, offered one enqueue and one dequeue every
+  cycle and measured over 992 cycles after an 8-cycle warm-up, the version
+  with forwarding ports moves 992 items and the version without ports 496.
+  The ports version is 274 cells after generic yosys synthesis with a
+  longest path of 11 logic levels, against 268 and 12 for a hand-written
+  `circuit do` FIFO (notes/gaa/fifo-hw-report.md); these are not
+  FPGA-vendor timing numbers.
 - **Less direct control than RTL.**  You do not write the multiplexers
   yourself.  Two writes to one register in one cycle are limited to the
   port-0-then-port-1 case (`x <~@1 ...`); two writes inside one rule are
@@ -279,7 +285,8 @@ What you give up or must watch:
   (`Sys.T4_toSignal`, `SysP.T4_toSignal`); each generated circuit gets its
   own `T4`, checked by the kernel.  T1–T3 relate a cycle to running the
   fired rules one after another, and give the invariant step used in §15.4.
-- **Returned IR, for selected circuits.**  For the counter, GCD, mf, FIFO,
+- **Returned IR, for selected circuits.**  For the counter, GCD, two
+  independent counters (`mf` in `Sparkle/Gaa/RulesDoExamples.lean`), FIFO,
   pair and two-stage pipeline examples, `#ved_u1_deep` (Chapter 7c)
   certifies that the IR module returned by the compiler behaves like the
   circuit.  The pipeline check is not run on Lean v4.32.1, where it does
