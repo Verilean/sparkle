@@ -48,9 +48,9 @@ def gcdSeq (start : Signal defaultDomain Bool) (a0 b0 : Signal defaultDomain (Bi
     step
       a <~ a0
       b <~ b0
-    while Signal.ult a b ||| Signal.ult b a do
+    while Signal.ult (a : Signal defaultDomain (BitVec 8)) b ||| Signal.ult (b : Signal defaultDomain (BitVec 8)) a do
       step
-        if Signal.ult b a then
+        if Signal.ult (b : Signal defaultDomain (BitVec 8)) a then
           a <~ a - b
         else
           b <~ b - a
@@ -94,9 +94,9 @@ def mulSeq (start : Signal defaultDomain Bool) (x0 y0 : Signal defaultDomain (Bi
       x <~ x0
       y <~ y0
       r <~ 0#16
-    while Signal.ult (Signal.pure 0#16) y do
+    while Signal.ult (Signal.pure 0#16) (y : Signal defaultDomain (BitVec 16)) do
       step
-        if (y &&& 1#16) === Signal.pure 1#16 then
+        if (y &&& 1#16) === 1#16 then
           r <~ r + x
         else
           r <~ r
@@ -135,7 +135,7 @@ def isqrtSeq (start : Signal defaultDomain Bool) (n0 : Signal defaultDomain (Bit
     step
       n <~ n0
       r <~ 0#16
-    while Signal.ule ((r + 1#16) * (r + 1#16)) n do
+    while Signal.ult ((r + 1#16) * (r + 1#16)) (n + 1#16) do
       step
         r <~ r + 1#16
     step
@@ -174,9 +174,9 @@ def collatzSeq (start : Signal defaultDomain Bool) (n0 : Signal defaultDomain (B
     step
       n <~ n0
       c <~ 0#16
-    while Signal.ult (Signal.pure 1#16) n do
+    while Signal.ult (Signal.pure 1#16) (n : Signal defaultDomain (BitVec 16)) do
       step
-        if (n &&& 1#16) === Signal.pure 1#16 then
+        if (n &&& 1#16) === 1#16 then
           n <~ n * 3#16 + 1#16
         else
           n <~ (n : Signal defaultDomain (BitVec 16)) >>> 1#16
