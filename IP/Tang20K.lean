@@ -4,3 +4,4 @@
 -/
 import IP.Tang20K.MatVecSpec
 import IP.Tang20K.MatVecCore
+import IP.Tang20K.MatVecProto

@@ -1684,6 +1684,11 @@ lean_exe «tang20k-matvec-core-test» where
   root := `Tests.Drivers.Tang20KMatVecCoreTestMain
   supportInterpreter := true
 
+-- Tang Nano 20K matvec protocol through the UART blocks on a simulated line (JIT).
+lean_exe «tang20k-matvec-proto-test» where
+  root := `Tests.Drivers.Tang20KMatVecProtoTestMain
+  supportInterpreter := true
+
 lean_exe «golden-compare-test» where
   root := `Tests.Synthesis.GoldenCompare
   supportInterpreter := true
