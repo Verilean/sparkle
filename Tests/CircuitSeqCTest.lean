@@ -15,10 +15,9 @@
   directly on registers are not accepted by synthesis there.
 
   Arithmetic contract: a fixed-width model, every operation modulo 2^N, the
-  same as `BitVec N`.  This is not C's rule in general (C converts `uint8_t`
-  and `uint16_t` operands to `int` first); the programs below agree with C
-  because every intermediate value fits in N bits or is truncated by an
-  assignment or a cast before it is compared.  The Lean models compute on
+  same as `BitVec N`.  This is not C's rule (with 32-bit `int`, C converts
+  `uint8_t` and `uint16_t` operands to `int` first), and agreement with C is
+  not claimed in general.  The Lean models compute on
   `Nat` and reduce modulo 2^N wherever the program wraps.  Each
   model returns `none` when its fuel runs out; a test whose model runs out
   fails, so a fuel-exhausted run is never taken as a finished C program.
@@ -143,8 +142,9 @@ The test is `(r + 1)^2 <= n` written so that it is exact in 16 bits: for
 `r <= 254`, `(r + 1)^2 - 1 <= 65024` does not wrap, and `(r + 1)^2 - 1 < n` is
 `(r + 1)^2 <= n`.  At `r = 255`, `(r + 1)^2 = 65536` wraps to 0, and `0 - 1`
 wraps to 65535, so the test is false for every `n` and the loop stops; 255 is
-the square root of every `n >= 65025`.  So `r` never passes 255.  (In C the
-product is computed in `int`, 65535, and the cast also gives 65535.)  (Testing
+the square root of every `n >= 65025`.  So `r` never passes 255.  (In C with
+32-bit `int` the product is computed in `int`, 65535, and the cast also gives
+65535.)  (Testing
 `(r + 1)^2 < n + 1` instead is wrong at `n = 65535`, where `n + 1` wraps to 0.) -/
 
 def isqrtSeq (start : Signal defaultDomain Bool) (n0 : Signal defaultDomain (BitVec 16)) :
