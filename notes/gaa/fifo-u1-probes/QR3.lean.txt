@@ -1,0 +1,21 @@
+import Tools.VedU1Deep
+import Sparkle.Gaa.GenPCmd
+namespace Tests.Gaa.QR3
+open Lean Elab Command Term Meta
+open Sparkle.Core.Domain Sparkle.Core.Signal Sparkle.Core
+open Tools.VedU1Contract Tools.VedU1Entry Tools.VedU1Deep
+open Sparkle.Gaa Sparkle.Gaa.Gen
+attribute [local simp] Tools.VedU1Lemmas.ult_decide Tools.VedU1Lemmas.ule_decide
+abbrev G : List Nat := [4,4,4]
+abbrev I : List Nat := [1, 4]
+def rd (p : Port) (i : Nat) (h : i < G.length := by decide) : EP G I (G.get ⟨i,h⟩) := .regAt p ⟨i, h⟩
+def rule0 : RuleP G I := .ofList (.inp ⟨0, by decide⟩)
+    [⟨⟨0,by decide⟩, .p0, .add (rd .p0 0) (.inp ⟨1, by decide⟩)⟩,
+     ⟨⟨1,by decide⟩, .p0, .add (rd .p0 1) (.inp ⟨1, by decide⟩)⟩,
+     ⟨⟨2,by decide⟩, .p0, .add (rd .p0 2) (.inp ⟨1, by decide⟩)⟩]
+def sys : SysP G I 4 := ⟨fun _ => BitVec.ofNat _ 0, [rule0], E.reg ⟨0,by decide⟩⟩
+gaa_circuitP sig (en d) := sys
+set_option sparkle.deepNoNative true in
+#verify_elab_deep sig
+#ved_u1_deep sig
+end Tests.Gaa.QR3

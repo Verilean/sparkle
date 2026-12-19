@@ -6,7 +6,9 @@ name: VED (verify_elab_deep)
 #
 # Every supported Lean version (README.md, "Supported Lean versions") runs
 # the same check set: the jobs are in ved-run.yml, called once per version
-# below.  A version is supported only if this passes on it.
+# below.  A version is supported only if this passes on it.  Exception: a part
+# with `skip_on` in ved-run.yml is not run on the versions it names (the reason
+# is the comment of that part; today only `gaa-pipe` on v4.32.1).
 #
 # * `ved-pr`   — the representative regression, on pull requests that touch
 #   the compiler, the VED tools or their tests.
@@ -107,6 +109,8 @@ on:
       - 'IP/YOLOv8/Primitives/MaxPool.lean'
       - 'IP/YOLOv8/Primitives/Requantize.lean'
       - 'IP/YOLOv8/Types.lean'
+      - 'Tests/Gaa/GenVedPipe.lean'
+      - 'Tests/Gaa/MethodsRulesVed.lean'
       - 'Tests/IP/Bus/CANopenHWTest.lean'
       - 'Tests/IP/Bus/DroneCANHWTest.lean'
       - 'Tests/IP/Bus/PCIeTest.lean'

@@ -569,6 +569,9 @@ lean_lib «Tools.VedU1PackedSeq3» where
 lean_lib «Tools.VedU1PackedEntry» where
   roots := #[`Tools.VedU1PackedEntry]
 
+lean_lib «Tools.VedU1Cone» where
+  roots := #[`Tools.VedU1Cone]
+
 lean_lib «Tools.VedU1Deep» where
   roots := #[`Tools.VedU1Deep]
 
@@ -2373,3 +2376,103 @@ lean_exe «ed25519-point-hw-busy-start-probe» where
 lean_exe «g2-point-hw-busy-start-probe» where
   root := `Tests.Drivers.G2PointHWBusyStartProbeMain
   supportInterpreter := true
+
+-- GAA stage (a): typed rule core and scheduler theorems (notes/gaa/design.md)
+lean_lib «Sparkle.Gaa» where
+  roots := #[`Sparkle.Gaa.Core, `Sparkle.Gaa.Theorems, `Sparkle.Gaa.Ports, `Sparkle.Gaa.PortsTheorems,
+    `Sparkle.Gaa.Fifo, `Sparkle.Gaa.FifoTheorems,
+    `Sparkle.Gaa.Methods, `Sparkle.Gaa.MethodsTheorems,
+    `Sparkle.Gaa.MethodsSurface, `Sparkle.Gaa.MethodsContext, `Sparkle.Gaa.MethodsFifo, `Sparkle.Gaa.MethodsFifoLemmas, `Sparkle.Gaa.MethodsPipe,
+    `Sparkle.Gaa.MethodsPipeTheorems, `Sparkle.Gaa.MethodsPipeLocal]
+
+lean_lib «Sparkle.Gaa.MethodsGen» where
+  roots := #[`Sparkle.Gaa.MethodsPipeGen, `Sparkle.Gaa.MethodsPipeCircuit]
+
+lean_lib «Sparkle.Gaa.AxiomCheck» where
+  roots := #[`Sparkle.Gaa.AxiomCheck]
+
+lean_lib «Tests.Gaa.AxiomCheckTest» where
+  roots := #[`Tests.Gaa.AxiomCheckTest]
+
+lean_lib «Tests.Gaa.CoreTest» where
+  roots := #[`Tests.Gaa.CoreTest, `Tests.Gaa.PortsTest, `Tests.Gaa.FifoTest, `Tests.Gaa.SignalTransferTest,
+    `Tests.Gaa.MethodsTest, `Tests.Gaa.MethodsRefuse]
+
+lean_lib «Tests.Gaa.MethodsAxioms» where
+  roots := #[`Tests.Gaa.MethodsAxioms]
+
+-- GAA unit A: generator (`gaa_circuit`), general T4, example circuits, tests
+lean_lib «Sparkle.Gaa.Gen» where
+  roots := #[`Sparkle.Gaa.Gen, `Sparkle.Gaa.GenT4, `Sparkle.Gaa.GenCmd, `Sparkle.Gaa.Examples,
+    `Sparkle.Gaa.GenExamples, `Sparkle.Gaa.GenP, `Sparkle.Gaa.GenPT4, `Sparkle.Gaa.GenPCmd,
+    `Sparkle.Gaa.GenPExamples, `Sparkle.Gaa.FifoCircuit, `Sparkle.Gaa.FifoSignal, `Sparkle.Gaa.GcdSignal, `Sparkle.Gaa.FifoHand]
+
+-- the generated circuits through the returned-IR check (VED U1) and the endpoint theorems
+lean_lib «Tests.Gaa.GenVed» where
+  roots := #[`Tests.Gaa.GenVedCounter, `Tests.Gaa.GenVedGcd, `Tests.Gaa.GenVedPair, `Tests.Gaa.GenVedPairCone, `Tests.Gaa.GenVedMf, `Tests.Gaa.GenCmdTest,
+    `Tests.Gaa.GenVedPFwd, `Tests.Gaa.GenVedPOw, `Tests.Gaa.GenPAxioms, `Tests.Gaa.VedBoolFanout, `Tests.Gaa.GenVedFifoTrace, `Tests.Gaa.GenVedFifo, `Tests.Gaa.VedFanBudget]
+
+-- GAA unit E: the pipeline through the returned-IR check.  Not in build.yml (about 18 minutes each): the VED workflow runs them as the part `gaa-pipe` (ved-run.yml, ved-pr and ved-full).
+-- `MethodsVedPipe` is the attempt with the default script (it does not build, notes/gaa/methods-report.md, "U1");
+-- `GenVedPipe` (generated `pipeSig`) and `MethodsRulesVed` (surface `pipeRules`) use `sparkle.deepFanOut` and cone mode
+-- (`sparkle.vedConeSplit`) and build (notes/gaa/u1-fanout-report.md, rounds 3 and 4).
+lean_lib «Tests.Gaa.GenVedPipe» where
+  roots := #[`Tests.Gaa.GenVedPipe, `Tests.Gaa.MethodsRulesVed]
+
+lean_lib «Tests.Gaa.MethodsVed» where
+  roots := #[`Tests.Gaa.MethodsVedPipe]
+
+-- the generated circuits through the JIT, against the `cycle` iterate
+lean_lib «Tests.Gaa.GenJitTest» where
+  roots := #[`Tests.Gaa.GenJitTest]
+
+lean_exe «gaa-gen-jit-test» where
+  root := `Tests.Drivers.GaaGenJitTestMain
+  supportInterpreter := true
+
+-- the ported circuits (`gaa_circuitP`) through the JIT, against the `cycleP` iterate
+lean_lib «Tests.Gaa.GenPJitTest» where
+  roots := #[`Tests.Gaa.GenPJitTest]
+
+lean_exe «gaa-genp-jit-test» where
+  root := `Tests.Drivers.GaaGenPJitTestMain
+  supportInterpreter := true
+
+-- the pipeline FIFO: generated vs hand-written vs SyncFIFO vs all-port-0, through the JIT
+lean_lib «Tests.Gaa.FifoHwJit» where
+  roots := #[`Tests.Gaa.FifoHwJit, `Tests.Gaa.FifoHwCost]
+
+lean_exe «gaa-fifohw-jit-test» where
+  root := `Tests.Drivers.GaaFifoHwJitTestMain
+  supportInterpreter := true
+
+-- GAA unit E: the flattened-methods pipeline circuits (`pipeSig`, all-port-0 `pipeSig0`) through the JIT
+lean_lib «Tests.Gaa.MethodsJitTest» where
+  roots := #[`Tests.Gaa.MethodsJitTest]
+
+lean_exe «gaa-methods-jit-test» where
+  root := `Tests.Drivers.GaaMethodsJitTestMain
+  supportInterpreter := true
+
+-- GAA unit C: per-rule invariants over input streams (GCD)
+lean_lib «Sparkle.Gaa.Invariants» where
+  roots := #[`Sparkle.Gaa.Invariants]
+
+lean_lib «Tests.Gaa.InvTest» where
+  roots := #[`Tests.Gaa.InvTest]
+
+-- GAA unit B: `rules do` surface syntax, conflict table, lint; examples and controls
+lean_lib «Sparkle.Gaa.RulesDo» where
+  roots := #[`Sparkle.Gaa.RulesDo, `Sparkle.Gaa.RulesDoConflicts, `Sparkle.Gaa.RulesDoExamples,
+    `Sparkle.Gaa.MethodsRulesFifo, `Sparkle.Gaa.MethodsRulesPipe]
+
+lean_lib «Tests.Gaa.RulesDo» where
+  roots := #[`Tests.Gaa.RulesDoRefusals, `Tests.Gaa.RulesDoControls, `Tests.Gaa.RulesDoLines, `Tests.Gaa.RulesDo20,
+    `Tests.Gaa.GenCircuit20, `Tests.Gaa.RulesDoShare,
+    `Tests.Gaa.GenStatements]
+
+lean_lib «Tests.Gaa.MethodsRules» where
+  roots := #[`Tests.Gaa.MethodsRulesRefusals, `Tests.Gaa.MethodsRulesControls, `Tests.Gaa.MethodsRulesSize]
+
+lean_lib «Tests.Gaa.RulesDoShareVed» where
+  roots := #[`Tests.Gaa.RulesDoShareVed]

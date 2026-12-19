@@ -1,5 +1,7 @@
 import Tools.VedU1Entry
 import Tools.DeepElab
+import Tools.VedU1Loop
+import Tools.VedU1Cone
 
 /-!
 # U1 entry with the DeepElab generator (`#ved_u1_deep decl`)
@@ -72,7 +74,7 @@ namespace Tools.VedU1Deep
 open Lean Meta Elab Term
 open Sparkle.IR.AST Sparkle.IR.Type Sparkle.IR.Semantics
 open Sparkle.Core.Domain Sparkle.Core.Signal
-open Tools.VedU1Contract Tools.VedU1Entry
+open Tools.VedU1Contract Tools.VedU1Entry Tools.VedU1Cone
 
 /-- The name `#verify_elab_deep decl` gives a fact in namespace `ns`: DeepElab
 declares `{last component of decl}{suffix}` in the CURRENT namespace. -/
@@ -157,6 +159,206 @@ def conjProj (h : Ident) (i k : Nat) : TermElabM Term := do
   let mut t : Term := h
   for _ in [0:i] do t ← `($t.2)
   if i + 1 < k then `($t.1) else pure t
+
+open Lean Elab Tactic in
+/-- `ved_widthof`: a closed `Sparkle.IR.Semantics.widthOf we e` left in the goal (the width of a module expression under the
+module's own width table, an exponent of `2 ^ …`) is a number: evaluate it and rewrite with the `rfl` proof of its value.  `simp`
+does not evaluate those over the larger cones (the width table is a lambda over the net names). -/
+elab "ved_widthof" : tactic => withMainContext do
+  let tgt ← instantiateMVars (← getMainTarget)
+  let rec collect (e : Lean.Expr) (acc : Array Lean.Expr) : Array Lean.Expr :=
+    let acc := if e.getAppFn.constName? == some ``Sparkle.IR.Semantics.widthOf && !e.hasFVar && !e.hasMVar && !acc.contains e
+      then acc.push e else acc
+    match e with
+    | .app f a => collect a (collect f acc)
+    | .lam _ t b _ => collect b (collect t acc)
+    | .mdata _ b => collect b acc
+    | _ => acc
+  for e in collect tgt #[] do
+    let some v ← natLit? e | continue
+    let prop ← mkEq e (mkNatLit v)
+    let pf ← mkExpectedTypeHint (← mkEqRefl e) prop
+    evalTactic (← `(tactic| try simp only [$(← Term.exprToSyntax pf):term]))
+
+open Lean Elab Tactic in
+/-- `ved_pack_slots`: the step goal of a many-register circuit reads each register out of the module's packed register word,
+`(… / 2 ^ s) % 2 ^ w`; every such term is, by `omega` from the range facts of the registers, the register's own value
+`Cdo.irState … i` (the hypotheses `hl_i : irState … i < 2 ^ w`).  Rewrite each one to that atom, so that the conditions of the two
+sides of the goal are the same terms and one case split serves both.  (A tactic like any other: the kernel checks the rewrites.) -/
+elab "ved_pack_slots" : tactic => withMainContext do
+  let tgt ← instantiateMVars (← getMainTarget)
+  -- the register atoms, with their bound, from the hypotheses `a < n`
+  let mut cands : Array (Lean.Expr × Nat) := #[]
+  let mut candPf : Array Lean.Expr := #[]
+  for d in (← getLCtx) do
+    if d.isImplementationDetail then continue
+    let ty ← instantiateMVars d.type
+    if ty.isAppOfArity ``LT.lt 4 then
+      let a := ty.getArg! 2
+      if a.isFVar || a.getAppFn.constName?.any (fun n => n.getString! == "irState") then
+        if let some b ← natLit? (ty.getArg! 3) then
+          cands := cands.push (a, b)
+          candPf := candPf.push d.toExpr
+  -- the register atoms of the goal may be spelled differently from those of the hypotheses (`irState … ⟨2, _⟩` against
+  -- `irState … 2`): `omega` sees two atoms.  State the bound once more for the goal's spelling.
+  let rec atomsOf (e : Lean.Expr) (acc : Array Lean.Expr) : Array Lean.Expr :=
+    let acc := if e.getAppFn.constName?.any (fun n => n.getString! == "irState") && !acc.contains e then acc.push e else acc
+    match e with
+    | .app f a => atomsOf a (atomsOf f acc)
+    | .lam _ t b _ => atomsOf b (atomsOf t acc)
+    | .mdata _ b => atomsOf b acc
+    | _ => acc
+  for A in atomsOf tgt #[] do
+    unless cands.any (fun c => c.1 == A) do
+      for i in [0:cands.size] do
+        if ← isDefEq cands[i]!.1 A then
+          let prop ← mkAppM ``LT.lt #[A, mkNatLit cands[i]!.2]
+          let pf ← mkExpectedTypeHint candPf[i]! prop
+          evalTactic (← `(tactic| have := $(← Term.exprToSyntax pf)))
+          cands := cands.push (A, cands[i]!.2)
+          candPf := candPf.push pf
+          break
+  -- the `have`s above extend the context: re-enter it so that `omega` (run on fresh goals) sees them
+  withMainContext do
+    -- the registers' slot in the word: index `i` (the last argument of the atom), width `w` (its bound is `2 ^ w`); the word
+    -- is `r₀ ‖ r₁ ‖ …`, so slot `i` sits at shift `Σ_{j > i} w_j`
+    let idxOf (a : Lean.Expr) : MetaM (Option Nat) := do
+      if !a.isApp then return none
+      natLit? (← mkAppM ``Fin.val #[a.appArg!]) <|> pure none
+    let mut slotW : Array (Nat × Nat) := #[]   -- (index, width)
+    for (a, b) in cands do
+      if let some i ← (try idxOf a catch _ => pure none) then
+        if !slotW.any (·.1 == i) then slotW := slotW.push (i, Nat.log2 b)
+    let shiftOf (i : Nat) : Nat := slotW.foldl (fun acc (j, w) => if j > i then acc + w else acc) 0
+    -- (term, the bound its value must have, the divisor): `(P % M / c) % m` (bound `m`), `P % M / c` (bound `M / c`) and
+    -- `(hi * 2 ^ s + lo) / c` (any bound, `0`)
+    let mut terms : Array (Lean.Expr × Nat × Nat) := #[]
+    let rec collect (e : Lean.Expr) (acc : Array (Lean.Expr × Nat × Nat)) : MetaM (Array (Lean.Expr × Nat × Nat)) := do
+      let mut acc := acc
+      if e.isAppOfArity ``HMod.hMod 6 && (e.getArg! 4).isAppOfArity ``HDiv.hDiv 6 then
+        if let (some m, some c) := (← natLit? (e.getArg! 5), ← natLit? ((e.getArg! 4).getArg! 5)) then
+          if !acc.any (·.1 == e) then acc := acc.push (e, m, c)
+      if e.isAppOfArity ``HDiv.hDiv 6 && (e.getArg! 4).isAppOfArity ``HMod.hMod 6 then
+        if let (some c, some mm) := (← natLit? (e.getArg! 5), ← natLit? ((e.getArg! 4).getArg! 5)) then
+          if c != 0 && !acc.any (·.1 == e) then acc := acc.push (e, mm / c, c)
+      if e.isAppOfArity ``HDiv.hDiv 6 && (e.getArg! 4).isAppOfArity ``HAdd.hAdd 6 then
+        if let some c := ← natLit? (e.getArg! 5) then
+          if c ≥ 65536 && !acc.any (·.1 == e) then acc := acc.push (e, 0, c)
+      match e with
+      | .app f a => acc ← collect a (← collect f acc)
+      | .lam _ t b _ => acc ← collect b (← collect t acc)
+      | .forallE _ t b _ => acc ← collect b (← collect t acc)
+      | .letE _ t v b _ => acc ← collect b (← collect v (← collect t acc))
+      | .mdata _ b => acc ← collect b acc
+      | .proj _ _ b => acc ← collect b acc
+      | _ => pure ()
+      return acc
+    terms ← collect tgt terms
+    for (t, m, c) in terms do
+      -- the slot at this shift (`c = 2 ^ shift`); its atoms in either spelling are the candidates
+      let slot? := slotW.find? (fun (i, _) => shiftOf i == Nat.log2 c)
+      for (a, b) in cands do
+        if m != 0 && b != m then continue
+        if let some (i, _) := slot? then
+          if (← (try idxOf a catch _ => pure none)) != some i then continue
+        let prop ← mkEq t a
+        let mv ← mkFreshExprMVar prop
+        let saved ← getGoals
+        setGoals [mv.mvarId!]
+        let ok ← try
+            Tactic.withoutRecover (evalTactic (← `(tactic| omega)))
+            pure (← getGoals).isEmpty
+          catch _ => pure false
+        setGoals saved
+        if !ok then continue
+        let pf ← mkExpectedTypeHint (← instantiateMVars mv) prop
+        evalTactic (← `(tactic| try simp only [$(← Term.exprToSyntax pf):term]))
+        break
+
+open Lean Elab Tactic in
+/-- `ved_stage "label"`: a measurement marker (only emitted when `sparkle.vedStageMarks` is set): time, heartbeats (in thousands)
+since the start of the command (the budget `ved.u1.proofHeartbeats` counts from there), the resident and peak memory of the
+process, the number of goals. -/
+elab "ved_stage " l:str : tactic => do
+  let status ← try IO.FS.readFile "/proc/self/status" catch _ => pure ""
+  let field (k : String) : String :=
+    match (status.splitOn "\n").find? (·.startsWith k) with
+    | some ln => ((ln.drop k.length).trimAscii).toString
+    | none => "?"
+  let c ← readThe Core.Context
+  let hb ← IO.getNumHeartbeats
+  IO.eprintln s!"VEDSTAGE {l.getString} t={← IO.monoMsNow} hb={(hb - c.initHeartbeats) / 1000}k of {c.maxHeartbeats / 1000}k rss={field "VmRSS:"} peak={field "VmHWM:"} goals={(← getGoals).length}"
+
+open Sparkle.IR.AST Sparkle.IR.Semantics in
+/-- Cone mode: the packed register word.  The synthesizer packs the registers into one wide word (a chain of `concat` wires) and
+every read of a register is a `slice` of a chain of `slice`/`concat`/`ref` wires over it.  Inlined, every such read is a big sum of
+all the registers (the goal the closers could not handle: the output goal of `pipeSig`).  This finds the wires `X = slice (ref S) hi lo`
+whose value equals one register `r` (the same value on every one of 8 pseudo-random assignments of the registers and inputs),
+with the indices of the statements of the chain below `S` (only `ref`/`concat`/`slice` wires: plain arithmetic).  The result is a
+candidate only: the script proves `envF X = st r` by `omega` from those statements and the registers' bounds, so a wrong
+candidate makes the script fail, never a wrong theorem.  Entries are `(index of X's statement, X, r, chain indices)`. -/
+def findSlotReads (m : Sparkle.IR.AST.Module) (b0 : List Stmt) : Array (Nat × String × String × Array Nat) := Id.run do
+  let we := Tools.VedU1Contract.declWidth m
+  let regs : List String := b0.filterMap fun st => match st with | .register o .. => some o | _ => none
+  let leaves := regs ++ m.inputs.map (·.name)
+  let sample (k : Nat) (n : String) : Nat := Id.run do
+    let mut acc := 0
+    for c in [0:we n / 32 + 1] do
+      -- (the low bits of `hash` are constant for these names: mix, take the high half)
+      let h : UInt64 := hash (n, k, c)
+      let z := (h ^^^ (h >>> 30)) * 0xbf58476d1ce4e5b9
+      let z := (z ^^^ (z >>> 27)) * 0x94d049bb133111eb
+      let z := z ^^^ (z >>> 31)
+      acc := acc * 4294967296 + (z >>> 16).toNat % 4294967296
+    return acc % 2 ^ we n
+  let mut runs : Array (Env) := #[]
+  for k in [0:8] do
+    let env0 : Env := fun n => if leaves.contains n then sample k n else 0
+    match evalAssigns we (fun _ _ => 0) b0 env0 with
+    | some e => runs := runs.push e
+    | none => return #[]
+  let stmts := b0.toArray
+  let defIdx : Std.HashMap String Nat := Id.run do
+    let mut h : Std.HashMap String Nat := {}
+    for j in [0:stmts.size] do
+      if let some (.assign l _) := stmts[j]? then h := h.insert l j
+    return h
+  let rec okPack : Sparkle.IR.AST.Expr → Bool
+    | .ref _ => true
+    | .concat args => args.attach.all fun ⟨a, _⟩ => okPack a
+    | .slice e _ _ => okPack e
+    | _ => false
+  let mut out : Array (Nat × String × String × Array Nat) := #[]
+  for j in [0:stmts.size] do
+    let some (.assign l (.slice (.ref S) _ _)) := stmts[j]? | continue
+    unless defIdx.contains S do continue
+    let some r := regs.find? (fun r => we r == we l && runs.all fun e => e l == e r) | continue
+    -- the chain below `S`
+    let mut todo : List String := [S]
+    let mut seen : Std.HashSet String := {}
+    let mut chain : Array Nat := #[]
+    let mut ok := true
+    let mut fuel := stmts.size + 1
+    while ok && fuel > 0 do
+      fuel := fuel - 1
+      match todo with
+      | [] => fuel := 0
+      | n :: rest =>
+        todo := rest
+        if seen.contains n then continue
+        seen := seen.insert n
+        match defIdx[n]? with
+        | none => pure ()
+        | some c =>
+          match stmts[c]? with
+          | some (.assign _ rhs) =>
+            if okPack rhs then
+              chain := chain.push c
+              todo := Sparkle.IR.Reorder.refsOf rhs ++ todo
+            else ok := false
+          | _ => ok := false
+    if ok && !chain.isEmpty then out := out.push (j, l, r, chain.qsort (· < ·))
+  return out
 
 /-- The script builder: registers `ved_inpU` / `ved_irS` (under the checker's
 base) and returns the proof script of `U1Stmt C M stmtDecl`, built from the
@@ -243,6 +445,48 @@ def buildDeepWith (stmtDecl decl : Name) (tbl : DeclTable) (nm : Names) (m : Spa
   inpL := inpL.push (← `(Lean.Parser.Tactic.simpLemma| PTy.sig))
   let splitK : Lean.TSyntax `tactic ← if k == 1 then `(tactic| skip) else `(tactic| refine ⟨$[$holes],*⟩)
   let pre ← `(tactic| have hinj : ∀ i j, $nmC i = $nmC j → i = j := by decide)
+  -- Bool-input fan-out (k ≥ 3 registers and a Bool data input): the `Fin.succ` context lookups of the
+  -- later input slots stay stuck under `-Fin.reduceSucc`, and `simp_all` below then exhausts the recursion
+  -- depth / heartbeats (once per register).  Tried right after `omega` (the `split` closers after it blow up on these goals before ever
+  -- reaching a later alternative); for every other shape the alternative is `fail`, i.e. the closer order is unchanged.
+  -- the shape: Bool input(s) shared by many registers.  Two registers count when three or more Bool inputs (the pair example)
+  let fanShape : Bool := (k ≥ 3 && tbl.ins.any (· matches .bit)) || (k ≥ 2 && (tbl.ins.filter (· matches .bit)).length ≥ 3)
+  let fanTac : Lean.TSyntax `tactic ←
+    if fanShape then do
+      -- a mask select `(m &&& a) ||| (~~~m &&& b)` leaves `lit &&& x` / `x &&& lit` with `lit = 2 ^ w - 1`
+      let mut andL : Array (TSyntax ``Lean.Parser.Tactic.simpLemma) := #[]
+      for w in (widths.eraseDups) do
+        let lit := Syntax.mkNumLit (toString (2 ^ w - 1))
+        let wS := Syntax.mkNumLit (toString w)
+        andL := andL.push (← `(Lean.Parser.Tactic.simpLemma|
+          show ∀ x : Nat, x &&& $lit = x % 2 ^ $wS from fun x => by
+            rw [show ($lit : Nat) = 2 ^ $wS - 1 from by decide]; exact Nat.and_two_pow_sub_one_eq_mod x $wS))
+        andL := andL.push (← `(Lean.Parser.Tactic.simpLemma|
+          show ∀ x : Nat, $lit &&& x = x % 2 ^ $wS from fun x => by
+            rw [Nat.and_comm, show ($lit : Nat) = 2 ^ $wS - 1 from by decide]; exact Nat.and_two_pow_sub_one_eq_mod x $wS))
+      `(tactic| ((try simp only [Fin.reduceSucc, Fin.isValue]) <;> (try simp [-Fin.isValue]) <;> (try simp [Sparkle.IR.Semantics.widthOf.go]) <;> (try ved_widthof) <;> (try ved_pack_slots) <;> (try simp only [apply_ite BitVec.toNat, BitVec.toNat_ofNat, Nat.reducePow, Nat.reduceMod]) <;> (first | omega | ((try ved_bv_ctx) <;> (repeat' (split <;> (try simp [-Fin.isValue, $[$andL],*]) <;> (try simp_all))) <;> (try simp only [BitVec.toNat_ofNat, Nat.reducePow, Nat.reduceMod, not_true_eq_false] at *) <;> omega) | ((repeat' split) <;> (try simp [-Fin.isValue, $[$andL],*]) <;> (try simp only [BitVec.toNat_ofNat, Nat.reducePow, Nat.reduceMod, not_true_eq_false] at *) <;> omega) | ((repeat' split) <;> omega) | ((repeat' split) <;> simp_all <;> omega))))
+    else `(tactic| fail)
+  -- the one-cycle evaluation of the module's body: `simp`'s default 100000 steps (`Simp.Config.maxSteps`) for every shape that
+  -- already closes; the Bool-input fan-out shape evaluates every register cone once per Bool-derived select
+  let stepMax : Lean.TSyntax `num := Syntax.mkNumLit (toString (if fanShape then 4000000 else 100000))
+  -- The output goal of the fan-out shape reads a 34-bit concatenation (flags and a 4-way mux over 32-bit registers) out of
+  -- the packed register word.  One `simp` call over all of these lemmas gives a proof the kernel cannot check (`deep recursion
+  -- detected`, measured step by step: each of the three calls below checks, the single call does not).  For that shape the
+  -- same lemmas are applied in three calls; every other shape keeps the single call.
+  let outSimp : Lean.TSyntax `tactic ←
+    if fanShape then
+      `(tactic| (
+        try simp [Sparkle.IR.Semantics.evalExpr, Sparkle.IR.Semantics.evalExpr.go,
+          Sparkle.IR.Semantics.evalList, Sparkle.IR.Semantics.evalOp, envOfC, weOfC, chainMap, List.finRange,
+          $nmC:ident, -Fin.isValue, -Fin.reduceFinMk, -Fin.reduceSucc, -Fin.reduceOfNat, reduceFinVal] at $locs* ⊢
+        try simp [natJoin, widthOf, mask, -Fin.isValue, -Fin.reduceFinMk, -Fin.reduceSucc, -Fin.reduceOfNat] at $locs* ⊢
+        try simp [Nat.shiftRight_eq_div_pow, or_mod _ _ _ _ rfl,
+          $[$inpL],*, -Fin.isValue, -Fin.reduceFinMk, -Fin.reduceSucc, -Fin.reduceOfNat] at $locs* ⊢))
+    else
+      `(tactic| simp [Sparkle.IR.Semantics.evalExpr, Sparkle.IR.Semantics.evalExpr.go,
+          Sparkle.IR.Semantics.evalList, Sparkle.IR.Semantics.evalOp, envOfC, weOfC, chainMap, List.finRange,
+          $nmC:ident, -Fin.isValue, -Fin.reduceFinMk, -Fin.reduceSucc, -Fin.reduceOfNat, reduceFinVal, natJoin, widthOf, mask, Nat.shiftRight_eq_div_pow, or_mod _ _ _ _ rfl,
+          $[$inpL],*] at $locs* ⊢)
   let mainTac ← `(tactic| (
       refine ⟨by decide, by decide, by decide, ⟨$B, by decide⟩, ?_⟩
       apply outputs_of_order $B (by decide)
@@ -256,7 +500,7 @@ def buildDeepWith (stmtDecl decl : Name) (tbl : DeclTable) (nm : Names) (m : Spa
         $hRTacs*
         $hlTacs*
         simp [$C:ident, contractOf, Contract.dataInputs, $M:ident, declWidth] at hin hrst
-        simp [stepModule, evalAssigns, regNexts, memNexts, Sparkle.IR.Semantics.evalExpr, Sparkle.IR.Semantics.evalList,
+        simp (maxSteps := $stepMax) [stepModule, evalAssigns, regNexts, memNexts, Sparkle.IR.Semantics.evalExpr, Sparkle.IR.Semantics.evalList,
           Sparkle.IR.Semantics.evalExpr.go, Sparkle.IR.Semantics.evalOp,
           widthOf, seedIn, applyNexts, $O:ident, $M:ident, $B:ident, declWidth,
           mask, hrst, or_mod _ _ _ _ rfl, Nat.shiftRight_eq_div_pow]
@@ -266,13 +510,10 @@ def buildDeepWith (stmtDecl decl : Name) (tbl : DeclTable) (nm : Names) (m : Spa
           all_goals rw [$trace:ident]
           all_goals unfold $irS:ident $inpU:ident at $locs*
           all_goals simp only [CExpr.compile, $out:ident]
-          all_goals simp [Sparkle.IR.Semantics.evalExpr, Sparkle.IR.Semantics.evalExpr.go,
-            Sparkle.IR.Semantics.evalList, Sparkle.IR.Semantics.evalOp, envOfC, weOfC, chainMap, List.finRange,
-            $nmC:ident, -Fin.isValue, -Fin.reduceFinMk, -Fin.reduceSucc, -Fin.reduceOfNat, reduceFinVal, natJoin, widthOf, mask, Nat.shiftRight_eq_div_pow, or_mod _ _ _ _ rfl,
-            $[$inpL],*] at $locs* ⊢
+          all_goals $outSimp:tactic
           all_goals try simp only [$[$hRs],*]
           all_goals try simp only [$[$hMods],*]
-          all_goals (first | omega | ((repeat' split) <;> omega) | ((repeat' split) <;> simp_all <;> omega))
+          all_goals (first | omega | $fanTac:tactic | ((repeat' split) <;> omega) | ((repeat' split) <;> simp_all <;> omega))
         · $splitK:tactic
           all_goals simp only [List.find?, $nmC:ident]
           all_goals simp [-Fin.isValue]
@@ -284,7 +525,245 @@ def buildDeepWith (stmtDecl decl : Name) (tbl : DeclTable) (nm : Names) (m : Spa
             $nmC:ident, -Fin.isValue, -Fin.reduceFinMk, -Fin.reduceSucc, -Fin.reduceOfNat, reduceFinVal, natJoin, widthOf, mask, Nat.shiftRight_eq_div_pow, or_mod _ _ _ _ rfl,
             $[$inpL],*, Signal.map, cond_eq_ite, bne_iff_ne, ne_eq] at $locs* ⊢
           all_goals (try simp only [$[$hRs],*])
-          all_goals (first | omega | ((repeat' split) <;> omega) | ((repeat' split) <;> simp_all <;> omega))))
+          all_goals (first | omega | $fanTac:tactic | ((repeat' split) <;> omega) | ((repeat' split) <;> simp_all <;> omega))))
+  -- Cone mode (option `sparkle.vedConeSplit`, default off: the script above is then generated unchanged).  Instead of ONE
+  -- `simp` that evaluates the whole body (`stepModule`), the facts of `Tools.VedU1Cone.step_cone` are used: one equation
+  -- `envF wire = value` per statement of the registers' and the output's cones (a few lines each), then the goals are
+  -- rewritten with them.  Round 4 additions (still only in this mode):
+  -- * the packed register word: every read of a register out of the concatenation chain is proved once, by `omega` from the
+  --   chain's few statements, to be the register (`findSlotReads`, `hs_*`), so that the chain is not inlined everywhere;
+  -- * the cone facts (all about `envF`) are dropped (`clear`) before the closers: their `simp [*]` / `simp_all` read the context;
+  -- * the register goals meet in one `simp` (`ite01`, `ite_mod`, the range facts of the registers) before the old closers.
+  -- See `notes/gaa/u1-fanout-report.md`, rounds 3 and 4.
+  if sparkle.vedConeSplit.get (← getOptions) then
+    let marksOn := sparkle.vedStageMarks.get (← getOptions)
+    let marks : String → TermElabM (Array (TSyntax `tactic)) := fun l => do
+      if marksOn then return #[← `(tactic| ved_stage $(Syntax.mkStrLit l))] else return #[← `(tactic| skip)]
+    let b0 := orderBody m.body
+    let stmts := b0.toArray
+    let mut needed : Std.HashSet String := {}
+    for st in b0 do
+      match st with
+      | .register _ _ (rs, _) i _ =>
+        needed := needed.insert rs
+        for n in Sparkle.IR.Reorder.refsOf i do needed := needed.insert n
+      | _ => pure ()
+    for p in m.outputs do needed := needed.insert p.name
+    let written : Std.HashSet String := b0.foldl (fun acc st => match st with | .assign l _ => acc.insert l | _ => acc) {}
+    -- the reads of the packed register word: `X = slice … ` equal to one register (see `findSlotReads`)
+    let slotAt : Std.HashMap Nat (String × String × Array Nat) :=
+      (findSlotReads m b0).foldl (fun h (j, l, r, ch) => h.insert j (l, r, ch)) {}
+    let mut needStmt : Array Bool := Array.replicate stmts.size false
+    let mut slotNeed : Array Nat := #[]
+    for jj in [0:stmts.size] do
+      let j := stmts.size - 1 - jj
+      match stmts[j]? with
+      | some (.assign l r) =>
+        if needed.contains l then
+          if let some (_, reg, chain) := slotAt[j]? then
+            slotNeed := slotNeed.push j
+            needed := needed.insert reg
+            for c in chain do
+              if let some (.assign _ rc) := stmts[c]? then
+                for n in Sparkle.IR.Reorder.refsOf rc do
+                  unless written.contains n do needed := needed.insert n
+          else
+            needStmt := needStmt.set! j true
+            for n in Sparkle.IR.Reorder.refsOf r do needed := needed.insert n
+      | _ => pure ()
+    slotNeed := slotNeed.reverse
+    -- the names whose width the equations need
+    let mut widthNames : Array String := #[]
+    let addW := fun (arr : Array String) (n : String) => if arr.contains n then arr else arr.push n
+    for st in b0 do
+      match st with
+      | .register o _ (rs, _) i _ =>
+        widthNames := addW widthNames o
+        widthNames := addW widthNames rs
+        for n in Sparkle.IR.Reorder.refsOf i do widthNames := addW widthNames n
+      | _ => pure ()
+    for j in [0:stmts.size] do
+      if needStmt[j]! then
+        match stmts[j]? with
+        | some (.assign l r) =>
+          widthNames := addW widthNames l
+          for n in Sparkle.IR.Reorder.refsOf r do widthNames := addW widthNames n
+        | _ => pure ()
+    for j in slotNeed do
+      if let some (l, reg, chain) := slotAt[j]? then
+        widthNames := addW (addW widthNames l) reg
+        for c in chain do
+          if let some (.assign lc rc) := stmts[c]? then
+            widthNames := addW widthNames lc
+            for n in Sparkle.IR.Reorder.refsOf rc do widthNames := addW widthNames n
+    for p in m.outputs do widthNames := addW widthNames p.name
+    -- the width facts, in chunks of 40: one conjunction of more than about 100 conjuncts is past `synthInstance.maxSize`
+    -- (the `Decidable` instance of `by decide +kernel`)
+    let mut hWChunks : Array Term := #[]
+    let mut hWty : Term ← `(True)
+    let mut inChunk := 0
+    for n in widthNames.reverse do
+      hWty ← `(declWidth $M $(quote n) = $(quote (declWidth m n)) ∧ $hWty)
+      inChunk := inChunk + 1
+      if inChunk == 40 then
+        hWChunks := hWChunks.push hWty
+        hWty ← `(True)
+        inChunk := 0
+    if inChunk > 0 then hWChunks := hWChunks.push hWty
+    let envFId ← freshId "envF"
+    let nextsId ← freshId "nexts"
+    let hstepId ← freshId "hstep"
+    let hkeepId ← freshId "hkeep"
+    let hasgId ← freshId "hasg"
+    let hregId ← freshId "hreg"
+    let hWIds ← hWChunks.mapM fun _ => freshId "hW"
+    let hWLem ← hWIds.mapM fun h => `(Lean.Parser.Tactic.simpLemma| $h:ident)
+    let mut coneTacs : Array (TSyntax `tactic) := #[]
+    let mut eqLemmas : Array (TSyntax ``Lean.Parser.Tactic.simpLemma) := #[]
+    let mut nextLemmas : Array (TSyntax ``Lean.Parser.Tactic.simpLemma) := #[]
+    -- the cone facts (every one speaks of `envF`): dropped before the closers, whose `simp [*]` / `simp_all` read the context
+    let mut clearIds : Array Ident := #[]
+    coneTacs := coneTacs.push (← `(tactic|
+      obtain ⟨$envFId:ident, $nextsId:ident, $hstepId:ident, $hkeepId:ident, $hasgId:ident, $hregId:ident⟩ :=
+        Tools.VedU1Cone.step_cone (declWidth $M) $B (by decide +kernel) (seedIn $M ins s st) mems))
+    for (h, ty) in hWIds.zip hWChunks do
+      coneTacs := coneTacs.push (← `(tactic| have $h:ident : $ty := by decide +kernel))
+    let inputNames := m.inputs.map (·.name)
+    -- the names read but not written: inputs and registers
+    for n in needed.toList.toArray.qsort (· < ·) do
+      unless written.contains n do
+        let kId ← freshId "hk"
+        let nq := quote n
+        if inputNames.contains n then
+          coneTacs := coneTacs.push (← `(tactic| have $kId:ident : $envFId $nq = ins s $nq := by
+            rw [$hkeepId $nq (by decide +kernel)]; simp only [seedIn]; rw [if_pos (by decide +kernel)]))
+        else
+          coneTacs := coneTacs.push (← `(tactic| have $kId:ident : $envFId $nq = st $nq := by
+            rw [$hkeepId $nq (by decide +kernel)]; simp only [seedIn]; rw [if_neg (by decide +kernel)]))
+        eqLemmas := eqLemmas.push (← `(Lean.Parser.Tactic.simpLemma| $kId:ident))
+        clearIds := clearIds.push kId
+    -- the register names by index (`hR_i`, `hl_i` speak of `nm ⟨i, _⟩`)
+    let mut regNames : Array String := #[]
+    for i in [0:k] do
+      let e := Lean.mkApp3 (Lean.mkConst ``Fin.mk) (Lean.mkNatLit 0) (Lean.mkNatLit i) (Lean.mkConst ``True.intro)
+      let r ← Meta.whnf (Lean.mkApp (Lean.mkConst (deepNameAt ns decl "_nm")) e)
+      match r with
+      | .lit (.strVal nmStr) => regNames := regNames.push nmStr
+      | _ => throwError "cone mode: cannot evaluate the name of register {i}"
+    for j in slotNeed do
+      let some (l, reg, chain) := slotAt[j]? | continue
+      let hsId ← freshId "hs"
+      let mut tacs : Array (TSyntax `tactic) := #[]
+      let mut boundNames : Array String := #[reg]
+      for c in chain do
+        if let some (.assign _ rc) := stmts[c]? then
+          for n in Sparkle.IR.Reorder.refsOf rc do
+            if regNames.contains n && !boundNames.contains n then boundNames := boundNames.push n
+      for c in chain.push j do
+        let vId ← freshId "v"
+        let hvId ← freshId "hv"
+        let eId ← freshId "he"
+        tacs := tacs.push (← `(tactic| obtain ⟨$vId:ident, $hvId:ident, $eId:ident⟩ := $hasgId $(quote c) _ _ rfl))
+        tacs := tacs.push (← `(tactic| simp [Sparkle.IR.Semantics.evalExpr, Sparkle.IR.Semantics.evalExpr.go,
+          Sparkle.IR.Semantics.evalList, Sparkle.IR.Semantics.evalOp, Sparkle.IR.Semantics.widthOf, $[$hWLem],*, mask,
+          or_mod _ _ _ _ rfl, Nat.shiftRight_eq_div_pow] at $hvId:ident))
+        tacs := tacs.push (← `(tactic| subst $hvId:ident))
+      for n in boundNames do
+        let some i := regNames.findIdx? (· == n) | continue
+        let bId ← freshId "hb"
+        let wS := Syntax.mkNumLit (toString widths[i]!)
+        tacs := tacs.push (← `(tactic| have $bId:ident : st $(quote n) < 2 ^ $wS := by
+          have h := $(hlIds[i]!)
+          rw [← $(hRIds[i]!)] at h
+          exact h))
+      tacs := tacs.push (← `(tactic| first | omega | fail $(quote s!"cone mode: slot read {l} = {reg}")))
+      coneTacs := coneTacs.push (← `(tactic| have $hsId:ident : $envFId $(quote l) = st $(quote reg) := by $[$tacs]*))
+      eqLemmas := eqLemmas.push (← `(Lean.Parser.Tactic.simpLemma| $hsId:ident))
+      clearIds := clearIds.push hsId
+    for j in [0:stmts.size] do
+      match stmts[j]? with
+      | some (.assign _ _) =>
+        if needStmt[j]! then
+          let vId ← freshId "v"
+          let hvId ← freshId "hv"
+          let eId ← freshId "he"
+          coneTacs := coneTacs.push (← `(tactic| obtain ⟨$vId:ident, $hvId:ident, $eId:ident⟩ := $hasgId $(quote j) _ _ rfl))
+          coneTacs := coneTacs.push (← `(tactic| simp [Sparkle.IR.Semantics.evalExpr, Sparkle.IR.Semantics.evalExpr.go,
+            Sparkle.IR.Semantics.evalList, Sparkle.IR.Semantics.evalOp, Sparkle.IR.Semantics.widthOf, $[$hWLem],*, mask,
+            or_mod _ _ _ _ rfl, Nat.shiftRight_eq_div_pow] at $hvId:ident))
+          coneTacs := coneTacs.push (← `(tactic| subst $hvId:ident))
+          eqLemmas := eqLemmas.push (← `(Lean.Parser.Tactic.simpLemma| $eId:ident))
+          clearIds := clearIds.push eId
+      | some (.register ..) =>
+        let uId ← freshId "u"
+        let huId ← freshId "hu"
+        let rId ← freshId "hr"
+        coneTacs := coneTacs.push (← `(tactic| obtain ⟨$uId:ident, $huId:ident, $rId:ident⟩ := $hregId $(quote j) _ _ _ _ _ rfl))
+        coneTacs := coneTacs.push (← `(tactic| simp [Sparkle.IR.Semantics.evalExpr, Sparkle.IR.Semantics.evalExpr.go,
+          Sparkle.IR.Semantics.evalList, Sparkle.IR.Semantics.evalOp, Sparkle.IR.Semantics.widthOf, $[$hWLem],*, mask,
+          or_mod _ _ _ _ rfl, Nat.shiftRight_eq_div_pow] at $huId:ident))
+        coneTacs := coneTacs.push (← `(tactic| subst $huId:ident))
+        coneTacs := coneTacs.push (← `(tactic| simp only [$[$hWLem],*] at $rId:ident))
+        nextLemmas := nextLemmas.push (← `(Lean.Parser.Tactic.simpLemma| $rId:ident))
+        clearIds := clearIds.push rId
+      | _ => pure ()
+    let coneMain ← `(tactic| (
+      refine ⟨by decide +kernel, by decide +kernel, by decide +kernel, ⟨$B, by decide +kernel⟩, ?_⟩
+      apply outputs_of_order $B (by decide +kernel)
+      apply outputs_of_step $C $M $B $f $O (by decide +kernel) (fun ins s st => $inv)
+      · intro ins hok
+        simp [st0, $C:ident, contractOf, regsOf, $M:ident, encodeInit, mask, declWidth,
+          $irS:ident, Cdo.irState, $inits:ident, $nmC:ident, List.lookup, -Fin.isValue]
+      · intro ins hok s st mems $hRId
+        have hin := hok.1 s
+        have hrst := hok.2 s
+        $hRTacs*
+        $hlTacs*
+        simp [$C:ident, contractOf, Contract.dataInputs, $M:ident, declWidth] at hin hrst
+        $[$(← marks "C0 intro")]*
+        $coneTacs*
+        $[$(← marks "C1 facts")]*
+        refine ⟨$envFId, $nextsId, mems, $hstepId, ?_, ?_⟩
+        · simp only [$O:ident, List.mem_singleton, forall_eq]
+          simp only [$[$eqLemmas],*]
+          $[$(← marks "O1 out inlined")]*
+          try rw [if_pos rfl]
+          all_goals simp [srcOf, $C:ident, contractOf, applyIns, OTy.obs, PTy.obs, $nmC:ident]
+          all_goals rw [$trace:ident]
+          all_goals unfold $irS:ident $inpU:ident at $locs*
+          all_goals simp only [CExpr.compile, $out:ident]
+          all_goals $outSimp:tactic
+          all_goals try simp only [$[$hRs],*]
+          all_goals try simp only [$[$hMods],*]
+          $[$(← marks "O2 out before closers")]*
+          all_goals (try clear $clearIds*)
+          all_goals (try clear $hstepId $hkeepId $hasgId $hregId $hWIds*)
+          all_goals (try clear $nextsId $envFId)
+          $[$(← marks "O2c facts dropped")]*
+          all_goals (first | omega | $fanTac:tactic | ((repeat' split) <;> omega) | ((repeat' split) <;> simp_all <;> omega))
+          $[$(← marks "O3 out closed")]*
+        · $splitK:tactic
+          $[$(← marks "N0 split")]*
+          all_goals simp only [$nmC:ident]
+          all_goals simp [-Fin.isValue]
+          all_goals simp only [$[$nextLemmas],*]
+          all_goals simp only [$[$eqLemmas],*]
+          all_goals unfold $irS:ident at *
+          all_goals simp only [Cdo.irState, $next:ident, CExpr.compile]
+          all_goals unfold $inpU:ident at *
+          all_goals simp [Sparkle.IR.Semantics.evalExpr, Sparkle.IR.Semantics.evalExpr.go,
+            Sparkle.IR.Semantics.evalList, Sparkle.IR.Semantics.evalOp, envOfC, weOfC, chainMap, List.finRange,
+            $nmC:ident, -Fin.isValue, -Fin.reduceFinMk, -Fin.reduceSucc, -Fin.reduceOfNat, reduceFinVal, natJoin, widthOf, mask, Nat.shiftRight_eq_div_pow, or_mod _ _ _ _ rfl,
+            $[$inpL],*, Signal.map, cond_eq_ite, bne_iff_ne, ne_eq] at $locs* ⊢
+          all_goals (try simp only [$[$hRs],*])
+          all_goals (try clear $clearIds*)
+          all_goals (try clear $hstepId $hkeepId $hasgId $hregId $hWIds*)
+          all_goals (try clear $nextsId $envFId)
+          $[$(← marks "N1 goals normalised")]*
+          all_goals ($[$(← marks "N goal")]*; (try simp only [Tools.VedU1Cone.ite01]); (try simp only [Fin.reduceSucc, Fin.isValue]); $[$(← marks "G1 reduceSucc")]*; (try simp [-Fin.isValue, Tools.VedU1Cone.ite01]); (try simp only [Tools.VedU1Cone.ite01]); $[$(← marks "G2 simp")]*; (try simp [Sparkle.IR.Semantics.widthOf.go]); (try ved_widthof); (try ved_pack_slots); $[$(← marks "G4 pack")]*; (try simp only [apply_ite BitVec.toNat, BitVec.toNat_ofNat, Nat.reducePow, Nat.reduceMod, Tools.VedU1Cone.ite01]); $[$(← marks "G5 ite")]*; (try simp [-Fin.isValue, Tools.VedU1Cone.ite_mod, Nat.mod_mod, Nat.mod_eq_of_lt, hrst, *]); $[$(← marks "G6 mod")]*; first | done | (first | omega | $fanTac:tactic | ((repeat' split) <;> omega) | ((repeat' split) <;> simp_all <;> omega)))
+          $[$(← marks "N2 all closed")]*))
+    let tacsC := (← marks "C-1 script start") ++ #[pre] ++ (← marks "C-0 after pre") ++ hltTacs ++ (← marks "C-0b after hlt") ++ #[coneMain]
+    return (← `(by $[$tacsC]*))
   let tacs := #[pre] ++ hltTacs ++ #[mainTac]
   `(by $[$tacs]*)
 

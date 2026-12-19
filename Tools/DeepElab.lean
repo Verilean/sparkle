@@ -1336,6 +1336,20 @@ register_option sparkle.deepShare : Bool := {
   descr := "#verify_elab_deep: use the cone-sharing (CdoW) route (v1: memory-free, single-port)"
 }
 
+/-- Bool-input fan-out closers of `#verify_elab_deep` (opt in; default off, so that no existing row changes): for a circuit with at least
+three registers and a Bool input port, the trace proof uses `congrArg` instead of `congr 1`, one more Signal-to-`val` pass on the
+output side, and, under `sparkle.deepNoNative`, the `ved_bv_close4` closer before `ved_bv_close`.  See `notes/gaa/u1-fanout-report.md`. -/
+register_option sparkle.deepFanOut : Bool := {
+  defValue := false
+  descr := "#verify_elab_deep: Bool-input fan-out closers (>= 3 registers and a Bool input port); opt in"
+}
+
+/-- Heartbeat limit (thousands) of the inlined route's trace theorem; 0 = the fixed 1 600 000. -/
+register_option sparkle.deepTraceHeartbeats : Nat := {
+  defValue := 0
+  descr := "#verify_elab_deep: heartbeat limit (thousands) of the inlined route's trace theorem (0 = 1600)"
+}
+
 /-- H2d: skip the per-port IR replay (the `signal_run` chain).  The hierarchical checker
 (`#ved_u2_hier`) reads only the trace theorem, the reifications and the exported loop state of the
 open parent, never the replay; on a real IP the replay is minutes per port.  The capstone trace
@@ -1390,6 +1404,26 @@ macro "ved_bv_close2" : tactic =>
   `(tactic| (((repeat' apply And.intro) <;> (try simp only [cond_eq_ite]) <;> (try ved_bv_ctx) <;> (try ved_cases_bv1_all) <;>
       (repeat' (split <;> (try simp_all))) <;> (try simp_all) <;> (try bv_omega)); done))
 macro "ved_bv_close3" : tactic => `(tactic| ((try ved_bv_norm) <;> ved_bv_close2))
+
+/-- `ved_fan_budget n t`: `t` with a local heartbeat budget of `n` thousand (never above what is left of the ambient one); running
+out makes `t` fail like any other tactic failure, so a `first | … | t` alternative falls through. -/
+elab "ved_fan_budget " n:num t:tactic : tactic => do
+  let hb ← IO.getNumHeartbeats
+  let loc := n.getNat * 1000
+  let r ← withTheReader Core.Context (fun c =>
+      let left := c.maxHeartbeats - (hb - c.initHeartbeats)
+      { c with maxHeartbeats := if c.maxHeartbeats == 0 then loc else max 1 (min left loc), initHeartbeats := hb }) do
+    tryCatchRuntimeEx (do evalTactic t; pure true) fun e =>
+      if e.isRuntime then pure false else throw e
+  unless r do throwError "ved_fan_budget: local heartbeat budget exhausted"
+
+/-- Closer for a Bool-input fan-out step goal (several registers written under the same Bool-derived conditions): the `BitVec 1` bit
+forms are normalised to propositions first (as `ved_bv_close3`), then one `if` is split at a time with the branch simplified at once,
+and the implications `simp_all` leaves are introduced and closed.  `ved_bv_close` splits every `if` of the goal before simplifying,
+which is exponential in the number of repeated conditions. -/
+macro "ved_bv_close4" : tactic =>
+  `(tactic| (((repeat' apply And.intro) <;> (try ved_bv_norm) <;> (try ved_bv_ctx) <;>
+      (repeat' (split <;> (try simp_all))) <;> (try simp_all) <;> (try (intros; simp_all)) <;> (try bv_omega)); done))
 
 /-- H2d: attempt the remaining ports after one whose block throws (see the port loop of `#verify_elab_deep`). -/
 register_option sparkle.deepContinue : Bool := {
@@ -4582,6 +4616,19 @@ elab "#verify_elab_deep" id:ident : command =>
           | bv_omega
           | (simp; done)
           | fail "#verify_elab_deep: closers exhausted on this goal"))
+      else if noNative && sparkle.deepFanOut.get (← getOptions) && nR ≥ 3 && paramIsBool.any (fun b => b) then
+        -- Bool-input fan-out (≥ 3 registers and a Bool input port): `ved_bv_close4` (own budget) goes before `ved_bv_close`, whose
+        -- split-everything-first is exponential in the repeated conditions; every other shape keeps the closers below unchanged
+        `(tactic| all_goals (first
+          | (with_reducible rfl)
+          | (ved_fan_budget 1000000 ved_bv_close4)
+          | ved_bv_close
+          | (simp_all [BitVec.toNat_eq, BitVec.toNat_add,
+              BitVec.toNat_ofNat, bif_beq_ofBool, bif_beq_ofBool_toNat,
+              $[$inpAtIds:ident],*]; done)
+          | bv_omega
+          | (simp; done)
+          | fail "#verify_elab_deep: closers exhausted on this goal"))
       else if noNative then
         `(tactic| all_goals (first
           | rfl
@@ -4809,6 +4856,14 @@ elab "#verify_elab_deep" id:ident : command =>
       let tickOn := (← IO.getEnv "SPARKLE_DEEP_TACTIC_TICK").isSome
       let tk (lbl : String) : CommandElabM (Array (Lean.TSyntax `tactic)) :=
         if tickOn then do pure #[← `(tactic| deep_tick $(Lean.quote lbl))] else pure #[]
+      -- Bool-input fan-out (≥ 3 registers and a Bool input port): the output reads register signals under `===` / `<$>`; after the
+      -- loop trace is substituted they are `{ val := fun t => rd_i … t }` literals that the closers would unfold (`rfl`) instead of
+      -- generalising.  One more pass of the Signal-to-`val` lemmas (the list of `bigSimp`) exposes `rd_i … t` for `gen_occ`.
+      let fanShape : Bool := sparkle.deepFanOut.get (← getOptions) && nR ≥ 3 && paramIsBool.any (fun b => b)
+      let fanOutSimp : Lean.TSyntax `tactic ←
+        if fanShape then
+          `(tactic| all_goals (try simp only [Signal.map, Functor.map, sigval_add, sigval_sub, sigval_mul, sigval_and, sigval_or, sigval_xor, sigval_shl, sigval_shr, sigval_append, sigval_add_c, sigval_sub_c, sigval_mul_c, sigval_and_c, sigval_or_c, sigval_xor_c, sigval_shl_c, sigval_shr_c, sigval_append_c, sigval_c_add, sigval_c_sub, sigval_c_mul, sigval_c_and, sigval_c_or, sigval_c_xor, sigval_c_shl, sigval_c_shr, sigval_c_append, sigval_and_b, sigval_or_b, sigval_xor_b, sigval_not, sigval_not_b, sigval_neg, sigval_mux, sigval_beq, sigval_pure]))
+        else `(tactic| skip)
       -- the proof of the top loop's state (exported) and the output side, separately (connect14: `sparkle.deepExportState` runs the first part before the output simp)
       let mkTopParts (b : Array Nat) : CommandElabM (Lean.TSyntax `tactic × Lean.TSyntax `tactic) := do
         let packS ← packOf topNode b (← `($sId))
@@ -4910,6 +4965,7 @@ elab "#verify_elab_deep" id:ident : command =>
           ($[$tO1:tactic]*)
           $innerHLt:tactic
           ($[$tO2:tactic]*)
+          $fanOutSimp:tactic
           $dupSimp:tactic
           ($[$tO3:tactic]*)
           ($[$genLines:tactic]*)
@@ -4981,7 +5037,11 @@ elab "#verify_elab_deep" id:ident : command =>
       let tkG2 ← tk "capstone: topProof done (end of tactic block)"
       let exportOn := sparkle.deepExportState.get (← getOptions)
       let congrTac : Lean.TSyntax `tactic ←
-        if exportOn then `(tactic| first | refine congrArg BitVec.toNat ?_ | congr 1) else `(tactic| congr 1)
+        -- Bool-input fan-out (≥ 3 registers and a Bool input port): `congr 1` tries to close the new goal by `rfl` (the whole
+        -- `Cdo.elab_general` unfolding of every cone) and exhausts the budget; `congrArg` leaves the goal as it is
+        if exportOn || (sparkle.deepFanOut.get (← getOptions) && nR ≥ 3 && paramIsBool.any (fun b => b)) then
+          `(tactic| first | refine congrArg BitVec.toNat ?_ | congr 1)
+        else `(tactic| congr 1)
       let bigSimp : Lean.TSyntax `tactic ← `(tactic| simp only [outFOf, mkHolds, Signal.map, sigval_add, sigval_sub, sigval_mul, sigval_and, sigval_or, sigval_xor, sigval_shl, sigval_shr, sigval_append, sigval_add_c, sigval_sub_c, sigval_mul_c, sigval_and_c, sigval_or_c, sigval_xor_c, sigval_shl_c, sigval_shr_c, sigval_append_c, sigval_c_add, sigval_c_sub, sigval_c_mul, sigval_c_and, sigval_c_or, sigval_c_xor, sigval_c_shl, sigval_c_shr, sigval_c_append, sigval_and_b, sigval_or_b, sigval_xor_b, sigval_not, sigval_not_b, sigval_neg, sigval_mux, sigval_beq, sigval_pure,
           $[$outUnfoldIds:ident],*])
       -- connect14: the second route (the loop is gone after `bigSimp`): export the state first, then the output side
@@ -5017,8 +5077,11 @@ elab "#verify_elab_deep" id:ident : command =>
             ($[$tkF:tactic]*)
             $topProof:tactic
             ($[$tkG2:tactic]*)))
+      let traceHb : Nat := match sparkle.deepTraceHeartbeats.get (← getOptions) with
+        | 0 => 1600000
+        | n => n * 1000
       let thmCmd ← `(set_option maxRecDepth 65536 in
-        set_option maxHeartbeats 1600000 in
+        set_option maxHeartbeats $(Syntax.mkNumLit (toString traceHb)) in
         theorem $thId $paramBinders* (t : Nat) :
           (($lhsSig).val t).toNat
           = (Sparkle.IR.Semantics.evalExpr

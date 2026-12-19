@@ -1,0 +1,59 @@
+diff --git a/Tools/VedU1Deep.lean b/Tools/VedU1Deep.lean
+index 94ee4b39..42b68da0 100644
+--- a/Tools/VedU1Deep.lean
++++ b/Tools/VedU1Deep.lean
+@@ -274,6 +274,10 @@ elab "ved_pack_slots" : tactic => withMainContext do
+         evalTactic (← `(tactic| try simp only [$(← Term.exprToSyntax pf):term]))
+         break
+ 
++open Lean Elab Tactic in
++elab "ved_stage " l:str : tactic => do
++  IO.eprintln s!"VEDSTAGE {l.getString} t={← IO.monoMsNow} hb={(← IO.getNumHeartbeats) / 1000}k goals={(← getGoals).length}"
++
+ /-- The script builder: registers `ved_inpU` / `ved_irS` (under the checker's
+ base) and returns the proof script of `U1Stmt C M stmtDecl`, built from the
+ DeepElab constants of `decl`.  The entry passes the same declaration for
+@@ -409,26 +413,34 @@ def buildDeepWith (stmtDecl decl : Name) (tbl : DeclTable) (nm : Names) (m : Spa
+         simp [st0, $C:ident, contractOf, regsOf, $M:ident, encodeInit, mask, declWidth,
+           $irS:ident, Cdo.irState, $inits:ident, $nmC:ident, List.lookup, -Fin.isValue]
+       · intro ins hok s st mems $hRId
++        ved_stage "S1 intro"
+         have hin := hok.1 s
+         have hrst := hok.2 s
+         $hRTacs*
+         $hlTacs*
++        ved_stage "S2 haves"
+         simp [$C:ident, contractOf, Contract.dataInputs, $M:ident, declWidth] at hin hrst
+         simp (maxSteps := $stepMax) [stepModule, evalAssigns, regNexts, memNexts, Sparkle.IR.Semantics.evalExpr, Sparkle.IR.Semantics.evalList,
+           Sparkle.IR.Semantics.evalExpr.go, Sparkle.IR.Semantics.evalOp,
+           widthOf, seedIn, applyNexts, $O:ident, $M:ident, $B:ident, declWidth,
+           mask, hrst, or_mod _ _ _ _ rfl, Nat.shiftRight_eq_div_pow]
++        ved_stage "S3 one-cycle simp done"
+         refine ⟨_, _, ⟨rfl, rfl⟩, ?_, ?_⟩
++        ved_stage "S4 refined"
+         · try rw [if_pos rfl]
+           all_goals simp [srcOf, $C:ident, contractOf, applyIns, OTy.obs, PTy.obs, $nmC:ident]
+           all_goals rw [$trace:ident]
+           all_goals unfold $irS:ident $inpU:ident at $locs*
+           all_goals simp only [CExpr.compile, $out:ident]
++          ved_stage "S5 out before outSimp"
+           all_goals $outSimp:tactic
++          ved_stage "S6 out after outSimp"
+           all_goals try simp only [$[$hRs],*]
+           all_goals try simp only [$[$hMods],*]
+           all_goals (first | omega | $fanTac:tactic | ((repeat' split) <;> omega) | ((repeat' split) <;> simp_all <;> omega))
++          ved_stage "S7 out closed"
+         · $splitK:tactic
++          ved_stage "S8 next split"
+           all_goals simp only [List.find?, $nmC:ident]
+           all_goals simp [-Fin.isValue]
+           all_goals unfold $irS:ident at *
+@@ -439,7 +451,7 @@ def buildDeepWith (stmtDecl decl : Name) (tbl : DeclTable) (nm : Names) (m : Spa
+             $nmC:ident, -Fin.isValue, -Fin.reduceFinMk, -Fin.reduceSucc, -Fin.reduceOfNat, reduceFinVal, natJoin, widthOf, mask, Nat.shiftRight_eq_div_pow, or_mod _ _ _ _ rfl,
+             $[$inpL],*, Signal.map, cond_eq_ite, bne_iff_ne, ne_eq] at $locs* ⊢
+           all_goals (try simp only [$[$hRs],*])
+-          all_goals (first | omega | $fanTac:tactic | ((repeat' split) <;> omega) | ((repeat' split) <;> simp_all <;> omega))))
++          all_goals (ved_stage "N goal"; first | omega | $fanTac:tactic | ((repeat' split) <;> omega) | ((repeat' split) <;> simp_all <;> omega))))
+   let tacs := #[pre] ++ hltTacs ++ #[mainTac]
+   `(by $[$tacs]*)
+ 
