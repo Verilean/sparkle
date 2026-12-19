@@ -1,6 +1,7 @@
 # Experimental C-like front end to `circuit seq do`: design contract (unit 1)
 
-Status: design for review, revision 2 after review of c8a4d660 (Issue sparkle-seq-c-frontend).
+Status: design frozen at b45bee72 (Issue sparkle-seq-c-frontend); revision 2 plus the non-blocking
+clarifications of the freeze review.
 Base: main 17a8001b (#138 merged).
 
 The language here is an **experimental C-like language**. It looks like a small part of C, but it is
@@ -101,7 +102,8 @@ inductive Outcome | done (value : Nat) (cycles : Nat) | outOfFuel | badArgs (msg
 ```
 
 - Arguments: `args` must have exactly one entry per parameter, and entry `i` must be < 2^Nᵢ;
-  otherwise the result is `badArgs` (no truncation, no defaults).
+  otherwise the result is `badArgs` (no truncation, no defaults). Arguments are checked before any
+  event, so `badArgs` takes precedence over `outOfFuel` (also with fuel 0).
 - Fuel: one unit per *event*: a declaration or assignment, an `if` test, each evaluation of a `while`
   test (including the final false one), and the final `return`. When an event is due and the fuel is
   0, the result is `outOfFuel`. So fuel 0 gives `outOfFuel` for every function (the `return` is an
@@ -146,7 +148,8 @@ before it is read).
 
 `start` is level-sensitive and only looked at in Idle; a `start` during Capture/Body/Publish is
 ignored. If `start` is held high, the program starts again as soon as it is back in Idle: Idle at
-`p+1`, Capture at `p+2`, `done` reads 0 from `p+3`. Inputs are read only at Capture (`s+1`); changes
+`p+1`, Capture at `p+2`, `done` reads 0 from `p+3`. So on an immediate restart `done` is high for two
+cycles (`p+1`, `p+2`); the tests check exactly that window. Inputs are read only at Capture (`s+1`); changes
 at `s` or after `s+1` have no effect on that invocation.
 
 ### 5.2 Cycle cost (one assignment per cycle, no optimisation)
@@ -189,6 +192,8 @@ rises, and that `done` was 0 before it. Cases:
   loop inside a loop;
 - a function with an empty body (`C = 0`);
 - boundaries and wrap: 0, max, `max + 1` wrapping, a cast down and up, the literal-typing examples of §2;
+- literal position: a literal on the left or the right of an operator, in parentheses, and two literals
+  under a parenthesised operator (`(1 + 2) * x`, refused);
 - invocations: two back to back with `start` held high, two returning the same result (checked by the
   `done` low interval, not by a change of `result`), a `start` pulse during Body that is ignored, an
   input change between `s` and `s+1` (the `s+1` value is used) and after `s+1` (ignored);

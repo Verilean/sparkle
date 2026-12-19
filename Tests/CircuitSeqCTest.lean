@@ -143,8 +143,8 @@ The test is `(r + 1)^2 <= n` written so that it is exact in 16 bits: for
 `(r + 1)^2 <= n`.  At `r = 255`, `(r + 1)^2 = 65536` wraps to 0, and `0 - 1`
 wraps to 65535, so the test is false for every `n` and the loop stops; 255 is
 the square root of every `n >= 65025`.  So `r` never passes 255.  (In C with
-32-bit `int` the product is computed in `int`, 65535, and the cast also gives
-65535.)  (Testing
+32-bit `int` the product is 65536 in `int`, minus one is 65535, and the cast
+keeps 65535.)  (Testing
 `(r + 1)^2 < n + 1` instead is wrong at `n = 65535`, where `n + 1` wraps to 0.) -/
 
 def isqrtSeq (start : Signal defaultDomain Bool) (n0 : Signal defaultDomain (BitVec 16)) :
