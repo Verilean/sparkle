@@ -271,6 +271,10 @@ lean_lib «IP.USB» where
 lean_lib «IP.Crypto» where
   roots := #[`IP.Crypto]
 
+-- Tang Nano 20K ternary matrix-vector unit (notes/tang20k/bitlinear-plan.md).
+lean_lib «IP.Tang20K» where
+  roots := #[`IP.Tang20K]
+
 -- TLS 1.3 stack: record layer, handshake state machine.
 -- Builds on IP.Crypto (AES-GCM, HKDF, X25519, SHA-256).
 lean_lib «IP.TLS» where
@@ -1673,6 +1677,11 @@ lean_exe «bitnet-soc-test» where
 
 lean_exe «timemux-sim-test» where
   root := `Tests.Synthesis.TimeMuxSim
+  supportInterpreter := true
+
+-- Tang Nano 20K 64x64 matvec core against the spec (JIT).
+lean_exe «tang20k-matvec-core-test» where
+  root := `Tests.Drivers.Tang20KMatVecCoreTestMain
   supportInterpreter := true
 
 lean_exe «golden-compare-test» where

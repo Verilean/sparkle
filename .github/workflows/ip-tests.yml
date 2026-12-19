@@ -202,7 +202,7 @@ jobs:
               rv32-jit-boot-oracle-test rv32-jit-cycle-skip-test
               rv32-jit-dynamic-warp-test rv32-jit-speculative-warp-test
               rv32-lean-sim-runner mext-rv32i-test mul-oracle-test
-              oracle-accuracy-test timemux-sim-test
+              oracle-accuracy-test timemux-sim-test tang20k-matvec-core-test
               toplevel-sim-jit-test verilog-sim-le
 
           - group: bitnet
