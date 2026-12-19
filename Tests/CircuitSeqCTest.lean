@@ -31,7 +31,7 @@ namespace Sparkle.Tests.CircuitSeqCTest
 
 ```c
 uint8_t gcd(uint8_t a, uint8_t b) {   // a, b > 0
-  while (a != b) {
+  while (a < b || b < a) {
     if (b < a) a = a - b; else b = b - a;
   }
   return a;
@@ -48,7 +48,7 @@ def gcdSeq (start : Signal defaultDomain Bool) (a0 b0 : Signal defaultDomain (Bi
     step
       a <~ a0
       b <~ b0
-    while ~~~(a === b) do
+    while Signal.ult a b ||| Signal.ult b a do
       step
         if Signal.ult b a then
           a <~ a - b
@@ -73,7 +73,7 @@ def gcdC (a b : Nat) (fuel : Nat := 1000) : Nat × Nat :=
 ```c
 uint16_t mul(uint16_t x, uint16_t y) {
   uint16_t r = 0;
-  while (y != 0) {
+  while (0 < y) {
     if (y & 1) r = r + x;
     x = x << 1;
     y = y >> 1;
@@ -94,14 +94,14 @@ def mulSeq (start : Signal defaultDomain Bool) (x0 y0 : Signal defaultDomain (Bi
       x <~ x0
       y <~ y0
       r <~ 0#16
-    while ~~~(y === 0#16) do
+    while Signal.ult (Signal.pure 0#16) y do
       step
-        if (y &&& 1#16) === 1#16 then
+        if (y &&& 1#16) === Signal.pure 1#16 then
           r <~ r + x
         else
           r <~ r
-        x <~ x <<< 1#16
-        y <~ y >>> 1#16
+        x <~ (x : Signal defaultDomain (BitVec 16)) <<< 1#16
+        y <~ (y : Signal defaultDomain (BitVec 16)) >>> 1#16
     step
       result <~ r
     return result
@@ -135,7 +135,7 @@ def isqrtSeq (start : Signal defaultDomain Bool) (n0 : Signal defaultDomain (Bit
     step
       n <~ n0
       r <~ 0#16
-    while ~~~(Signal.ult n ((r + 1#16) * (r + 1#16))) do
+    while Signal.ule ((r + 1#16) * (r + 1#16)) n do
       step
         r <~ r + 1#16
     step
@@ -156,7 +156,7 @@ def isqrtC (n : Nat) (r : Nat := 0) (fuel : Nat := 300) : Nat × Nat :=
 ```c
 uint8_t collatz(uint16_t n) {   // n > 0
   uint8_t c = 0;
-  while (n != 1) {
+  while (n > 1) {
     if (n & 1) n = 3 * n + 1; else n = n >> 1;
     c = c + 1;
   }
@@ -174,12 +174,12 @@ def collatzSeq (start : Signal defaultDomain Bool) (n0 : Signal defaultDomain (B
     step
       n <~ n0
       c <~ 0#16
-    while ~~~(n === 1#16) do
+    while Signal.ult (Signal.pure 1#16) n do
       step
-        if (n &&& 1#16) === 1#16 then
+        if (n &&& 1#16) === Signal.pure 1#16 then
           n <~ n * 3#16 + 1#16
         else
-          n <~ n >>> 1#16
+          n <~ (n : Signal defaultDomain (BitVec 16)) >>> 1#16
         c <~ c + 1#16
     step
       result <~ c
@@ -189,7 +189,7 @@ def collatzC (n : Nat) (fuel : Nat := 1000) : Nat × Nat :=
   match fuel with
   | 0 => (0, 0)
   | f + 1 =>
-    if n == 1 then (0, 0)
+    if n ≤ 1 then (0, 0)
     else
       let (c, k) := collatzC (if n % 2 == 1 then (3 * n + 1) % 65536 else n / 2) f
       (c + 1, k + 1)
