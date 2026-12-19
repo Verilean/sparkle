@@ -13,8 +13,7 @@
   and the board are not covered.
 -/
 import IP.Tang20K.MatVecSpec
-import IP.Tang20K.MatVecProto
-import IP.Net.UART
+import IP.Tang20K.MatVecTop
 import Sparkle.Compiler.Elab
 
 open Sparkle.Core.Domain
@@ -24,24 +23,9 @@ open Sparkle.IP.Tang20K.MatVec
 
 namespace Sparkle.Tests.Tang20K.MatVecProtoTest
 
-structure TopOut (dom : DomainConfig) where
-  txLine : Signal dom Bool
-  state : Signal dom (BitVec 4)
-  weightsValid : Signal dom Bool
-  resultValid : Signal dom Bool
-
-instance {dom : DomainConfig} : Sparkle.Core.HasDomain (TopOut dom) dom := ⟨⟩
-
 def protoTop (rxLine : Signal defaultDomain Bool) (bitDiv : Signal defaultDomain (BitVec 16))
     (idleLimit : Signal defaultDomain (BitVec 16)) : TopOut defaultDomain :=
-  circuit do
-    let txReadyR ← Signal.reg true
-    let rx := uartRxMod rxLine bitDiv
-    let pr := matVecProto rx.rxByte rx.rxValid (txReadyR : Signal defaultDomain Bool) idleLimit
-    let tx := uartTxMod pr.txByte pr.txValid bitDiv
-    txReadyR <~ tx.txReady
-    return ({ txLine := tx.txLine, state := pr.state, weightsValid := pr.weightsValid,
-              resultValid := pr.resultValid } : TopOut defaultDomain)
+  matVecSerial rxLine bitDiv idleLimit
 
 #sim protoTop
 
