@@ -521,8 +521,8 @@ def inlineSingleUseWires (m : Module) (body : List Stmt)
   -- Tests/Compiler/OptInlineDepthTest.lean).  The references are collected
   -- over the whole substituted body, a superset of what the kept statements
   -- read, so no kept statement can lose a definition.
-  let stillReferenced := inlinedBody.foldl (fun (acc : HashMap String Bool) stmt =>
-    let es := match stmt with
+  let stillReferenced := inlinedBody.foldl (fun (acc : HashMap String Bool) (stmt : Stmt) =>
+    let es : List Expr := match stmt with
       | .assign _ rhs => [rhs]
       | .register _ _ _ input _ => [input]
       | .memory _ _ _ _ wa wd we ra _ _ ew er =>
