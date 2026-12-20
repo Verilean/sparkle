@@ -7,7 +7,8 @@
   (dual-licensed MIT OR Apache-2.0; see LICENSE-MIT / LICENSE-APACHE there).
   There they come from OpenSSL's `openssl dgst -keccak-256` and Python's
   `hashlib.shake_256`; `ramp n` is the bytes 0, 1, …, n - 1.
-  Each check also has a mutated control that must fail.
+  Three mutated controls at the end must fail (a changed message byte, SHAKE256 vs Keccak-256 on
+  32 bytes, a wrong domain byte).
 -/
 import IP.PQC.Shake256
 

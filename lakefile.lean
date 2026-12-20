@@ -2492,3 +2492,9 @@ lean_exe «pqc-hash-kat-test» where
 lean_exe «pqc-leansphincs-ref-test» where
   root := `Tests.Drivers.PqcLeanSphincsRefMain
   supportInterpreter := true
+
+-- leanSPHINCS: the reference on the ten valid vectors of the official Foundry test (each also
+-- with a one-bit-flip control).
+lean_exe «pqc-foundry-vectors-test» where
+  root := `Tests.Drivers.PqcFoundryVectorsMain
+  supportInterpreter := true

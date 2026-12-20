@@ -172,7 +172,7 @@ jobs:
           # reference transcription on the official vectors (lean-sphincs 8cc0d760).
           - group: pqc
             exes: >-
-              pqc-hash-kat-test pqc-leansphincs-ref-test
+              pqc-hash-kat-test pqc-leansphincs-ref-test pqc-foundry-vectors-test
 
           - group: zk
             exes: >-
