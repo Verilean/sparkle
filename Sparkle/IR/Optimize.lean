@@ -526,7 +526,8 @@ def inlineSingleUseWires (m : Module) (body : List Stmt)
       | .assign _ rhs => [rhs]
       | .register _ _ _ input _ => [input]
       | .memory _ _ _ _ wa wd we ra _ _ ew er =>
-        [wa, wd, we, ra] ++ ew.flatMap (fun (a, d, e) => [a, d, e]) ++ er.map (·.1)
+        [wa, wd, we, ra] ++ ew.flatMap (fun (x : Expr × Expr × Expr) => [x.1, x.2.1, x.2.2]) ++
+          er.map (fun (x : Expr × String) => x.1)
       | .inst _ _ conns => conns.map (·.2)
     es.foldl (fun acc e => (collectExprRefs e).foldl (fun acc r => acc.insert r true) acc) acc) {}
   let removed (name : String) : Bool :=
