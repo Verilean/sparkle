@@ -40,10 +40,22 @@ module elaboration 1.9 s (IP.PQC.VerifierHW itself builds in ~30 s); whole `lake
 ## Framed byte-stream layer (VERIFY only, contract §5.1)
 
 `IP/PQC/VerifierFrame.lean` (`verifierFrame`) wraps `verifierHW`: ports `inValid, inData, outReady` →
-`inReady, outValid, outData, busy, done, phase`. Phases Idle / Receive / Compute / Respond / Clear exactly as in the §5.1
-table; payload bytes go to the core's load port (address = payload index) only for cmd 0x01 with len 6852; Compute pulses
-`start` and waits for the core's `done`/`accept`; Clear drops counters/status and waits for the core to be idle.
-`done` is the combinational handshake of the last response byte. No timeout in Receive; reset (global) clears everything.
+`inReady, outValid, outData, busy, done, phase`. Phases Idle / Receive / Compute / Respond / Clear follow the `ready` / `valid` / `busy` columns of
+the §5.1 table, with the Clear exception below; payload bytes go to the core's load port (address = payload index) only for cmd 0x01 with len 6852; Compute pulses
+`start` and waits for the core's `done`/`accept`. `done` is the combinational handshake of the last response
+byte. No timeout in Receive.
+
+**What Clear and reset clear (VERIFY-only exception to §5.1 / §5.4).**
+- Clear resets the frame layer's control (phase, sub-state, counters, status, response length) and
+  waits until the core is idle. It does **not** zero the core's registers or the 8 KiB memory.
+- Reset (`rst`) returns every register of the frame layer and the core to its initial value. The 8 KiB
+  memory is **not** cleared: it keeps pk ‖ m ‖ sig and the scratch values (FORS roots, WOTS chain ends,
+  tree nodes) of the last request until the next VERIFY overwrites them.
+- Everything held there is public or derived from public data only: the public key, the message, the
+  signature and values the verifier computes from them. VERIFY has no secret input.
+- So §5.1's "the temporary state of §5.4 is zero → Idle" and §5.4's "reset clears all temporary
+  state" are **not** implemented here. This exception holds for VERIFY only. It is not evidence for
+  SIGN or KEYGEN: those handle secrets, and must implement the §5.4 clear (and test it) themselves.
 KEYGEN 0x02 / SIGN 0x03 do not exist in hardware: answered status 0x02 (unknown cmd) after consuming their len payload bytes.
 
 Test: `lake exe pqc-verifier-frame-jit-test` (Tests/PQC/VerifierFrameJIT.lean; in the IP Tests `pqc` group). Every cycle is checked
@@ -64,8 +76,23 @@ Compute is 1 cycle for error statuses, 142,648 (full) / 33,686 / 69,178 (early r
 
 RTL of the frame layer (done afterwards): `Tests/PQC/VerifierFrameVerilog.lean` writes the framed verifier (87,828 B of
 SystemVerilog; DRC010 warns that `done` is combinational, which is the contract's "done on the last response byte's
-handshake"). `scripts/pqc/rtl_sim/run_frame.sh` with Icarus Verilog 13.0 (unpinned): the 6 official vectors give status 0,
+handshake"). `scripts/pqc/rtl_sim/run_frame.sh` (first run with Icarus Verilog 13.0, unpinned; the pinned re-run is in
+"RTL runs" below): the 6 official vectors give status 0,
 len 1, payload 1/0 as expected (149,507 cycles for a full VERIFY from the first request byte, 40,545 / 76,037 for the
 early rejects), VERIFY with len 6853 gives status 1, unknown cmd 0x07 and SIGN 0x03 give status 2: RTL frame ALL PASS.
 
 Remaining: KEYGEN/SIGN hardware.
+
+## RTL runs (pinned)
+
+The test benches are tracked in the repository (`scripts/pqc/rtl_sim/tb.sv`, `tb_frame.sv`; `*.sv` is
+ignored by `.gitignore`, so they were added explicitly). The vectors come from the Lean fixture files
+(`make_vectors.py`): the six Spec.lean cases and the ten Foundry vectors.
+
+`run.sh` (core) checks for each vector the accept bit **and the cycle count** (JIT count + 1; full verify
+142,648, early rejects 33,686 / 69,178), then back to back (two starts without reset or reload, both
+results and cycle counts equal) on accept_std and reject_reversed, and a reset 7,000 cycles into a run
+(busy 1 → 0, done 0, then reload and a correct verify). `run_frame.sh` sends every vector as a VERIFY
+frame, plus the length and unknown-command errors.
+
+RUN_RECORD

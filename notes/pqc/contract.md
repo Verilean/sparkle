@@ -140,6 +140,12 @@ is either a full successful payload or a status with no payload; never a mix.
 | Respond | 0 | 1 while bytes remain | 1 | the last response byte is taken → Clear |
 | Clear | 0 | 0 | 1 | the temporary state of §5.4 is zero → Idle |
 
+> **Exception, VERIFY-only hardware (`IP/PQC/VerifierFrame.lean`).** Its Clear resets the frame
+> control and waits for the core to be idle; it does not zero the core state or memory, and reset
+> leaves the memory as it was. That memory holds only public data (pk, message, signature and
+> values derived from them). The exception does not carry over to SIGN or KEYGEN, which must
+> implement this Clear and the §5.4 reset clear. Details: `notes/pqc/verifier-report.md`.
+
 - `busy` rises on the `cmd` handshake and falls when Clear ends. `done` pulses on the last response
   byte's handshake.
 - No byte of a second request is taken until the IP is back in Idle, after Clear. So a host never

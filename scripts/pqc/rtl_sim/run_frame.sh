@@ -11,7 +11,7 @@ python3 -I "$H/make_vectors.py" "$D"
 iverilog -g2012 -o "$D/tb.vvp" "$H/tb_frame.sv" "$SV"
 fail=0
 run() { r=$(vvp -n "$D/tb.vvp" "$@" | grep RESULT); echo "$r"; case "$r" in *PASS*) ;; *) fail=1 ;; esac; }
-while read -r n e; do echo -n "$n: "; run +HEX="$D/$n.hex" +CMD=1 +LEN=6852 +EXP=$e; done < "$D/cases.txt"
+while read -r n e _; do echo -n "$n: "; run +HEX="$D/$n.hex" +CMD=1 +LEN=6852 +EXP=$e; done < "$D/cases.txt"
 echo -n "VERIFY len 6853 -> length: "; run +HEX="$D/accept_std.hex" +CMD=1 +LEN=6853 +EXP=$((1 * 256 + 255))
 echo -n "unknown cmd 0x07 len 3 -> unknown: "; run +CMD=7 +LEN=3 +EXP=$((2 * 256 + 255))
 echo -n "SIGN 0x03 len 40 -> unknown: "; run +CMD=3 +LEN=40 +EXP=$((2 * 256 + 255))

@@ -10,10 +10,14 @@
   the FSM enters the encoding step of a layer (stage 16: M after FORS, after layer 0, 1) and
   when it leaves layer 2 (stage 34) and compared with the reference intermediates.
   All runs share one engine (back to back, no reset between them) except the reset test.
+
+  `mainFoundry` runs the ten valid vectors of the official Foundry test (Tests/PQC/FoundryVectors.lean)
+  the same way, plus one of them with its last signature bit flipped as a control.
 -/
 import IP.PQC.VerifierHW
 import IP.PQC.LeanSphincs
 import Tests.PQC.LeanSphincsRef
+import Tests.PQC.FoundryVectors
 import Sparkle.Compiler.Elab
 
 open Sparkle.Core.Domain
@@ -138,6 +142,27 @@ def main : IO UInt32 := do
     IO.println s!"  {if good then "✓" else "✗"} reset mid-run (busy {busyBefore} -> {busyAfter}), then a clean verify: accept={r.accept}, {r.cycles} cycles"
     pure good
   ok := ok && rstOk
+  IO.println (if ok then "ALL PASS" else "FAIL")
+  return (if ok then 0 else 1)
+
+def mainFoundry : IO UInt32 := do
+  IO.println "=== verifierHW (JIT) on the ten Foundry vectors vs the reference verify ==="
+  let sim ← verifierHWTop.Sim.load
+  let h := sim.handle
+  JIT.reset h
+  let vs := Sparkle.Tests.PQC.FoundryVectors.vectors
+  let cases := vs.map (fun (n, pk, m, sig) => (n, pk, m, sig, true)) ++
+    (vs.take 1).map (fun (n, pk, m, sig) => (n ++ " with the last bit flipped", pk, m, flipLast sig, false))
+  let mut ok := vs.length == 10
+  for (name, pk, m, sig, expect) in cases do
+    load h (pk ++ m ++ sig)
+    let r ← run h 4000000
+    let want := verify pk m sig
+    let wantMs := refMs pk m sig
+    let good := r.finished && want == expect && r.accept == want && r.ms == wantMs
+    IO.println s!"  {if good then "✓" else "✗"} {name}: accept={r.accept} (ref {want}, expected {expect}), {r.cycles} cycles, M samples {r.ms.length}/{wantMs.length}{if r.ms == wantMs then "" else " (M DIFFERS)"}{if r.finished then "" else " (NOT FINISHED)"}"
+    ok := ok && good
+  IO.println s!"  {vs.length} Foundry vectors + 1 control"
   IO.println (if ok then "ALL PASS" else "FAIL")
   return (if ok then 0 else 1)
 
