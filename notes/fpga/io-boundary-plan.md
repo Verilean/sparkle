@@ -1,19 +1,20 @@
 # I/O boundary structure check for the Tang Nano 20K tops: plan
 
-Status: plan for review (Issue sparkle-io-boundary-check). Base: main 5818b146. `matvec_top.v` is in
-#231/#232. This check is separate from #233: #233 fixes the UART RX state machine's behaviour, while
-this checks the structure around it in the netlist.
+Status: plan for review, revision 2 (Issue sparkle-io-boundary-check). Revision 1 was ca3695d7. Base:
+main 5818b146. `matvec_top.v` is in #231/#232. This check is separate from #233: #233 fixes the
+UART RX state machine's behaviour, while this checks the structure around it in the netlist.
 
 ## 1. What exists and what it does not see
 
 - **DRC005** (error class): a register whose clock or reset is not a declared name.
-- **DRC010** (warning): a module output that is not driven by a register in Sparkle's IR. It is
-  conservative: it also flags an output computed combinationally from one register bit. One example
-  is the UART `txLine` = `(shiftReg & 1) == 1`, which synthesis reduces to a wire from that flip-flop.
+- **DRC010** (warning): within one module, it follows the `assign` that drives each output through
+  aliases, concatenations and slices. It warns when that expression is not a register or a
+  synchronous memory read. It is a module-local syntactic check: it can also flag an output that
+  synthesis reduces to a wire from a flip-flop (the UART `txLine` = `(shiftReg & 1) == 1`).
 - Both rules run on the **IR of one generated module**. Neither sees:
   - the hand-written board wrapper;
   - pins, IBUF/OBUF;
-  - two-flip-flop synchronisers;
+  - synchronisers;
   - how reset is produced and released;
   - the PLL.
 - Nothing in the repo checks those today. The netlist facts recorded for the matvec fit (Issue note at
@@ -25,58 +26,103 @@ this checks the structure around it in the netlist.
 
 ## 2. The check
 
-`scripts/fpga/io_boundary.py NETLIST.json SPEC.json` reads the yosys JSON that the build scripts
-already write after `synth_gowin` (for example `build/matvec.json`). `SPEC.json` names, for one top,
-its asynchronous input pins, its outputs that must be registered, the reset input of the generated
-core, and the PLL cell. Checks:
+`scripts/fpga/io_boundary.py NETLIST.json SPEC.json` reads the yosys JSON that the build already
+writes after `synth_gowin` (for example `build/matvec.json`).
 
-| id | rule (on the flattened netlist) | fails when |
+### 2.1 Resolving names (before any rule)
+
+`SPEC.json` names:
+- the expected top module;
+- each listed pin with its direction and bit;
+- the clock net each rule receives on, with its edge;
+- the core reset net;
+- the PLL cell.
+
+The checker resolves each name to yosys bit IDs in the top module of the (flattened) netlist.
+- It knows a fixed list of Gowin primitives and their pin roles:
+  - `IBUF`/`OBUF`;
+  - `DFF`, `DFFE`, `DFFS`, `DFFSE`, `DFFR`, `DFFRE`, `DFFC`, `DFFCE`, `DFFP`, `DFFPE`, and their
+    negative-edge `DFFN*` forms: D, CLK, CE, SET/RESET/CLEAR/PRESET, Q;
+  - `LUT1`–`LUT4`, `MUX2_*`, `ALU`, `rPLL`.
+- A rule result is `PASS`, `FAIL`, `UNKNOWN` or `ERROR`:
+  - `ERROR`: a name does not resolve, resolves to more than one candidate, the top is not the
+    expected one, or the netlist is not flattened.
+  - `UNKNOWN`: a path the rule needs to follow reaches a cell type outside the list.
+- Neither result is ever reported as a pass. A required rule that is not `PASS` fails the build. A
+  run where every rule is skipped, or a rule matches nothing (for example no pins listed), is an
+  `ERROR`, not a success.
+
+### 2.2 Rules
+
+| id | rule | fails when |
 |---|---|---|
-| C1 input sync | each listed asynchronous input pin: IBUF → exactly one DFF (stage 1) → exactly one DFF (stage 2), on the same clock net; nothing else reads the IBUF output or stage 1 | logic reads the pin or stage 1 directly; there is only one stage; the stages use different clocks |
-| C2 registered output | each listed output pin: OBUF input is a DFF Q (no LUT in between) | a LUT or anything other than a flip-flop drives the OBUF |
-| C3 reset release | every input of the logic that drives the core's reset net is a DFF Q, and any listed asynchronous source (for example the button) reaches it only through C1-style stages | an asynchronous pin reaches the reset logic without synchronisation |
-| C4 PLL lock | the PLL `LOCK` net has a load, and reset is held while it is low (`LOCK` reaches the reset logic through registers) | `LOCK` is unused or does not reach the reset logic |
+| C1 input sync | each listed asynchronous input pin: IBUF → stage-1 DFF **D** → stage-1 Q → stage-2 DFF **D** → core. Both stages are clocked by the SPEC clock net on the SPEC edge. Neither stage's CE/SET/RESET/CLEAR/PRESET input is driven from the pin or from stage 1 (they may be constant or come from the reset net). Nothing else reads the IBUF output or stage-1 Q | the pin or stage 1 reaches any other cell input (a LUT, another FF's D, any FF control pin), even through a branch; only one stage; the stages are on another clock or edge than the SPEC says |
+| C2 registered output | each listed output pin: the OBUF input is a DFF Q (no LUT in between), clocked by the SPEC clock | anything other than a DFF Q drives the OBUF |
+| C3 reset source | the logic cone that drives the core reset net, back to its sources: every source is (a) a DFF Q clocked by the SPEC clock, (b) a constant, or (c) a C1-style stage-2 output of a listed asynchronous input (for example the button) | an asynchronous pin, or a DFF on another clock, reaches the cone without C1-style stages |
+| C4 reset template (structure only) | the core reset net matches one allowed template: `rst_core = R` where R is a DFF Q on the SPEC clock whose D is the OR of `~LOCK_s` (`LOCK` through two DFFs on the SPEC clock), the POR register Q, and the synchronised button, with reset active high | any other structure: `LOCK` unused, `LOCK` masked by another input (AND), the wrong polarity, `LOCK` only observed |
 
-**Not claimed:** CDC safety, metastability MTBF, glitch filtering in the analog sense, or timing. The
-check only says that the netlist has the listed structure. It is not a general CDC analyser: it knows
-only the pins and nets named in `SPEC.json`.
+**C4 is a structure match, not a functional proof.** Whether reset is actually held while `LOCK` is
+low, and released only after it rises, is checked separately by a **bounded functional control** on
+the wrapper: a simulation of the wrapper alone with a small stub for the PLL and the core.
+- It drives `LOCK` low/high, POR and the button, and checks over a few hundred cycles that
+  `rst_core` is high whenever `LOCK` has been low within the last two cycles.
+- It checks that `rst_core` falls only after POR expiry with `LOCK` high and the button released.
+
+**Not claimed:**
+- CDC safety, metastability MTBF or glitch filtering in the analog sense;
+- timing, and behaviour when the clock stops (a PLL without a clock cannot run the synchroniser that
+  releases reset);
+- reset release within a fixed time beyond what the functional control simulates.
+
+The checks know only the pins and nets named in `SPEC.json`; this is not a general CDC analyser. The
+rule names say what they check: "input sync", "registered output", "reset source", "reset
+template".
 
 ## 3. Controls
 
-The checks themselves are tested in CI with Python only (no yosys). Small hand-written netlist JSON
-fixtures cover, for each of C1–C4, one passing case and one or more failing cases:
-- C1: a missing stage 2; a LUT on the IBUF output.
-- C2: a LUT before the OBUF.
-- C3: a raw button feeding the reset logic.
-- C4: `LOCK` unconnected.
+**Fixtures, run in CI with Python only (no yosys).** Small hand-written netlist JSON fixtures, one
+passing and the listed failing cases per rule:
 
-Real netlists, run with the pinned FPGA flake (`fpga/tangNano20k/nix`), outside CI because CI has no
-pinned yosys:
-- **`matvec_top` as it is:** expected C1 (rx) pass, C2 (tx) pass, C3 **fail** (button), C4 **fail**
-  (lock). These are recorded as findings, not suppressed.
+| rule | failing cases |
+|---|---|
+| C1 | one stage only; the two stages on different clocks; a negative-edge stage when the SPEC says posedge; the raw pin also on a stage's CE or SET; a branch from stage 1 into a LUT |
+| C2 | a LUT before the OBUF; a DFF on another clock |
+| C3 | the raw button in the reset cone; a DFF from another clock in the cone |
+| C4 | `LOCK` unused; `LOCK` ANDed with another input; inverted polarity; `LOCK` only observed (read by unrelated logic) |
+| resolution | unresolved pin name; two candidates; unknown cell on a path; wrong top; no pins listed (must be `ERROR`, not `PASS`) |
+
+**Real netlists, with the pinned FPGA flake (outside CI: CI has no pinned yosys):**
+- **`matvec_top` as it is:**
+  - C1 (rx) pass, C2 (tx) pass;
+  - C3 **fail** (button);
+  - C4 **fail** (no `LOCK`).
+  These are recorded as findings. Report-only results are listed per rule and are not folded into an
+  overall pass.
 - **Negative controls:** `matvec_top` variants with a one-stage `rxsync` (C1 must fail) and with
   `uart_tx` through logic from an extra input (C2 must fail).
-- **Positive control:** a variant with a two-stage button synchroniser and `LOCK` gating the reset.
-  C3 and C4 must pass. This variant is also the proposed wrapper fix for the board unit; adopting it
-  in the real wrapper is a separate change with a new fit.
-- **`sign_z_uart_top`:** the same four checks, recorded. It also has a two-stage `rxsync`
-  (line 33), so C1 is expected to pass. Its hand-written RX logic has no stop-bit check and no
-  inter-byte timeout; those are functional gaps for the signer's protocol unit (S4), not for this
-  structure check.
+- **Positive control:** a variant with a two-stage button synchroniser and the C4 template. C3 and C4
+  must pass, and the bounded functional control must pass on it.
+- **`sign_z_uart_top`:** the same rules, recorded. It also has a two-stage `rxsync` (line 33), so C1
+  is expected to pass. Its hand-written RX logic has no stop-bit check and no inter-byte timeout;
+  those are functional gaps for the signer's protocol unit (S4), not for this check.
 
 ## 4. Output and where it runs
 
-- `matvec_build.sh` (and the signer build) runs the check after synthesis and prints one line per
-  rule. It records the result next to the fit report.
-- The build fails only on rules marked required in `SPEC.json`. Initially C1 and C2 are required for
-  `matvec_top`. C3 and C4 are reported only, until the wrapper fix lands.
+- `matvec_build.sh` (and the signer build) runs the check after synthesis. It prints one line per rule
+  with its result, and records the result next to the fit report.
+- `SPEC.json` marks each rule required or report-only:
+  - **Required from the start:** C1, C2 and name resolution, for `matvec_top`.
+  - **Report-only:** C3 and C4, until the wrapper fix lands. That fix is the positive-control
+    variant, adopted with a new fit and its functional control. It is owned by the Tang20K board
+    unit (Issue sparkle-tang20k-bitlinear board-link, or a new Issue if that one is not started).
+    With it, C3 and C4 switch to required in the same change.
 - The CI job runs only the fixture tests.
 
 ## 5. Size
 
-- One Python script, about 200 lines, with fixtures.
+- One Python script with fixtures, roughly 200–300 lines. That is an estimate, not a limit.
 - Two `SPEC.json` files.
-- Three wrapper variants for the controls, under `fpga/tangNano20k/controls/`.
+- Three wrapper variants and the bounded functional control, under `fpga/tangNano20k/controls/`.
 - One line in each build script.
 
 No change to the Sparkle compiler or DRC; DRC010 stays as it is.
