@@ -95,4 +95,25 @@ results and cycle counts equal) on accept_std and reject_reversed, and a reset 7
 (busy 1 → 0, done 0, then reload and a correct verify). `run_frame.sh` sends every vector as a VERIFY
 frame, plus the length and unknown-command errors.
 
-RUN_RECORD
+Run record: source d6c17ff9 + the bench fix of this commit (path buffer 8*1024, simulator ERROR lines
+fail the run); Verilog regenerated at d6c17ff9 by `kjob-run-sparkle-pqchw-4a90` (80,942 / 87,828 B, the
+same sizes as at bdf26b21); Icarus Verilog 12.0 from the pinned flake (`path:fpga/tangNano20k/nix`,
+yosys 0.55 / nextpnr 0.9 / Icarus 12.0), Linux x86_64.
+
+- `run.sh`: 16 vectors (6 Spec + 10 Foundry) PASS, accept and cycle count each (142,648 full,
+  33,686 / 69,178 early rejects); back to back PASS on accept_std (142,648 twice) and reject_reversed
+  (33,686 twice); reset 7,000 cycles into a run: busy 1 → 0, done 0, then accept with 142,648 cycles.
+  `RTL: ALL PASS` (25 min).
+- `run_frame.sh`: the 16 vectors as VERIFY frames PASS (149,507 cycles from the first request byte for a
+  full verify, 40,545 / 76,037 for the early rejects), length error (status 1), unknown command 0x07 and
+  SIGN 0x03 (status 2). `RTL frame: ALL PASS` (22 min).
+- JIT for the same vectors: `pqc-verifier-hw-foundry-jit-test` (`kjob-run-sparkle-pqchw-d74a`): the 10
+  Foundry vectors accepted with 142,647 cycles and all M samples equal to the reference; one flipped
+  control rejected.
+
+A first run with the 64-byte path register lost one vector (`foundry_counter_fedcc9c1`, the longest
+file name): `$readmemh` could not open the truncated path inside `nix develop`, the memory stayed X,
+and the scripts kept only the RESULT lines. Both are fixed above.
+
+The generated RTL matches the reset description: 86 of its 87 `always_ff` blocks have a reset
+branch; the one without is the 8 KiB memory.

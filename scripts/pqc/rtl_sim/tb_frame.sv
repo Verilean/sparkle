@@ -14,7 +14,7 @@ module tb;
   reg [7:0] frame [0:8199];
   reg [7:0] resp [0:15];
   integer i, n, len, cmd, expv, cyc, nresp, sent, got;
-  reg [8*64-1:0] file;
+  reg [8*1024-1:0] file;   // long enough for nix-develop temp paths
   initial begin
     for (i = 0; i < 8192; i = i + 1) mem[i] = 8'h01;   // padding bytes equal to a cmd code
     if ($value$plusargs("HEX=%s", file)) $readmemh(file, mem);

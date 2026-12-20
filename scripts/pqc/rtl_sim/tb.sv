@@ -16,7 +16,7 @@ module tb;
   always #5 clk = ~clk;
   reg [7:0] mem [0:6851];
   integer i, cyc, expv, expc, mode, a1, c1, a2, c2, ok, busyBefore, busyAfter, doneAfter;
-  reg [8*64-1:0] file;
+  reg [8*1024-1:0] file;   // long enough for nix-develop temp paths
   task load; begin
     for (i = 0; i < 6852; i = i + 1) begin
       loadEn <= 1; loadAddr <= i; loadData <= mem[i]; @(posedge clk);

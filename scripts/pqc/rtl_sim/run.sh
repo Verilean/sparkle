@@ -11,7 +11,9 @@ D=$(mktemp -d)
 python3 -I "$(dirname "$0")/make_vectors.py" "$D"
 iverilog -g2012 -o "$D/tb.vvp" "$(dirname "$0")/tb.sv" "$SV"
 fail=0
-run() { r=$(vvp -n "$D/tb.vvp" "$@" | grep RESULT); echo "$r"; case "$r" in *PASS*) ;; *) fail=1 ;; esac; }
+run() { full=$(vvp -n "$D/tb.vvp" "$@" 2>&1); r=$(echo "$full" | grep RESULT || true); echo "${r:-RESULT missing FAIL}"
+  case "$r" in *PASS*) ;; *) fail=1 ;; esac
+  if echo "$full" | grep -q "ERROR"; then echo "$full" | grep ERROR; fail=1; fi; }
 n=0
 while read -r name e c; do
   echo -n "$name: "; run +HEX="$D/$name.hex" +EXP="$e" +CYC="$c"; n=$((n + 1))
