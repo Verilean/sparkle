@@ -168,6 +168,12 @@ jobs:
               curve-mul-hw-jit-test secp256k1-jac-hw-jit-test
               p256-jac-hw-jit-test ed25519-point-hw-jit-test
 
+          # leanSPHINCS (notes/pqc/contract.md): SHAKE256 / Keccak-256 known answers and the
+          # reference transcription on the official vectors (lean-sphincs 8cc0d760).
+          - group: pqc
+            exes: >-
+              pqc-hash-kat-test pqc-leansphincs-ref-test
+
           - group: zk
             exes: >-
               goldilocks-test merkle-test polynomial-test mini-stark-test
