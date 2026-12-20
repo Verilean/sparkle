@@ -20,8 +20,13 @@
   `rxByte` at the pulse = the byte sent, none before the first frame, none in
   the idle tail.
 
-  NOT checked: baud mismatch tolerance, break / glitch handling (see the
-  separate run labelled "framing error").
+  Glitches: `mainFalseStart` (exe `uart-rx-false-start-hw-jit-test`) checks
+  that low pulses of 1, 3 and cpb/2 - 1 cycles followed by a high line, and a
+  glitch right before a real frame, give no byte and do not shift the next
+  frame (bitDiv 15 and 7); `mainFramingError` checks a low stop bit.
+  NOT checked: baud mismatch tolerance, break conditions, glitches inside a
+  frame or ones that are still low at the start bit's midpoint (those are taken
+  as a start bit), and any analog or metastability behaviour.
   Synthetic controls for both checkers run first (no JIT): each defect below is
   rejected.
 -/
@@ -321,6 +326,55 @@ def mainFramingError : IO Unit := do
   let rx ← rxTop.Sim.load
   let fe : Array (Nat × Bool) := #[(0x5A, true), (0x3C, false), (0xA5, true)]
   let ok ← runRx rx.handle 15 "framing error" fe #[40, 40, 0]
+  JIT.destroy rx.handle
+  if !ok then
+    IO.println "\nFAIL"
+    IO.Process.exit 1
+  IO.println "\nALL PASS"
+
+/-- Short low glitches (shorter than half a bit) followed by a high line must
+    not start a byte: the receiver re-checks the start bit at its midpoint
+    (see the header of Tests/Drivers/UartRxFalseStartHWJITTestMain.lean).
+    Returns the bytes reported, in order. -/
+def runGlitches (h : JITHandle) (bitDiv : Nat) : IO (List Nat) := do
+  let cpb := bitDiv + 1
+  JIT.reset h
+  JIT.setInput h 1 (UInt64.ofNat bitDiv)
+  let t ← IO.mkRef ({} : RxTrace)
+  let high (n : Nat) : IO Unit := do for _ in [0:n] do rxStep h t true
+  let low (n : Nat) : IO Unit := do for _ in [0:n] do rxStep h t false
+  high 30
+  -- glitches of 1 cycle, 3 cycles and just under half a bit, each followed by
+  -- more than a whole frame of idle line
+  for g in [1, 3, cpb / 2 - 1] do
+    low g
+    high (12 * cpb)
+  rxFrame h t cpb 0x5A
+  high 5
+  -- a glitch right before a real frame
+  low 2
+  high (cpb / 2 + 2)
+  rxFrame h t cpb 0xA5
+  high (20 * cpb)
+  let tr ← t.get
+  let evs := (List.range tr.valid.size).filter (fun c => tr.valid[c]!)
+  pure (evs.map fun c => tr.byte[c]!)
+
+def mainFalseStart : IO Unit := do
+  IO.println "=== uartRxHW — short low glitch is not a start bit ==="
+  (← IO.getStdout).flush
+  let rx ← rxTop.Sim.load
+  let mut ok := true
+  for bd in [15, 7] do
+    let got ← runGlitches rx.handle bd
+    let good := got == [0x5A, 0xA5]
+    IO.println s!"  {if good then "✓" else "✗"} bitDiv={bd}: bytes reported {got.map fun b => "0x" ++ String.ofList (Nat.toDigits 16 b)} (expected [0x5a, 0xa5])"
+    ok := ok && good
+  -- the framing-error recovery and normal frames still hold
+  let fe : Array (Nat × Bool) := #[(0x5A, true), (0x3C, false), (0xA5, true)]
+  ok := (← runRx rx.handle 15 "framing error" fe #[40, 40, 0]) && ok
+  let good : Array (Nat × Bool) := #[(0x5A, true), (0x00, true), (0xFF, true), (0xA5, true), (0x81, true)]
+  ok := (← runRx rx.handle 15 "back-to-back" good #[0, 0, 0, 0, 0]) && ok
   JIT.destroy rx.handle
   if !ok then
     IO.println "\nFAIL"

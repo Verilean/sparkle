@@ -2036,6 +2036,12 @@ lean_exe «uart-rx-framing-error-hw-jit-test» where
   root := `Tests.Drivers.UartRxFramingErrorHWJITTestMain
   supportInterpreter := true
 
+-- CI (group usb-webserver): a low glitch shorter than half a bit must not start a byte
+-- (`uartRxHW` re-checks the start bit at its midpoint); normal and framing-error cases kept.
+lean_exe «uart-rx-false-start-hw-jit-test» where
+  root := `Tests.Drivers.UartRxFalseStartHWJITTestMain
+  supportInterpreter := true
+
 -- JIT co-sim of the SPI master `spiMasterHW`: cs / done per transfer, 16 SCLK
 -- toggles, MOSI at the sampling edge, misoByte vs a slave model, modes 0-3,
 -- bitDiv 0/1/3, starts on arbitrary cycles; checker + live negative controls.
