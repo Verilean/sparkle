@@ -36,3 +36,31 @@ module elaboration 1.9 s (IP.PQC.VerifierHW itself builds in ~30 s); whole `lake
   reject_rootbit accept=0, all PASS; cycle counts equal the JIT counts + 1 (the test bench's start cycle):
   142,648 / 33,686 / 69,178. The JIT test was also re-run independently (8/8, same cycles).
 - Performance: 2 cycles per memory byte; could prefetch or widen the feeder.
+
+## Framed byte-stream layer (VERIFY only, contract §5.1)
+
+`IP/PQC/VerifierFrame.lean` (`verifierFrame`) wraps `verifierHW`: ports `inValid, inData, outReady` →
+`inReady, outValid, outData, busy, done, phase`. Phases Idle / Receive / Compute / Respond / Clear exactly as in the §5.1
+table; payload bytes go to the core's load port (address = payload index) only for cmd 0x01 with len 6852; Compute pulses
+`start` and waits for the core's `done`/`accept`; Clear drops counters/status and waits for the core to be idle.
+`done` is the combinational handshake of the last response byte. No timeout in Receive; reset (global) clears everything.
+KEYGEN 0x02 / SIGN 0x03 do not exist in hardware: answered status 0x02 (unknown cmd) after consuming their len payload bytes.
+
+Test: `lake exe pqc-verifier-frame-jit-test` (Tests/PQC/VerifierFrameJIT.lean; in the IP Tests `pqc` group). Every cycle is checked
+against the phase table (ready/valid/busy), `done` against the last-byte handshake, and output stability under stall.
+Result: `ALL PASS` (25 checks, 23 done pulses, 1,934,686 cycles total). Selected lines:
+
+```
+✓ VERIFY accept: publicKey / message / signature: status 0 len 1 payload [1]; cycles: receive 6855, compute 142648, respond 8
+✓ VERIFY reject: reversed message: status 0 len 1 payload [0]; cycles: receive 6856, compute 33686, respond 8
+✓ VERIFY reject: digit sum 376: ... compute 69178, respond 8
+✓ VERIFY len 6853 -> length: status 1 len 0 payload []; cycles: receive 6857, compute 1, respond 6
+✓ unknown cmd 0x07 len 3 -> unknown cmd: status 2 len 0 payload []; cycles: receive 7, compute 1, respond 6
+✓ next cmd offered during Compute/Respond/Clear: not taken early (taken early: false), taken in Idle, answered status 1
+✓ after reset in Receive / Compute / Respond: valid=false phase=0 busy=false  (each followed by a correct accept)
+```
+Also covered: 6851/6853/0 lengths, KEYGEN/SIGN → 2, 0x01-valued payload bytes, 5-cycle stall on every response byte, back-to-back.
+Compute is 1 cycle for error statuses, 142,648 (full) / 33,686 / 69,178 (early rejects) for VERIFY.
+
+Remaining: KEYGEN/SIGN hardware; RTL (Icarus) simulation and Verilog generation of the frame layer are not done; `#synthesize`
+of the wrapper not checked (only JIT).
