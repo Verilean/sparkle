@@ -131,3 +131,27 @@ Record (files under the Job's report directory, not in the source tree): `narrow
 | netlist `core.json` (yosys 0.55) | 1d523c872cb625ff225c81648201a0af4ae0942504f0e1edd4fee110a149e588 |
 | baseline RTL (regenerated, same wrapper) | f0d33fa5b8b176cddd023331272202f77aa62ec480334578b227bdee9622ae32 |
 | baseline netlist | ff9de33fcc316bd8288ef3612255ec364633047ebe712c47866a7cd0775e6a45 |
+
+### Narrow candidate, longer cap: routed
+
+One extension of the same netlist (`core.json` sha256 1d523c87…), same settings, 60-minute cap, run as a cluster
+job with 8 dedicated cores (`kjob-run-sparkle-pqcfit-7e38`). A first attempt on the shared host got 38 % CPU and
+reached only iteration 29; it is kept as `route60_local_contended.log` and not used. The router is deterministic
+here: iteration 26 gave 727 overused wires in both runs. (The baseline core's 60-minute run was on the same shared
+host, so its wall-clock time is not comparable; compare by iteration.)
+
+| iteration | 100 | 300 | 500 | 800 | 950 | 1,400 | 2,000 | 2,350 | 2,650 | 2,747 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| overused wires | 265 | 202 | 130 | 56 | 26 | 154 | 85 | 19 | 14 | 0 |
+
+Result: **routing complete**, exit 0, 33 min 14 s wall, 2,747 router2 iterations, peak RSS 346 MB.
+Routed Fmax **49.76 MHz (PASS at 13.5 MHz)**; placement estimate was 71.83 MHz. Utilisation after routing:
+LUT4 5,610 / 20,736 (27 %), MUX2_LUT5 2,109, DFF 3,444 / 15,552 (22 %), no BSRAM.
+
+This is the core alone in the diagnosis wrapper, one seed, one toolchain (nextpnr 0.11.1, not the pinned board
+flow). It is not a fit of the sponge or the board top. Routed `routed60.json` sha256
+f433707c064659d8c3684ec787512d1d9d84ee5431d445cae4252d768e6a46c5 (kept outside the tree in pqc-rtl-out).
+
+Next: sponge + narrow core, then the board top, same settings. The sponge keeps its own 25-lane copy of the state
+(s0..s24); with the narrow core the result already sits in the core's registers after `done`, so removing that
+copy is the first wrapper cut to try, measured separately.
