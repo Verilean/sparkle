@@ -2508,6 +2508,11 @@ lean_exe «pqc-verifier-hw-foundry-jit-test» where
   root := `Tests.Drivers.PqcVerifierHWFoundryJITMain
   supportInterpreter := true
 
+-- leanSPHINCS: the WOTS public-key unit (IP.PQC.WotsHW) against the reference wotsPk (JIT).
+lean_exe «pqc-wots-hw-jit-test» where
+  root := `Tests.Drivers.PqcWotsHWJITMain
+  supportInterpreter := true
+
 -- leanSPHINCS: the framed byte-stream layer (IP.PQC.VerifierFrame, VERIFY only) on the official vectors (JIT).
 lean_exe «pqc-verifier-frame-jit-test» where
   root := `Tests.Drivers.PqcVerifierFrameJITMain
