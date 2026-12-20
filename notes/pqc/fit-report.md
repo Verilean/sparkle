@@ -287,3 +287,26 @@ router1, apycula 0.28), the same Verilog as the 0.11.1 run (`build/pqc_narrow_{f
 Files: `pqc-rtl-out/fit/board-narrow/nowidelut09/` (outside the tree). The build script `pqc_narrow_build.sh`
 does not yet pass `-nowidelut`; it should, if this configuration is accepted, and then be re-run as the record.
 One seed only; no board run.
+
+### Record run of `pqc_narrow_build.sh` (pinned flow, `-nowidelut` in the script)
+
+`kjob-run-sparkle-pqcfit-a420` at pqc/fit bbc071af: `lean Tests/PQC/PqcBoardNarrowVerilog.lean`, then
+`nix develop path:<sparkle-io>/fpga/tangNano20k/nix -c fpga/tangNano20k/pqc_narrow_build.sh` (the script as committed: no
+`--seed`/`--threads`, so nextpnr defaults; the earlier seed-1 run gave 93.47 MHz).
+
+- Tools: yosys 0.55, nextpnr-himbaechel 0.9, apycula 0.28 (`gowin_pack` from the pinned store path).
+- Utilisation: LUT4 10,168 / 20,736 (49 %), MUX2 0, ALU 380, DFF 6,065 (38 %), BSRAM 4 / 46.
+- Timing gate: `clk_div` 70.90 MHz after placement, **95.88 MHz routed, PASS at 13.50 MHz**. Script exit 0,
+  6 min 12 s, peak RSS 438 MB.
+- Not flashed; no board run.
+
+| file | sha256 |
+|---|---|
+| `build/pqc_narrow_frame.v` (same as the 0.11.1 run) | b8fa14b39184d950784fec74ba33dd54fde0b30b7c683d49afc807827ddd3b57 |
+| `build/pqc_narrow.json` | cf72a250d2027754aa07ea10933dd5129302a5e1c0e49768d235b4e3c65fe1d7 |
+| `build/pqc_narrow_pnr.json` | ada40d1b638156e07353e5091e477bfb6fcf87837d709f69b57c5430f26995e5 |
+| bitstream `build/pqc_narrow.fs` | 145f67e35f391692730eaf931309c3d86432217f42673174027be9c709c592b4 |
+
+The framed verifier in this flow is the same design as the RTL-simulated one (frame RTL bench, Icarus 12, pinned
+flake: 16 vectors + 3 error cases ALL PASS, 219,427 cycles per full VERIFY; `pqc_verifier_frame_narrow.sv` sha256
+d8075215…, written by `Tests/PQC/VerifierFrameNarrowVerilog.lean` and renamed to the bench's DUT module name).
