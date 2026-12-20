@@ -13,9 +13,10 @@ local Ethereum node** (§11.8) — watching the balance move on-chain and
 This is the **on-chip-key** signer (`IP/Crypto/EcdsaSignMsgDemo.lean`,
 `signZDemo`): the key `d` is baked into the bitstream, the ECDSA nonce `k`
 is derived **on-chip** via RFC-6979, and the only thing that crosses the
-wire is the 32-byte transaction hash `z`. A compromised host learns
-neither `d` nor `k`; and because `k` never leaves the die, it cannot back
-`d` out of a signature (`d = (s·k − z)·r⁻¹`).
+wire is the 32-byte transaction hash `z`: the UART protocol carries `z` in
+and `r‖s` out, and has no command that sends `d` or `k`. That describes the
+data path only; it is not a confidentiality guarantee (the key here is a
+public test key, see below).
 
 **What this demo does not protect.** It is not a hardware security module:
 
@@ -52,9 +53,10 @@ GW2A-18) signing two live transfers on a local `anvil` node.
   (`IP/Crypto/EcdsaSignSmall.lean`).
 - Returns `r‖s` over UART.
 
-The private key never travels the wire, and the nonce never leaves the
-chip. These hold against a host that only talks to the UART; they say
-nothing about someone holding the board (see the limits above).
+Neither the private key nor the nonce is sent over the UART in either
+direction. That is a statement about the protocol, not about secrecy: the
+key in this chapter is public, and anyone holding the board can read it
+(see the limits above).
 
 ```mermaid
 flowchart LR
@@ -322,7 +324,11 @@ Simulation never shows these; each cost real time on the bench.
 ## 11.10 Where to go next
 
 - [`docs/ip-catalog/EcdsaSignDemo.md`](../../ip-catalog/EcdsaSignDemo.md)
-  — the on-chip-key signer's protocol and the RFC-6979 / signer internals.
+  — a different, older demo for the Tang Nano 50K, in which the host sends
+  `d`, `k` and `z` over UART (test-only). It is not the signer of this
+  chapter; that one is `signZDemo` in `IP/Crypto/EcdsaSignMsgDemo.lean` with
+  the board top `fpga/tangNano20k/sign_z_uart_top.v`. The catalog page is
+  useful for the signer core and the field arithmetic it shares.
 - [`docs/ip-catalog/PolicySignDemo.md`](../../ip-catalog/PolicySignDemo.md)
   — the **policy-enforcing** sibling (a demo: the host still sends `d`
   and `k`; see that page for what its policy does and does not bind).

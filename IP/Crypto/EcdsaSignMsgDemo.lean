@@ -120,9 +120,9 @@ def signMsgDemo {dom : DomainConfig}
 /-- UART front-end for the **k-on-chip** signer (no on-chip Keccak): the host
     sends the 32-byte hash `z` (big-endian, MSB first); the device derives the
     RFC-6979 nonce `k` on-chip and replies 64 bytes `r‖s`.  The private key `d`
-    is baked (the public test key) and `k` never leaves the die — so a host
-    that only sees the wire can't recover `d`; anyone with the bitstream or
-    flash can (notes/signer/product-plan.md §1).  This fits the Tang Nano 20k; the full
+    is baked in (the public test key) and the protocol sends neither `d` nor
+    `k`; this describes the data path, not secrecy
+    (notes/signer/product-plan.md §1).  This fits the Tang Nano 20k; the full
     on-chip-Keccak variant (`signMsgDemo`) needs a larger part. -/
 def signZDemo {dom : DomainConfig}
     (uartRx : Signal dom Bool) (bitDiv : Signal dom (BitVec 16)) : DemoOut dom :=
