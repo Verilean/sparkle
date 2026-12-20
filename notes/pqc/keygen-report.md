@@ -51,5 +51,5 @@ P || S only).
 ## Not done
 - No RTL (Icarus) simulation of this unit; JIT only.
 - No keygen tree / merkle / surrogates, signer, FPGA fit, or sponge change.
-- The 20-cycle copy-in and write-back around each chain are not optimised (they are about 40 of ~122
-  cycles per chain-step-group share; first step could read memory directly).
+- The 20-cycle copy-in and write-back around each chain are not optimised (the first step could read
+  the memory directly).
