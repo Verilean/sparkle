@@ -40,7 +40,7 @@ def signMsgDemo {dom : DomainConfig}
   circuit do
     -- ===== RX: assemble 136 bytes (MSB-first) directly into `accR` =====
     -- No separate latched copy: after the last byte `accR` holds the padded
-    -- preimage and no more bytes arrive during the ~1.3M-cycle sign, so the
+    -- preimage and no more bytes arrive during the sign, so the
     -- message lanes read straight off `accSig` (saves a 1088-bit register).
     let accR    ← Signal.reg (0#1088)
     let rxCntR  ← Signal.reg (0#8)     -- 0..135
@@ -120,8 +120,9 @@ def signMsgDemo {dom : DomainConfig}
 /-- UART front-end for the **k-on-chip** signer (no on-chip Keccak): the host
     sends the 32-byte hash `z` (big-endian, MSB first); the device derives the
     RFC-6979 nonce `k` on-chip and replies 64 bytes `r‖s`.  The private key `d`
-    is baked and `k` never leaves the die — so a leaked wire can't recover `d`
-    (the ECDSA key-security property).  This fits the Tang Nano 20k; the full
+    is baked in (the public test key) and the protocol sends neither `d` nor
+    `k`; this describes the data path, not secrecy
+    (notes/signer/product-plan.md §1).  This fits the Tang Nano 20k; the full
     on-chip-Keccak variant (`signMsgDemo`) needs a larger part. -/
 def signZDemo {dom : DomainConfig}
     (uartRx : Signal dom Bool) (bitDiv : Signal dom (BitVec 16)) : DemoOut dom :=
@@ -153,7 +154,7 @@ def signZDemo {dom : DomainConfig}
 
     -- ===== k-on-chip signer: rfc6979(k) → sign =====
     -- `accSig` holds the full 32-byte z after the last byte (no more bytes
-    -- arrive during the ~1.3M-cycle sign), so feed it straight in.
+    -- arrive during the sign), so feed it straight in.
     let core := signZSmallDemo (startR : Signal dom Bool) accSig
 
     -- ===== TX: on `core.done` load r‖s, pump 64 bytes (MSB first) =====

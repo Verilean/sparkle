@@ -21,7 +21,7 @@ P  = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFC2F
 N  = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141
 GX = 0x79BE667EF9DCBBAC55A06295CE870B07029BFCDB2DCE28D959F2815B16F81798
 GY = 0x483ADA7726A3C4655DA4FBFC0E1108A8FD17B448A68554199C47D08FFB10D4B8
-DEMO_KEY = 12345          # the key baked into the bitstream
+TEST_KEY = 12345          # the public test key baked into the demo bitstream (never a product key)
 
 def inv_mod(a, m): return pow(a % m, m - 2, m)
 
@@ -124,7 +124,7 @@ def sign_on_device(port, z, attempts=12):
     Retries because the bridge host→FPGA enable is flaky."""
     import termios
     os.system(f"stty -F {port} 115200 raw -echo 2>/dev/null")
-    Q = derive_pubkey(DEMO_KEY)
+    Q = derive_pubkey(TEST_KEY)
     for _ in range(attempts):
         fw = os.open(port, os.O_RDWR | os.O_NONBLOCK)
         _pulse_lines(fw)
@@ -153,7 +153,7 @@ def sign_on_device(port, z, attempts=12):
 # --- entry points -----------------------------------------------------------
 def selftest():
     # A device-independent sanity: sign z with a known k in pure Python, verify.
-    d, k, z = DEMO_KEY, 0x1234567890ABCDEF1234567890ABCDEF, 123456789
+    d, k, z = TEST_KEY, 0x1234567890ABCDEF1234567890ABCDEF, 123456789
     R = pt_mul(k, (GX, GY)); r = R[0] % N
     s = inv_mod(k, N) * ((z + r*d) % N) % N
     Q = derive_pubkey(d)
@@ -166,11 +166,11 @@ def selftest():
 def run(port, z):
     print(f"→ sending z = {z} (0x{z:064x}) to {port}")
     r, s = sign_on_device(port, z)
-    Q = derive_pubkey(DEMO_KEY)
+    Q = derive_pubkey(TEST_KEY)
     good = ecdsa_verify(Q, z, r, s)
     print(f"← r = 0x{r:064x}")
     print(f"← s = 0x{s:064x}")
-    print(f"signature verifies against Q = {DEMO_KEY}·G : {'YES ✓' if good else 'NO ✗'}")
+    print(f"signature verifies against Q = {TEST_KEY}·G : {'YES ✓' if good else 'NO ✗'}")
     return 0 if good else 1
 
 def main():

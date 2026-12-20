@@ -55,11 +55,17 @@ the device), so the whole round-trip runs **without a board**:
 curl -L https://foundry.paradigm.xyz | bash && foundryup   # installs anvil
 anvil                                                       # localhost:8545
 
-# From allow0 (anvil acct #1) → allow1, 0.001 ETH:
+# From allow0 (anvil acct #1) → allow1, 0.001 ETH.  --nonce is required (no default):
 python3 sign_tx.py --send --dry-run \
-    --to 0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC --value 1000000000000000
+    --to 0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC --value 1000000000000000 \
+    --nonce 0x$(python3 -c 'import secrets; print(secrets.token_hex(32))')
 # → broadcast tx 0x…, receipt status 0x1, recipient balance +0.001 ETH.
 ```
+
+`--nonce` (the ECDSA nonce k) has no default: this demo takes k from the host, and signing two
+different transactions with the same k reveals the private key. Use a fresh random k for every
+transaction, as above. This is a test-only path with anvil's published account key; it is not how a
+real signer should get k (the on-chip-key signer derives k on the device).
 
 anvil's default accounts #1–#4 are exactly the device's baked-in allowlist, so
 the demo works with no extra setup. A non-allowlisted `--to` is rejected and
