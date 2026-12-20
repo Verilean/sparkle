@@ -1,7 +1,12 @@
 #!/usr/bin/env python3
 """Generates IP/PQC/SpongeHW.lean: a byte-streaming Keccak sponge (rate 136) on keccakF1600HW.
 The lanes are unrolled because the synthesiser lowers literal-index muxes, not runtime indexing.
-Run: python3 scripts/pqc/gen_sponge_hw.py > IP/PQC/SpongeHW.lean"""
+Run: python3 scripts/pqc/gen_sponge_hw.py > IP/PQC/SpongeHW.lean
+     python3 scripts/pqc/gen_sponge_hw.py --core narrow > IP/PQC/SpongeHWNarrow.lean
+`--core narrow` swaps only the permutation core for the unapproved 16-slice candidate
+(IP.Crypto.Keccak256Narrow, notes/pqc/keccak-narrow.md); the sponge logic is identical."""
+import sys
+NARROW = '--core' in sys.argv and sys.argv[sys.argv.index('--core') + 1] == 'narrow'
 S = "Signal dom (BitVec 64)"
 out = []
 w = out.append
@@ -167,4 +172,37 @@ w('''
             , busy := (~~~isIdle : Signal dom Bool) } : SpongeOut dom)
 
 end Sparkle.IP.PQC.SpongeHW''')
-print('\n'.join(out))
+text = '\n'.join(out)
+if NARROW:
+    # only the core is swapped; every other line of the sponge is unchanged
+    reps = [
+        ("IP.PQC.SpongeHW — a byte-streaming Keccak sponge with rate 136 bytes on\n  `keccakF1600HW`",
+         "IP.PQC.SpongeHWNarrow — the same sponge as IP.PQC.SpongeHW with only the permutation core\n  swapped for the unapproved narrow candidate `keccakF1600Narrow16` (101 cycles per permutation,\n  notes/pqc/keccak-narrow.md); a byte-streaming Keccak sponge with rate 136 bytes on\n  `keccakF1600Narrow16`"),
+        ("scripts/pqc/gen_sponge_hw.py; edit", "scripts/pqc/gen_sponge_hw.py --core narrow; edit"),
+        ("import IP.Crypto.Keccak256Sponge\n", "import IP.Crypto.Keccak256Narrow\n"),
+        ("namespace Sparkle.IP.PQC.SpongeHW\n", "namespace Sparkle.IP.PQC.SpongeHWNarrow\n"),
+        ("open Sparkle.IP.Crypto.Keccak256Sponge (wKeccakF)\n", "open Sparkle.IP.Crypto.Keccak256Narrow (keccakF1600Narrow16)\n"),
+        ("def spongeHW {dom", "def spongeHWNarrow {dom"),
+        ("end Sparkle.IP.PQC.SpongeHW", "end Sparkle.IP.PQC.SpongeHWNarrow"),
+        ("    let kf := wKeccakF (", "    let kf := wKeccakNarrow ("),
+    ]
+    for a, b in reps:
+        assert text.count(a) == 1, a
+        text = text.replace(a, b)
+    wrapper = '''/-- Thin `@[hardware_module]` wrapper around the narrow permutation (same role as `wKeccakF`). -/
+@[hardware_module] def wKeccakNarrow {dom : DomainConfig}
+    (start : Signal dom Bool)
+    (in0  in1  in2  in3  in4  in5  in6  in7  in8  in9
+     in10 in11 in12 in13 in14 in15 in16 in17 in18 in19
+     in20 in21 in22 in23 in24 : Signal dom (BitVec 64)) :
+    KeccakFOut dom :=
+  keccakF1600Narrow16 start
+    in0  in1  in2  in3  in4  in5  in6  in7  in8  in9
+    in10 in11 in12 in13 in14 in15 in16 in17 in18 in19
+    in20 in21 in22 in23 in24
+
+'''
+    marker = "set_option maxHeartbeats 8000000 in\n"
+    assert text.count(marker) == 1
+    text = text.replace(marker, wrapper + marker)
+print(text)

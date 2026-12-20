@@ -2505,6 +2505,11 @@ lean_exe «pqc-sponge-hw-jit-test» where
   supportInterpreter := true
 
 -- leanSPHINCS: the verifier HW (IP.PQC.VerifierHW) on the official vectors against the reference (JIT).
+-- Variant A: the same sponge with only the core swapped for the narrow candidate (notes/pqc/fit-report.md).
+lean_exe «pqc-sponge-hw-narrow-jit-test» where
+  root := `Tests.Drivers.PqcSpongeHWNarrowJITMain
+  supportInterpreter := true
+
 lean_exe «pqc-verifier-hw-jit-test» where
   root := `Tests.Drivers.PqcVerifierHWJITMain
   supportInterpreter := true
@@ -2512,6 +2517,11 @@ lean_exe «pqc-verifier-hw-jit-test» where
 -- leanSPHINCS: the verifier HW on the ten official Foundry vectors (+ one flipped control), JIT.
 lean_exe «pqc-verifier-hw-foundry-jit-test» where
   root := `Tests.Drivers.PqcVerifierHWFoundryJITMain
+  supportInterpreter := true
+
+-- Verifier built on the narrow-core sponge: the ten Foundry vectors (+ one flipped control), JIT.
+lean_exe «pqc-verifier-hw-narrow-foundry-jit-test» where
+  root := `Tests.Drivers.PqcVerifierHWNarrowFoundryJITMain
   supportInterpreter := true
 
 -- leanSPHINCS: the framed byte-stream layer (IP.PQC.VerifierFrame, VERIFY only) on the official vectors (JIT).
