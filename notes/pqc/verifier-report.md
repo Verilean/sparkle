@@ -62,5 +62,10 @@ Result: `ALL PASS` (25 checks, 23 done pulses, 1,934,686 cycles total). Selected
 Also covered: 6851/6853/0 lengths, KEYGEN/SIGN → 2, 0x01-valued payload bytes, 5-cycle stall on every response byte, back-to-back.
 Compute is 1 cycle for error statuses, 142,648 (full) / 33,686 / 69,178 (early rejects) for VERIFY.
 
-Remaining: KEYGEN/SIGN hardware; RTL (Icarus) simulation and Verilog generation of the frame layer are not done; `#synthesize`
-of the wrapper not checked (only JIT).
+RTL of the frame layer (done afterwards): `Tests/PQC/VerifierFrameVerilog.lean` writes the framed verifier (87,828 B of
+SystemVerilog; DRC010 warns that `done` is combinational, which is the contract's "done on the last response byte's
+handshake"). `scripts/pqc/rtl_sim/run_frame.sh` with Icarus Verilog 13.0 (unpinned): the 6 official vectors give status 0,
+len 1, payload 1/0 as expected (149,507 cycles for a full VERIFY from the first request byte, 40,545 / 76,037 for the
+early rejects), VERIFY with len 6853 gives status 1, unknown cmd 0x07 and SIGN 0x03 give status 2: RTL frame ALL PASS.
+
+Remaining: KEYGEN/SIGN hardware.
