@@ -25,7 +25,7 @@ esac
 
 echo "== yosys (synth_gowin, -top $TOP) =="
 yosys -p "read_verilog -sv $B/pqc_narrow_frame.v $B/pqc_narrow_uart_rx.v $B/pqc_narrow_uart_tx.v; read_verilog -sv ${TOP}.v; \
-          synth_gowin -top $TOP -json $B/pqc_narrow.json" > "$B/pqc_narrow_yosys.log" 2>&1
+          synth_gowin -nowidelut -top $TOP -json $B/pqc_narrow.json" > "$B/pqc_narrow_yosys.log" 2>&1
 grep -A40 "Printing statistics" "$B/pqc_narrow_yosys.log" | grep -E "cells|LUT|DFF|ALU|BSRAM|SDP|DP|SP|RAM|MUX" | tail -25 || true
 
 echo "== nextpnr-himbaechel (--device $DEVICE_PNR) =="
