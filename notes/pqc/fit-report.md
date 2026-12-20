@@ -260,3 +260,30 @@ Record (outside the tree, Job report directory `board/`): `build/pqc_narrow_{fra
 | netlist `pqc_narrow.json` (yosys 0.55) | 5f8d5a2b391c763c36025cd430c87c52224a571a21aeb8e67b92a4398cceed2c |
 | routed `routed1.json` (0.11.1) | dc7d7265d922d4586a4804d92c95f980a9144e136f9124f8add7a4dc399d11ce |
 | bitstream `pqc_narrow_0111.fs` (0.11.1 + apycula 0.35, not the pinned flow, not flashed) | 644bbd9ef9849a4a0ebff27db98622794150d668bfb60d36c660abc30468c5bb |
+
+### Board top on the narrow core, pinned flow with `synth_gowin -nowidelut`: routed, timing met
+
+One run (`kjob-run-sparkle-pqcfit-5f45`, 8 cores), the pinned flake (yosys 0.55, nextpnr 0.9 with its default
+router1, apycula 0.28), the same Verilog as the 0.11.1 run (`build/pqc_narrow_{frame,uart_rx,uart_tx}.v`,
+`pqc_narrow_top.v`, `pqc.cst`), with one change: `synth_gowin -nowidelut`, so yosys emits no MUX2_LUT5..8 cells
+(the 0.9 placer failed on a MUX2_LUT8 cell). Seed 1, 8 threads, 13.5 MHz, `timeout 3600` not reached.
+
+| | value |
+|---|---|
+| LUT4 | 10,168 / 20,736 (49 %); LUT3 8,064 of them; ALU 380 |
+| DFF | 6,065 / 15,552 (38 %) |
+| BSRAM | 4 / 46 |
+| IOB | 10 |
+| nextpnr wall time | 5 min 29 s (router1 226 s), peak RSS 328 MB, exit 0, "Routing complete" |
+| `clk_div` Fmax | 80.10 MHz after placement, **93.47 MHz routed, PASS at 13.50 MHz** |
+| bitstream | packed with gowin_pack (apycula 0.28), not flashed, not tested on a board |
+
+| file | sha256 |
+|---|---|
+| netlist `pqc_narrow_nwl.json` (yosys 0.55, `-nowidelut`) | 40c60cd9bc729b73e6f1660e7bfd93095f1b52718ce75a4878bdafe59fe80db5 |
+| routed `pnr.json` (nextpnr 0.9) | ae9814a7bf65d1cc17fef6b9ec55f63dc5a2aa551a802b06a52dac0121b3a510 |
+| bitstream `pqc_narrow_nwl.fs` (pinned flow) | 56dd0beb9025f2bd245e0111669dcda145529797a2007f6a5f61cb4a2b1d6758 |
+
+Files: `pqc-rtl-out/fit/board-narrow/nowidelut09/` (outside the tree). The build script `pqc_narrow_build.sh`
+does not yet pass `-nowidelut`; it should, if this configuration is accepted, and then be re-run as the record.
+One seed only; no board run.
