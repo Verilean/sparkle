@@ -55,7 +55,7 @@ There were two paths that each translated the call, so the callee's state appear
 ## Checked
 - `lake exe struct-field-dup-test` (the checks run at build time; see the `#checkDup`
   lines). They fail on `f8bf4c62` Elab.lean with the counts above and pass after the fix.
-- Verilog from `synthesizeHierarchical`, before vs after, was byte-identical for 13
+- Verilog from `synthesizeHierarchical`, before vs after, was byte-identical for 12
   designs: `divTop`, `tvkTop`, `biqTop`, `mesh2x2`, `engineOnce`, `twinCalls`,
   `arbiterSignal`, `rv32iCore`, `uartSignal`, `dividerSignal`, `axi4LiteMaster`,
   `headController`. None of them reads fields of a plain stateful record call, so this
