@@ -40,7 +40,7 @@ def ramp (n : Nat) (seed : Nat := 0) : Array UInt8 :=
 /-- One hash through the engine (no reset before it). Returns (output bytes, cycles, done count, idle after). -/
 def runHash (h : JITHandle) (ds : UInt8) (msg : Array UInt8) (outLen : Nat) (stall : Bool) :
     IO (Array UInt8 × Nat × Nat × Bool) := do
-  let set (i v : Nat) := JIT.setInput h i (UInt64.ofNat v)
+  let set (i : UInt32) (v : Nat) := JIT.setInput h i (UInt64.ofNat v)
   -- start pulse
   set 0 1; set 1 ds.toNat; set 2 outLen; set 3 0; set 4 0; set 5 0; set 6 0
   JIT.eval h; JIT.tick h
