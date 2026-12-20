@@ -2476,3 +2476,7 @@ lean_lib «Tests.Gaa.MethodsRules» where
 
 lean_lib «Tests.Gaa.RulesDoShareVed» where
   roots := #[`Tests.Gaa.RulesDoShareVed]
+-- Regression (Issue sparkle-hwmodule-dup): several field reads of one stateful
+-- plain-def call must not duplicate its state. The check runs at elaboration.
+lean_exe «struct-field-dup-test» where
+  root := `Tests.Drivers.StructFieldDupTestMain
