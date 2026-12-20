@@ -31,7 +31,7 @@
   not depend on any softmax axiom — it takes the Q8.24 weights as a
   given input.
 
-  See `docs/Hesper_Equivalence.md`.
+  See `docs/reference/Hesper_Equivalence.md`.
 -/
 
 import IP.BitNet.Types

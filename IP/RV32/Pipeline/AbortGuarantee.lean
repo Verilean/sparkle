@@ -226,7 +226,7 @@ This file establishes the **single-cycle abort guarantee**: when
 `suppressEXWB` fires, every gated EXWB control bit is dropped one
 cycle later.
 
-The full invariant E (`docs/RV32_Architecture_Status.md` §2.2)
+The full invariant E (`docs/architecture/RV32_Architecture_Status.md` §2.2)
 adds two more pieces, both still TODO:
 
   E1. **Re-execution after sret**: when mepc points back to the

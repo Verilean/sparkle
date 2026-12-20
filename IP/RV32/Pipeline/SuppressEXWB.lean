@@ -220,7 +220,7 @@ theorem validEXSignal_eq_pure {dom : DomainConfig}
 
   These are sequential invariants over the pipeline, not pure
   combinational. They belong in the next phase of the proof effort
-  (see `docs/RV32_Architecture_Status.md` §2.2 invariant E).
+  (see `docs/architecture/RV32_Architecture_Status.md` §2.2 invariant E).
 -/
 
 /-! ## idex_isCsr_valid: validated CSR-write predicate

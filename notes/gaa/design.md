@@ -1,9 +1,11 @@
 # Guarded atomic actions for Sparkle — design note
 
-Status: proposal, not implemented. Read-only research on main `33e72442`
-plus open PRs #138 (`circuit seq do`) and #142 (TLM/AXI agents).
-Nothing was built for this note. No theorem below is proved in Lean yet;
-"holds" means a design-level argument, to be checked by the first PR.
+Status: design record. Written as a proposal before implementation; implemented in #225 (main
+`5818b146`, `Sparkle/Gaa/`). Where the code differs from this note, the code and its tests are
+authoritative. Original basis: read-only research on main `33e72442`
+plus open PRs #138 (`circuit seq do`) and #142 (TLM/AXI agents). When it was written nothing was
+built and no theorem was proved; "holds" below means a design-level argument. The proved statements
+are the ones in `Sparkle/Gaa/` and its tests.
 
 Revision 2 addresses the review of `285032db`: a typed core instead of
 name scanning (P1), method atomicity under flattening (P2-1), the T1

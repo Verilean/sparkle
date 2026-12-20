@@ -21,7 +21,7 @@
       survives into the Verilog as a struct field
 
   The exposed version is what we used to debug 9d0704e (see
-  `docs/BitNet_LTL_Investigation.md`).
+  `docs/ip-catalog/BitNet_LTL_Investigation.md`).
 -/
 
 import Sparkle

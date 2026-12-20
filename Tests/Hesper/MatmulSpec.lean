@@ -6,7 +6,7 @@
   `Float`, not `BitVec`) so the spec is exact and rounding-free —
   float / fixed-point bridges live in separate files.
 
-  See docs/Hesper_Equivalence.md for the full plan.
+  See docs/reference/Hesper_Equivalence.md for the full plan.
 -/
 
 namespace Sparkle.Tests.Hesper.MatmulSpec

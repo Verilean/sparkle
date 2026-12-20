@@ -25,7 +25,7 @@
 
   Future (Level 1b): wrap in `Signal.loop` with `start`/`done` handshake
   registers so realistic model sizes (dim=2048, 24 layers) become
-  representable as multi-cycle FSMs. See `docs/TODO.md` V-SoC.
+  representable as multi-cycle FSMs. See `docs/known-issues/TODO.md` V-SoC.
 -/
 
 import Sparkle.Core.Signal

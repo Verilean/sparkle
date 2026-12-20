@@ -3,7 +3,7 @@
 
   ⚠  RUN INTERACTIVELY — NOT VIA `lake build`.
 
-  `#verify_eq` invokes `bv_decide`, which (per docs/KnownIssues.md Issue 2)
+  `#verify_eq` invokes `bv_decide`, which (per docs/known-issues/KnownIssues.md Issue 2)
   hangs in compilation mode on Lean 4.28.0-rc1. This file is therefore
   DELIBERATELY NOT imported from `Sparkle.lean`, `Tests/AllTests.lean`,
   or any `lean_exe` root. It is meant to be opened in VSCode or executed

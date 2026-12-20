@@ -63,3 +63,29 @@ python scripts/yolo_golden_gen.py
 ```
 
 ---
+
+### What the tests check, and what is not done
+
+The phase plan and TODO pages were folded into this section (they listed paths under
+`Examples/YOLOv8/` that moved to `IP/YOLOv8/`).
+
+**Checked:**
+- `Tests/YOLOv8/TestBottleneck`, `TestC2f`, `TestBackbone`, `TestNeck`, `TestHead`: the controller
+  FSMs' state sequencing (for example `IDLE → CONV1 → CONV2 → DONE`), with fixed stand-in results,
+  not the arithmetic of real layers.
+- `Tests/YOLOv8/TestEndToEnd`: the golden data pipeline: the golden files load, and the software
+  model's arithmetic (`macOp`, `requantizeOp`) and layer diversity. It does not run the hardware and
+  does not measure detection accuracy.
+- The golden value checks shown above, and Verilog synthesis of the 15 modules.
+
+**Not done** (targets of the old plan, still open):
+- numerical agreement of block outputs with the float model (the plan's cosine similarity ≥ 0.999 per
+  block and ≥ 0.99 per stage);
+- end-to-end detection quality against the float model (the plan's mAP within 10 %);
+- per-layer weight ROMs: no IP module stores weights in a ROM. The only `Signal.memoryWithInit`
+  ROM is the test helper `makeROM` (`Tests/YOLOv8/WeightROM.lean`); `IP/YOLOv8/TextEmbedding.lean`
+  mentions it only in its header comment and takes its vectors as inputs (`vecA`/`vecB` into the dot
+  product engine);
+- a double-buffered (ping-pong) activation memory in the datapath: `IP/YOLOv8/ActivationBuffer.lean`
+  is a standalone module and is not imported or instantiated by the backbone, neck or top. Those
+  only carry a `bufferSel` control signal.

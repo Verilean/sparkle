@@ -1,6 +1,7 @@
 # Design: SMT bridge — untrusted finder, Lean-verified certifier
 
-Status: **M1 in progress** (emitter + BMC + counterexample replay).
+Status: **M1 landed** (emitter + BMC + counterexample replay, `Sparkle/Backend/Smt.lean`); the later
+milestones below are open.
 Context: NLnet Task 2; discussion history in `docs/CudaIntraSim-design.md`'s
 sibling thread. Related work: IOHK Lean-blaster (no BitVec yet — upstream
 contribution planned; `admit`-based, so its trust model is not ours).

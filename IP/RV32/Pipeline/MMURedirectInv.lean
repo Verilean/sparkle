@@ -1,7 +1,7 @@
 /-
   RV32 dMMURedirect cycle-N+1 invariants — partial sequential proof
 
-  Builds toward invariant C from `docs/RV32_Architecture_Status.md`
+  Builds toward invariant C from `docs/architecture/RV32_Architecture_Status.md`
   §2.2:
 
       "The post-fault load that set `dMissPC` re-executes

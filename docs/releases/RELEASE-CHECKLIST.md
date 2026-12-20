@@ -1,5 +1,9 @@
 # Cutting v0.2.2 from the final SHA
 
+Record of the v0.2.2 cut: the tag `v0.2.2` exists and points at
+`6b71f38ac6ee513ee92500f4b72b870d06c2e0b0`. The steps below are kept as the procedure for the next
+cut.
+
 Nothing here is done by a script on its own: each step is run by a person, and a step is checked
 only when its output (a run ID, a SHA, a command's exit code) is written down in the release record.
 No existing gate is reduced: the full VED set, `ved-corpus`, `proof-consumer` and `docs-examples`

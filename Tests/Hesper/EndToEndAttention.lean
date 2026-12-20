@@ -22,7 +22,7 @@
   Per `feedback_hesper_float_bridge.md`: softmax keeps its
   fixture-pin treatment; everything else is tactic-proven.
 
-  See `docs/Hesper_Equivalence.md` step 14.
+  See `docs/reference/Hesper_Equivalence.md` step 14.
 -/
 
 import IP.BitNet.Types

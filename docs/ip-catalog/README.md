@@ -8,9 +8,8 @@ The IPs (intellectual-property modules) shipped with Sparkle.
   [`BitNet_LTL_Investigation.md`](BitNet_LTL_Investigation.md) —
   BitNet 1.58-bit ternary-weight transformer accelerator.  FPGA
   synthesis status; bug-localization case study.
-- [`YOLOv8.md`](YOLOv8.md), [`YOLOv8_RTL_Plan.md`](YOLOv8_RTL_Plan.md),
-  [`YOLOv8_TODO.md`](YOLOv8_TODO.md) — 15-module CNN object
-  detector, fully synthesisable.
+- [`YOLOv8.md`](YOLOv8.md) — 15-module CNN object detector, fully
+  synthesisable.
 - [`H264.md`](H264.md) — H.264 frame encoder + MP4 muxer.
 
 ## CPU + SoC

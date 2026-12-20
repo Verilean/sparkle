@@ -8,7 +8,7 @@
   they are accessible from user code.
 
   Reference: `docs/Tutorial_LTL.md` for the full walkthrough,
-  and `docs/RV32_Architecture_Status.md` §2.2 for the broader
+  and `docs/architecture/RV32_Architecture_Status.md` §2.2 for the broader
   invariant catalog.
 -/
 
@@ -128,6 +128,6 @@ def runDemo : IO Unit := do
   IO.println "    dPhysAddrMega_kernel_first_fetch_concrete"
   IO.println ""
   IO.println "See docs/Tutorial_LTL.md for the walkthrough,"
-  IO.println "and docs/BitNet_LTL_Investigation.md for the worked example."
+  IO.println "and docs/ip-catalog/BitNet_LTL_Investigation.md for the worked example."
 
 end TutorialExtended.Step7

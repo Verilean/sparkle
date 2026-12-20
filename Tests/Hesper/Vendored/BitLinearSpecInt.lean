@@ -15,7 +15,7 @@
 
   The Float ↔ Int bridge is closed separately in
   `Tests/Hesper/BitLinearEquivalence.lean` (Layer 2) via per-fixture
-  `native_decide` — see `docs/Hesper_Equivalence.md`.
+  `native_decide` — see `docs/reference/Hesper_Equivalence.md`.
 
   ## What changes from upstream
 

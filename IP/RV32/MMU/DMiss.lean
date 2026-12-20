@@ -24,7 +24,7 @@
   context becomes inconsistent (e.g. dMissPC for one fault but
   dMissVaddr for another).
 
-  Reference: docs/RV32_Architecture_Status.md §1.3 (D-side miss
+  Reference: docs/architecture/RV32_Architecture_Status.md §1.3 (D-side miss
   state) + commit 0e14494's dMMURedirect double-execution fix.
 -/
 

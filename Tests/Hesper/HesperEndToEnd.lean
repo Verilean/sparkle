@@ -1,7 +1,7 @@
 /-
   Sparkle ≡ Hesper — End-to-end attention via DSL interpreters.
 
-  Step 22 of `docs/Hesper_Equivalence.md`. Composes the full
+  Step 22 of `docs/reference/Hesper_Equivalence.md`. Composes the full
   attention pipeline as a single Hesper-DSL kernel (built in
   both Circuit IR and WGSL DSL), evaluates via the Phase-4
   interpreters, and `native_decide`-cross-checks against the
