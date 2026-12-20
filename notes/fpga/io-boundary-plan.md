@@ -154,5 +154,14 @@ No change to the Sparkle compiler or DRC; DRC010 stays as it is.
 - **Tools of the controls run.** The pinned flake's yosys 0.55 was no longer in the host's nix store
   and could not be fetched while the store's garbage-collector lock was held. The wrapper controls
   were run with yosys 0.62 and Icarus Verilog 13.0 from the store; they are recorded as unpinned.
-  The flake now also lists `iverilog`, for runs with the pinned tools.
+  The flake now also lists `iverilog`, for runs with the pinned tools. Once the store lock was
+  free, the controls were re-run with the pinned flake (yosys 0.55, nextpnr 0.9, Icarus 12.0):
+  identical results.
+- **Ambiguous names.** A bit with more than one driver is an ERROR (it used to take one of them
+  silently), and unknown `level`, clock `edge` and `button_active` values are ERRORs, so a misspelt
+  `required` cannot pass.
+- **Reset control run 5** keeps `LOCK` low until 50 cycles after POR expiry: reset must stay
+  asserted until `LOCK` has been through its two stages.
+- **Scope of this change: the matvec board top only.** The signer top (`sign_z_uart_top`), its SPEC
+  and the hook in the signer's build are moved to Issue sparkle-io-boundary-signer.
 

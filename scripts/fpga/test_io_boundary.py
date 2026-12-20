@@ -229,6 +229,17 @@ def reset_ff_async_preset(b):
     c["port_directions"]["PRESET"] = "input"
 
 
+def obuf_two_drivers(b):        # a LUT and the DFF both drive the OBUF input; the DFF comes last
+    ob = find(b, lambda c: c["type"] == "OBUF")
+    i = ob["connections"]["I"][0]
+    src = find(b, lambda c: c["connections"].get("Q") == [i])
+    b.cells["zz_lut"] = {"type": "LUT1", "connections": {"I0": [b.net()], "F": [i]},
+                         "port_directions": {"I0": "input", "F": "output"}, "parameters": {"INIT": "01"}}
+    # move the DFF after the LUT in the cell order
+    k = next(k for k, v in b.cells.items() if v is src)
+    b.cells[k + "_last"] = b.cells.pop(k)
+
+
 def unknown_cell(b):
     ob = find(b, lambda c: c["type"] == "OBUF")
     src = find(b, lambda c: c["connections"].get("Q") == ob["connections"]["I"])
@@ -254,6 +265,7 @@ CASES = [
     ("C4 POR folded into a synchronous SET (same function)", mutate(reset_ff_sync_set), {"C4": "PASS"}),
     ("C4 reset flip-flop with an asynchronous preset", mutate(reset_ff_async_preset), {"C4": "FAIL"}),
     ("unknown cell on a path -> UNKNOWN", mutate(unknown_cell), {"C2": "UNKNOWN"}),
+    ("two drivers on the OBUF input (LUT + DFF, DFF last) -> ERROR", mutate(obuf_two_drivers), {"C2": "ERROR"}),
 ]
 
 
@@ -274,6 +286,15 @@ def resolution_cases():
     b = base()
     b.nets["core_rst"]["bits"].append(b.net())
     out.append(("reset net of 2 bits -> ERROR", b, SPEC, {"C3": "ERROR"}))
+    s = json.loads(json.dumps(SPEC))
+    s["rules"]["C2"]["level"] = "requird"
+    out.append(("misspelt level -> ERROR", base(), s, {"C2": "ERROR"}))
+    s = json.loads(json.dumps(SPEC))
+    s["clock"]["edge"] = "rising"
+    out.append(("unknown clock edge -> ERROR", base(), s, {"resolve": "ERROR"}))
+    s = json.loads(json.dumps(SPEC))
+    s["rules"]["C4"]["button_active"] = "lo"
+    out.append(("unknown button polarity -> ERROR", base(), s, {"C4": "ERROR"}))
     return out
 
 

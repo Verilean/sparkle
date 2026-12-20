@@ -26,6 +26,22 @@ KNOWN = FF_TYPES | COMB_TYPES | {"IBUF", "OBUF", "rPLL", "VCC", "GND", "ALU", "R
                                  "$scopeinfo"}
 
 
+class _Drivers:
+    """bit -> its single driver. A bit with more than one driver cannot be resolved: looking it up
+    raises LookupError, so the rule reports ERROR instead of silently using one of them."""
+
+    def __init__(self, drivers):
+        self.d = drivers
+
+    def get(self, bit, default=None):
+        ds = self.d.get(bit)
+        if not ds:
+            return default
+        if len(ds) > 1:
+            raise LookupError(f"bit {bit} has {len(ds)} drivers ({', '.join(x[2]['type'] if x[2] else x[0] for x in ds)})")
+        return ds[0]
+
+
 class Netlist:
     def __init__(self, data, top):
         if top not in data.get("modules", {}):
@@ -37,11 +53,11 @@ class Netlist:
                and c["type"] not in KNOWN and not c["type"].startswith("$")]
         if sub:
             raise LookupError(f"netlist is not flattened: instance of {sub[0]['type']}")
-        self.driver, self.loads = {}, {}
+        self._drivers, self.loads = {}, {}
         for name, p in m["ports"].items():
             for b in p["bits"]:
                 if p["direction"] == "input":
-                    self.driver[b] = ("$port", name, None)
+                    self._drivers.setdefault(b, []).append(("$port", name, None))
                 else:
                     self.loads.setdefault(b, []).append(("$port", name, None))
         for name, c in m["cells"].items():
@@ -49,9 +65,10 @@ class Netlist:
                 d = c["port_directions"].get(pin)
                 for b in bits:
                     if d == "output":
-                        self.driver[b] = (name, pin, c)
+                        self._drivers.setdefault(b, []).append((name, pin, c))
                     else:
                         self.loads.setdefault(b, []).append((name, pin, c))
+        self.driver = _Drivers(self._drivers)
 
     def port_bit(self, name):
         p = self.m["ports"].get(name)
@@ -310,8 +327,16 @@ def run(netlist_path, spec_path):
     rules = spec.get("rules", {})
     if not rules:
         return [("resolve", "required", "ERROR", "no rules in SPEC")]
+    if edge not in ("pos", "neg"):
+        return [("resolve", "required", "ERROR", f"clock edge {edge!r} is not 'pos' or 'neg'")]
     for rid, r in rules.items():
         level = r.get("level", "required")
+        if level not in ("required", "report"):
+            results.append((rid, "required", "ERROR", f"level {level!r} is not 'required' or 'report'"))
+            continue
+        if rid == "C4" and r.get("button_active", "high") not in ("high", "low"):
+            results.append((rid, level, "ERROR", f"button_active {r.get('button_active')!r} is not 'high' or 'low'"))
+            continue
         try:
             if rid == "C1" or rid == "C2":
                 pins = r.get("pins", [])

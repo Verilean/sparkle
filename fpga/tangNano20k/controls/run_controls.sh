@@ -38,7 +38,7 @@ expect "fixed reset" $B/controls/fixed.json C3 PASS $FS
 expect "fixed reset" $B/controls/fixed.json C4 PASS $FS
 # bounded functional control of the fixed wrapper's reset (stubs for the PLL and the core)
 iverilog -g2012 -o $B/controls/reset_tb.vvp reset_tb.v stubs.v matvec_top_fixed.v
-for r in 0 1 2 3 4; do
+for r in 0 1 2 3 4 5; do
   out=$(vvp -n $B/controls/reset_tb.vvp +RUN=$r | grep -E "^run ")
   echo "  $out"; case "$out" in *PASS*) ;; *) FAILED=1 ;; esac
 done

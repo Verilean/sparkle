@@ -26,6 +26,7 @@ module reset_tb;
       4: begin lock_in <= (t >= 5) && !(t >= 280 && t < 285);          // all overlapping
            btn <= !(t >= 283 && t < 290);
          end
+      5: lock_in <= (porLow >= 0 && t >= porLow + 50);                 // LOCK low until after POR expiry
     endcase
   end
 
