@@ -65,7 +65,7 @@ jobs:
               proj-register-input-test silent-wire-regression-test
               cuda-sim-test cuda-intra-cosim smt-bmc-test
               shl-width-test
-              map-not-eq-test
+              map-not-eq-test opt-inline-depth-test
 
           - group: bus
             exes: >-
