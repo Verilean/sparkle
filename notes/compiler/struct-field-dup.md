@@ -66,8 +66,16 @@ There were two paths that each translated the call, so the callee's state appear
   Tests.{CircuitDoTest, RunCircuitHTest}, Tests.Synthesis.TopLevelSimJITTest.
 
 ## Remains
-- The sim/co-sim behaviour of designs that read fields of plain stateful record calls
-  was not run. The CI IP test groups should cover them.
+- Behaviour is checked only on the small designs of `struct-field-dup-test`
+  (`Tests/Compiler/StructFieldDupTest.lean` `main`, in the IP Tests core-dsl group): one call
+  with three field reads and two independent calls, JIT against the Lean semantics, 48 cycles,
+  plus memory write-then-read. No larger design that reads fields of a plain stateful record
+  call was simulated or co-simulated (the PQC board top was only synthesized).
+- Found while writing that test, outside this change: the JIT returns the NEW value for a
+  synchronous read of an address written in the same cycle (the Lean semantics, the IR semantics
+  and the emitted Verilog return the old one), and `JIT.reset` does not clear memories. The test
+  avoids same-address collisions and loads a fresh engine per run; the bug is Issue
+  sparkle-jit-mem-rdw.
 - A DRC check for identical state subtrees (a warning instead of a fix) was not added.
 - Multi-field reads of a call through another wrapper head (for example
   `id (call)`) were not exercised.
