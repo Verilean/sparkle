@@ -10,7 +10,7 @@ short on theory so a future maintainer can pattern-match.
 
 ## What a user waits for: measured baseline and proposed budgets
 
-Status: measured baseline and **proposed** budgets (Issue sparkle-performance-contract). The numbers
+Status: measured baseline and **proposed, provisional** budgets (Issue sparkle-performance-contract). The numbers
 below are measurements on one machine; they are not guarantees for every design, and nothing here
 claims linear scaling in general.
 
@@ -24,100 +24,131 @@ The waits are separate budgets, measured separately:
 | proofs | `#ved_*` and other proof tools | separate budget, docs/research/BuildAndCI.md |
 | place and route | yosys / nextpnr | separate budget, e.g. notes/tang20k/fit-report.md |
 
-### Cold setup and warm edit (older revision, quoted)
+### Cold setup and warm edit (older revisions, quoted)
 
-From docs/research/BuildAndCI.md §3, revision 2bcf256b, one sample each:
+From docs/research/BuildAndCI.md §3: one sample at each of two revisions (baseline 6c29b9b8 and
+candidate 2bcf256b), on a GitHub runner, so each pair below is two single runs, not a range at one
+revision:
 
-- cold `lake build` of Sparkle 83–84 s, peak RSS 1.8 GB;
-- a user project depending on Sparkle, cold, 86–96 s, 1.8 GB;
-- a one-line edit of the user's circuit, rebuilt, 2.2–2.6 s, 1.6 GB.
+- cold `lake build` of Sparkle: 84.0 s / 83.0 s, peak RSS 1.8 GB;
+- a user project depending on Sparkle, cold: 95.7 s / 86.1 s, 1.8 GB;
+- a one-line edit of the user's circuit, rebuilt: 2.6 s / 2.2 s, 1.6 GB.
 
-These are from an older revision and a different machine than the table below; they are quoted, not
-re-measured here.
+They are quoted, not re-measured here, and come from other revisions and another machine than the
+table below.
 
 ### Verilog generation vs. design size (measured)
 
 - **Probe:** `scripts/ci/mesh_probe.py`, an N × N mesh of processing elements (PEs). Each PE is a
   32-bit multiply–add with 2 registers.
-- **Runner:** `scripts/perf/run_scale.py`. Each run is one fresh `lake env lean` process.
+- **Runner:** `scripts/perf/run_scale.py`. Each run is one fresh `lean` process. The runner's own
+  test is `scripts/perf/test_run_scale.py`.
 - **Setup:** revision aeec1b6a (main 5818b146 plus the probe's statistics), node mkvs-dell, 4 CPUs,
-  Lean 4.36.0, 3 repetitions (medians shown; the spread was within ±3 %).
+  Lean 4.36.0, 3 repetitions. The table shows medians. The largest deviation of a single run from
+  its median was 5.8 % (`hw` 16 × 16 stages); most were under 3 %.
 - **Raw data:** [`perf/scale-aeec1b6a.jsonl`](perf/scale-aeec1b6a.jsonl), one JSON object per run.
+  This baseline was recorded with the earlier version of the runner, whose timeout was fixed at
+  600 s; no run came near it.
 
-**Size is the IR, not the mesh edge.** N is the mesh edge. The circuit size is reported as the
-optimised IR:
+**Size is the IR, not the mesh edge.** N is the mesh edge. The circuit size is reported from the
+optimised IR, summed over the module **definitions**:
 - `ir_nodes`: expression nodes;
-- `ir_refs`: references, i.e. operand edges;
+- `ir_refs`: occurrences of references (`.ref`), not all operand edges;
 - `signal_bits`: the total width of declared signals;
 - the bytes of emitted Verilog.
 
+Because counts are per definition, `hw` (one PE module instantiated N² times) reports 2 registers and
+N² instances, not the expanded register count.
+
 **Columns:**
 - `stages` = synthesis + optimisation + emission, timed inside the probe;
-- `wall` = the whole `lean` process. It includes loading the imports (0.65 s, 1.59 GB alone) and
-  elaborating the user's definition;
+- `wall` = the whole `lean` process;
 - `RSS` = the peak memory of that process.
+
+**Wall − stages is an unseparated residual.** Besides the stages, wall time contains:
+- loading the imports (0.65 s and 1.59 GB on their own);
+- elaborating every definition in the probe file (the user's design and the probe's statistics code);
+- the probe's hashing and statistics after emission;
+- process start and exit.
 
 | variant | N | PEs | IR nodes | Verilog bytes | stages s | wall s | peak RSS MB |
 |---|---|---|---|---|---|---|---|
-| `rec` (rows built by list recursion) | 16 | 256 | 1,777 | 135,649 | 0.43 | 1.3 | 1,642 |
-| | 32 | 1,024 | 7,137 | 556,357 | 2.9 | 3.8 | 1,663 |
-| | 48 | 2,304 | 16,081 | 1,263,226 | 9.6 | 10.4 | 1,690 |
-| | 64 | 4,096 | 28,609 | 2,270,556 | 24.4 | 25.3 | 1,755 |
-| `inl` (one `let` per PE, PE inlined) | 16 | 256 | 1,823 | 133,166 | 0.53 | 1.6 | 1,707 |
-| | 32 | 1,024 | 7,231 | 539,325 | 3.4 | 7.5 | 1,926 |
-| | 48 | 2,304 | 16,223 | 1,219,357 | 11.2 | 30.5 | 2,403 |
-| | 64 | 4,096 | — (see below) | — | — | 98 | 3,366 |
-| `hw` (PE as a `@[hardware_module]`) | 16 | 256 | 1,864 | 77,812 | 0.44 | 1.8 | 1,762 |
-| | 32 | 1,024 | 7,304 | 316,429 | 2.1 | 10.2 | 2,169 |
-| | 48 | 2,304 | 16,328 | 716,045 | 5.9 | 51.1 | 2,909 |
-| | 64 | 4,096 | 28,882 | 1,286,328 | 13.4 | 181.5 | 4,864 |
+| `rec` (rows built by list recursion) | 16 | 256 | 1,777 | 135,649 | 0.454 | 1.27 | 1,642 |
+| | 32 | 1,024 | 7,137 | 556,357 | 2.934 | 3.76 | 1,663 |
+| | 48 | 2,304 | 16,081 | 1,263,226 | 9.623 | 10.44 | 1,690 |
+| | 64 | 4,096 | 28,609 | 2,270,556 | 24.493 | 25.33 | 1,755 |
+| `inl` (one `let` per PE, PE inlined) | 16 | 256 | 1,823 | 133,166 | 0.533 | 1.58 | 1,707 |
+| | 32 | 1,024 | 7,231 | 539,325 | 3.469 | 7.51 | 1,926 |
+| | 48 | 2,304 | 16,223 | 1,219,357 | 11.200 | 30.49 | 2,403 |
+| | 64 | 4,096 | — (see below) | — | — | — | — |
+| `hw` (PE as a `@[hardware_module]`) | 16 | 256 | 1,864 | 77,812 | 0.446 | 1.78 | 1,762 |
+| | 32 | 1,024 | 7,304 | 316,429 | 2.071 | 10.19 | 2,169 |
+| | 48 | 2,304 | 16,328 | 716,045 | 5.907 | 51.13 | 2,909 |
+| | 64 | 4,096 | 28,882 | 1,286,328 | 13.424 | 181.53 | 4,864 |
 
 **What it shows:**
-- **Sparkle's stages grow faster than the circuit.** From 32 × 32 to 64 × 64 (4 × the PEs, about 4 ×
-  the IR nodes), synthesis time grows 8.9 × for `rec` and 6.8 × for `hw`, about PEs^1.4–1.6 over
-  this range. That is near-linear only for small designs.
-- **For large designs written as one long definition, most of the wait is not Sparkle's synthesis.**
-  At 64 × 64 `hw`, the stages take 13.4 s of a 181.5 s process. The rest is Lean elaborating the
-  user's definition: 8,192 `let`s, each an instance call. `rec`, whose source is short, spends
-  almost all of its time in the stages.
+- **Sparkle's stages grow faster than the circuit.** Stage time per IR node from 16 × 16 to 64 × 64
+  grows 3.35 × for `rec` and 1.94 × for `hw`. Synthesis alone (`elab_ms` per IR node) grows 3.87 × and
+  2.10 ×. That is near-linear only for small designs.
+- **For large designs written as one long definition, most of the wall time is outside Sparkle's
+  stages.**
+  - At 64 × 64 `hw`, the stages take 13.4 s of a 181.5 s process. That source has 4,096 PE calls
+    with 3 `let`s each (12,288) plus the XOR chain.
+  - `rec`, whose source is short, spends almost all of its wall time in the stages (24.5 of 25.3 s).
+  - The 168 s residual is not broken down here (see above). Attributing it to the elaboration of the
+    user's definition needs a direct measurement of that part, which is a next step, not a result.
 - **Memory grows with the source more than with the circuit.** `rec` stays at 1.76 GB at 64 × 64,
   while `hw` reaches 4.9 GB.
-- **`inl` 64 × 64:** this run exposed an optimiser bug that dropped 1,792 live registers (fixed in
-  #237). Its numbers are not shown until it is re-measured with the fix.
+- **`inl` 64 × 64 is withheld:** this run exposed an optimiser bug that dropped 1,792 live registers
+  (fixed in #237). Its numbers are not shown until it is re-measured with the fix.
 
-**Profile** (`SPARKLE_PROFILE=1`, on another node, so not comparable in absolute time):
-- the type-metadata calls are small: `inferType` 3,332 calls / 27 ms, `whnf` 0 in `inl` 48 × 48;
+**Profile.** `SPARKLE_PROFILE=1 lake env lean MeshInl48.lean` (on another node, mkvs-macpro, so the
+times are not comparable in absolute terms; the log is `/tmp/sparkle-profile.log`, kept with the
+issue's records):
+- type-metadata calls are small: `inferType` 3,332 calls / 27 ms, `whnf` 0 in `inl` 48 × 48;
 - the time is in the register and definition-unfold handlers, whose cost per call grows with design
   size.
 
 So a general "derive the type metadata once" rework is not indicated by this profile. The next step
-is to find the per-call work that grows with the design (candidates in Elab.lean: whole-subterm
-scans per node, canonical-key construction per `let`), and to measure before changing it.
+is to find the per-call work that grows with the design (candidates in Elab.lean: whole-subterm scans
+per node, canonical-key construction per `let`), and to measure before changing it.
 
-### Proposed budgets (to be accepted by review)
+### Proposed budgets (to be accepted by review; provisional until calibrated)
 
 **Short CI gate** (every PR, minutes):
 - The existing `scripts/ci/gen_linearity.py --small 8 --large 16` stays. It allows time per statement
   to grow up to 2.5 ×; measured today 1.1–1.35 ×.
-- Add one 32 × 32 run per variant (`rec`, `inl`, `hw`), whose budgets are measured baseline × 1.5:
-  - stages ≤ 4.4 s (`rec`), 5.1 s (`inl`), 3.2 s (`hw`);
-  - peak RSS ≤ 2.5 GB (`rec`), 2.9 GB (`inl`), 3.3 GB (`hw`);
-  - the optimised IR register count equal to the pre-optimisation count (the check that would have
-    caught #237).
-- The factor 1.5 covers runner variation; GitHub runners differ from this node, so the CI gate is
-  calibrated on its first CI run, and this table is updated with those numbers.
+- One 32 × 32 run per variant (`rec`, `inl`, `hw`), with budgets of the measured baseline × 1.5:
 
-**Periodic measurement** (weekly or on demand; about 40 minutes):
-- the full series N = 4 … 64 × 3 variants × 3 repetitions, as above;
+  | variant | stages s ≤ | wall s ≤ | peak RSS GB ≤ |
+  |---|---|---|---|
+  | `rec` | 4.4 | 5.6 | 2.5 |
+  | `inl` | 5.2 | 11.3 | 2.9 |
+  | `hw` | 3.1 | 15.3 | 3.3 |
+
+  Wall time is included because it is what the user waits for, and it is where the largest growth
+  is.
+- **The budgets are provisional.** The ×1.5 factor and these values come from one node. GitHub
+  runners differ, so on the CI runner the first runs **flag** a regression rather than fail; the
+  values are re-calibrated from those runs before they become a gate.
+- **Optimiser correctness at depth** is covered by the regression test of #237
+  (`opt-inline-depth-test`: single-use chains of 130 and 300 levels), not by the 32 × 32 runs. A
+  32 × 32 mesh has a 63-deep chain and would not have shown #237.
+- In this mesh probe, the optimised register count must equal the pre-optimisation count. That
+  invariant holds for this probe only: in general the optimiser may legally remove registers.
+
+**Periodic measurement** (weekly or on demand; about 40 minutes, too long for every PR):
+- the full series N = 4 … 64 × 4 variants × 3 repetitions, with the register-count invariant at every
+  size;
 - published as data;
-- a change is flagged if a median grows more than 20 % against the previous run on the same node.
+- a median growing more than 20 % against the previous run on the same node is flagged (a
+  provisional threshold).
 
 **Goals, not met today:**
-- synthesis time per IR node from 16 × 16 to 64 × 64 within 2 × (today `rec` about 3.5 ×, `hw`
-  about 1.9 ×);
-- the user-definition elaboration at 64 × 64 `hw` under 60 s (today 168 s). That part is Lean's
-  elaboration of the user's source; the proposal is to measure which constructs cost the most
-  before deciding whether Sparkle can help (for example by generating fewer instance calls).
+- stage time per IR node from 16 × 16 to 64 × 64 within 2 × (today `rec` 3.35 ×, `hw` 1.94 ×);
+- the wall time of 64 × 64 `hw` under 60 s (today 181.5 s). Most of it is outside Sparkle's stages,
+  and that part has not been broken down yet. The next step is to measure it directly before deciding
+  what Sparkle can change.
 
 **Not covered:** cold setup on today's main (the quoted numbers are older), proof time,
 place-and-route time, and designs unlike a mesh (deep memories, wide buses: `bus` is in the data
