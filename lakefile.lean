@@ -836,6 +836,12 @@ lean_exe «circuit-seq-c-test» where
   root := `Tests.Drivers.CircuitSeqCTestMain
   supportInterpreter := true
 
+-- Experimental C-like front end (`c_like_def`): circuits against the
+-- reference interpreter (value, done cycle), refusals, Verilog.
+lean_exe «clike-test» where
+  root := `Tests.Drivers.CLikeTestMain
+  supportInterpreter := true
+
 -- Sim + synth check for the HList-based generic `runCircuitH`
 -- — the sole register-DSL helper after the per-arity
 -- `runCircuit{1..4}` were removed.  Covers N=1..4 plus

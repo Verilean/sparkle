@@ -3,6 +3,7 @@ import Notebooks.Gen.Ch01_LeanForHdl
 import Notebooks.Gen.Ch01b_YourFirstProject
 import Notebooks.Gen.Ch02_Combinational
 import Notebooks.Gen.Ch03_Sequential
+import Notebooks.Gen.Ch03b_CLike
 import Notebooks.Gen.Ch04_Modules
 import Notebooks.Gen.Ch05_Verilog
 import Notebooks.Gen.Ch06_LTL
