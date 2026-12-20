@@ -37,6 +37,7 @@ the Markdown files in [`tutorial/md/`](tutorial/md/).
 | [`Ch01b_YourFirstProject.md`](tutorial/md/Ch01b_YourFirstProject.md) | Stand-alone project layout |
 | [`Ch02_Combinational.md`](tutorial/md/Ch02_Combinational.md) | AND/OR/MUX/half-adder, Verilog comparison |
 | [`Ch03_Sequential.md`](tutorial/md/Ch03_Sequential.md) | Flip-flops, counters, FSMs |
+| [`Ch03b_CLike.md`](tutorial/md/Ch03b_CLike.md) | From C-like source to a circuit (experimental) |
 | [`Ch04_Modules.md`](tutorial/md/Ch04_Modules.md) | `declare_signal_state`, hierarchical design |
 | [`Ch05_Verilog.md`](tutorial/md/Ch05_Verilog.md) | `#synthesizeVerilog` walk-through |
 | [`Ch06_LTL.md`](tutorial/md/Ch06_LTL.md) | Invariants and K-cycle preservation |
@@ -52,6 +53,7 @@ the Markdown files in [`tutorial/md/`](tutorial/md/).
 | [`Ch12_ControlPrecision.md`](tutorial/md/Ch12_ControlPrecision.md) | Control, estimation and the engineering of precision |
 | [`Ch13_GpuSimulation.md`](tutorial/md/Ch13_GpuSimulation.md) | GPU simulation: Monte-Carlo sweeps and systolic arrays |
 | [`Ch14_HftMarketMaking.md`](tutorial/md/Ch14_HftMarketMaking.md) | A quoting engine with a proved position bound |
+| [`Ch15_Gaa.md`](tutorial/md/Ch15_Gaa.md) | Rules with guards (GAA, experimental): one proof per rule, carried to the circuit |
 
 The chapters are authored as plain Markdown in `docs/tutorial/md/`.
 Running `bash docs/tutorial/build-from-md.sh` regenerates the
