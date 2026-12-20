@@ -2529,6 +2529,11 @@ lean_exe «pqc-verifier-frame-jit-test» where
   root := `Tests.Drivers.PqcVerifierFrameJITMain
   supportInterpreter := true
 
+-- Framed verifier on the narrow Keccak core: frame cases, error statuses and the ten Foundry vectors (JIT).
+lean_exe «pqc-verifier-frame-narrow-jit-test» where
+  root := `Tests.Drivers.PqcVerifierFrameNarrowJITMain
+  supportInterpreter := true
+
 -- leanSPHINCS: the reference on the ten valid vectors of the official Foundry test (each also
 -- with a one-bit-flip control).
 lean_exe «pqc-foundry-vectors-test» where
