@@ -71,9 +71,9 @@ def doneDirectReg {dom : DomainConfig} (start : Signal dom Bool) : Signal dom Bo
 #assertRegReadsPort doneDirectReg "done"
 
 
-/-- Plain (non-attributed) def returning a 3-field structure (no `@[hardware_module]`):
-    inlining cannot express it as one wire, so the call is synthesised as an instance.
-    (Field `b` is reached by constructor reduction and was never wrong.) -/
+/-- Plain (non-attributed) def returning a 3-field structure (no `@[hardware_module]`).
+    Every field is taken from the constructor of the inlined call — no sub-module instance,
+    so reading several fields cannot duplicate the callee's state (StructFieldDupTest). -/
 structure ThreeOut (dom : DomainConfig) where
   a    : Signal dom (BitVec 8)
   flag : Signal dom Bool
@@ -105,9 +105,35 @@ def plainA {dom : DomainConfig} (x : Signal dom (BitVec 8)) : Signal dom (BitVec
   aR <~ (plainThree x).a
   return (aR : Signal dom (BitVec 8))
 
-#assertRegReadsPort plainLet "flag"
-#assertRegReadsPort plainFlag "flag"
-#assertRegReadsPort plainA "a"
+open Lean Elab Command Sparkle.IR.AST in
+/-- Synthesize `id`; assert it has no sub-module instance and one register is
+    fed (through `ref` aliases) by an `op` assign — i.e. the register latches
+    its OWN field's logic, not a slice of another field. -/
+elab "#assertRegReadsOp" id:ident op:ident : command => do
+  let declName ← liftCoreM (Lean.resolveGlobalConstNoOverload id)
+  liftTermElabM do
+    let (module, _) ← Sparkle.Compiler.Elab.synthesizeCombinational declName
+    unless module.body.all (fun | .inst .. => false | _ => true) do
+      throwError "{declName}: unexpected sub-module instance (plain record call should be inlined)"
+    let drivers := module.body.filterMap fun | .assign l e => some (l, e) | _ => none
+    let rec chase (n : String) : Nat → Option Sparkle.IR.AST.Expr
+      | 0 => none
+      | k + 1 => match drivers.lookup n with
+        | some (Sparkle.IR.AST.Expr.ref r) => chase r k
+        | some e => some e
+        | none => none
+    let ok := module.body.any fun
+      | .register _ _ _ (Sparkle.IR.AST.Expr.ref input) _ =>
+        match chase input 8 with
+        | some (Sparkle.IR.AST.Expr.op o _) => toString o == op.getId.toString
+        | _ => false
+      | _ => false
+    unless ok do
+      throwError "{declName}: no register is driven by a `{op.getId}` op"
+
+#assertRegReadsOp plainLet eq
+#assertRegReadsOp plainFlag eq
+#assertRegReadsOp plainA add
 
 def main : IO Unit := do
   IO.println "ProjRegisterInputTest: build-only regression test."
