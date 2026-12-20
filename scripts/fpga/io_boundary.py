@@ -277,9 +277,10 @@ def check_c4(nl, spec, clk_bit, edge):
         return "FAIL", f"the reset flip-flop's D reads {len(leaves)} sources, not exactly LOCK stage 2, POR and the button"
     for v in range(8):
         env = {q[1]: bool(v & 1), por: bool(v & 2), btn: bool(v & 4)}
-        want = (not env[q[1]]) or env[por] or env[btn]
+        pressed = env[btn] if spec.get("button_active", "high") == "high" else not env[btn]
+        want = (not env[q[1]]) or env[por] or pressed
         if eval_bit(nl, dbit, env) != want:
-            return "FAIL", "the reset flip-flop's D is not ~LOCK_s | POR | button (active high)"
+            return "FAIL", "the reset flip-flop's D is not ~LOCK_s | POR | button pressed"
     return "PASS", "rst = DFF(~LOCK_s2 | POR | button), LOCK through 2 plain flip-flops"
 
 

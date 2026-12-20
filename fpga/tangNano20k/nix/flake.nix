@@ -10,7 +10,7 @@
     in {
       devShells = forAll (pkgs: rec {
         fpga = pkgs.mkShell {
-          packages = [ pkgs.yosys pkgs.nextpnr pkgs.python3Packages.apycula pkgs.openfpgaloader pkgs.python3 ];
+          packages = [ pkgs.yosys pkgs.nextpnr pkgs.python3Packages.apycula pkgs.openfpgaloader pkgs.python3 pkgs.iverilog ];
         };
         default = fpga;
       });
