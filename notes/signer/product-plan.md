@@ -1,7 +1,7 @@
 # Tang Nano 20K signer: defence design and board acceptance plan
 
-Status: plan for review, revision 2 (Issue sparkle-signer-product-plan). Revision 1 was 2e0559eb; this
-revision follows that review. Nothing here is implemented yet. Base: main 5818b146.
+Status: plan for review, revision 3 (Issue sparkle-signer-product-plan). Revision 1 was 2e0559eb and
+revision 2 was 4f2d6884; this revision follows their reviews. Nothing here is implemented yet. Base: main 5818b146.
 
 **Scope.** The defences we build and the functional correctness we check. Cryptanalysis, key recovery
 and the evaluation of side channels are **out of scope**. A working demo or a fixed cycle count is never
@@ -136,12 +136,24 @@ Rules:
 nonce, max fees, gas limit, to, value, empty data). It hashes the RLP with on-chip Keccak-256 and checks
 the policy **on those same fields**. This closes M2's binding hole.
 
+**Entry points per build.** Each product build is built for one level, and `INFO` reports it
+(`level=L1` or `level=L2`):
+- An **L1 build** accepts `SIGN_HASH` (a 32-byte hash).
+- An **L2 build** accepts only `SIGN_TX` (fields → policy → on-chip hash). It refuses `SIGN_HASH` as an
+  unknown command, and there is no command or input that switches it to L1 at run time.
+- Hash-level signing inside an L2 build exists only in test-only core benches (JIT), never on the wire.
+
+The public guarantee and the board acceptance (§7) are for the build that reports that level.
+
 **Host MAC: not proposed.** Its key would live on the host we treat as compromised. It is listed so
 that the choice is explicit.
 
 ## 5. Anomalies, reset and clear, debug, boot
 
-**Refusal vs. reset/clear.** Errors and resets are handled differently:
+**Refusal vs. reset/clear.** Errors and resets are handled differently. The frame contract itself
+(fixed length per command, inter-byte timeout, Drain before an error response, which phases accept bytes)
+is fixed in S4 as a separate protocol contract, like notes/tang20k/bitlinear-plan.md §4 for the matvec
+unit.
 - **Frame error** (bad checksum, length or cmd; truncated frame; inter-byte timeout): refusal after
   Drain. **No state change.** A pending request stays pending.
 - **Reset** (power-up, button S1, PLL loss of lock): everything is cleared, see the next rule.
@@ -164,8 +176,12 @@ that the choice is explicit.
 5. After the response, the result buffer is cleared.
 
 **Other cases.**
-- **Reset during signing, clear, waiting or sending:** no response, or a truncated response that the
-  host's checksum rejects. After the reset clear, the result buffer is invalid.
+- **Reset during signing, clear or waiting:** no response.
+- **Reset while sending:** bytes already sent cannot be taken back. Either the response was complete
+  before the reset, and it is a valid signature of the accepted request, or the host sees an
+  incomplete frame. The host detects an incomplete frame by its length field and an inter-byte timeout;
+  the checksum is an additional check, not the only one. In both cases the result buffer is invalid
+  after the reset clear.
 - **Signing failure** (r = 0 or s = 0, which happen only with negligible probability; the RFC 6979
   retry handles k): the clear sequence runs, then an error response is sent.
 
@@ -208,8 +224,8 @@ a measurement. Otherwise the docs say the signing time depends on the nonce.
 - **Standard vectors:** secp256k1 with SHA-256 deterministic-nonce vectors from a published set. The
   set is chosen in S6, and its source (document or project and version) and the file are pinned in the
   repo. Each vector checks k, r and s.
-- **Retry path:** RFC 6979 retries only when the candidate k ≥ n or k = 0, which practical inputs never
-  hit. S6 checks the retry states **functionally**:
+- **Retry path:** RFC 6979 retries only when the candidate k ≥ n or k = 0. Ordinary vectors are not
+  expected to reach it, so they do not cover the retry states. S6 checks those states **functionally**:
   - with a test-only parameter that makes the range check reject the first candidate(s), compared
     against the Lean reference run with the same forced rejection;
   - plus a check that the product build has the test parameter off.
@@ -237,9 +253,15 @@ a measurement. Otherwise the docs say the signing time depends on the nonce.
    report with the 13.5 MHz constraint and the timing gate. A test-key build of the same commit is the
    public record.
 2. Flash to SRAM first; to SPI only after the run passes.
-3. `INFO` shows the public key and address, and `product-key`.
-4. Sign 5 fixed hashes; the host checks each against the public key and the low-s form. Sign 5 anvil
-   transactions; check that they are mined and that `ecrecover` gives the device address.
+3. `INFO` shows the public key and address, `product-key` and the build's level.
+4. Signing through the level's public entry point:
+   - **L1 build:** sign 5 fixed hashes with `SIGN_HASH`; the host checks each against the public key
+     and the low-s form.
+   - **L2 build:** sign 5 transactions with `SIGN_TX` from fields; the host recomputes the hash from the
+     same fields and checks the signature. Also send `SIGN_HASH` (expect "unknown command") and one
+     transaction per policy rule that violates only that rule (expect a refusal).
+   - **Both:** sign 5 anvil transactions; check that they are mined and that `ecrecover` gives the
+     device address.
 5. Anomalies on the real line:
    - a bad frame;
    - no press (timeout);
@@ -263,14 +285,14 @@ a measurement. Otherwise the docs say the signing time depends on the nonce.
 | S4 protocol | framed protocol on `uartRxHW` (#233), request buffer, release/press binding, cancel/timeout, rate limit; JIT tests with all §6 controls | S2 |
 | S5 policy | L2 only: RLP build, on-chip hash, policy on the same fields | S3, D2 |
 | S6 vectors | pinned published vectors, forced-retry functional check, the e2e reference | — |
-| S7 board | §7 acceptance | board host, S1, S2, S4, S6 (+S5) |
+| S7 board | §7 acceptance | board host, S1, S2, S4, S6; +S5 for an L2 build; +S8 if D3 = yes |
 | S8 verify-on-device | only if D3 = yes: on-device verification, its failure path, and measured cost | S2, D3 |
 
 ## 9. Decisions for the user (after this revision is reviewed)
 
 | | options | recommendation and why | guarantee/cost difference | changeable later | if undecided |
 |---|---|---|---|---|---|
-| D1 key | A per-device build / B flash provisioning / C on-chip generation | **A**: smallest change, no new RTL, honest about physical exposure | A and B have the same physical exposure; B adds provisioning-time UART exposure and an SPI reader; C is outside scope | yes (A → B later) | S1, S7 wait |
+| D1 key | A per-device build / B flash provisioning / C on-chip generation | **A**: smallest change, no new RTL, honest about physical exposure | A and B have the same physical exposure; B adds provisioning-time UART exposure and an SPI reader; C is outside scope | yes (A → B later). If B is chosen, S1 is first re-planned for B (provisioning mode, flash layout, boot load failure) and reviewed before implementation | S1, S7 wait |
 | D2 policy | try L2 (S3 decides fit) / L1 only | **try L2 first, decide after S3** | L1 does not bind the signed content; L2 binds it to the policy | yes | S5 waits; S3 runs anyway |
-| D3 verify on device | yes / no (host verifies) | **no for the first board run; revisit after S8's measured cost** | yes adds a fault check at an estimated 1.5–2× signing time (not measured) | yes | S8 not started; nothing else waits |
+| D3 verify on device | yes / no (host verifies) | **no for the first product version**: the host already verifies every signature, and the cost is not measured. Revisiting it later is a new decision, based on a separate measurement unit (time of one verification on the device), not on S8 | yes adds a fault check at an estimated 1.5–2× signing time (not measured), and S7 then also waits for S8 | yes | with no decision, S7 proceeds as for D3 = no |
 | #199 | (existing decision) | unchanged | only the constant-time wording in §5 depends on it | — | §5 wording stays "depends on the nonce" |
