@@ -2260,6 +2260,12 @@ lean_exe «keccakf-hw-jit-test» where
   root := `Tests.Drivers.KeccakFHWJITTestMain
   supportInterpreter := true
 
+-- Narrow Keccak-f[1600] candidate (16 slices per cycle, notes/pqc/keccak-narrow.md): JIT co-sim against
+-- the Lean reference and the baseline core, protocol controls (start while busy, reset mid-run, back to back).
+lean_exe «keccakf-narrow-jit-test» where
+  root := `Tests.Drivers.KeccakNarrowJITTestMain
+  supportInterpreter := true
+
 -- Probe: start pulse while the core is busy (KeccakFHWJITTest).
 lean_exe «keccakf-hw-busy-start-probe» where
   root := `Tests.Drivers.KeccakFHWBusyStartProbeMain
