@@ -2513,6 +2513,11 @@ lean_exe «pqc-wots-hw-jit-test» where
   root := `Tests.Drivers.PqcWotsHWJITMain
   supportInterpreter := true
 
+-- leanSPHINCS: the keygen unit (IP.PQC.KeygenHW: P/prf, 2^b WOTS leaves, kept tree memory, surrogates, root) against `keygen S b` (JIT).
+lean_exe «pqc-keygen-hw-jit-test» where
+  root := `Tests.Drivers.PqcKeygenHWJITMain
+  supportInterpreter := true
+
 -- leanSPHINCS: the framed byte-stream layer (IP.PQC.VerifierFrame, VERIFY only) on the official vectors (JIT).
 lean_exe «pqc-verifier-frame-jit-test» where
   root := `Tests.Drivers.PqcVerifierFrameJITMain
