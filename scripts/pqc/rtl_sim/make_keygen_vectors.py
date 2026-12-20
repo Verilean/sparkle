@@ -15,7 +15,10 @@ S = bytes(0x80 + i for i in range(32))
 S2 = bytearray(S); S2[7] ^= 0x10; S2 = bytes(S2)
 for n, d in (("seed", S), ("seed_flip", S2)):
     (out / f"{n}.hex").write_text("\n".join(f"{x:02x}" for x in d) + "\n")
-CYC = {1: 150519, 2: 297433, 3: 591433}
+import os
+# PQC_CORE=narrow: counts of Tests/PQC/KeygenHWNarrowJIT.lean (b = 3 not measured on the narrow core)
+CYC = ({1: 245519, 2: 485685} if os.environ.get('PQC_CORE') == 'narrow'
+       else {1: 150519, 2: 297433, 3: 591433})
 
 
 def manifest(name, seed, b):

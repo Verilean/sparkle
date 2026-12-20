@@ -13,7 +13,9 @@ S2 = bytearray(S); S2[7] ^= 0x10; S2 = bytes(S2)       # control: one bit flippe
 P, _ = r.derive(S, 10)                                 # keygen's P of the Standard profile (b = 10), as WotsHWJIT.testP
 for n, d in (("ps", P + S), ("ps_flip", P + S2)):
     (out / f"{n}.hex").write_text("\n".join(f"{x:02x}" for x in d) + "\n")
-CYC = 73371
+import os
+# PQC_CORE=narrow: cycle count of the unit on the narrow Keccak core (Tests/PQC/WotsHWNarrowJIT.lean)
+CYC = 119959 if os.environ.get('PQC_CORE') == 'narrow' else 73371
 cases = [("(0,0,0)", "ps", 0, 0, 0, 0), ("(0,3,17)", "ps", 0, 0, 3, 17), ("(1,5,31)", "ps", 0, 1, 5, 31),
          ("(2,0,0)", "ps", 0, 2, 0, 0), ("(2,0,1023)", "ps", 0, 2, 0, 1023),
          ("(0,3,17)_back_to_back", "ps", 1, 0, 3, 17),
