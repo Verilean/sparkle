@@ -513,14 +513,31 @@ def inlineSingleUseWires (m : Module) (body : List Stmt)
     | .inst modName instName conns =>
       .inst modName instName (conns.map fun (p, e) => (p, substituteExpr dm inlinable widthOfWire 100 e))
 
-  -- Remove inlined assignments
+  -- Remove inlined assignments — but only those no longer referenced.
+  -- `substituteExpr` stops at its depth limit (100) and leaves `.ref name`
+  -- there, also for an inlinable `name`; removing that name's assign would
+  -- leave a dangling reference, and the cone behind it would then be pruned
+  -- as dead (a 127-deep single-use XOR chain lost 1792 live registers;
+  -- Tests/Compiler/OptInlineDepthTest.lean).  The references are collected
+  -- over the whole substituted body, a superset of what the kept statements
+  -- read, so no kept statement can lose a definition.
+  let stillReferenced := inlinedBody.foldl (fun (acc : HashMap String Bool) stmt =>
+    let es := match stmt with
+      | .assign _ rhs => [rhs]
+      | .register _ _ _ input _ => [input]
+      | .memory _ _ _ _ wa wd we ra _ _ ew er =>
+        [wa, wd, we, ra] ++ ew.flatMap (fun (a, d, e) => [a, d, e]) ++ er.map (·.1)
+      | .inst _ _ conns => conns.map (·.2)
+    es.foldl (fun acc e => (collectExprRefs e).foldl (fun acc r => acc.insert r true) acc) acc) {}
+  let removed (name : String) : Bool :=
+    inlinable.getD name false && !stillReferenced.contains name
   let filteredBody := inlinedBody.filter fun stmt =>
     match stmt with
-    | .assign lhs _ => !inlinable.getD lhs false
+    | .assign lhs _ => !removed lhs
     | _ => true
 
   -- Remove inlined wires from wire list
-  let filteredWires := m.wires.filter fun w => !inlinable.getD w.name false
+  let filteredWires := m.wires.filter fun w => !removed w.name
 
   (filteredBody, filteredWires)
 
