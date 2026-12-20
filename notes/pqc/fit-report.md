@@ -42,8 +42,11 @@ verifier + frame + UARTs about 1.8k LUT.
 
 Fmax from placement estimates (0.9): 98–104 MHz for the core. No routed timing exists.
 
-Reading: the core alone, at 31 % LUT, does not route within an hour even with the best router. Cutting
-wrapper muxes cannot fix that case, so the design side has to change the permutation datapath itself.
+Reading: with this seed, constraint, toolchain and 60-minute cap, the core alone (31 % LUT, in its
+diagnosis wrapper) did not complete routing and its improvement flattened. That is not a proof that it
+cannot route, and the diagnosis wrapper differs from the real top; placement and routing are not
+linear in size. It is enough operational reason to try one different core configuration instead of
+extending the same run further.
 
 ## Next candidate: a narrower permutation (estimate only, not built)
 
