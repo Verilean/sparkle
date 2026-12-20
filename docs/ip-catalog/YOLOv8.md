@@ -82,9 +82,10 @@ The phase plan and TODO pages were folded into this section (they listed paths u
 - numerical agreement of block outputs with the float model (the plan's cosine similarity ≥ 0.999 per
   block and ≥ 0.99 per stage);
 - end-to-end detection quality against the float model (the plan's mAP within 10 %);
-- per-layer weight ROMs: only the text embedding uses `Signal.memoryWithInit`; the convolution
-  weights are not stored in ROMs per layer;
-- a double-buffered (ping-pong) activation memory integrated and tested end to end
-  (`IP/YOLOv8/ActivationBuffer.lean` exists and is referenced by the backbone, neck and top, but no
-  test checks it).
-
+- per-layer weight ROMs: no IP module stores weights in a ROM. The only `Signal.memoryWithInit`
+  ROM is the test helper `makeROM` (`Tests/YOLOv8/WeightROM.lean`); `IP/YOLOv8/TextEmbedding.lean`
+  mentions it only in its header comment and takes its vectors as inputs (`vecA`/`vecB` into the dot
+  product engine);
+- a double-buffered (ping-pong) activation memory in the datapath: `IP/YOLOv8/ActivationBuffer.lean`
+  is a standalone module and is not imported or instantiated by the backbone, neck or top. Those
+  only carry a `bufferSel` control signal.
