@@ -25,7 +25,7 @@ def chainModule (n : Nat) : Module :=
   let w8 := HWType.bitVector 8
   let regs := (List.range n).map fun k =>
     Stmt.register s!"r_{k}" "clk" ("rst", .synchronous)
-      (.op .add [.ref "a", .const k 8]) 0
+      (.op .add [.ref "a", .const (Int.ofNat k) 8]) 0
   let chain := (List.range n).map fun k =>
     if k == 0 then Stmt.assign "w_0" (.ref "r_0")
     else Stmt.assign s!"w_{k}" (.op .xor [.ref s!"w_{k - 1}", .ref s!"r_{k}"])
