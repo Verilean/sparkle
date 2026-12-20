@@ -65,7 +65,8 @@ Sparkle main 5818b146.
   - `keccak256SpongeHW` absorbs at most 2 blocks: `maxBlocks = 2`, with the block-1 selection
     hard-wired (Keccak256Sponge.lean:162,198-201).
   - 896 of the 900 verify calls fit; the 382 B and 842 B inputs do not.
-  - Sparkle has **no SHAKE256**, neither a reference nor hardware.
+  - At the time of this inventory Sparkle had **no SHAKE256** (neither a reference nor hardware); the
+    pure reference is now `IP/PQC/Shake256.lean` (Issue sparkle-pqc-ref).
 - **Planned:**
   - one **general sponge engine** on the shared `keccakF1600HW`: absorb any length from a byte/word
     source; padding mode Keccak-256 (`0x01`) or SHAKE256 (`0x1F`); squeeze any length as a stream;
