@@ -2549,3 +2549,12 @@ lean_exe «pqc-verifier-frame-narrow-jit-test» where
 lean_exe «pqc-foundry-vectors-test» where
   root := `Tests.Drivers.PqcFoundryVectorsMain
   supportInterpreter := true
+
+-- Narrow-core variants of the keygen units (the sponge on the unapproved narrow Keccak candidate), JIT.
+lean_exe «pqc-wots-hw-narrow-jit-test» where
+  root := `Tests.Drivers.PqcWotsHWNarrowJITMain
+  supportInterpreter := true
+
+lean_exe «pqc-keygen-hw-narrow-jit-test» where
+  root := `Tests.Drivers.PqcKeygenHWNarrowJITMain
+  supportInterpreter := true
