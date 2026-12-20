@@ -2497,3 +2497,8 @@ lean_exe «pqc-leansphincs-ref-test» where
 lean_exe «pqc-sponge-hw-jit-test» where
   root := `Tests.Drivers.PqcSpongeHWJITMain
   supportInterpreter := true
+
+-- leanSPHINCS: the verifier HW (IP.PQC.VerifierHW) on the official vectors against the reference (JIT).
+lean_exe «pqc-verifier-hw-jit-test» where
+  root := `Tests.Drivers.PqcVerifierHWJITMain
+  supportInterpreter := true
