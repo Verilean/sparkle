@@ -80,7 +80,7 @@ N² instances, not the expanded register count.
 | `inl` (one `let` per PE, PE inlined) | 16 | 256 | 1,823 | 133,166 | 0.533 | 1.58 | 1,707 |
 | | 32 | 1,024 | 7,231 | 539,325 | 3.469 | 7.51 | 1,926 |
 | | 48 | 2,304 | 16,223 | 1,219,357 | 11.200 | 30.49 | 2,403 |
-| | 64 | 4,096 | — (see below) | — | — | — | — |
+| | 64 † | 4,096 | 28,800 | 2,174,631 | 28.390 | 98.70 | 3,369 |
 | `hw` (PE as a `@[hardware_module]`) | 16 | 256 | 1,864 | 77,812 | 0.446 | 1.78 | 1,762 |
 | | 32 | 1,024 | 7,304 | 316,429 | 2.071 | 10.19 | 2,169 |
 | | 48 | 2,304 | 16,328 | 716,045 | 5.907 | 51.13 | 2,909 |
@@ -99,8 +99,11 @@ N² instances, not the expanded register count.
     user's definition needs a direct measurement of that part, which is a next step, not a result.
 - **Memory grows with the source more than with the circuit.** `rec` stays at 1.76 GB at 64 × 64,
   while `hw` reaches 4.9 GB.
-- **`inl` 64 × 64 is withheld:** this run exposed an optimiser bug that dropped 1,792 live registers
-  (fixed in #237). Its numbers are not shown until it is re-measured with the fix.
+- **† `inl` 64 × 64** is from a separate run with the optimiser fix of #237 merged
+  ([`perf/scale-inl64-18b8de78.jsonl`](perf/scale-inl64-18b8de78.jsonl): revision 18b8de78 =
+  90ac3545 + #237, same node and settings, 3 repetitions, all 8,192 registers present). The
+  baseline run had exposed that bug: without the fix the optimiser dropped 1,792 live registers of
+  this design. Its stage time per IR node grows 3.37 × from 16 × 16, like `rec`.
 
 **Profile.** `SPARKLE_PROFILE=1 lake env lean MeshInl48.lean` (on another node, mkvs-macpro, so the
 times are not comparable in absolute terms; the log is `/tmp/sparkle-profile.log`, kept with the
