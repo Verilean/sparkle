@@ -245,16 +245,19 @@ signing or keygen is offloaded to it.
   - sign: full 6772 bytes compared;
   - keygen: pk and the cache root compared;
   - transaction controls:
-    - a second `cmd` sent during Receive, Compute, Respond and Clear is not taken until Idle (`ready`
-      stays low), and is then handled normally;
+    - Receive takes header and payload bytes back to back as the current request: a byte whose value
+      equals a command code is still consumed as `len` or payload, never as a new `cmd`;
+    - a next `cmd` sent during Compute, Respond or Clear is not taken (`ready` low) until Idle, and is
+      then handled normally;
     - `busy` and `ready` follow the §5.1 table cycle by cycle, including `len = 0`;
   - error controls:
     - length and unknown cmd (with payload consumed);
     - no key: `SIGN` after reset, and after a failed `KEYGEN`;
     - the used-count boundary cases of §5.3;
     - `attempts` through the test-only cap, with no signature byte sent;
-    - reset in each phase: nothing more is sent, the transaction is dropped, the next request
-      answers `no key` and the clear has run;
+    - reset in each phase: nothing more is sent, the transaction is dropped, the clear has run, and
+      the next `SIGN` answers `no key`; a reset in the middle of Respond leaves the host an incomplete
+      frame (detected by `len` and its timeout);
     - output stall with data stable;
     - re-`KEYGEN` invalidating the old key.
 - **Timing report** (sparkle-pqc-fit): cycles per sign over several fixture messages — mean, median,
