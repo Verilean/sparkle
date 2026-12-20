@@ -2477,6 +2477,10 @@ lean_lib «Tests.Gaa.MethodsRules» where
 lean_lib «Tests.Gaa.RulesDoShareVed» where
   roots := #[`Tests.Gaa.RulesDoShareVed]
 
+-- leanSPHINCS (notes/pqc/contract.md): SHAKE256 / sponge and the reference transcription.
+lean_lib «IP.PQC» where
+  globs := #[.submodules `IP.PQC]
+
 -- leanSPHINCS (notes/pqc/contract.md): pure SHAKE256 / Keccak-256 sponge against the official
 -- known answers (lean-sphincs 8cc0d760, formal/Tests/Vectors.lean), with mutated controls.
 lean_exe «pqc-hash-kat-test» where
