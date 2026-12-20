@@ -49,7 +49,7 @@ P || S only).
   `/tmp/pqc_wots_hw.sv`: 67,549 bytes, 1,889 lines, 3 modules. DRC010 warns that `busy` is combinational.
 
 ## Not done
-- No RTL (Icarus) simulation of this unit; JIT only.
+- RTL (Icarus) simulation: see the last section.
 - No keygen tree / merkle / surrogates, signer, FPGA fit, or sponge change.
 - The 20-cycle copy-in and write-back around each chain are not optimised (the first step could read
   the memory directly).
@@ -105,5 +105,47 @@ b = 10 is about 75 M cycles. Full b = 10 was not run. Clock frequency not measur
 (kept is a single inferred array). DRC010 warns that `busy` is combinational.
 
 ## Not done
-No RTL (Icarus) simulation; no signer; no FPGA fit (the 64 KiB kept array vs Tang20K BSRAM is not checked);
+No signer; no FPGA fit (the 64 KiB kept array vs Tang20K BSRAM is not checked);
 no sponge change; b = 4..10 not run; no CI registration (run time).
+
+# RTL (Icarus) simulation of units 1 and 2
+
+Tool: Icarus Verilog 12.0 (nix store build `iverilog-12.0`; the pinned flake path
+`/home/junji-hashimoto/git/verilean/workspaces/sparkle-io/fpga/tangNano20k/nix` does not exist in the job Pod, so the
+store binary was put on PATH directly). Verilog generated at ee3b7a23 with `kjob lake build Tests.PQC.WotsHWVerilog
+Tests.PQC.KeygenHWVerilog`, sha256:
+- `pqc_wots_hw.sv` (67,549 B) `d4347d18756f31042eb3756d853a2684ce52b642193c834b18d90868403aa554`
+- `pqc_keygen_hw.sv` (81,536 B) `c90bc10e8063918000b214c585e58d98a6306e45f59b8e1fd3f4cca0ce35b89c`
+
+Expected values come from `scripts/pqc/rtl_sim/pqc_ref.py`, an independent Python reference (own Keccak-f[1600],
+Keccak-256 with pad 0x01, SHAKE256 checked against `hashlib.shake_256`, `adrs`/`th`/`secrets`/`wotsPk`/`keygen` written
+from `IP/PQC/LeanSphincs.lean`); it does not call the Lean code or the hardware. Its values equal the JIT/Lean ones.
+Benches: `tb_wots.sv` + `run_wots.sh` + `make_wots_vectors.py`; `tb_keygen.sv` + `run_keygen.sh` +
+`make_keygen_vectors.py`. The scripts exit non-zero on a simulator ERROR, a missing RESULT line or any FAIL.
+Cycles are counted from the start edge to the edge at which `done` is visible (same as the JIT tests).
+Run: `scripts/pqc/rtl_sim/run_wots.sh <sv>`, `scripts/pqc/rtl_sim/run_keygen.sh <sv> [bmax]`.
+
+## Unit 1 (WotsHW): 8 cases, ALL PASS, 1 m 23 s wall (one core)
+(0,0,0), (0,3,17), (1,5,31), (2,0,0), (2,0,1023): pk = Python reference (the (2,0,0) and (2,0,1023) pks are the
+`LeanSphincsRef` constants), 73,371 cycles each (= JIT). Also: (0,3,17) back to back without reset (both runs equal),
+control with one bit of S flipped (2,0,0) = `dcd000f0...` = reference, reset mid-run (busy 1 -> 0, done 0 after two edges)
+then a clean run (2,0,5): pk = reference, 73,371 cycles.
+
+## Unit 2 (KeygenHW): ALL PASS
+Seed 0x80..0x9f; every kept node of every level, all surrogates, P, prf and root read through the read port
+(`entries`: 25 for b=1, 28 for b=2, 35 for b=3; 0 bad bytes) and the pk compared with the Python reference.
+- b=1: 150,519 cycles, b=2: 297,433, b=3: 591,433 (all equal to the JIT counts).
+- control, one bit of S flipped, b=2: pk = reference of the flipped S and different from the pk of S; 297,433 cycles.
+- reset mid-run (20,000 cycles after start; busy 1 -> 0, done 0), reload, clean run b=2: all values and cycles = reference.
+- Wall time (one core): b=1,2 plus controls 2 m 15 s; including b=3 3 m 29 s. b=3 is therefore in `run_keygen.sh ... 3`; the
+  default is bmax=2. b >= 4 not run.
+- Reset note: the top-level registers use a synchronous reset (the sponge registers are asynchronous), so busy clears
+  at the first clock edge with rst high; the benches sample after two edges. The JIT tests' reset takes effect at once.
+
+## Negative control
+`BENCH_EXPECT_MUTATE=1` (env of the run scripts, not a source mutation) corrupts one expected value of the first case:
+`run_wots.sh` prints FAIL for (0,0,0) (pk `d0cd...` vs expected `f0cd...`) and exits 1; `run_keygen.sh` reports
+`ERROR: entry level 0 idx 0 byte 0: got 6e want 0e`, FAIL, exit 1. Logs of the runs are kept outside the tree.
+
+## Still not done
+FPGA fit of the 64 KiB kept array, keygen on the narrow core, signer, b = 4..10, CI registration of the RTL benches.
