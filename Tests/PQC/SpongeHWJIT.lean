@@ -26,13 +26,13 @@ namespace Sparkle.Tests.PQC.SpongeHWJIT
 
 set_option maxRecDepth 200000
 
-def top (start : Signal defaultDomain Bool) (ds : Signal defaultDomain (BitVec 8))
+def spongeHWTop (start : Signal defaultDomain Bool) (ds : Signal defaultDomain (BitVec 8))
     (outLen : Signal defaultDomain (BitVec 16)) (inValid : Signal defaultDomain Bool)
     (inByte : Signal defaultDomain (BitVec 8)) (inLast : Signal defaultDomain Bool)
     (outReady : Signal defaultDomain Bool) : Sparkle.IP.PQC.SpongeHW.SpongeOut defaultDomain :=
   Sparkle.IP.PQC.SpongeHW.spongeHW start ds outLen inValid inByte inLast outReady
 
-#sim top
+#sim spongeHWTop
 
 def ramp (n : Nat) (seed : Nat := 0) : Array UInt8 :=
   (Array.range n).map fun i => UInt8.ofNat ((i * 7 + seed * 13 + 1) % 256)
@@ -75,7 +75,7 @@ def runHash (h : JITHandle) (ds : UInt8) (msg : Array UInt8) (outLen : Nat) (sta
 
 def main : IO UInt32 := do
   IO.println "=== spongeHW (JIT) vs the pure sponge ==="
-  let sim ← top.Sim.load
+  let sim ← spongeHWTop.Sim.load
   let h := sim.handle
   JIT.reset h
   let kecLens := [1, 7, 8, 9, 62, 66, 82, 112, 120, 134, 135, 136, 137, 143, 271, 272, 273, 382, 842]
