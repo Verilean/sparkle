@@ -12,8 +12,8 @@
 // LED probe on that clk_div never toggled).  The rPLL output is a real global
 // clock (an LED probe on it blinks correctly), so the core actually runs.
 // fCLKOUT = 27 * (FBDIV_SEL+1)/(IDIV_SEL+1) = 27*1/2 = 13.5 MHz; VCO=864 MHz.
-// The RFC-6979/SHA path is comfortable at 13.5 MHz; the ~1.3M-cycle sign
-// takes ~0.1 s.  bit_div = 13.5 MHz / 115200 - 1 = 116.
+// The RFC-6979/SHA path is comfortable at 13.5 MHz; a signature takes
+// 18.8M-112.6M cycles (about 1.4-8.3 s), depending on the nonce.  bit_div = 13.5 MHz / 115200 - 1 = 116.
 //
 // Protocol: host sends 32 bytes (the hash z); device replies 64 bytes r‖s.
 // led_sign flashes on each completed signature (active-low).

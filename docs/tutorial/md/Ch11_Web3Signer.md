@@ -1,8 +1,9 @@
 # Chapter 11 — Running the web3 Signing Device on Real Hardware
 
 The previous chapters took a *toy* design (a blinky) all the way to
-silicon. This chapter does the same for a **real security product**: a
-secp256k1 Ethereum signer whose private key never leaves the die. You'll
+silicon. This chapter does the same for a **signing demo**: a
+secp256k1 Ethereum signer whose private key is baked into the bitstream
+instead of being sent over the wire. You'll
 generate its Verilog from Sparkle Lean source, clock it with an on-chip
 **PLL**, flash it to a **Tang Nano 20K**, sign an Ethereum transaction
 hash from your PC over UART, and finally **broadcast a real transfer to a
@@ -14,7 +15,21 @@ This is the **on-chip-key** signer (`IP/Crypto/EcdsaSignMsgDemo.lean`,
 is derived **on-chip** via RFC-6979, and the only thing that crosses the
 wire is the 32-byte transaction hash `z`. A compromised host learns
 neither `d` nor `k`; and because `k` never leaves the die, it cannot back
-`d` out of a signature (`d = (s·k − z)·r⁻¹`). Its policy-enforcing sibling
+`d` out of a signature (`d = (s·k − z)·r⁻¹`).
+
+**What this demo does not protect.** It is not a hardware security module:
+
+- the key is the public **test key** `d = 12345`; anyone with the
+  repository, the bitstream or the board's SPI flash can read it (the
+  flash is an external chip, the bitstream is not encrypted, JTAG is open);
+- any host on the UART can get **any** hash signed: there is no request
+  authentication, no button confirmation and no policy check in this
+  design;
+- the signing time depends on the nonce (variable-time ladder and
+  multiplier), and nothing here evaluates timing, power or EM leakage.
+
+The plan for turning it into a usable signer, with these limits stated
+per guarantee level, is `notes/signer/product-plan.md`. Its policy-enforcing sibling
 — PolicySignDemo, which adds an on-chip allowlist + cap — is in
 [`docs/ip-catalog/PolicySignDemo.md`](../../ip-catalog/PolicySignDemo.md)
 (§11.10).
@@ -24,7 +39,7 @@ GW2A-18) signing two live transfers on a local `anvil` node.
 
 ## 11.1 What the device does
 
-`signZDemo` is a hardware security module in miniature:
+`signZDemo` is a minimal on-chip-key signer (a demo, not an HSM):
 
 - Bakes a secp256k1 private key `d` into the bitstream (the demo uses
   `d = 12345`, address `0xeb4665750b1382df4aebf49e04b429aaac4d9929`).
@@ -38,7 +53,8 @@ GW2A-18) signing two live transfers on a local `anvil` node.
 - Returns `r‖s` over UART.
 
 The private key never travels the wire, and the nonce never leaves the
-chip — the two properties a "blind" software signer can't give you.
+chip. These hold against a host that only talks to the UART; they say
+nothing about someone holding the board (see the limits above).
 
 ```mermaid
 flowchart LR
@@ -172,7 +188,7 @@ cycle time-line (`clk_div` = 13.5 MHz):
   uart_rx  ─┤▤▤▤ 32 bytes ▤▤▤├───────────────────────────────────────────────── idle
   bytecnt   0 1 2 … 31 →0                                                          0
   start_p   ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁█▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁  (1 cyc @ byte 32)
-                           │◀─ ~1.3M clk_div cyc  (RFC-6979 + ECDSA ≈ 0.1 s) ─▶│
+                           │◀─ 18.8M–112.6M clk_div cyc (≈1.4–8.3 s), nonce-dependent ─▶│
   have      ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁███████████████
   uart_tx   idle ──────────────────────────────────────────── ┤A5 5A 01 r s├┤A5…├
 ```
@@ -239,7 +255,7 @@ beyond stdlib (`urllib`; no `web3`).
   build EIP-1559 tx
   z = keccak256(0x02‖rlp([…]))
         │  z (32 bytes)  ──────▶  RX assembles z
-        │                         RFC-6979 k + ECDSA sign   (~0.1 s on-chip)
+        │                         RFC-6979 k + ECDSA sign   (≈1.4–8.3 s on-chip)
         │  ◀── [A5 5A|01|r|s] ──  TX streams the framed r‖s
   low-s normalize (EIP-2)
   recover y-parity
@@ -308,9 +324,9 @@ Simulation never shows these; each cost real time on the bench.
 - [`docs/ip-catalog/EcdsaSignDemo.md`](../../ip-catalog/EcdsaSignDemo.md)
   — the on-chip-key signer's protocol and the RFC-6979 / signer internals.
 - [`docs/ip-catalog/PolicySignDemo.md`](../../ip-catalog/PolicySignDemo.md)
-  — the **policy-enforcing** sibling: an on-chip allowlist + cap sliced
-  from the very bytes it hashes, so a compromised host can't make the chip
-  sign an attacker-chosen transfer ("clear signing"). Runs on the larger
+  — the **policy-enforcing** sibling (a demo: the host still sends `d`
+  and `k`; see that page for what its policy does and does not bind).
+  Runs on the larger
   Tang Nano 50K (GW5A-60), which closes timing straight off the crystal.
 - [`docs/ip-catalog/Fido2Demo.md`](../../ip-catalog/Fido2Demo.md) — the
   same device-top pattern applied to a **FIDO2 security key** (P-256,

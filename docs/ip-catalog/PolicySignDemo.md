@@ -3,13 +3,24 @@
 A **security** signing device: the chip receives a transaction, computes
 the Keccak-256 signing hash **on-chip**, checks the recipient/amount
 against an **on-chip policy** sliced from the *same bytes it hashes*, and
-produces an ECDSA signature **only if the policy passes**. The private key
-never leaves the chip, and — unlike a blind signer — a compromised host
-**cannot** make the chip sign an attacker-chosen transaction.
+produces an ECDSA signature **only if the policy passes**.
 
-This is the "clear signing" property real HSMs and hardware wallets
-provide, implemented as a physically-separate, formally-inspectable
-circuit rather than as software inside a general-purpose CPU enclave.
+**Limits of this demo.** It shows the policy datapath; it is not a secure
+signer:
+
+- the host sends the private key `d` and the nonce `k` over UART with
+  every request (`host/policy_signer/README.md`: DEMO-ONLY / INSECURE), so
+  the key does not stay on the chip and a host that reuses `k` reveals `d`;
+- in M1 the policy is sliced from the same bytes that are hashed, but M1
+  signs `keccak(to‖value)`, not a real transaction; in M2 `to` and `value`
+  are separate fields that are **not bound** to the hashed preimage, so the
+  policy can be bypassed (binding is deferred);
+- the policy (four allowlisted addresses, a 1 ETH cap) is a compile-time
+  constant with no chain id, nonce, gas or replay checks.
+
+So it does not provide "clear signing". The plan for a signer that binds
+the policy to the signed fields is `notes/signer/product-plan.md` (level
+L2).
 
 ## Modules
 
