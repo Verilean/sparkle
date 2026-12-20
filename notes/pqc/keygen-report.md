@@ -149,3 +149,109 @@ Seed 0x80..0x9f; every kept node of every level, all surrogates, P, prf and root
 
 ## Still not done
 FPGA fit of the 64 KiB kept array, keygen on the narrow core, signer, b = 4..10, CI registration of the RTL benches.
+
+# Narrow Keccak core: WotsHW and KeygenHW (unapproved candidate), memory mapping, fit screen
+
+Branch pqc/keygen on 5d446ce5 (pqc/fit with the narrow core merged). The narrow core `Keccak256Narrow` and the
+sponge variant A are unapproved candidates (notes/pqc/keccak-narrow.md, sponge-narrow.md); the baseline units and
+generators are unchanged. Nothing was pushed, flashed or run on a board.
+
+## What was added
+- `scripts/pqc/gen_wots_hw.py --core narrow > IP/PQC/WotsHWNarrow.lean` and
+  `scripts/pqc/gen_keygen_hw.py --core narrow > IP/PQC/KeygenHWNarrow.lean`: the same generators, a text swap after
+  generation (header line, import `IP.PQC.SpongeHWNarrow`, namespace, `wotsHWNarrow` / `keygenHWNarrow`, the one
+  `spongeHWNarrow` call). Without the option both generators reproduce `IP/PQC/WotsHW.lean` and `KeygenHW.lean` byte
+  for byte (checked with cmp).
+- JIT: `Tests/PQC/WotsHWNarrowJIT.lean` (exe `pqc-wots-hw-narrow-jit-test`) and `Tests/PQC/KeygenHWNarrowJIT.lean`
+  (exe `pqc-keygen-hw-narrow-jit-test`), copies of the baseline tests on the narrow modules; #sim targets
+  `wotsHWNarrowTop`, `keygenHWNarrowTop` (scripts/ci/sim_names.py: 125 names, no clash). The keygen test runs b = 1 and 2
+  (b = 3 is not run on the narrow core). Not registered in ip-tests.yml (run time).
+- Verilog writers `Tests/PQC/WotsHWNarrowVerilog.lean`, `KeygenHWNarrowVerilog.lean` (modules `wotsTop`, `keygenTop`, the
+  names the benches instantiate).
+- Icarus benches: `run_wots.sh` / `run_keygen.sh` unchanged; `PQC_CORE=narrow` (env) selects the narrow cycle tables in
+  `make_wots_vectors.py` / `make_keygen_vectors.py`.
+- `scripts/pqc/fit/keygen_wrap.v`: LFSR / parity diagnosis wrapper for the keygen unit (scheme of core_wrap.v).
+
+## Step 1: functional, ALL PASS
+JIT (`kjob lake exe`, same reference and test seed as the baseline tests):
+- WotsHW narrow: the five points (0,0,0), (0,3,17), (1,5,31), (2,0,0), (2,0,1023), back to back, flipped-S control, reference
+  difference of the control, reset mid-run then clean run: all equal the reference, **119,959 cycles** each. ALL PASS.
+- KeygenHW narrow: b=1 **245,519**, b=2 **485,685** cycles; pk, every kept node, surrogates (19 / 18), P, prf and root equal
+  the reference; flipped-S control (b=2) equal to the reference of the flipped S and different from the pk of S; reset
+  mid-run then clean run b=2. ALL PASS.
+
+Icarus 12.0, **not** the pinned flake (its path `.../sparkle-io/fpga/tangNano20k/nix` is not mounted in this Pod): the nix-store
+build `/nix/store/49sr1m6qw81ja2hzlva163qlvj5vqmnq-iverilog-12.0` put on PATH, as the previous agent did. Verilog from this tree
+(modules `wotsTop`, `keygenTop`), independent Python reference `pqc_ref.py`:
+- `run_wots.sh` (8 cases): ALL PASS, 119,959 cycles per case (= JIT), 4 m 42 s.
+- `run_keygen.sh ... 2` (b=1, b=2, flipped-S control, reset mid-run): ALL PASS, 245,519 / 485,685 / 485,685 / 485,685 cycles
+  (= JIT), 0 bad bytes over 25 and 28 entries, 7 m 30 s.
+- sha256: `pqc_wots_hw_narrow.sv` (88,676 B, 2,334 lines) 43bb9a7a2d0397c9bfa6b3faa56f75880168fc2b66f2171f7d8f72ab79954bc9;
+  `pqc_keygen_hw_narrow.sv` (102,663 B, 2,584 lines) 797f8fc8861ebf2e92914f10eb1e78c7f1acb83f30098265dde81bb11e7dd4c5.
+  The negative controls of the benches (`BENCH_EXPECT_MUTATE=1`) were not re-run; the scripts are the ones already
+  checked, only the cycle table differs.
+
+Cycles against the baseline:
+
+| | baseline | narrow | ratio |
+|---|---|---|---|
+| wotsPk | 73,371 | 119,959 | 1.63 |
+| keygen b=1 | 150,519 | 245,519 | 1.63 |
+| keygen b=2 | 297,433 | 485,685 | 1.63 |
+
+Arithmetic, not measured: about 120.1 k cycles per added leaf (b=1 to 2: 240,166 for two leaves), so b = 10 is about 123 M
+cycles (baseline about 75 M). At the 13.5 MHz board clock that is about 9 s, at 100 MHz about 1.2 s; the clock of a full
+keygen design was not measured. b = 4..10 not run.
+
+## Step 2: how the kept array maps (yosys 0.55 synth_gowin)
+Netlist of `keygenTop` alone, default `synth_gowin` and again with `-nowidelut` (the second inside the wrapper, step 3):
+both memories are inferred as block RAM, none became logic or flip-flops (`Number of memories: 0` after mapping;
+`memory_libmap` log: both mapped via `$__GOWIN_DP_`).
+- `kept` (65,536 x 8): **32 x DPB** (16,384 x 1 each; 8 bit lanes x 4 depth blocks = 524,288 bits).
+- scratch (1,024 x 8): **1 x DPX9B**.
+- Total **33 of 46 BSRAM** (the 46 of the Tang Nano 20K, 18 Kbit each), both flows; the report of nextpnr says 33/46 (71 %).
+  So the earlier "46" figure is the device total, not the use.
+- Waste: the used 41,392 bytes need 331,136 bits = 17.97 blocks of 18,432 bits at the very least. With a 16 K x 1 layout the
+  smallest depth that holds 41,392 B is 3 x 16,384 = 49,152 B, i.e. 24 blocks for kept (8 fewer); a 2,048 x 9-style layout
+  (DPX9B, 8 of 9 bits used) would take 21 blocks (20.2 -> 21; 11 fewer). A smaller declared depth (for example 49,152 or the
+  exact 41,392, if the memory primitive accepts a non power of two address) is a design change of KeygenHW and its read/write
+  address paths; it was **not made**. Whether yosys picks those shapes for such a depth was not tried. The 33 blocks leave
+  13 free for a signer or other users.
+
+## Step 3: keygen unit alone, physical screen (narrow core)
+Tools, nix store paths (the flake path is not mounted): yosys 0.55 `/nix/store/r7rnx2kqjmb0c9jkrgdym83ndhs159va-yosys-0.55`,
+nextpnr-himbaechel 0.9 `/nix/store/s1jkwvgqls3inb5hzskp65h8rkzap05i-nextpnr-0.9` (default router1), apycula 0.28
+`/nix/store/b4lhibs1ysc1x6wpr5rw80fs5sbxlxm3-python3.13-apycula-0.28` (PYTHONPATH; `gowin_pack` was not run).
+Flow: `read_verilog -sv pqc_keygen_hw_narrow.sv keygen_wrap.v; synth_gowin -top keygen_wrap -nowidelut`, then
+`nextpnr-himbaechel --device GW2AR-LV18QN88C8/I7 --freq 13.5 --vopt family=GW2A-18C --vopt cst=keygen.cst --seed 1 --threads 8`
+under `timeout 900`. Only the clock and the parity pin are constrained. Wrapper: seed load, then `start` with b=2 whenever
+`done`; the read port runs from the LFSR; all outputs folded into one parity flip-flop.
+
+| item | value |
+|---|---|
+| LUT4 | 9,172 / 20,736 (44 %); LUT3 7,374; MUX2_LUT5..8 0 (`-nowidelut`) |
+| ALU | 278 |
+| DFF | 6,082 / 15,552 (39 %) |
+| BSRAM | 33 / 46 (71 %) |
+| placement | analytical placer + annealing, Fmax estimate 109.33 MHz |
+| routing | router1, 43,163 arcs, "Routing complete", 131,205 iterations, router1 183.26 s, no overuse left |
+| nextpnr wall time | 4 min 27.7 s (900 s limit not reached; the 3600 s retry was not needed), peak RSS 321 MB, exit 0 |
+| **routed Fmax** | **116.54 MHz** (`u.clk`, PASS at 13.50 MHz); critical path 5.35 ns logic + 3.23 ns routing |
+
+Reading: one seed, one run, the diagnosis wrapper and two pins, not the board top; it says the keygen unit alone, with the
+narrow core and the 33 BSRAM, places, routes and meets 13.5 MHz in the pinned 0.9 flow with `-nowidelut`. It does not say
+the unit fits together with a signer or the full board top, and it was not run on a board. FF count is about 1 k above the
+sponge + narrow core wrapper (5,082): keygen's control, adrs and 52 B of key registers.
+
+| file (outside the tree, Job report directory) | sha256 |
+|---|---|
+| `rtl/pqc_keygen_hw_narrow.sv` | 797f8fc8861ebf2e92914f10eb1e78c7f1acb83f30098265dde81bb11e7dd4c5 |
+| `fit/keygen_wrap.v` (= `scripts/pqc/fit/keygen_wrap.v`) | 7c26b009eaf02ee268546e6f0b1659b4062bf679fef6b323b0a6a1a5452675fa |
+| `fit/keygen.json` (yosys netlist, `-nowidelut`) | e0af0ba87fef980f847536ab4b074ae6d50af90bdc28a434bc0d06ac7462cabc |
+| `fit/pnr.json` (nextpnr routed) | 8dc84aa1cd907beab9cbb9d1c2979bee37e51e34b805e0a65eb6e3ae9358161a |
+
+Logs there: `logs/` (builds, JIT, Icarus), `mem/` (default-flow yosys log, netlist, stat), `fit/{yosys.log,stat.txt,pnr.log,run_pnr.sh,keygen.cst}`.
+
+## Still not done
+b = 3..10 (narrow), the signer, the keygen unit inside the board top, the smaller kept depth (described above only),
+CI registration of the narrow JIT tests and the RTL benches, mutation controls re-run on the narrow Verilog.
