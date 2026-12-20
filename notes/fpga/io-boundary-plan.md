@@ -64,9 +64,25 @@ The checker resolves each name to yosys bit IDs in the top module of the (flatte
 **C4 is a structure match, not a functional proof.** Whether reset is actually held while `LOCK` is
 low, and released only after it rises, is checked separately by a **bounded functional control** on
 the wrapper: a simulation of the wrapper alone with a small stub for the PLL and the core.
-- It drives `LOCK` low/high, POR and the button, and checks over a few hundred cycles that
-  `rst_core` is high whenever `LOCK` has been low within the last two cycles.
-- It checks that `rst_core` falls only after POR expiry with `LOCK` high and the button released.
+- **Model.** The scoreboard follows the template's registers exactly. All registers update on the
+  clock edge at the end of cycle t:
+  - `Q1(t+1) = LOCK(t)`, `Q2(t+1) = Q1(t)`;
+  - `R(t+1) = ~Q2(t) | POR(t) | btnSync(t)`;
+  - `btnSync` is the button's own two-stage output, delayed the same way:
+    `B1(t+1) = btn(t)`, `btnSync(t+1) = B1(t)` (active-high "pressed").
+  - Initial values (configuration, no reset on these registers): `Q1 = Q2 = 0`, `B1 = btnSync = 0`,
+    `R = 1`, and `POR` high from cycle 0 until its counter expires.
+- **Check.** The scoreboard computes `R` from the driven `LOCK`, `btn` and `POR` with these delays, and
+  compares it with the wrapper's `rst_core` on every cycle. So `R` rises three edges after `LOCK`
+  falls, not at once. It falls only on the edge after `Q2`, POR and `btnSync` all allow it.
+- **Stimulus**, each as a separate run:
+  - `LOCK` low → high after POR expiry;
+  - `LOCK` high → low → high (a dropout of 1 cycle and one of several cycles);
+  - POR alone with `LOCK` held high;
+  - a button press alone (shorter and longer than 2 cycles) with `LOCK` high and POR expired;
+  - all three overlapping.
+- **The template is fixed:** the flip-flops have CE tied high (always enabled) and no set/reset of
+  their own. A variant with an enable or a set/reset pin does not match C4.
 
 **Not claimed:**
 - CDC safety, metastability MTBF or glitch filtering in the analog sense;
