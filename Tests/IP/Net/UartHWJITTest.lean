@@ -20,8 +20,13 @@
   `rxByte` at the pulse = the byte sent, none before the first frame, none in
   the idle tail.
 
-  NOT checked: baud mismatch tolerance, break / glitch handling (see the
-  separate run labelled "framing error").
+  Glitches: `mainFalseStart` (exe `uart-rx-false-start-hw-jit-test`) checks
+  that low pulses of 1, 3 and cpb/2 - 1 cycles followed by a high line, and a
+  glitch right before a real frame, give no byte and do not shift the next
+  frame (bitDiv 15 and 7); `mainFramingError` checks a low stop bit.
+  NOT checked: baud mismatch tolerance, break conditions, glitches inside a
+  frame or ones that are still low at the start bit's midpoint (those are taken
+  as a start bit), and any analog or metastability behaviour.
   Synthetic controls for both checkers run first (no JIT): each defect below is
   rejected.
 -/
