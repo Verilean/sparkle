@@ -11,7 +11,7 @@ synth() {  # $1 = wrapper file, $2 = output json
 }
 expect() {  # $1 = name, $2 = json, $3 = rule, $4 = expected status, $5 = spec
   local got
-  got=$(python3 -I $CHK "$2" "$5" | grep "^$3 " | head -1 | sed -E 's/^[^ ]+ \[[a-z]+\] ([A-Z]+):.*/\1/')
+  got=$( { python3 -I $CHK "$2" "$5" || true; } | grep "^$3 " | head -1 | sed -E 's/^[^ ]+ \[[a-z]+\] ([A-Z]+):.*/\1/')
   if [ "$got" = "$4" ]; then echo "  ok   $1: $3 $got"; else echo "  FAIL $1: $3 $got (expected $4)"; FAILED=1; fi
 }
 FAILED=0

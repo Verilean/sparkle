@@ -27,6 +27,9 @@ yosys -p "read_verilog -sv $B/matvec.v; read_verilog -sv ${TOP}.v; \
           synth_gowin -top $TOP -json $B/matvec.json" > "$B/matvec_yosys.log" 2>&1
 grep -A40 "Printing statistics" "$B/matvec_yosys.log" | grep -E "cells|LUT|DFF|ALU|BSRAM|SDP|DP|SP|RAM|MUX" | tail -25 || true
 
+echo "== I/O boundary check (scripts/fpga/io_boundary.py; C1/C2 required, C3/C4 report-only) =="
+python3 -I ../../scripts/fpga/io_boundary.py "$B/matvec.json" io/matvec_top.spec.json | tee "$B/matvec_io_boundary.txt"
+
 echo "== nextpnr-himbaechel (--device $DEVICE_PNR) =="
 nextpnr-himbaechel --device "$DEVICE_PNR" --freq "$FREQ_MHZ" --vopt family=GW2A-18C --vopt cst="$CST" \
     --json "$B/matvec.json" --write "$B/matvec_pnr.json" > "$B/matvec_pnr.log" 2>&1

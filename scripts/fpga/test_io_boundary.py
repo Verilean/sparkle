@@ -211,6 +211,24 @@ def reset_ff_with_enable(b):
     c["port_directions"]["CE"] = "input"
 
 
+def reset_ff_sync_set(b):        # yosys shape: POR term on a synchronous SET, the rest in the LUT
+    r = b.nets["core_rst"]["bits"][0]
+    c = find(b, lambda c: c["connections"].get("Q") == [r])
+    lut = find(b, lambda c: c["type"] == "LUT3")
+    c["type"] = "DFFS"
+    c["connections"]["SET"] = lut["connections"]["I1"]          # por
+    c["port_directions"]["SET"] = "input"
+    lut["connections"]["I1"] = ["0"]                             # D = ~q2 | btn
+
+
+def reset_ff_async_preset(b):
+    r = b.nets["core_rst"]["bits"][0]
+    c = find(b, lambda c: c["connections"].get("Q") == [r])
+    c["type"] = "DFFP"
+    c["connections"]["PRESET"] = [b.net()]
+    c["port_directions"]["PRESET"] = "input"
+
+
 def unknown_cell(b):
     ob = find(b, lambda c: c["type"] == "OBUF")
     src = find(b, lambda c: c["connections"].get("Q") == ob["connections"]["I"])
@@ -233,6 +251,8 @@ CASES = [
     ("C4 inverted LOCK polarity", mutate(lock_polarity), {"C4": "FAIL"}),
     ("C4 LOCK not in the reset function", mutate(lock_only_observed), {"C4": "FAIL"}),
     ("C4 reset flip-flop with an enable", mutate(reset_ff_with_enable), {"C4": "FAIL"}),
+    ("C4 POR folded into a synchronous SET (same function)", mutate(reset_ff_sync_set), {"C4": "PASS"}),
+    ("C4 reset flip-flop with an asynchronous preset", mutate(reset_ff_async_preset), {"C4": "FAIL"}),
     ("unknown cell on a path -> UNKNOWN", mutate(unknown_cell), {"C2": "UNKNOWN"}),
 ]
 

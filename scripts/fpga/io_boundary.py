@@ -258,8 +258,13 @@ def check_c4(nl, spec, clk_bit, edge):
     if d is None or d[2] is None or d[2]["type"] not in FF_TYPES or d[1] != "Q":
         return "FAIL", f"{spec['reset_net']} is not driven by a flip-flop Q"
     R = d[2]
-    if not plain_ff(R) or not ff_clock_ok(R, clk_bit, edge):
-        return "FAIL", "the reset flip-flop has an enable/set/reset or is on another clock/edge"
+    # Synthesis may fold one term of the OR into a SYNCHRONOUS set (DFFS) or reset (DFFR) pin;
+    # those are accepted when the whole next-state function still matches the template.
+    # Asynchronous set/clear (DFFP/DFFC) and a real enable are not the template.
+    sync_ok = {"DFF", "DFFS", "DFFR", "DFFE", "DFFSE", "DFFRE"}
+    if (R["type"] not in sync_ok or not ff_clock_ok(R, clk_bit, edge)
+            or ("CE" in R["connections"] and R["connections"]["CE"] != ["1"])):
+        return "FAIL", "the reset flip-flop has an enable, an asynchronous set/clear, or another clock/edge"
     # Q1 = DFF(LOCK), Q2 = DFF(Q1)
     q = []
     cur = lock
@@ -272,14 +277,23 @@ def check_c4(nl, spec, clk_bit, edge):
     por = nl.net_bit(spec["por_net"])
     btn = nl.net_bit(spec["button_sync_net"])
     dbit = R["connections"]["D"][0]
-    leaves = {b for b, _ in cone_sources(nl, dbit) if not isinstance(b, str)}
+    sbit = R["connections"].get("SET", [None])[0] if R["type"] in ("DFFS", "DFFSE") else None
+    rbit2 = R["connections"].get("RESET", [None])[0] if R["type"] in ("DFFR", "DFFRE") else None
+    leaves = {b for x in (dbit, sbit, rbit2) if x is not None and not isinstance(x, str)
+              for b, drv in cone_sources(nl, x)
+              if not isinstance(b, str) and not (drv and drv[2] and drv[2]["type"] in ("VCC", "GND"))}
     if leaves != {q[1], por, btn}:
         return "FAIL", f"the reset flip-flop's D reads {len(leaves)} sources, not exactly LOCK stage 2, POR and the button"
     for v in range(8):
         env = {q[1]: bool(v & 1), por: bool(v & 2), btn: bool(v & 4)}
         pressed = env[btn] if spec.get("button_active", "high") == "high" else not env[btn]
         want = (not env[q[1]]) or env[por] or pressed
-        if eval_bit(nl, dbit, env) != want:
+        nxt = eval_bit(nl, dbit, env)
+        if sbit is not None and eval_bit(nl, sbit, env):
+            nxt = True
+        if rbit2 is not None and eval_bit(nl, rbit2, env):
+            nxt = False
+        if nxt != want:
             return "FAIL", "the reset flip-flop's D is not ~LOCK_s | POR | button pressed"
     return "PASS", "rst = DFF(~LOCK_s2 | POR | button), LOCK through 2 plain flip-flops"
 

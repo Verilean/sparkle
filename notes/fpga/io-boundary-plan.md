@@ -143,3 +143,16 @@ passing and the listed failing cases per rule:
 - One line in each build script.
 
 No change to the Sparkle compiler or DRC; DRC010 stays as it is.
+
+## 6. Implementation notes (after approval)
+
+- **Synchronous set/reset in C4.** Synthesis (yosys `synth_gowin`) maps the registered reset of the
+  fixed wrapper to a `DFFS` with the constant term folded into its synchronous `SET` pin. C4 accepts
+  `DFFS`/`DFFR` (and the `E` forms with CE tied high) when the whole next-state function — D plus
+  the synchronous set/reset pin — equals `~LOCK_s2 | POR | button`. An asynchronous set or clear
+  (`DFFP`/`DFFC`) or a real enable still fails. A fixture of each shape is in the test.
+- **Tools of the controls run.** The pinned flake's yosys 0.55 was no longer in the host's nix store
+  and could not be fetched while the store's garbage-collector lock was held. The wrapper controls
+  were run with yosys 0.62 and Icarus Verilog 13.0 from the store; they are recorded as unpinned.
+  The flake now also lists `iverilog`, for runs with the pinned tools.
+
