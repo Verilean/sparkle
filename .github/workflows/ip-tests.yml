@@ -174,7 +174,7 @@ jobs:
             exes: >-
               pqc-hash-kat-test pqc-leansphincs-ref-test pqc-foundry-vectors-test
               pqc-sponge-hw-jit-test pqc-verifier-hw-jit-test pqc-verifier-hw-foundry-jit-test
-              pqc-verifier-frame-jit-test
+              pqc-verifier-frame-jit-test pqc-wots-hw-jit-test
 
           - group: zk
             exes: >-
