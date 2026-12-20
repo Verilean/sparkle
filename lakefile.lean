@@ -2476,3 +2476,45 @@ lean_lib «Tests.Gaa.MethodsRules» where
 
 lean_lib «Tests.Gaa.RulesDoShareVed» where
   roots := #[`Tests.Gaa.RulesDoShareVed]
+
+-- leanSPHINCS (notes/pqc/contract.md): SHAKE256 / sponge and the reference transcription.
+lean_lib «IP.PQC» where
+  globs := #[.submodules `IP.PQC]
+
+-- leanSPHINCS (notes/pqc/contract.md): pure SHAKE256 / Keccak-256 sponge against the official
+-- known answers (lean-sphincs 8cc0d760, formal/Tests/Vectors.lean), with mutated controls.
+lean_exe «pqc-hash-kat-test» where
+  root := `Tests.Drivers.PqcHashKatMain
+  supportInterpreter := true
+
+-- leanSPHINCS reference transcription on the official vectors (formal/Tests/Spec.lean at
+-- lean-sphincs 8cc0d760); `full` also runs Standard keygen + sign and compares all bytes.
+lean_exe «pqc-leansphincs-ref-test» where
+  root := `Tests.Drivers.PqcLeanSphincsRefMain
+  supportInterpreter := true
+
+-- leanSPHINCS: the byte-streaming sponge HW (IP.PQC.SpongeHW) against the pure sponge (JIT).
+lean_exe «pqc-sponge-hw-jit-test» where
+  root := `Tests.Drivers.PqcSpongeHWJITMain
+  supportInterpreter := true
+
+-- leanSPHINCS: the verifier HW (IP.PQC.VerifierHW) on the official vectors against the reference (JIT).
+lean_exe «pqc-verifier-hw-jit-test» where
+  root := `Tests.Drivers.PqcVerifierHWJITMain
+  supportInterpreter := true
+
+-- leanSPHINCS: the verifier HW on the ten official Foundry vectors (+ one flipped control), JIT.
+lean_exe «pqc-verifier-hw-foundry-jit-test» where
+  root := `Tests.Drivers.PqcVerifierHWFoundryJITMain
+  supportInterpreter := true
+
+-- leanSPHINCS: the framed byte-stream layer (IP.PQC.VerifierFrame, VERIFY only) on the official vectors (JIT).
+lean_exe «pqc-verifier-frame-jit-test» where
+  root := `Tests.Drivers.PqcVerifierFrameJITMain
+  supportInterpreter := true
+
+-- leanSPHINCS: the reference on the ten valid vectors of the official Foundry test (each also
+-- with a one-bit-flip control).
+lean_exe «pqc-foundry-vectors-test» where
+  root := `Tests.Drivers.PqcFoundryVectorsMain
+  supportInterpreter := true
