@@ -96,13 +96,15 @@ def pj07 {dom : DomainConfig} (x : Signal dom (BitVec 8)) : Signal dom Bool := c
   let r ← Signal.reg false
   r <~ (id (plainThree x)).flag
   return (r : Signal dom Bool)
-#probe "pj07_plain3_id_flag" pj07 "reg" "plainThree.flag"
+-- One call of a plain 3-field record is inlined (Issue sparkle-hwmodule-dup), like field `b` in pj09:
+-- the register reads `flag`'s own expression `x === 5`, not a port of a second, instantiated copy.
+#probe "pj07_plain3_id_flag" pj07 "reg" "eq(in:x, 5#8)"
 
 def pj08 {dom : DomainConfig} (x : Signal dom (BitVec 8)) : Signal dom (BitVec 8) := circuit do
   let r ← Signal.reg (0#8)
   r <~ (id (plainThree x)).a
   return (r : Signal dom (BitVec 8))
-#probe "pj08_plain3_id_a" pj08 "reg" "plainThree.a"
+#probe "pj08_plain3_id_a" pj08 "reg" "add(in:x, 1#8)"
 
 def pj09 {dom : DomainConfig} (x : Signal dom (BitVec 8)) : Signal dom (BitVec 4) := circuit do
   let r ← Signal.reg (0#4)
