@@ -182,6 +182,7 @@ jobs:
             exes: >-
               keccakf-narrow-jit-test pqc-sponge-hw-narrow-jit-test
               pqc-verifier-hw-narrow-foundry-jit-test pqc-verifier-frame-narrow-jit-test
+              pqc-wots-hw-narrow-jit-test
 
           - group: zk
             exes: >-
