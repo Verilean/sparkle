@@ -173,6 +173,7 @@ jobs:
           - group: pqc
             exes: >-
               pqc-hash-kat-test pqc-leansphincs-ref-test
+              pqc-sponge-hw-jit-test pqc-verifier-hw-jit-test
 
           - group: zk
             exes: >-

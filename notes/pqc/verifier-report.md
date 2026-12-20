@@ -31,5 +31,8 @@ module elaboration 1.9 s (IP.PQC.VerifierHW itself builds in ~30 s); whole `lake
 
 ## Remaining
 - Framed stream layer (contract §5.1: cmd/len/status, VERIFY only) is not done.
-- RTL simulation of the generated SystemVerilog was not run (no verilator/iverilog/yosys in this pod); only JIT co-simulation.
+- RTL simulation: done afterwards on the host with Icarus Verilog 13.0 (unpinned), `scripts/pqc/rtl_sim/run.sh` on the
+  generated `verifierTop`: accept_std / accept_high accept=1, reject_reversed / reject_flip / reject_sum376 /
+  reject_rootbit accept=0, all PASS; cycle counts equal the JIT counts + 1 (the test bench's start cycle):
+  142,648 / 33,686 / 69,178. The JIT test was also re-run independently (8/8, same cycles).
 - Performance: 2 cycles per memory byte; could prefetch or widen the feeder.
