@@ -18,7 +18,7 @@ from sign_tx import (eip1559_preimage, eip1559_signed, keccak256, rpc,
                      eth_address, _ecrecover_addr)
 from sign_z import N, GX, GY, pt_mul, inv_mod, derive_pubkey
 
-DEMO_KEY = 12345
+TEST_KEY = 12345  # the public test key of the demo bitstream; never a product key
 
 def rfc6979_k(x, z, n, qlen=256):
     """Device-matching RFC-6979 (SHA-256, secp256k1). z is the 256-bit hash."""
@@ -58,7 +58,7 @@ def main():
     ap.add_argument("--chain-id", type=int, default=31337)
     a = ap.parse_args()
 
-    d = DEMO_KEY
+    d = TEST_KEY
     frm = eth_address(derive_pubkey(d))
     to = int(a.to, 16); value = int(a.value)
     max_prio, max_fee, gas = 10**9, 2*10**9, 21000

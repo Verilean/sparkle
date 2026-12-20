@@ -35,15 +35,17 @@ open Sparkle.IP.Crypto.Rfc6979HW (rfc6979HW NonceOut)
 open Sparkle.IP.Crypto.Keccak256Sponge (keccak256SpongeHW SpongeOut)
 open Sparkle.IP.Crypto.Keccak256HW (keccakF1600HW KeccakFOut)
 
-/-- Baked demo private key. -/
-def demoKey : BitVec 256 := BitVec.ofNat 256 12345
+/-- The public **test key** d = 12345 baked into the demo bitstreams. It is published in this
+    repository, so anything signed with it is signed by everyone: for tests and demos only, never a
+    product key (notes/signer/product-plan.md §3). -/
+def testKey : BitVec 256 := BitVec.ofNat 256 12345
 
 /-- `@[hardware_module]` wrapper baking the key into the RFC-6979 nonce core,
     so it can be driven as a sub-module (its key is a compile-time constant,
     not a Signal port). -/
 @[hardware_module] def wRfc {dom : DomainConfig}
     (start : Signal dom Bool) (z : Signal dom (BitVec 256)) : NonceOut dom :=
-  rfc6979HW demoKey start z
+  rfc6979HW testKey start z
 
 /-- Sign a hash `z` with the baked key, deriving the RFC-6979 nonce on-chip.
     Sequence: latch `z` → run `wRfc` (k) → run `signCoreSmall` (r,s).
@@ -77,7 +79,7 @@ def demoKey : BitVec 256 := BitVec.ofNat 256 12345
     kR <~ Signal.mux capK rfc.k kSig
 
     -- Signing core (r,s from d,k,z).  One-cycle start in state 3.
-    let sc := signCoreSmall is3 (Signal.pure demoKey : Signal dom (BitVec 256)) kSig zSig
+    let sc := signCoreSmall is3 (Signal.pure testKey : Signal dom (BitVec 256)) kSig zSig
     let capRS := (is4 &&& sc.done : Signal dom Bool)
     rR <~ Signal.mux capRS sc.rOut (rR : Signal dom (BitVec 256))
     sR <~ Signal.mux capRS sc.sOut (sR : Signal dom (BitVec 256))

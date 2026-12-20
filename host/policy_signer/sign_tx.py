@@ -377,7 +377,6 @@ def send_and_confirm(url, to, value, d, k, chain_id=31337,
 
 # anvil account #1 (= allow0, the device's allowlisted signer) — demo defaults.
 ANVIL_KEY1 = 0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d
-DEMO_NONCE = 0x9E56F509196784D963D1C0A401510EE7ADA3DCC5DEE04B154BF61AF1D5A6DECE
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="Drive the Sparkle policy-enforcing Ethereum signer.")
@@ -391,7 +390,7 @@ def main() -> int:
     ap.add_argument("--to", help="recipient address (hex)")
     ap.add_argument("--value", help="value in wei (int)")
     ap.add_argument("--key", help="private key d (hex); default = anvil account #1")
-    ap.add_argument("--nonce", help="ECDSA nonce k (hex); default = demo nonce")
+    ap.add_argument("--nonce", help="ECDSA nonce k (hex); required. This demo takes k from the host: reusing a k for two different transactions reveals d, so there is no default")
     args = ap.parse_args()
 
     if args.selftest:
@@ -402,7 +401,9 @@ def main() -> int:
             ap.error("--send needs --to and --value")
         to = int(args.to, 16); value = int(args.value)
         d = int(args.key, 16) if args.key else ANVIL_KEY1
-        k = int(args.nonce, 16) if args.nonce else DEMO_NONCE
+        if not args.nonce:
+            ap.error("--send needs --nonce: this demo takes k from the host, and a reused k reveals the key")
+        k = int(args.nonce, 16)
         port = None if args.dry_run else args.port
         if not args.dry_run and not args.port:
             ap.error("--send needs --port (or add --dry-run to sign in pure Python)")
