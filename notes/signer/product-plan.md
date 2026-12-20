@@ -1,193 +1,276 @@
 # Tang Nano 20K signer: defence design and board acceptance plan
 
-Status: plan for review (Issue sparkle-signer-product-plan). Nothing here is implemented yet. Base: main
-5818b146. Scope: the defences we build and the functional correctness we check. Cryptanalysis, key
-recovery and side-channel evaluation are **out of scope**. A working demo or a fixed cycle count is
-never called tamper resistance or side-channel resistance.
+Status: plan for review, revision 2 (Issue sparkle-signer-product-plan). Revision 1 was 2e0559eb; this
+revision follows that review. Nothing here is implemented yet. Base: main 5818b146.
 
-## 1. The one use case
+**Scope.** The defences we build and the functional correctness we check. Cryptanalysis, key recovery
+and the evaluation of side channels are **out of scope**. A working demo or a fixed cycle count is never
+called tamper resistance or side-channel resistance.
 
-**Sign Ethereum EIP-1559 transactions for one account. The device holds the key, and nothing is signed
-without a button press on the board.** Host: `eth_sign_tx.py`-style tool, with a local chain (anvil)
-for acceptance.
+## 1. The use case and the two guarantee levels
 
-Threat model. Against each threat, the device:
+**Use case.** Sign Ethereum EIP-1559 transactions for one account. The device holds the key. The host is
+an `eth_sign_tx.py`-style tool, and acceptance runs against a local chain (anvil).
 
-| threat | in scope | how |
+The board has no display, so a button press proves only that **someone is present at the board when one
+request is signed**. It is not consent to the transaction's content: the person cannot see what is
+signed on the device, and a screen on a compromised host can show anything. So there are two levels,
+with different guarantees:
+
+| level | what the device guarantees against a compromised host | what it does not |
 |---|---|---|
-| host software is compromised and talks to the UART | **yes** | the device never outputs the key or the nonce; there is no command that reads internal state; every signature needs a fresh button press; requests are length/checksum checked and refused on any anomaly; policy (if P2 fits) |
-| replay of an earlier request | **yes**, as far as the device can tell | one button press = one signature; the press is consumed by the next request, so a replayed request needs another press. Account-nonce replay is the chain's job (nonce in the signed transaction) |
-| electrical noise / resets on the line or the board | **yes** (functional) | glitch-safe UART RX (#233), framing/timeout rules, reset mid-sign gives no output, working registers cleared at power-up and after each signature |
-| someone with physical access (flash chip, JTAG, probing) | **no** | the board has no protected key storage; see §3. Stated as not guaranteed |
-| timing, power, EM side channels | **no guarantee** | PR #199 makes the cycle count input-independent for the tested inputs; this is recorded as a measurement, not as resistance |
-| a bug in our RTL or generator | partly | reference model + standard vectors + anomaly controls (§6); no general proof of the signer |
+| **L1 presence-gated signing** (always) | no key or nonce output; no state readback; every signature needs one fresh button press bound to one accepted request; refusals on anomalies; rate limit | **which** transaction is signed: the host chooses the hash, so a compromised host can get an attacker's transaction signed when the user presses for what they believe is theirs |
+| **L2 policy signing** (only if S3 shows it fits) | everything in L1, plus: the device builds the transaction from fields and hashes it itself, and refuses unless chain id, `to` (allowlist) and value (cap) pass; a compromised host can only get transactions inside the policy signed | content consent (no display); transactions that are inside the policy but unwanted |
+
+If L2 does not fit the 20K, the product is **L1 only, a reduced guarantee**. That is a user decision,
+D2. The plan does not fall back to L1 silently while keeping the L2 wording.
+
+Threats:
+
+| threat | in scope | how / limit |
+|---|---|---|
+| compromised host software on the UART | yes, at L1 or L2 as above | §4, §5 |
+| replay of an earlier request | yes, as far as the device can tell | a press releases one signature for one accepted request (§4); account-nonce replay is the chain's job |
+| noise or resets on the line or board | yes, functionally | short low pulses on RX are rejected (a pulse under half a bit, tested in #233; not a general glitch or CDC guarantee); framing/timeout rules; reset and clear rules (§5) |
+| physical access (flash chip, JTAG, probing) | **no** | §3: the key is not protected against it |
+| timing, power, EM side channels | **no guarantee** | #199 makes the cycle count equal for its tested inputs; recorded as a measurement only |
+| bugs in our RTL or generator | partly | reference + standard vectors + anomaly controls (§6); no general proof |
 
 ## 2. What exists today (inventory at 5818b146 + open PRs)
 
-- **Signer core that fits the 20K:** `signZSmallDemo` / `signCoreSmall` (EcdsaSignMsgSmall.lean,
-  EcdsaSignSmallDemo.lean). It uses the word-serial multiplier and a 64×256 BRAM register file, and the
-  nonce comes from `rfc6979HW` (deterministic RFC 6979 over HMAC-SHA256). Wrapper: `sign_z_uart_top.v`,
-  which signed real transactions on anvil earlier.
-- **Key:** d = 12345, a compile-time constant in the repo (GenSignDemoSynth.lean, `demoKey`,
-  `DEMO_KEY`). It is folded into the `rfc6979HW` logic and loaded into BRAM r40 on every signature. The
-  bitstream goes to SPI flash unencrypted. JTAG is open. There is no zeroisation, and reset does not
-  clear the BRAM. `probeAddr` can address all 64 registers; only the wrapper's fixed selection keeps it
-  from reading others.
-- **Host-supplied key or nonce paths:** `signSmallDemo` (k from the host); the policy signer M1/M2 and
-  FIDO2 (d and k from the host); the `sign_tx.py` default `DEMO_NONCE` (reuses k). None of these can be
-  part of the product.
+- **Core that fits the 20K:** `signZSmallDemo` / `signCoreSmall` (EcdsaSignMsgSmall.lean,
+  EcdsaSignSmallDemo.lean), with a word-serial multiplier and a 64×256 BRAM register file. The nonce
+  comes from `rfc6979HW` (RFC 6979, HMAC-SHA256). Wrapper: `sign_z_uart_top.v`, which signed real
+  anvil transactions earlier.
+- **Key:**
+  - d = 12345 is a compile-time constant (GenSignDemoSynth.lean, `demoKey`, `DEMO_KEY`). It is folded
+    into `rfc6979HW` and loaded into BRAM r40 on every signature.
+  - The bitstream goes to SPI flash unencrypted.
+  - There is no zeroisation, and reset does not clear the BRAM.
+  - `probeAddr` can address all 64 registers; only the wrapper's fixed choice limits it.
+- **Host-supplied key or nonce paths:** `signSmallDemo` (k from the host), the policy signer M1/M2 and
+  FIDO2 (d and k from the host), and `sign_tx.py`'s default `DEMO_NONCE`, which reuses k. None of these
+  is part of the product.
 - **Policy:**
-  - `TxPolicy` has an allowlist of 4 addresses and a 1 ETH cap. Its core is the fast 50K-class
-    `signCore`, with no evidence that it fits the 20K.
-  - M2 does not bind `to` and `value` to the hashed preimage, so the policy can be bypassed.
+  - `TxPolicy` has an allowlist and a 1 ETH cap, on the 50K-class `signCore`; there is no evidence
+    that it fits the 20K.
+  - M2 does not bind `to`/`value` to the hashed preimage.
   - On-chip Keccak (`signMsgDemo`) is documented as needing a larger part.
-- **FIDO2:** a 50K P-256 demo with d and k from the host. There is no user-presence logic; the host
-  hard-codes UP+UV. Only its frame and CBOR pieces are reusable here.
+- **FIDO2:** a 50K P-256 demo with d and k from the host. The host hard-codes UP+UV; there is no
+  presence logic.
 - **PR #199 (constant-time signing):**
-  - What it does: the ladder always doubles and always adds (with a dummy add), and the multiplier
-    always restores. The result is 150,856,127 cycles for every tested input, about 11.2 s at 13.5 MHz.
-  - What main does instead: main still has a skip-if-zero ladder and an early-exit multiplier, which
-    is input-dependent timing.
-  - Not done: the push decision is still open, and pushing to the contributor's branch is not
-    approved.
-- **UART:** `uartRxHW` accepted a short glitch as a start bit (fixed in #233). The hand-written RX in
-  `sign_z_uart_top.v` does not check the stop bit and has no timeout between bytes.
-- **Docs over-claim.** Ch11 says "a hardware security module in miniature" and "private key never
-  leaves the die". PolicySignDemo.md says "a compromised host cannot make the chip sign an
-  attacker-chosen transaction". Ch11 also gives about 0.1 s per signature, while main measures 18.8M to
-  112.6M cycles and #199 measures 150.9M.
+  - It makes every signature take 150,856,127 cycles on its tested inputs, about 11.2 s at 13.5 MHz.
+  - Main still has a skip-if-zero ladder and an early-exit multiplier.
+  - The decision is open, and pushing to the contributor's branch is not approved.
+- **UART:**
+  - `uartRxHW` accepted a short low pulse as a start bit; fixed in #233.
+  - The hand-written RX in `sign_z_uart_top.v` has no stop-bit check and no inter-byte timeout.
+- **Docs over-claim:**
+  - Ch11 calls the board an "HSM in miniature" and says the "key never leaves the die".
+  - PolicySignDemo.md says "a compromised host cannot make the chip sign…".
+  - Ch11 gives about 0.1 s per signature, against 18.8M–112.6M cycles measured on main and 150.9M with
+    #199.
 
-## 3. Key lifecycle on this board (decision D1)
+## 3. Key lifecycle (decision D1)
 
-The GW2AR-18 board has no secure non-volatile storage that we can use. The SPI flash is an external chip
-anyone can read. The open toolchain (apycula) has no bitstream encryption or readback lock, and we have
-not verified the vendor tool's options. JTAG cannot be disabled on this board. So **against physical
-access the key is not protected**, whichever option we choose below. The options differ in what
-the host and the repository can see:
+**Board capability: what we know, and from where.**
+- Nothing in the repository's flow protects the key against physical access.
+  - Our build uses the open toolchain (`gowin_pack` with no security options; sign_z_demo_build.sh).
+    We have not found or tested a bitstream encryption, readback lock or JTAG disable in that flow.
+  - The SPI flash is an external chip.
+  - JTAG is used for programming in Ch11.
+- Whether the vendor tool or the GW2AR-18 offers such options is **not verified**. This plan does not
+  rely on them.
+- So the statement is "not implemented and not verified in the current flow", not "impossible".
 
-| option | key generated | key at rest | exposure | cost |
-|---|---|---|---|---|
-| **A. per-device build (recommended)** | offline, by a script from the OS CSPRNG, on the build machine; never committed | inside the bitstream in SPI flash (as today, but not in the repo) | the build machine and the flash chip; never on the UART | small: the generator reads the key from a gitignored file; the build refuses the demo key unless `--demo` is given |
-| B. provisioning mode | on the host, sent once over UART with a jumper set | a user sector of SPI flash, read at boot | the provisioning host, the flash chip; needs a flash reader in RTL | medium: SPI flash controller, jumper gate, a one-time "provisioned" flag that is only a convention (flash can be rewritten) |
-| C. on-chip generation | TRNG on the FPGA | as B | no host ever sees it | large: no TRNG exists; a ring-oscillator TRNG needs health tests and evaluation that are outside this scope |
+**Options:**
 
-Under every option:
-- **Erase:** reflash with a bitstream that has no key (A) or erase the flash sector (B). Erasure of the
-  flash chip is not guaranteed against forensic recovery.
-- **Public key:** reported by an `INFO` command, so the host can check the key (address) it expects. It
-  is computed once at power-up, or embedded at build time (A).
-- **Repository:** the demo key d = 12345 stays for tests and simulations only, and its name says so.
+| | A. per-device build (recommended) | B. flash provisioning | C. on-chip generation |
+|---|---|---|---|
+| key generated | on the build machine, with an existing library: Python `secrets` + range check 1 ≤ d < n using the curve order from the repo's reference; no own RNG | on the provisioning host, same method | needs a TRNG; none exists |
+| key at rest | inside the bitstream in SPI flash | a user sector of SPI flash, read at boot | as B |
+| exposed to | the build machine and its files (below), the flash chip | the provisioning host, the flash chip, the UART during provisioning | the flash chip |
+| cost | small: key file input to the generator, demo-key guard, private build directory | medium: SPI flash reader, provisioning mode behind a jumper, boot load and its failure handling | large, and outside this scope (TRNG design and evaluation) |
+| changeable later | yes: B can be added later; keys change by a new build | yes | — |
+| if not decided | S1 and S7 stop; S0, S2, S3, S4, S6 continue with the test key | | |
 
-## 4. Requests: authentication, authorisation, user confirmation (decision D2)
+**Key-derived artifacts (A and B).** With a real key, everything derived from the key is secret:
+- the key file;
+- the generated Lean/Verilog, which contains the key as a constant;
+- yosys JSON and netlists, P&R output and the bitstream (`.fs`);
+- Lake `.lake` build output for the key module;
+- kjob/CI caches;
+- build logs.
 
-With no display, the device cannot show what is being signed. What the device can enforce:
+Rules:
+1. Real-key builds run only on a private machine, in a directory outside the repository and outside
+   any shared or uploaded cache. They are never run through public CI, shared kjob caches or published
+   artifacts.
+2. The build script refuses a real key file when it runs inside the repository tree or under CI
+   (`CI` set). It prints only the public key and address, never d.
+3. Public CI and all tests use the **test key** (d = 12345, named `testKey`). The product build refuses
+   the test key unless `--test-key` is given, and then the bitstream reports `test-key` in `INFO`.
+4. Deletion when retiring a key:
+   - delete the private build directory, the key file and logs;
+   - reflash the board with a test-key or blank bitstream.
+   Erasing the flash chip is not guaranteed against forensic recovery.
 
-1. **Button confirmation (all variants).** A signing request is accepted and then waits for a press of
-   the user button (the second button; S1 stays reset). The LEDs show "waiting for confirmation". The
-   wait has a timeout (30 s), and on timeout the request is refused. One press releases one signature.
-   A press that arrives before the request does not count.
-2. **Rate limit.** After a signature, the device refuses new requests for a fixed time (about 1 s), on
-   top of the about 11 s signing time.
-3. **Policy on the device (P2, only if it fits).** The device builds the EIP-1559 RLP from fields
-   (chain id, account nonce, max fees, gas limit, to, value, empty data) and hashes it with an on-chip
-   Keccak. It checks chain id, the `to` allowlist and the value cap on those same fields. This closes
-   the M2 binding hole, but it needs Keccak-256 alongside the small signer on the 20K. **Fit is the first
-   measurement (unit S3).** If Keccak does not fit, the product signs a host-supplied hash with button
-   confirmation only. The docs then say: "the device cannot check what it signs; the user must check
-   the transaction on the host".
-4. **Host authentication (MAC).** Not proposed. A MAC key would live on the same host we treat as
-   compromised, so it adds nothing against that threat. It is listed only so that the choice is
-   explicit.
+## 4. Requests and the button (L1); policy (L2)
 
-## 5. Anomalies, reset, debug, boot
+**Request binding.** The device holds at most one pending request:
+- A SIGN frame that passes the checks of §5 is **accepted**: its hash (L1) or fields (L2) are stored in
+  the request buffer, and the LEDs show "waiting".
+- The press must be new: a **release** of the button is required after acceptance, then a **debounced
+  press** (stable for 20 ms). A button held down while the request arrives does not count. Bounces
+  shorter than 20 ms do not count.
+- That one press releases signing of **that stored request only**. Any later frame cannot change the
+  buffer while it is pending.
+- **Cancel:** no press within 30 s, or any new SIGN frame while pending. The response is a refusal
+  ("timeout" / "busy"). The buffer is invalidated and cleared, and the next request needs a new
+  release-then-press.
+- **Reset while pending:** the buffer is invalid after reset (§5 clear). No signature is produced.
+- After a signature, the next request needs a new release-then-press. A rate limit refuses SIGN for
+  1 s after a response, in addition to the signing time.
 
-- **Frames.** Same framing as the matvec protocol: `A5 cmd len payload sum`, a fixed length per
-  command, an inter-byte timeout, and Drain before any error response. Every error is a refusal with no
-  state change. Unknown commands are refused. There is no command that reads any register except
-  `INFO` (version, build hash, public key) and the signature result.
-- **Reset and power.**
-  - The design is held in reset until the rPLL `LOCK` is set and a power-on counter has expired.
-  - The reset button is synchronised (2 flip-flops).
-  - At power-up, before the first command, a clear loop writes zero to all 64 BRAM registers and to
-    the RFC 6979 state.
-  - A reset in the middle of a signature produces no output, and the next power-up clears everything
-    again.
-- **After a signature.**
-  - The working registers are cleared: k, kInv, z, the HMAC K and V, and the ladder registers.
-  - The key register is reloaded only from the constant (option A) or the flash copy (option B).
-  - The response is sent only after the clear has finished.
-- **Signature checks on the device.**
-  - Refuse r = 0 or s = 0. Normalise to low-s on the device, so the host does not have to.
-  - Optional fault check: verify the signature on the device before sending it. This costs about one
-    more scalar multiplication, which is decision D3. Otherwise the host verifies the signature against
-    the public key, which the host tool already does.
-- **Debug.** `probeAddr` is tied to the r/s registers in the core, not just in the wrapper. There are
-  no other debug outputs. JTAG stays physically open (stated in §1).
-- **Boot and update.** Updates mean reflashing over JTAG/USB with physical access. There is no secure
-  boot and no attestation. `INFO` reports the build hash compiled into the bitstream. This identifies
-  a build; it does not prove it, because a modified bitstream can lie.
-- **Constant time.** It depends on the #199 decision. If #199 is in, the 150.9M-cycle figure is
-  re-measured on the product build and recorded as a measurement. If it is not, the docs say the
-  signing time depends on the nonce. Neither case is called side-channel resistance.
+**L2 policy (only if S3 fits).** The device builds the EIP-1559 RLP from the fields (chain id, account
+nonce, max fees, gas limit, to, value, empty data). It hashes the RLP with on-chip Keccak-256 and checks
+the policy **on those same fields**. This closes M2's binding hole.
 
-## 6. Functional correctness and checks (per unit, before the board)
+**Host MAC: not proposed.** Its key would live on the host we treat as compromised. It is listed so
+that the choice is explicit.
 
-- **Reference:** `Secp256k1ECDSA.sign` / `signDeterministic` (Lean) and
-  `scripts/crypto/secp256k1_sign_ref.py` (an independent Python implementation from #199's test PR).
-- **Standard vectors:**
-  - RFC 6979 nonce vectors for secp256k1 with SHA-256, taken from a published vector set and pinned
-    in the repo with their source named.
-  - Vectors that reach the RFC 6979 retry path (k ≥ n or k = 0), so the hardware retry states run at
-    least once in simulation.
-- **End to end in simulation (JIT):**
-  - INFO → SIGN → button → response for fixed vectors.
-  - Repeated requests.
-  - Low-s output.
-  - The cycle count recorded.
-- **Anomaly controls, each with an expected refusal and no state change:**
-  - Frame errors: bad checksum, length, cmd and truncated frame.
-  - Bytes sent while signing.
-  - Confirmation: no button press (timeout), a press before the request, two requests after one press.
-  - Reset mid-sign gives no output.
-  - Requests inside the rate-limit window.
-  - Policy (if P2): each rule violated alone, and a field change that alters the hash.
-- **Clear check:** after a signature and after the power-up clear, the simulation reads every BRAM
-  register and the RFC 6979 state and checks that they are zero.
+## 5. Anomalies, reset and clear, debug, boot
+
+**Refusal vs. reset/clear.** Errors and resets are handled differently:
+- **Frame error** (bad checksum, length or cmd; truncated frame; inter-byte timeout): refusal after
+  Drain. **No state change.** A pending request stays pending.
+- **Reset** (power-up, button S1, PLL loss of lock): everything is cleared, see the next rule.
+
+**Clear gate after every reset.**
+- After reset is released, the design runs a **clear sequence** before it accepts any byte or drives
+  TX. It writes zero to all secret working state (table below) and invalidates the request and
+  result buffers.
+- Until the clear has finished, RX bytes are dropped, TX stays idle (high), and the LEDs show "clearing".
+- A reset **during** the clear restarts it from the beginning.
+- This applies after every reset, not only after power-up.
+- Reset is held until rPLL `LOCK` is set and a power-on counter has expired. The S1 button is
+  synchronised (2 flip-flops) before it is used.
+
+**Signature completion.**
+1. The ladder finishes, and r/s are checked: zero → failure; s is normalised to low-s on the device.
+2. r and s are copied into the **result buffer**, which holds public values only.
+3. The **clear sequence** runs over all secret working state.
+4. Only then is the response sent from the result buffer.
+5. After the response, the result buffer is cleared.
+
+**Other cases.**
+- **Reset during signing, clear, waiting or sending:** no response, or a truncated response that the
+  host's checksum rejects. After the reset clear, the result buffer is invalid.
+- **Signing failure** (r = 0 or s = 0, which happen only with negligible probability; the RFC 6979
+  retry handles k): the clear sequence runs, then an error response is sent.
+
+**Secret working state to clear** (to be completed against the RTL in S2; each entry is checked in
+simulation):
+
+| state | where |
+|---|---|
+| key copy r40, nonce k r42, kInv r36, z, all ladder and temporary registers | BRAM register file (all 64 entries cleared) |
+| HMAC K and V, the SHA-256 message schedule and state, the retry counter | `rfc6979HW` / `hmacSha256` registers |
+| multiplier partial products and carry registers, the operand latches | `wMulModWS` and the `opCtrl` scalars |
+| pending request hash/fields, the RLP/Keccak state (L2) | request buffer, Keccak sponge |
+| the UART RX frame buffer | protocol layer |
+
+The key constant itself (option A) is logic, not state; it is not "cleared". The plan states that.
+
+**Fault check (D3).** Option: verify (r, s) against the public key on the device before step 2. If it
+fails, run the clear sequence and send an error.
+- Cost is **not measured**. Verification needs one fixed-base scalar multiplication on G plus one on Q
+  (or a combined two-scalar ladder). On this datapath that is about as long as signing again, so the
+  rough estimate is 1.5–2× the signing time. S8 measures it.
+- Without D3, the host verifies against the public key; the host tool already does this.
+
+**Debug.** `probeAddr` is tied to the result buffer in the core, and there are no other debug outputs.
+JTAG stays open; see §3.
+
+**Boot and update.**
+- Updates mean reflashing, which needs physical access.
+- There is no secure boot and no attestation.
+- `INFO` reports a build hash and `test-key`/`product-key`. These identify a build; they do not prove
+  it.
+
+**Constant time.** If #199 is in, its cycle figure is re-measured on the product build and recorded as
+a measurement. Otherwise the docs say the signing time depends on the nonce.
+
+## 6. Functional correctness and checks (before the board)
+
+- **References:** `Secp256k1ECDSA.sign` / `signDeterministic` (Lean) and
+  `scripts/crypto/secp256k1_sign_ref.py` (independent, from #199's test PR).
+- **Standard vectors:** secp256k1 with SHA-256 deterministic-nonce vectors from a published set. The
+  set is chosen in S6, and its source (document or project and version) and the file are pinned in the
+  repo. Each vector checks k, r and s.
+- **Retry path:** RFC 6979 retries only when the candidate k ≥ n or k = 0, which practical inputs never
+  hit. S6 checks the retry states **functionally**:
+  - with a test-only parameter that makes the range check reject the first candidate(s), compared
+    against the Lean reference run with the same forced rejection;
+  - plus a check that the product build has the test parameter off.
+- **End to end (JIT), with the test key:**
+  - INFO → SIGN → release/press → response for fixed vectors;
+  - repeated requests;
+  - low-s;
+  - the cycle count recorded.
+- **Anomaly controls, each checking the expected response and the state after it:**
+  - frame errors: no state change, a pending request survives;
+  - confirmation: no press (timeout), button held at acceptance, bounces, a press before the request,
+    a second SIGN while pending, two requests for one press;
+  - reset during clear, waiting, signing and sending: no response, then the full clear;
+  - signing failure: forced in simulation, then clear followed by error;
+  - requests inside the rate-limit window;
+  - L2: each policy rule violated alone, and a field change that alters the hash.
+- **Clear check:** after each signature, after each reset and after each failure, the simulation reads
+  every entry of the clear table and checks that it is zero.
 - **Proofs:** small and only where they fit, for example the policy predicate equal to its reference.
-  There is no claim of a general signer correctness theorem.
+  There is no general signer correctness claim.
 
 ## 7. Board acceptance (needs the board host from the user)
 
-1. Build with option A (or B), pinned tools, and record the bitstream sha256. Fit report with a 13.5
-   MHz constraint and the timing gate.
-2. Flash to SRAM first (not SPI) for acceptance; to SPI only after the run passes.
-3. `INFO`: the public key and address match the key file.
-4. Sign 5 fixed hashes and check each against the reference (r, s, low-s). Then 5 anvil transactions,
-   mined, with `ecrecover` giving the device address.
-5. Anomalies on the real line: a bad frame, no button (timeout), a reset during signing, a request
-   inside the rate-limit window. Each gives the expected refusal, and the device works afterwards.
-6. Timing: cycles per signature on the board compared with simulation, and wall time per signature.
-7. Record: board host, port, tool versions, bitstream hash, logs, all against the commit SHA.
+1. A private build with option A (or B), pinned tools; record the bitstream sha256 privately. Fit
+   report with the 13.5 MHz constraint and the timing gate. A test-key build of the same commit is the
+   public record.
+2. Flash to SRAM first; to SPI only after the run passes.
+3. `INFO` shows the public key and address, and `product-key`.
+4. Sign 5 fixed hashes; the host checks each against the public key and the low-s form. Sign 5 anvil
+   transactions; check that they are mined and that `ecrecover` gives the device address.
+5. Anomalies on the real line:
+   - a bad frame;
+   - no press (timeout);
+   - the button held at acceptance;
+   - a reset during signing;
+   - a request inside the rate-limit window.
+   Each gives the expected result, and the device works afterwards.
+6. Timing: cycles and wall time per signature, compared with simulation.
+7. Record: board host, port, tool versions, test-key bitstream hash, logs, all against the commit SHA.
+   The product-key bitstream hash and logs stay private.
 
-## 8. Units (each a small end-to-end Issue, design review before code)
+## 8. Units (small end-to-end Issues, design review before code)
 
-| unit | content | needs |
+| unit | content | depends on |
 |---|---|---|
-| S0 docs | correct the over-claims in Ch11, PolicySignDemo.md and the signing time; add the §1 threat table | — |
-| S1 key | option A (D1): key file, generator reads it, demo-key guard; `INFO` with the public key | D1 |
-| S2 core hygiene | `probeAddr` tied in the core, power-up clear, clear after a signature, r/s zero refusal, low-s on chip, PLL lock + reset sync in the wrapper | — |
+| S0 docs | correct the over-claims (Ch11, PolicySignDemo.md, signing time); add the §1 level/threat tables | — (can start now) |
+| S0b test-key inventory | rename `demoKey`/`DEMO_KEY` to test key; list every place the key and host-supplied d/k appear; remove `DEMO_NONCE` defaults | — (can start now) |
+| S1 key | option A per D1: key generation script, key file input, refusals (in-repo/CI/test key), private build directory, `INFO` | D1 |
+| S2 core hygiene | `probeAddr` tied to the result buffer; clear sequence + gate after every reset; result buffer order; clear table completed against the RTL; r/s zero refusal, low-s; PLL lock + reset sync | — |
 | S3 fit probe | Keccak-256 sponge + small signer on the 20K: fit and timing only | — |
-| S4 protocol | framed protocol on `uartRxHW` (#233) + button confirmation + rate limit; JIT tests with all anomaly controls | S2 |
-| S5 policy | only if S3 fits: RLP build + on-chip hash + policy on the same fields | S3, D2 |
-| S6 vectors | pinned RFC 6979 vectors, a retry-path vector, the e2e reference | — |
-| S7 board | §7 acceptance | board host, S1, S2, S4 (+S5) |
+| S4 protocol | framed protocol on `uartRxHW` (#233), request buffer, release/press binding, cancel/timeout, rate limit; JIT tests with all §6 controls | S2 |
+| S5 policy | L2 only: RLP build, on-chip hash, policy on the same fields | S3, D2 |
+| S6 vectors | pinned published vectors, forced-retry functional check, the e2e reference | — |
+| S7 board | §7 acceptance | board host, S1, S2, S4, S6 (+S5) |
+| S8 verify-on-device | only if D3 = yes: on-device verification, its failure path, and measured cost | S2, D3 |
 
-## 9. Decisions for the user
+## 9. Decisions for the user (after this revision is reviewed)
 
-- **D1 key lifecycle:** A (per-device build, recommended: smallest change, honest about physical
-  exposure), B (flash provisioning), or C (on-chip generation, out of scope today).
-- **D2 policy:** try on-chip policy (S3 decides fit), or confirm-only signing of host hashes.
-- **D3 verify-after-sign on the device:** about 2× signing time for a fault check, or verification on
-  the host only.
-- **#199:** the push decision stays open. This plan does not depend on it except for the
-  constant-time wording in §5.
+| | options | recommendation and why | guarantee/cost difference | changeable later | if undecided |
+|---|---|---|---|---|---|
+| D1 key | A per-device build / B flash provisioning / C on-chip generation | **A**: smallest change, no new RTL, honest about physical exposure | A and B have the same physical exposure; B adds provisioning-time UART exposure and an SPI reader; C is outside scope | yes (A → B later) | S1, S7 wait |
+| D2 policy | try L2 (S3 decides fit) / L1 only | **try L2 first, decide after S3** | L1 does not bind the signed content; L2 binds it to the policy | yes | S5 waits; S3 runs anyway |
+| D3 verify on device | yes / no (host verifies) | **no for the first board run; revisit after S8's measured cost** | yes adds a fault check at an estimated 1.5–2× signing time (not measured) | yes | S8 not started; nothing else waits |
+| #199 | (existing decision) | unchanged | only the constant-time wording in §5 depends on it | — | §5 wording stays "depends on the nonce" |
