@@ -196,7 +196,8 @@ def uartTxHW {dom : DomainConfig}
 
 /-! ### Bit-level UART RX HW engine.
 
-    State machine: idle → start-glitch-sample → 8 data bits → stop → emit.
+    State machine: idle → start-bit check at its midpoint (back to idle if
+    the line is high again) → 8 data bits → stop → emit.
 
     Sampling cadence: on each bit slot we sample at the midpoint
     (= bitDiv/2 cycles after the previous tick), the standard
@@ -279,17 +280,21 @@ def uartRxHW {dom : DomainConfig}
 
     -- State transitions:
     --   idle → 1 on start edge, reload halfDiv (sample midpoint)
-    --   1..9 → +1 on tick, reload bitDiv
+    --   1 → 0 on tick if the line is high again at the start bit's
+    --       midpoint (a short glitch, not a start bit), else 2
+    --   2..9 → +1 on tick, reload bitDiv
     --   10 (stop) → 0 on tick (back to idle) if stop=1, emitting valid;
     --               → 11 (wait for idle line) if stop=0 (framing error)
     --   11 → 0 once the line is high again
     --   else hold
     let stopNext := Signal.mux rxLine p0_4 p11_4
+    let startNext := Signal.mux rxLine p0_4 stInc
     let stateNext :=
       Signal.mux startEdge p1_4
         (Signal.mux stIsWait stopNext
            (Signal.mux bitTick
-              (Signal.mux stIsStop stopNext stInc)
+              (Signal.mux stIsStop stopNext
+                 (Signal.mux stIsOne startNext stInc))
               stSig))
     let divNext :=
       Signal.mux startEdge halfDiv
