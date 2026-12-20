@@ -2486,3 +2486,9 @@ lean_lib «IP.PQC» where
 lean_exe «pqc-hash-kat-test» where
   root := `Tests.Drivers.PqcHashKatMain
   supportInterpreter := true
+
+-- leanSPHINCS reference transcription on the official vectors (formal/Tests/Spec.lean at
+-- lean-sphincs 8cc0d760); `full` also runs Standard keygen + sign and compares all bytes.
+lean_exe «pqc-leansphincs-ref-test» where
+  root := `Tests.Drivers.PqcLeanSphincsRefMain
+  supportInterpreter := true
