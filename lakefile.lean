@@ -2476,3 +2476,8 @@ lean_lib «Tests.Gaa.MethodsRules» where
 
 lean_lib «Tests.Gaa.RulesDoShareVed» where
   roots := #[`Tests.Gaa.RulesDoShareVed]
+
+-- Regression (Issue sparkle-opt-inline-fuel): optimizeModule keeps live logic behind single-use
+-- chains deeper than the inliner's depth limit.
+lean_exe «opt-inline-depth-test» where
+  root := `Tests.Drivers.OptInlineDepthTestMain
