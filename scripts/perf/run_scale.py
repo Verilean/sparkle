@@ -21,6 +21,7 @@ ap.add_argument("outdir")
 ap.add_argument("--sizes", default="4,8,16,32,48,64")
 ap.add_argument("--variants", default="inl,hw,rec,bus")
 ap.add_argument("--timeout", type=int, default=600)
+ap.add_argument("--rep", default="1")
 a = ap.parse_args()
 out = Path(a.outdir); out.mkdir(parents=True, exist_ok=True)
 sizes = [int(x) for x in a.sizes.split(",")]
@@ -73,14 +74,14 @@ def fields(line):
     return d
 
 
-head = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+head = os.environ.get("SCALE_SHA") or subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
 r = one(out / "ImportOnly.lean")
-record({"variant": "import", "sha": head, "wall_s": r["wall_s"], "maxrss_mb": r["maxrss_mb"], "rc": r["rc"]})
+record({"variant": "import", "sha": head, "rep": a.rep, "wall_s": r["wall_s"], "maxrss_mb": r["maxrss_mb"], "rc": r["rc"]})
 for v in a.variants.split(","):
     for n in sizes:
         r = one(out / f"Mesh{v.capitalize()}{n}.lean")
         line = next((l for l in r["stdout"].splitlines() if l.startswith("SCALE ")), None)
-        d = {"variant": v, "n": n, "sha": head, "wall_s": r["wall_s"], "maxrss_mb": r["maxrss_mb"],
+        d = {"variant": v, "n": n, "sha": head, "rep": a.rep, "wall_s": r["wall_s"], "maxrss_mb": r["maxrss_mb"],
              "rc": r["rc"], "timeout": r["timeout"]}
         if line:
             d.update(fields(line))
