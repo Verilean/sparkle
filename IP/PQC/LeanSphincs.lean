@@ -69,7 +69,14 @@ def be (width x : Nat) : Bytes :=
 
 def toNat (x : Bytes) : Nat := x.foldl (fun n byte => 256 * n + byte.toNat) 0
 
-def chunks (x : Bytes) (size : Nat) : List Bytes := x.toChunks size
+/-- Consecutive pieces of `size` bytes, the last one shorter (Mathlib's `List.toChunks`,
+    which Spec.lean uses, for `size > 0`; every use here has `size > 0`). -/
+def chunks (x : Bytes) (size : Nat) : List Bytes :=
+  if size = 0 then [x] else go x x.length
+where
+  go (x : Bytes) : Nat → List Bytes
+    | 0 => []
+    | fuel + 1 => if x.isEmpty then [] else x.take size :: go (x.drop size) fuel
 
 def adrs (layer tree typ : Nat) (keypair word2 word3 : Nat := 0) : Bytes :=
   be 1 layer ++ be 8 tree ++ be 1 typ ++ be 4 keypair ++ be 4 word2 ++ be 4 word3
