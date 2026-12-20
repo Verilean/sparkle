@@ -1,6 +1,7 @@
 # leanSPHINCS in Sparkle: pinned profile and IP contract
 
-Status: contract for review, revision 2 (Issue sparkle-pqc-spec). Revision 1 was 045fb6f5. Base:
+Status: contract for review, revision 3 (Issue sparkle-pqc-spec). Revisions 1 and 2 were 045fb6f5
+and 8047b240. Base:
 Sparkle main 5818b146.
 
 **Scope.**
@@ -128,21 +129,34 @@ response: status (1 B) ‖ len (2 B, big-endian) ‖ payload (len B)
 `0x05` attempts, `0x06` bad used-count. For every status other than `0x00`, `len = 0`. A response
 is either a full successful payload or a status with no payload; never a mix.
 
-**Taking a request.**
-- The IP takes the `cmd` byte only when idle. `busy` rises on that handshake and falls after the last
-  response byte's handshake. `ready` is low while busy, so a second request waits; a new `cmd` cannot
-  start inside one.
-- `len` is compared with the command's fixed length as soon as it is received.
-- If `len` is wrong or `cmd` is unknown, the IP still consumes exactly `len` payload bytes (bounded by
-  the 2-byte length), computes nothing, and answers `length` / `unknown cmd`.
+**One transaction at a time.** The IP is in exactly one phase:
+
+| phase | input `ready` | output `valid` | `busy` | ends when |
+|---|---|---|---|---|
+| Idle | 1 (takes `cmd`) | 0 | 0 | a `cmd` byte is taken → Receive |
+| Receive | 1 (takes `len`, then exactly `len` payload bytes) | 0 | 1 | the last payload byte is taken (or right after `len` when `len = 0`) → Compute |
+| Compute | 0 | 0 | 1 | the result (or error status) is ready → Respond |
+| Respond | 0 | 1 while bytes remain | 1 | the last response byte is taken → Clear |
+| Clear | 0 | 0 | 1 | the temporary state of §5.4 is zero → Idle |
+
+- `busy` rises on the `cmd` handshake and falls when Clear ends. `done` pulses on the last response
+  byte's handshake.
+- No byte of a second request is taken until the IP is back in Idle, after Clear. So a host never
+  sees a second `cmd` accepted inside a transaction. There is no queue, and nothing is dropped
+  silently: `ready` is simply low.
+- `len` is compared with the command's fixed length as soon as it is received. If `len` is wrong or
+  `cmd` is unknown, Receive still takes exactly `len` payload bytes (bounded by the 2-byte length).
+  Compute is then skipped, and Respond sends `length` / `unknown cmd`.
   - `VERIFY` with a wrong length is answered with status `length`. That is the spec's "false" for a
     malformed input (Spec.lean:281), reported as a distinct status so the host can tell.
   - A `VERIFY` with correct lengths that does not verify answers status 0 with payload `0x00`.
-- Bytes after a full request and before the response is complete are not taken (`ready` low).
-- **Input stops mid-request:** there is no timeout inside the IP. The request stays open until reset.
-  The host's timeout and reset are the way out. This is stated because the IP never terminates on its
-  own here.
-- **`done`** pulses on the handshake of the **last response byte**, not when computation ends.
+- `KEYGEN` runs entirely inside its own Compute phase. So no `SIGN` can arrive while a key is being
+  built: a `SIGN` sent then waits with `ready` low until that `KEYGEN` transaction has ended.
+- **Input stops mid-request (in Receive):** there is no timeout inside the IP. The transaction stays
+  open until reset. The host's timeout and reset are the way out. This is stated because the IP never
+  terminates on its own here.
+- **Reset in any phase:** reset goes to the reset clear of §5.4 and then Idle. Nothing more of an
+  interrupted response is sent.
 
 **Time bounds.** The computation has a finite bound: the attempt caps in §5.2. The wall-clock time also
 includes host stalls on the output, which the IP does not bound.
@@ -192,7 +206,7 @@ includes host stalls on the output, which the IP does not bound.
 | event | effect |
 |---|---|
 | `KEYGEN` frame taken (valid length) | the old key, cache and counter are invalidated at once; state = building |
-| while building | `SIGN` → `no key` (not counted) |
+| while building (inside the `KEYGEN` transaction) | no other request is taken (§5.1); there is no key until it completes |
 | `KEYGEN` completes | state = ready with the new key; pk sent |
 | `KEYGEN` fails (`bad used-count`) | state = no key; nothing of the old key remains |
 | reset (any time) | state = no key; the clear gate below runs before any request is taken |
@@ -230,13 +244,20 @@ signing or keygen is offloaded to it.
   - verify on all valid and negative vectors;
   - sign: full 6772 bytes compared;
   - keygen: pk and the cache root compared;
+  - transaction controls:
+    - Receive takes header and payload bytes back to back as the current request: a byte whose value
+      equals a command code is still consumed as `len` or payload, never as a new `cmd`;
+    - a next `cmd` sent during Compute, Respond or Clear is not taken (`ready` low) until Idle, and is
+      then handled normally;
+    - `busy` and `ready` follow the §5.1 table cycle by cycle, including `len = 0`;
   - error controls:
     - length and unknown cmd (with payload consumed);
-    - no key, including during a `KEYGEN`;
+    - no key: `SIGN` after reset, and after a failed `KEYGEN`;
     - the used-count boundary cases of §5.3;
     - `attempts` through the test-only cap, with no signature byte sent;
-    - reset in each phase: nothing more is sent, the transaction is dropped, the next request
-      answers `no key` and the clear has run;
+    - reset in each phase: nothing more is sent, the transaction is dropped, the clear has run, and
+      the next `SIGN` answers `no key`; a reset in the middle of Respond leaves the host an incomplete
+      frame (detected by `len` and its timeout);
     - output stall with data stable;
     - re-`KEYGEN` invalidating the old key.
 - **Timing report** (sparkle-pqc-fit): cycles per sign over several fixture messages — mean, median,
