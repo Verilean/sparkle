@@ -50,6 +50,47 @@ instance {{dom : DomainConfig}} : Sparkle.Core.HasDomain (PeOut dom) dom := ⟨�
     return ({{ aOut := aS, pOut := pS }} : PeOut dom)
 """
 
+STATS = """
+namespace PerfStats
+open Sparkle.IR.AST Sparkle.IR.Type
+
+/-- (expression nodes, operand references, constants) of one expression tree. -/
+partial def exprStats : Expr → Nat × Nat × Nat
+  | .const .. => (1, 0, 1)
+  | .ref .. => (1, 1, 0)
+  | .op _ args | .concat args =>
+    args.foldl (fun (n, r, c) a => let (n', r', c') := exprStats a; (n + n', r + r', c + c')) (1, 0, 0)
+  | .slice e .. | .sliceDim e .. => let (n, r, c) := exprStats e; (n + 1, r, c)
+  | .index a i => let (n, r, c) := exprStats a; let (n', r', c') := exprStats i; (n + n' + 1, r + r', c + c')
+
+def stmtExprs : Stmt → List Expr
+  | .assign _ e => [e]
+  | .register _ _ _ e _ => [e]
+  | .memory _ _ _ _ wa wd we ra .. => [wa, wd, we, ra]
+  | .inst _ _ cs => cs.map (·.2)
+
+/-- One line: nodes, refs (operand edges), consts, regs, insts, mems, ports+wires, total bits. -/
+def designStats (ms : List Module) : String := Id.run do
+  let mut n := 0; let mut r := 0; let mut c := 0
+  let mut regs := 0; let mut insts := 0; let mut mems := 0; let mut sigs := 0; let mut bits := 0
+  for m in ms do
+    for s in m.body do
+      match s with
+      | .register .. => regs := regs + 1
+      | .inst .. => insts := insts + 1
+      | .memory .. => mems := mems + 1
+      | _ => pure ()
+      for e in stmtExprs s do
+        let (a, b, d) := exprStats e
+        n := n + a; r := r + b; c := c + d
+    for p in m.inputs ++ m.outputs ++ m.wires do
+      sigs := sigs + 1
+      bits := bits + (p.ty.bitWidth?.getD 0)
+  return s!"ir_nodes={n} ir_refs={r} ir_consts={c} regs={regs} insts={insts} mems={mems} signals={sigs} signal_bits={bits}"
+
+end PerfStats
+"""
+
 FOOTER = """
 open Lean Elab Command in
 elab "#scale_probe" id:ident : command => do
@@ -68,7 +109,7 @@ elab "#scale_probe" id:ident : command => do
     let bytes := text.utf8ByteSize
     IO.eprintln s!"bytes {{bytes}}"
     let t3 ← IO.monoMsNow
-    IO.println s!"SCALE variant={tag} n={n} pes={pes} elab_ms={{t1 - t0}} opt_ms={{t2 - t1}} emit_ms={{t3 - t2}} modules={{design.modules.length}} stmts={{stmts}} opt_stmts={{ostmts}} bytes={{bytes}} hash={{hash text}}"
+    IO.println s!"SCALE variant={tag} n={n} pes={pes} elab_ms={{t1 - t0}} opt_ms={{t2 - t1}} emit_ms={{t3 - t2}} modules={{design.modules.length}} stmts={{stmts}} opt_stmts={{ostmts}} bytes={{bytes}} hash={{hash text}} {{PerfStats.designStats opt}}"
 
 #scale_probe mesh
 
@@ -145,6 +186,7 @@ def main() -> None:
             body = (HEADER.format(tag=tag.capitalize(), n=n)
                     + (PE_HW if hw else PE_INL).format()
                     + design
+                    + STATS
                     + FOOTER.format(tag=tag, ntag=tag.capitalize(), n=n, pes=n * n))
             (outdir / name).write_text(body)
             print(outdir / name)
