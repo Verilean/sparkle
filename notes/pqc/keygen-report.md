@@ -53,3 +53,57 @@ P || S only).
 - No keygen tree / merkle / surrogates, signer, FPGA fit, or sponge change.
 - The 20-cycle copy-in and write-back around each chain are not optimised (the first step could read
   the memory directly).
+
+# Unit 2: keygen tree (`IP.PQC.KeygenHW`)
+
+`keygen S b` of `IP/PQC/LeanSphincs.lean` as one FSM around ONE sponge. `scripts/pqc/gen_keygen_hw.py`
+(a copy of the unit-1 generator, extended; unit 1 and its generator are unchanged) writes
+`IP/PQC/KeygenHW.lean`. `SpongeHW` and `VerifierHW` are not modified.
+
+## Design
+- `b` (1..10) is latched at `start`; S (32 bytes) is shifted in while idle (`loadEn/loadData`).
+- Steps: (1) SHAKE256(TAG || 0^8 || be 1 b || adrs KEYS || S, 52): P into a register, P and prf into
+  `kept`; (2) 2^b times the unit-1 WOTS FSM (layer 2, tree 0, leaf j), the 20-byte pk streamed into
+  `kept`; (3) levels 1..b level by level from `kept` (children 2i, 2i+1 are 40 contiguous bytes);
+  (4) SHAKE256 of the surrogates, (20-b)*20 bytes, into `kept`; (5) root fold from level b node 0
+  through the surrogates, result also written at the root address.
+- Memories: scratch 1 KiB x 8 (unit 1) and `kept`, one array, 16-bit address (65,536 x 8 declared),
+  level-major: node (z, i) at byte 20*(off z + i), off z = sum_{k<z} 2^(b-k); b = 10 needs 40,940 B.
+  After the tree: surrogates at 40,940 (up to 19 x 20), P at 41,320, prf at 41,340, root at 41,372;
+  41,392 B used. The declared depth is 64 KiB because the memory primitive takes a power-of-two address.
+- Ports: in `start, bIn(4), loadEn, loadData(8), rdLevel(5), rdIdx(10), rdByte(5)`; out `busy, done,
+  stage(6), pLo/pMid/pHi, rootLo/rootMid/rootHi (pk = P || root), rdData(8)`. Read port (idle only):
+  rdLevel 0..10 = node (level, idx), 11 = surrogate, 12 = P, 13 = prf, 14 = root; a few cycles of latency.
+
+## Tests run
+`Tests/PQC/KeygenHWJIT.lean`, exe `pqc-keygen-hw-jit-test` (seed 0x80..0x9f), run with
+`kjob lake exe pqc-keygen-hw-jit-test` at commit a6bb2bb4d. Every kept node of every level, the
+surrogates, P, prf and root are read through the port and compared with the reference:
+
+```
+=== keygenHW (JIT) vs the reference keygen S b ===
+  ✓ b=1: 150519 cycles; pk=c406d6ae2b69… (= ref) pk:true kept nodes:3 true surrogates:19 true P:true prf:true root:true
+  ✓ b=2: 297433 cycles; pk=232d9b60681a… (= ref) pk:true kept nodes:7 true surrogates:18 true P:true prf:true root:true
+  ✓ b=3: 591433 cycles; pk=fb3f3a26f973… (= ref) pk:true kept nodes:15 true surrogates:17 true P:true prf:true root:true
+  ✓ control: one bit of S flipped, b=2: 297433 cycles; pk=52bd157b1377… (= ref) pk:true kept nodes:7 true surrogates:18 true P:true prf:true root:true
+  ✓ control: the reference pk of the flipped S differs from the unflipped one
+  ✓ control: the hardware pk of the flipped S differs from the reference pk of S
+  ✓ reset mid-run (busy true -> false), then a clean run b=2: 297433 cycles; pk=232d9b60681a… (= ref) pk:true kept nodes:7 true surrogates:18 true P:true prf:true root:true
+ALL PASS
+```
+The run took about 25 minutes wall clock (JIT), so it is NOT registered in `.github/workflows/ip-tests.yml`.
+
+## Cycles
+Measured: b=1 150,519; b=2 297,433; b=3 591,433. Differences are about 73.5 k cycles per added leaf
+(unit 1: 73,371 per wotsPk, plus loop overhead, plus the tree nodes). Arithmetic, not measured:
+cycles ~ 73.5 k x 2^b + a small term (key derivation, 2^b - 1 node hashes, up to 19 fold hashes);
+b = 10 is about 75 M cycles. Full b = 10 was not run. Clock frequency not measured.
+
+## Verilog
+`Tests/PQC/KeygenHWVerilog.lean` (`kjob lake build Tests.PQC.KeygenHWVerilog`) writes `/tmp/pqc_keygen_hw.sv`:
+81,536 bytes, 2,139 lines, 3 modules. It holds two arrays: scratch `[0:1023]` and `kept` `[0:65535]`
+(kept is a single inferred array). DRC010 warns that `busy` is combinational.
+
+## Not done
+No RTL (Icarus) simulation; no signer; no FPGA fit (the 64 KiB kept array vs Tang20K BSRAM is not checked);
+no sponge change; b = 4..10 not run; no CI registration (run time).
