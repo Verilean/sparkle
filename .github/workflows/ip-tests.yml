@@ -66,6 +66,7 @@ jobs:
               cuda-sim-test cuda-intra-cosim smt-bmc-test
               shl-width-test
               map-not-eq-test
+              struct-field-dup-test
 
           - group: bus
             exes: >-

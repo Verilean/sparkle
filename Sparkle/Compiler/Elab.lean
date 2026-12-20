@@ -2426,7 +2426,20 @@ mutual
       -- and routing them through here inlines the field's whole expression
       -- instead of emitting a slice, which blows the heartbeat budget on the
       -- BLS12-381 Fp12/G2 records.
-      if idx >= 2 then
+      --
+      -- Fields 0/1 of a record with three or more fields read from a call of a
+      -- PLAIN function take this path too.  The fall-through would translate
+      -- the whole call (`eStruct`) as a sub-module instance and read the field
+      -- off its port, while the fields ≥ 2 of the same call are inlined here:
+      -- one call, two copies of the callee's registers/memories.
+      let plainCallWide : Bool ←
+        match recArg.getAppFn.constName?, eReduced.getAppFn.constName? with
+        | some _, some ctorName =>
+          match (← CompilerM.liftMetaM Lean.getEnv).find? ctorName with
+          | some (.ctorInfo ci) => pure (ci.numFields ≥ 3 ∧ sName != ``Prod)
+          | _ => pure false
+        | _, _ => pure false
+      if idx >= 2 || plainCallWide then
         if let some ctorName := eReduced.getAppFn.constName? then
           if let some (.ctorInfo ci) := (← CompilerM.liftMetaM Lean.getEnv).find? ctorName then
             let ctorArgs := eReduced.getAppArgs
@@ -2513,11 +2526,29 @@ mutual
 
     | .letE name type value body _ => do
       -- For any let binding, just use normal let handling
-      let isHW ← try
+      let isHW0 ← try
         let _ ← inferHWTypeFromSignal type
         pure true
       catch _ =>
         pure false
+      -- A record-typed `let r := f …` of a PLAIN (not `@[hardware_module]`)
+      -- function is not one wire: translating it eagerly inlines the call
+      -- (its `Frame.mk` cannot become a wire), then falls back to
+      -- synthesising `f` as a sub-module instance — a dead second copy of
+      -- every register/memory of `f`, next to the copy each field read
+      -- (`r.field`, handled by the projection arm) inlines.  Bind it as a
+      -- logic let instead, so the fields are the only consumers.
+      let isPlainRecordCall ← do
+        if !isHW0 || value.isFVar then pure false
+        else CompilerM.liftMetaM do
+          let env ← getEnv
+          let ty ← whnf type
+          match ty.getAppFn.constName?, value.getAppFn.constName? with
+          | some sn, some fn =>
+            pure ((Lean.isStructure env sn) && sn != ``Prod && !sn.toString.endsWith "Signal"
+              && !Sparkle.Compiler.isHardwareModule env fn)
+          | _, _ => pure false
+      let isHW := isHW0 && !isPlainRecordCall
 
       if isHW then
         -- Hardware let: translate value to wire.
