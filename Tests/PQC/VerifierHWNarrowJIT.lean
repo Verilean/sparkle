@@ -30,12 +30,12 @@ namespace Sparkle.Tests.PQC.VerifierHWNarrowJIT
 
 set_option maxRecDepth 200000
 
-def verifierHWTop (start : Signal defaultDomain Bool) (loadEn : Signal defaultDomain Bool)
+def verifierHWNarrowTop (start : Signal defaultDomain Bool) (loadEn : Signal defaultDomain Bool)
     (loadAddr : Signal defaultDomain (BitVec 13)) (loadData : Signal defaultDomain (BitVec 8)) :
     Sparkle.IP.PQC.VerifierHWNarrow.VerifierOut defaultDomain :=
   Sparkle.IP.PQC.VerifierHWNarrow.verifierHWNarrow start loadEn loadAddr loadData
 
-#sim verifierHWTop
+#sim verifierHWNarrowTop
 
 /-- The intermediate node values the reference computes: M after FORS, then after each layer
     while the layer verifies. -/
@@ -106,7 +106,7 @@ def flipLast (sig : Bytes) : Bytes := sig.dropLast ++ [sig.getLastD 0 ^^^ 1]
 
 def main : IO UInt32 := do
   IO.println "=== verifierHW (JIT) vs the reference verify ==="
-  let sim ← verifierHWTop.Sim.load
+  let sim ← verifierHWNarrowTop.Sim.load
   let h := sim.handle
   JIT.reset h
   let cases : List (String × Bytes × Bytes × Bytes) :=
@@ -147,7 +147,7 @@ def main : IO UInt32 := do
 
 def mainFoundry : IO UInt32 := do
   IO.println "=== verifierHW (JIT) on the ten Foundry vectors vs the reference verify ==="
-  let sim ← verifierHWTop.Sim.load
+  let sim ← verifierHWNarrowTop.Sim.load
   let h := sim.handle
   JIT.reset h
   let vs := Sparkle.Tests.PQC.FoundryVectors.vectors
