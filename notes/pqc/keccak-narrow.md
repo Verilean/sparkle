@@ -109,7 +109,7 @@ Same port names and widths as `keccakF1600HW`: `start`, `in0..in24` (64 bit) in;
 - **Back to back:** two calls with any gap, including none, give each call its own full result; nothing from
   the previous call leaks (rings are overwritten by the load and the prep pass).
 
-## 6. Size estimate (from the structure; to be replaced by the yosys run)
+## 6. Size estimate (from the structure; the yosys result is in fit-report.md: 5,594 LUT4, 3,444 FF)
 
 - State: 3,372 FF (section 3).
 - Round logic: lane window xor3 (theta) 25 x 16 = 400 LUT; chi 400 LUT (+16 iota); parity trees from the chi
@@ -134,3 +134,14 @@ permutation c:
 Absorb/squeeze loading, control and transfer are not included, and the 100 ms / 1 s targets stay unmet by
 this core alone (the contract's other adjustments - higher clock, several cores - are separate). The point
 of this candidate is only whether a smaller core routes.
+
+## 8. Tests (all pass)
+
+- `kjob lake exe keccakf-narrow-jit-test`: 19 states (zero, all ones, one bit per lane, 0..24, the Keccak-256 blocks
+  of "" and "abc", chained, slice-boundary patterns, 10 seeded random) equal to `keccakF`, to `keccakF1600HW` run in
+  the same process, and the two digests' first lanes; fixed latency 101 (baseline 25); done once; stable; back to back
+  with three gap schedules; start while busy ignored at nine offsets; reset after 2, 5, 40, 100 and 101 cycles; the
+  harness' negative controls.
+- Icarus (pinned flake, iverilog 12): `scripts/pqc/rtl_sim/keccak_narrow.sh` with an independent Python permutation
+  (checked against hashlib SHA3-256 and the Keccak-256 empty-string digest): 21 vectors back to back, start while
+  busy, reset mid-run. A mutated rotation in the RTL is flagged (negative control).

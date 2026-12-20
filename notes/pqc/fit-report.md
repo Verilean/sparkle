@@ -76,3 +76,58 @@ Proposed order:
 2. Measure it with `--no-route` (resources, placement Fmax), then a 15-minute router2 cap; extend only
    if overuse falls.
 3. Only if it routes: sponge + core, then the board top, same settings.
+
+## Narrow candidate: slice-parallel, 16 slices per cycle (built and measured)
+
+Candidate, unapproved: `IP/Crypto/Keccak256Narrow.lean` (design and contract: notes/pqc/keccak-narrow.md;
+baseline `keccakF1600HW` unchanged). 101 cycles per permutation (baseline 25). It matches the Lean
+reference and the baseline core in JIT and the generated Verilog in Icarus (list in the note's test section);
+this section is only the physical screening.
+
+Conditions as above: yosys 0.55 `synth_gowin -top core_wrap` (pinned flake), nextpnr-himbaechel 0.11.1
+(`nix-next`), GW2AR-LV18QN88C8/I7, 13.5 MHz, 8 threads, seed 1, `--router router2`. The wrapper
+`scripts/pqc/fit/core_wrap.v` (+ `core.cst`) is **re-created from the description** (LFSR inputs, parity of all
+outputs; the earlier wrapper file was not available in this checkout), so it is checked against the baseline
+(next table).
+
+Resources (yosys, same wrapper for both; baseline = `keccakF1600HW` regenerated and run through the same flow):
+
+| design | LUT4 (yosys) | MUX2 | FF | note |
+|---|---|---|---|---|
+| baseline core, this wrapper | 6,428 | 2,022 | 1,680 | the earlier table has 6,448 LUT4-eq, 1,671 FF: the wrapper is equivalent |
+| narrow candidate, this wrapper | 5,594 (nextpnr: 5,610, 27 % of 20,736) | 2,144 | 3,444 (22 % of 15,552) | -13 % LUT, 2.05x FF; no BSRAM |
+
+The saving in logic is small: the ring needs a 3-way input select on every state bit (load / last-cycle new data /
+rotate, plus hold as a clock enable). Flip-flops roughly double (state + the new-state collectors).
+
+Placement (`--no-route`, 38 s): done, Fmax estimate **71.8 MHz** (PASS at 13.5 MHz). Not comparable to the
+98 to 104 MHz in the baseline row (that was nextpnr 0.9; no 0.11.1 placement Fmax was recorded for the baseline).
+
+Routing, 0.11.1 router2, 900 s cap (`timeout 900`), one run, not extended:
+
+| iteration | 1 | 5 | 10 | 26 | 50 | 100 | 150 | 200 | 300 | 400 | 419 (last) |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| overused wires | 8,041 | 1,027 | 810 | 727 | 457 | 265 | 283 | 269 | 202 | 115 | 171 |
+
+Result: **not routed**, exit 124 after 900 s, 419 iterations, lowest overuse 106 (iteration 401), 171 at the last
+iteration. No routed Fmax. The overuse fell steadily with noise (not flat) but did not reach zero in the cap. For
+comparison the baseline core under the same tool and router: 2,609 at iteration 26, 1,213 at 100, flat 1.1k to 1.3k
+at 60 minutes (table above); this candidate had 727 at 26 and 265 at 100.
+
+Reading: with this seed, toolchain and a 15-minute cap, the narrow core came much closer (about 5x fewer overused
+wires at the same iteration, about 7x at the end of 15 minutes (171 against 1,203 at the end of the baseline's 60 minutes)) but did not finish. That is not
+a proof either way: one seed, one cap, the diagnosis wrapper, and the baseline's 15-minute and 60-minute numbers come
+from different runs. The next step, if any, is a decision for the parent: a longer cap on this same netlist, or the
+32-slice variant, or a cheaper register input select; none was run.
+
+Record (files under the Job's report directory, not in the source tree): `narrow/pqc_keccak_narrow.sv`,
+`narrow/fit/{core_wrap.v,core.cst,core.json,yosys.log,stat.txt,nextpnr_noroute.log,nextpnr_route.log,route.result,run_route.sh}`,
+`narrow/baseline_same_wrapper/`.
+
+| file | sha256 |
+|---|---|
+| generated RTL (`keccakNarrowTop`, from commit b8cc05ca2) | 50dfb072d61483460c16f1e483446dc34e35e74e4ef8a21c9fb6988f46c55bf8 |
+| wrapper `core_wrap.v` | 71e13004af05ca37607d685897462e317d877d55905274136537d18936769e48 |
+| netlist `core.json` (yosys 0.55) | 1d523c872cb625ff225c81648201a0af4ae0942504f0e1edd4fee110a149e588 |
+| baseline RTL (regenerated, same wrapper) | f0d33fa5b8b176cddd023331272202f77aa62ec480334578b227bdee9622ae32 |
+| baseline netlist | ff9de33fcc316bd8288ef3612255ec364633047ebe712c47866a7cd0775e6a45 |
