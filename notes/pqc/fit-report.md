@@ -196,3 +196,67 @@ Record (under the Job's report directory, not in the tree): `sponge/pqc_sponge_n
 | netlist `sponge.json` (yosys 0.55) | 189260533aaaff7b75f3f02536e47d9cebe6d94b9f5fe0cb2578cc3e5a7ee425 |
 
 Next: the board top (verifier + frame + UARTs) on `VerifierHWNarrow`, same settings.
+
+## Board top on the narrow core (UART RX -> framed verifier -> UART TX, real pins)
+
+Built: `IP/PQC/VerifierFrameNarrow.lean`, `BoardTopNarrow.lean`, `Tests/PQC/PqcBoardNarrowVerilog.lean`,
+`fpga/tangNano20k/pqc_narrow_top.v` and `pqc_narrow_build.sh`, all generated from the baseline board files
+(imported unchanged from branch pqc/sponge-hw: `BoardTop.lean`, `PqcBoardVerilog.lean`, `pqc_top.v`, `pqc_build.sh`,
+`pqc.cst`) by `scripts/pqc/gen_verifier_frame.py` (exact text substitution; the core becomes `verifierHWNarrow`).
+Same three-Sparkle-tops structure (frame, UART RX, UART TX wired in the wrapper). The datapath appears once:
+the generated frame module holds one `wKeccakNarrow` definition and one instance, yosys reports 4 DPB (the single
+8 KiB memory) and one flat top.
+
+Functional (JIT, `kjob lake exe pqc-verifier-frame-narrow-jit-test`, ALL PASS): the frame cases of
+`VerifierFrameJIT` (official vectors, flipped bit, reversed message, digit sum 376, root-bit key, length 6851/6853/0,
+unknown cmd, KEYGEN/SIGN not in hardware, output stall, next command during Compute/Respond/Clear, reset in
+Receive/Compute/Respond) plus the ten Foundry vectors (accept) and one with the last signature bit flipped (reject).
+Cycles per accepted VERIFY: receive 6,856, compute 212,568, respond 8 (baseline compute was 142,648 for the
+verifier alone; early rejects 48,278 and 101,858). 13.5 MHz: about 15.7 ms compute plus about 0.6 s of UART
+receive at 115200 baud for 6,856 bytes. Total 5,234,761 simulated cycles.
+
+Physical, conditions as above (yosys 0.55 `synth_gowin -top pqc_narrow_top`, nextpnr-himbaechel 0.11.1,
+GW2AR-LV18QN88C8/I7, GW2A-18C, 13.5 MHz, 8 threads, seed 1, `--router router2`), with the real pins `pqc.cst`
+(no diagnosis wrapper):
+
+| design | LUT4 | MUX2 (5+6+7+8) | FF | BSRAM | placement Fmax | routing |
+|---|---|---|---|---|---|---|
+| baseline board top (verifier, frame, UARTs) | 12.4k (60 %) | 1.7k | 1.6k | n/a | n/a | not completed (0.9 router1, 4 h, about 5.6k overused) |
+| sponge + narrow core (wrapper) | 9,895 (47 %) | 4,840 | 5,082 | 0 | 66.96 MHz | routed, 184 s |
+| **board top, narrow core** | **11,584 (nextpnr counts 11,964 = 57 %, ALU 380)** | 4,995 | 6,065 (39 %) | 4 / 46 | 58.38 MHz (`--no-route`) | **routed, 206 s wall, 52 iterations, 62.10 MHz routed** |
+
+(The baseline row is the figure in the first table; its LUT count is not directly comparable with the 4-input
+count here, which separates ALU and MUX2.)
+
+Overused wires by iteration (router2, one run, `timeout 900` not reached): 1: 15,114; 5: 467; 10: 173; 20: 94;
+30: 25; 40: 8; 50: 3; 52: 0. Exit 0. Router2 time 37.5 s.
+
+Pinned board flow (`pqc_narrow_build.sh`: yosys 0.55, nextpnr 0.9 with its default router, apycula 0.28,
+timing gate at 13.5 MHz), one run, `timeout 3600`: **failed in placement after 406 s** (exit 255): `ERROR: Unable
+to find legal placement for cell 'u_frame._tmp_a_1078_DFFRE_Q_159_D_LUT4_F_I2_MUX2_LUT8_O' of type 'MUX2_LUT8'
+after 66372482 attempts`. No routing, no timing gate result, no bitstream from the pinned flow. Same yosys netlist
+as the 0.11.1 run (sha256 below). Not retried (the brief allows one run); the message suggests a placer
+legalisation limit for MUX2_LUT8 in nextpnr 0.9, not an overflow (62 MUX2_LUT8 of 2,592; LUT4 57 %). Hypothesis only.
+
+A bitstream was packed from the 0.11.1 routed result with apycula 0.35 `gowin_pack -d GW2A-18C` (**not** the pinned
+flow, timing gate of the 0.11.1 report only: 62.10 MHz, PASS at 13.50 MHz). Not flashed, not tested on a board.
+
+Reading: with this seed and these tools, the narrow-core board top (57 % LUT) routes in 3.5 minutes with the real pins
+where the baseline top did not route in 4 h (different router and tool version, so not a like-for-like speed
+comparison). The pinned 0.9 board flow does not currently place it, so there is no pinned-flow bitstream yet;
+the flow decision (accept 0.11.1 for the board, or find a 0.9 placement workaround) is open. Functional checks are JIT only; no RTL
+simulation of the board top and no hardware run.
+
+Record (outside the tree, Job report directory `board/`): `build/pqc_narrow_{frame,uart_rx,uart_tx}.v`, `pqc_narrow_top.v`,
+`pqc.cst`, `yosys.log`, `pqc_narrow.json`, `nextpnr_noroute.log`, `nextpnr_route1.log`, `routed1.json`, `run_pnr.sh`,
+`pinned_flow.log`, `build/pqc_narrow_pnr.log`, `pqc_narrow_0111.fs`, `frame_narrow_jit.log`.
+
+| file | sha256 |
+|---|---|
+| `pqc_narrow_frame.v` | b8fa14b39184d950784fec74ba33dd54fde0b30b7c683d49afc807827ddd3b57 |
+| `pqc_narrow_uart_rx.v` | cbbf4041b7a824c8378591712f47780ad34d12221847123cedcf934099e4a4a5 |
+| `pqc_narrow_uart_tx.v` | 6327afd42639dc54f80bc7d67132bffdcd7a02e7dbc1110d10a661484f53f4a6 |
+| `pqc_narrow_top.v` | 437267b6e98d14fe0e67cdc23b3d43344c432afffe878200082ea15807396a40 |
+| netlist `pqc_narrow.json` (yosys 0.55) | 5f8d5a2b391c763c36025cd430c87c52224a571a21aeb8e67b92a4398cceed2c |
+| routed `routed1.json` (0.11.1) | dc7d7265d922d4586a4804d92c95f980a9144e136f9124f8add7a4dc399d11ce |
+| bitstream `pqc_narrow_0111.fs` (0.11.1 + apycula 0.35, not the pinned flow, not flashed) | 644bbd9ef9849a4a0ebff27db98622794150d668bfb60d36c660abc30468c5bb |
