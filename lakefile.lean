@@ -2492,3 +2492,8 @@ lean_exe «pqc-hash-kat-test» where
 lean_exe «pqc-leansphincs-ref-test» where
   root := `Tests.Drivers.PqcLeanSphincsRefMain
   supportInterpreter := true
+
+-- leanSPHINCS: the byte-streaming sponge HW (IP.PQC.SpongeHW) against the pure sponge (JIT).
+lean_exe «pqc-sponge-hw-jit-test» where
+  root := `Tests.Drivers.PqcSpongeHWJITMain
+  supportInterpreter := true
