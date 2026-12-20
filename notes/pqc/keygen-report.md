@@ -186,8 +186,8 @@ build `/nix/store/49sr1m6qw81ja2hzlva163qlvj5vqmnq-iverilog-12.0` put on PATH, a
 - `run_wots.sh` (8 cases): ALL PASS, 119,959 cycles per case (= JIT), 4 m 42 s.
 - `run_keygen.sh ... 2` (b=1, b=2, flipped-S control, reset mid-run): ALL PASS, 245,519 / 485,685 / 485,685 / 485,685 cycles
   (= JIT), 0 bad bytes over 25 and 28 entries, 7 m 30 s.
-- sha256: `pqc_wots_hw_narrow.sv` (88,676 B, 2,334 lines) 43bb9a7a2d0397c9bfa6b3faa56f75880168fc2b66f2171f7d8f72ab79954bc9;
-  `pqc_keygen_hw_narrow.sv` (102,663 B, 2,584 lines) 797f8fc8861ebf2e92914f10eb1e78c7f1acb83f30098265dde81bb11e7dd4c5.
+- sha256: `pqc_wots_hw_narrow.sv` (88,664 B, 2,334 lines) 43bb9a7a2d0397c9bfa6b3faa56f75880168fc2b66f2171f7d8f72ab79954bc9;
+  `pqc_keygen_hw_narrow.sv` (102,651 B, 2,584 lines) 797f8fc8861ebf2e92914f10eb1e78c7f1acb83f30098265dde81bb11e7dd4c5.
   The negative controls of the benches (`BENCH_EXPECT_MUTATE=1`) were not re-run; the scripts are the ones already
   checked, only the cycle table differs.
 
