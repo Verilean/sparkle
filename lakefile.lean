@@ -2476,3 +2476,25 @@ lean_lib «Tests.Gaa.MethodsRules» where
 
 lean_lib «Tests.Gaa.RulesDoShareVed» where
   roots := #[`Tests.Gaa.RulesDoShareVed]
+
+-- leanSPHINCS (notes/pqc/contract.md): SHAKE256 / sponge and the reference transcription.
+lean_lib «IP.PQC» where
+  globs := #[.submodules `IP.PQC]
+
+-- leanSPHINCS (notes/pqc/contract.md): pure SHAKE256 / Keccak-256 sponge against the official
+-- known answers (lean-sphincs 8cc0d760, formal/Tests/Vectors.lean), with mutated controls.
+lean_exe «pqc-hash-kat-test» where
+  root := `Tests.Drivers.PqcHashKatMain
+  supportInterpreter := true
+
+-- leanSPHINCS reference transcription on the official vectors (formal/Tests/Spec.lean at
+-- lean-sphincs 8cc0d760); `full` also runs Standard keygen + sign and compares all bytes.
+lean_exe «pqc-leansphincs-ref-test» where
+  root := `Tests.Drivers.PqcLeanSphincsRefMain
+  supportInterpreter := true
+
+-- leanSPHINCS: the reference on the ten valid vectors of the official Foundry test (each also
+-- with a one-bit-flip control).
+lean_exe «pqc-foundry-vectors-test» where
+  root := `Tests.Drivers.PqcFoundryVectorsMain
+  supportInterpreter := true
