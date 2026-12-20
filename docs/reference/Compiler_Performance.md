@@ -8,6 +8,123 @@ short on theory so a future maintainer can pattern-match.
 
 ---
 
+## What a user waits for: measured baseline and proposed budgets
+
+Status: measured baseline and **proposed** budgets (Issue sparkle-performance-contract). The numbers
+below are measurements on one machine; they are not guarantees for every design, and nothing here
+claims linear scaling in general.
+
+The waits are separate budgets, measured separately:
+
+| wait | what it covers | where measured |
+|---|---|---|
+| cold setup | toolchain, dependencies, the first `lake build` of Sparkle and of a user project | docs/research/BuildAndCI.md §3 (GitHub runner, 4 vCPU / 15 GB, revision 2bcf256b, one sample) |
+| warm edit | rebuild after a one-line edit of the user's circuit | same |
+| Verilog generation, by design size | elaborating the user's definition, Sparkle's synthesis (`synthesizeHierarchical`), optimisation, emission | this section |
+| proofs | `#ved_*` and other proof tools | separate budget, docs/research/BuildAndCI.md |
+| place and route | yosys / nextpnr | separate budget, e.g. notes/tang20k/fit-report.md |
+
+### Cold setup and warm edit (older revision, quoted)
+
+From docs/research/BuildAndCI.md §3, revision 2bcf256b, one sample each:
+
+- cold `lake build` of Sparkle 83–84 s, peak RSS 1.8 GB;
+- a user project depending on Sparkle, cold, 86–96 s, 1.8 GB;
+- a one-line edit of the user's circuit, rebuilt, 2.2–2.6 s, 1.6 GB.
+
+These are from an older revision and a different machine than the table below; they are quoted, not
+re-measured here.
+
+### Verilog generation vs. design size (measured)
+
+- **Probe:** `scripts/ci/mesh_probe.py`, an N × N mesh of processing elements (PEs). Each PE is a
+  32-bit multiply–add with 2 registers.
+- **Runner:** `scripts/perf/run_scale.py`. Each run is one fresh `lake env lean` process.
+- **Setup:** revision aeec1b6a (main 5818b146 plus the probe's statistics), node mkvs-dell, 4 CPUs,
+  Lean 4.36.0, 3 repetitions (medians shown; the spread was within ±3 %).
+- **Raw data:** [`perf/scale-aeec1b6a.jsonl`](perf/scale-aeec1b6a.jsonl), one JSON object per run.
+
+**Size is the IR, not the mesh edge.** N is the mesh edge. The circuit size is reported as the
+optimised IR:
+- `ir_nodes`: expression nodes;
+- `ir_refs`: references, i.e. operand edges;
+- `signal_bits`: the total width of declared signals;
+- the bytes of emitted Verilog.
+
+**Columns:**
+- `stages` = synthesis + optimisation + emission, timed inside the probe;
+- `wall` = the whole `lean` process. It includes loading the imports (0.65 s, 1.59 GB alone) and
+  elaborating the user's definition;
+- `RSS` = the peak memory of that process.
+
+| variant | N | PEs | IR nodes | Verilog bytes | stages s | wall s | peak RSS MB |
+|---|---|---|---|---|---|---|---|
+| `rec` (rows built by list recursion) | 16 | 256 | 1,777 | 135,649 | 0.43 | 1.3 | 1,642 |
+| | 32 | 1,024 | 7,137 | 556,357 | 2.9 | 3.8 | 1,663 |
+| | 48 | 2,304 | 16,081 | 1,263,226 | 9.6 | 10.4 | 1,690 |
+| | 64 | 4,096 | 28,609 | 2,270,556 | 24.4 | 25.3 | 1,755 |
+| `inl` (one `let` per PE, PE inlined) | 16 | 256 | 1,823 | 133,166 | 0.53 | 1.6 | 1,707 |
+| | 32 | 1,024 | 7,231 | 539,325 | 3.4 | 7.5 | 1,926 |
+| | 48 | 2,304 | 16,223 | 1,219,357 | 11.2 | 30.5 | 2,403 |
+| | 64 | 4,096 | — (see below) | — | — | 98 | 3,366 |
+| `hw` (PE as a `@[hardware_module]`) | 16 | 256 | 1,864 | 77,812 | 0.44 | 1.8 | 1,762 |
+| | 32 | 1,024 | 7,304 | 316,429 | 2.1 | 10.2 | 2,169 |
+| | 48 | 2,304 | 16,328 | 716,045 | 5.9 | 51.1 | 2,909 |
+| | 64 | 4,096 | 28,882 | 1,286,328 | 13.4 | 181.5 | 4,864 |
+
+**What it shows:**
+- **Sparkle's stages grow faster than the circuit.** From 32 × 32 to 64 × 64 (4 × the PEs, about 4 ×
+  the IR nodes), synthesis time grows 8.9 × for `rec` and 6.8 × for `hw`, about PEs^1.4–1.6 over
+  this range. That is near-linear only for small designs.
+- **For large designs written as one long definition, most of the wait is not Sparkle's synthesis.**
+  At 64 × 64 `hw`, the stages take 13.4 s of a 181.5 s process. The rest is Lean elaborating the
+  user's definition: 8,192 `let`s, each an instance call. `rec`, whose source is short, spends
+  almost all of its time in the stages.
+- **Memory grows with the source more than with the circuit.** `rec` stays at 1.76 GB at 64 × 64,
+  while `hw` reaches 4.9 GB.
+- **`inl` 64 × 64:** this run exposed an optimiser bug that dropped 1,792 live registers (fixed in
+  #237). Its numbers are not shown until it is re-measured with the fix.
+
+**Profile** (`SPARKLE_PROFILE=1`, on another node, so not comparable in absolute time):
+- the type-metadata calls are small: `inferType` 3,332 calls / 27 ms, `whnf` 0 in `inl` 48 × 48;
+- the time is in the register and definition-unfold handlers, whose cost per call grows with design
+  size.
+
+So a general "derive the type metadata once" rework is not indicated by this profile. The next step
+is to find the per-call work that grows with the design (candidates in Elab.lean: whole-subterm
+scans per node, canonical-key construction per `let`), and to measure before changing it.
+
+### Proposed budgets (to be accepted by review)
+
+**Short CI gate** (every PR, minutes):
+- The existing `scripts/ci/gen_linearity.py --small 8 --large 16` stays. It allows time per statement
+  to grow up to 2.5 ×; measured today 1.1–1.35 ×.
+- Add one 32 × 32 run per variant (`rec`, `inl`, `hw`), whose budgets are measured baseline × 1.5:
+  - stages ≤ 4.4 s (`rec`), 5.1 s (`inl`), 3.2 s (`hw`);
+  - peak RSS ≤ 2.5 GB (`rec`), 2.9 GB (`inl`), 3.3 GB (`hw`);
+  - the optimised IR register count equal to the pre-optimisation count (the check that would have
+    caught #237).
+- The factor 1.5 covers runner variation; GitHub runners differ from this node, so the CI gate is
+  calibrated on its first CI run, and this table is updated with those numbers.
+
+**Periodic measurement** (weekly or on demand; about 40 minutes):
+- the full series N = 4 … 64 × 3 variants × 3 repetitions, as above;
+- published as data;
+- a change is flagged if a median grows more than 20 % against the previous run on the same node.
+
+**Goals, not met today:**
+- synthesis time per IR node from 16 × 16 to 64 × 64 within 2 × (today `rec` about 3.5 ×, `hw`
+  about 1.9 ×);
+- the user-definition elaboration at 64 × 64 `hw` under 60 s (today 168 s). That part is Lean's
+  elaboration of the user's source; the proposal is to measure which constructs cost the most
+  before deciding whether Sparkle can help (for example by generating fewer instance calls).
+
+**Not covered:** cold setup on today's main (the quoted numbers are older), proof time,
+place-and-route time, and designs unlike a mesh (deep memories, wide buses: `bus` is in the data
+but not in the table).
+
+---
+
 ## The bottom line
 
 The Sparkle synth pipeline (`translateExprToWire` and its
