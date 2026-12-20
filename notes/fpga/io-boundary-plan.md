@@ -82,8 +82,18 @@ the wrapper: a simulation of the wrapper alone with a small stub for the PLL and
   - POR alone with `LOCK` held high;
   - a button press alone (shorter and longer than 2 cycles) with `LOCK` high and POR expired;
   - all three overlapping.
-- **The template is fixed:** the flip-flops have CE tied high (always enabled) and no set/reset of
-  their own. A variant with an enable or a set/reset pin does not match C4.
+- **The template is fixed.** All its flip-flops are on the SPEC clock and edge, with CE tied high
+  (always enabled). It distinguishes two kinds:
+  - **The two `LOCK` synchroniser flip-flops** are plain: no enable and no set/reset pin of any
+    kind. A `LOCK` stage with a set/reset pin does not match C4.
+  - **The reset output flip-flop** may use a **synchronous** set or reset pin (`DFFS`/`DFFR` and their
+    `E` forms with CE tied high), because synthesis folds one term of the OR into it. It matches only
+    when the whole next-state function, D together with that pin, equals `~LOCK_s2 | POR | button`
+    (see "Synchronous set/reset in C4" below). An asynchronous set or clear (`DFFP`/`DFFC`) or a real
+    enable does not match.
+- **Single drivers.** Every net on a checked path (C1: the IBUF output and both stage outputs; C4:
+  `LOCK` and both of its stage outputs; C2/C3: the bits they resolve) must have exactly one driver.
+  A second driver is an ERROR, whichever cell comes first in the netlist.
 
 **Not claimed:**
 - CDC safety, metastability MTBF or glitch filtering in the analog sense;

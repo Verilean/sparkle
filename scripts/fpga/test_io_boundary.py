@@ -240,6 +240,33 @@ def obuf_two_drivers(b):        # a LUT and the DFF both drive the OBUF input; t
     b.cells[k + "_last"] = b.cells.pop(k)
 
 
+def extra_driver(b, bit):       # a LUT output also drives `bit` (loads unchanged)
+    b.cells["zz_extra"] = {"type": "LUT1", "connections": {"I0": [b.net()], "F": [bit]},
+                           "port_directions": {"I0": "input", "F": "output"}, "parameters": {"INIT": "01"}}
+
+
+def rx_ibuf_two_drivers(b):
+    ib = find(b, lambda c: c["type"] == "IBUF")
+    extra_driver(b, ib["connections"]["O"][0])
+
+
+def rx_stage1_two_drivers(b):
+    ib = find(b, lambda c: c["type"] == "IBUF")
+    s1 = ff_with_d(b, ib["connections"]["O"][0])
+    extra_driver(b, s1["connections"]["Q"][0])
+
+
+def lock_stage1_two_drivers(b):
+    pll = find(b, lambda c: c["type"] == "rPLL")
+    s1 = ff_with_d(b, pll["connections"]["LOCK"][0])
+    extra_driver(b, s1["connections"]["Q"][0])
+
+
+def lock_two_drivers(b):
+    pll = find(b, lambda c: c["type"] == "rPLL")
+    extra_driver(b, pll["connections"]["LOCK"][0])
+
+
 def unknown_cell(b):
     ob = find(b, lambda c: c["type"] == "OBUF")
     src = find(b, lambda c: c["connections"].get("Q") == ob["connections"]["I"])
@@ -266,6 +293,10 @@ CASES = [
     ("C4 reset flip-flop with an asynchronous preset", mutate(reset_ff_async_preset), {"C4": "FAIL"}),
     ("unknown cell on a path -> UNKNOWN", mutate(unknown_cell), {"C2": "UNKNOWN"}),
     ("two drivers on the OBUF input (LUT + DFF, DFF last) -> ERROR", mutate(obuf_two_drivers), {"C2": "ERROR"}),
+    ("two drivers on the RX IBUF output -> ERROR", mutate(rx_ibuf_two_drivers), {"C1": "ERROR"}),
+    ("two drivers on RX stage 1 Q -> ERROR", mutate(rx_stage1_two_drivers), {"C1": "ERROR"}),
+    ("two drivers on LOCK -> ERROR", mutate(lock_two_drivers), {"C4": "ERROR"}),
+    ("two drivers on LOCK stage 1 Q -> ERROR", mutate(lock_stage1_two_drivers), {"C4": "ERROR"}),
 ]
 
 

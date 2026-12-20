@@ -103,12 +103,22 @@ def ff_controls(c):
     return [b for pin in FF_CONTROL for b in c["connections"].get(pin, [])]
 
 
+def sole(nl, bit, cell, pin):
+    """Require `bit` to have exactly one driver, `cell`.`pin`. A second driver raises LookupError
+    (via `_Drivers.get`), so the rule reports ERROR; a different single driver is also an ERROR."""
+    d = nl.driver.get(bit)
+    if d is None or d[2] is not cell or d[1] != pin:
+        raise LookupError(f"bit {bit} is not driven only by {cell['type'] if cell else '?'}.{pin}")
+
+
 def check_c1(nl, pin, clk_bit, edge, sync_net=None):
     pb = nl.port_bit(pin)
+    nl.driver.get(pb)                      # the pin itself must have a single driver
     loads = nl.loads.get(pb, [])
     if len(loads) != 1 or loads[0][2] is None or loads[0][2]["type"] != "IBUF":
         return "FAIL", f"{pin}: pin does not go to exactly one IBUF ({[l[2]['type'] if l[2] else l[0] for l in loads]})"
     ib = loads[0][2]["connections"]["O"][0]
+    sole(nl, ib, loads[0][2], "O")
     stages, cur = [], ib
     for k in (1, 2):
         ls = nl.loads.get(cur, [])
@@ -123,6 +133,7 @@ def check_c1(nl, pin, clk_bit, edge, sync_net=None):
             return "FAIL", f"{pin}: stage {k} ({c['type']}) is not on the SPEC clock/edge"
         stages.append(c)
         cur = c["connections"]["Q"][0]
+        sole(nl, cur, c, "Q")
     raw = {ib, stages[0]["connections"]["Q"][0]}
     for k, c in enumerate(stages, 1):
         if raw & set(ff_controls(c)):
@@ -182,6 +193,7 @@ def synced(nl, src, clk_bit, edge):
         return False
     for _, _, c1 in l1:
         q1 = c1["connections"]["Q"][0]
+        sole(nl, q1, c1, "Q")
         l2 = nl.loads.get(q1, [])
         if not l2 or any(c is None or c["type"] not in FF_TYPES or p != "D" or not ff_clock_ok(c, clk_bit, edge)
                          for _, p, c in l2):
@@ -268,6 +280,7 @@ def check_c4(nl, spec, clk_bit, edge):
     if len(plls) != 1:
         raise LookupError(f"expected one {spec.get('pll_type', 'rPLL')}, found {len(plls)}")
     lock = plls[0]["connections"]["LOCK"][0]
+    sole(nl, lock, plls[0], "LOCK")
     if not nl.loads.get(lock):
         return "FAIL", "LOCK is unused"
     rbit = nl.net_bit(spec["reset_net"])
@@ -290,6 +303,7 @@ def check_c4(nl, spec, clk_bit, edge):
         if len(ff) != 1 or not plain_ff(ff[0]) or not ff_clock_ok(ff[0], clk_bit, edge):
             return "FAIL", f"LOCK stage {k} is missing, not plain, or not on the SPEC clock"
         cur = ff[0]["connections"]["Q"][0]
+        sole(nl, cur, ff[0], "Q")
         q.append(cur)
     por = nl.net_bit(spec["por_net"])
     btn = nl.net_bit(spec["button_sync_net"])
