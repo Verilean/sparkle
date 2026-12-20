@@ -30,7 +30,7 @@ M is compared with the reference (`forsPkFromSig`, `verifyLayer`) after FORS and
 module elaboration 1.9 s (IP.PQC.VerifierHW itself builds in ~30 s); whole `lake build` wall 19 s, peak RSS 1.66 GB (`time -v`, includes the lake process tree); output `/tmp/pqc_verifier_hw.sv` 80,942 bytes / 2,036 lines, 3 modules (Keccak round constants, wKeccakF, verifierTop), 8192x8 memory inferred.
 
 ## Remaining
-- Framed stream layer (contract §5.1: cmd/len/status, VERIFY only) is not done.
+- Framed stream layer: added afterwards, see the section below.
 - RTL simulation: done afterwards on the host with Icarus Verilog 13.0 (unpinned), `scripts/pqc/rtl_sim/run.sh` on the
   generated `verifierTop`: accept_std / accept_high accept=1, reject_reversed / reject_flip / reject_sum376 /
   reject_rootbit accept=0, all PASS; cycle counts equal the JIT counts + 1 (the test bench's start cycle):

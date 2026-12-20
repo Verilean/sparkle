@@ -22,11 +22,11 @@ namespace Sparkle.Tests.PQC.VerifierFrameJIT
 
 set_option maxRecDepth 200000
 
-def top (inValid : Signal defaultDomain Bool) (inData : Signal defaultDomain (BitVec 8))
+def verifierFrameTop (inValid : Signal defaultDomain Bool) (inData : Signal defaultDomain (BitVec 8))
     (outReady : Signal defaultDomain Bool) : Sparkle.IP.PQC.VerifierFrame.FrameOut defaultDomain :=
   Sparkle.IP.PQC.VerifierFrame.verifierFrame inValid inData outReady
 
-#sim top
+#sim verifierFrameTop
 
 structure Obs where
   ready : Bool
@@ -165,7 +165,7 @@ def flipLast (sig : Bytes) : Bytes := sig.dropLast ++ [sig.getLastD 0 ^^^ 1]
 
 def main : IO UInt32 := do
   IO.println "=== verifierFrame (JIT): framed VERIFY stream on the official vectors ==="
-  let sim ← top.Sim.load
+  let sim ← verifierFrameTop.Sim.load
   let h := sim.handle
   JIT.reset h
   let e : Env := { h, errs := ← IO.mkRef [], cyc := ← IO.mkRef 0, dones := ← IO.mkRef 0, stall := ← IO.mkRef none }
