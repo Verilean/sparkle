@@ -24,7 +24,7 @@
   the store commits to DRAM (one cycle after EXWB), the load that
   immediately follows reads the just-stored value via this path.
 
-  Reference: docs/RV32_Architecture_Status.md §2.3 fourth bullet
+  Reference: docs/architecture/RV32_Architecture_Status.md §2.3 fourth bullet
   ("Store-to-load forwarding under PTW: while pendingWriteEn, a
   load to the same word reads pendingWriteData, not stale DRAM").
   Note that pendingWriteEn is a separate path (AMO writeback) and

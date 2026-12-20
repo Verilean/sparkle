@@ -26,7 +26,7 @@
     * `fetchInDRAMPure` is bit-31 of whichever address is selected.
     * `finalImemRdataPure` reduces to the two basic cases by `rfl`.
 
-  Reference: `docs/RV32_Architecture_Status.md` §1.1 (memory map).
+  Reference: `docs/architecture/RV32_Architecture_Status.md` §1.1 (memory map).
 -/
 
 import Sparkle

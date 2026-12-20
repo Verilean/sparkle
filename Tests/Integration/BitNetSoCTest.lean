@@ -22,7 +22,7 @@
   pre-existing issue: `rv32-jit-loop-test` shows the CPU stuck at
   `PC = 0x00000000` even with the known-good `firmware/firmware.hex`,
   and independently of any BitNet wiring. That issue is tracked in
-  `docs/TODO.md` and is out of scope for Level 1a. Once it's fixed,
+  `docs/known-issues/TODO.md` and is out of scope for Level 1a. Once it's fixed,
   this test will be extended to load `firmware/bitnet_smoke/firmware.hex`,
   run the SoC, and assert the expected UART PASS marker sequence.
 
@@ -151,7 +151,7 @@ def main : IO UInt32 := do
     IO.println "Next step: end-to-end boot + firmware execution via the"
     IO.println "Signal DSL SoC JIT. This is currently blocked on a pre-"
     IO.println "existing PC-stuck-at-0 issue in rv32-jit-loop-test — tracked"
-    IO.println "in docs/TODO.md, independent of BitNet."
+    IO.println "in docs/known-issues/TODO.md, independent of BitNet."
     return 0
   else
     IO.println "❌ BitNet SoC Level-1a: one or more axes failed"

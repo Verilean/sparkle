@@ -1,7 +1,7 @@
 /-
   RV32 regfile-write suppression on trap — partial invariant A
 
-  Builds toward invariant A from `docs/RV32_Architecture_Status.md`
+  Builds toward invariant A from `docs/architecture/RV32_Architecture_Status.md`
   §2.2:
 
       "If kernel at PC P has r[i] = v and runs into a trap+ISR

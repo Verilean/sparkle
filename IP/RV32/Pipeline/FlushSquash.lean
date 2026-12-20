@@ -1,7 +1,7 @@
 /-
   RV32 IDEX flush/squash — sequential invariant (LTL-style)
 
-  This is invariant B from `docs/RV32_Architecture_Status.md` §2.2:
+  This is invariant B from `docs/architecture/RV32_Architecture_Status.md` §2.2:
 
       "When mret commits at cycle N, the IDEX inst at cycle N+1 is
        squashed-NOP and writes no state."

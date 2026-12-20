@@ -22,7 +22,7 @@
 
   v1 scope: single module, exactly ONE register, output = that
   register, all inputs `BitVec`-typed signals.  Same interactive-run
-  caveat as `#verify_eq` (docs/KnownIssues.md Issue 2).
+  caveat as `#verify_eq` (docs/known-issues/KnownIssues.md Issue 2).
 -/
 
 import Lean

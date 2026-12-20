@@ -14,7 +14,7 @@
 
   This is the same framework that we used to investigate the
   BitNet `boot.S` "out = input" symptom from commit 9d0704e
-  (full postmortem in `docs/BitNet_LTL_Investigation.md`).
+  (full postmortem in `docs/ip-catalog/BitNet_LTL_Investigation.md`).
 
   The example here is a 2-layer "load-store register file":
 

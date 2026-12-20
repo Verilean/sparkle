@@ -10,7 +10,7 @@
       isDMEM_ex   := !isCLINT_ex && !is_mmio_ex && !isUART_ex
 
   This file proves the two invariants from
-  `docs/RV32_Architecture_Status.md` §2.3:
+  `docs/architecture/RV32_Architecture_Status.md` §2.3:
     1. **Mutual exclusion**: at most one target is true.
     2. **Exhaustiveness**: at least one target is true.
 

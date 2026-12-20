@@ -21,7 +21,7 @@
 
   - CONSERVATIVE: we emit warnings, not errors, and we err on the side of
     false positives that the user can triage with the N1-N7 catalog in
-    `docs/KnownIssues.md`. A clean `#check_synthesizable` is a strong
+    `docs/known-issues/KnownIssues.md`. A clean `#check_synthesizable` is a strong
     signal; a dirty one is a prompt to inspect, not a hard stop.
 
   - LEAN-VERSION-ROBUST: we only use stable `Lean.Expr` pattern-matching
@@ -42,7 +42,7 @@ namespace Sparkle.Compiler.SynthesizableLint
 
 open Lean Lean.Elab Lean.Elab.Command
 
-/-- A single finding. `tag` is the N-number from docs/KnownIssues.md. -/
+/-- A single finding. `tag` is the N-number from docs/known-issues/KnownIssues.md. -/
 structure Finding where
   tag     : String
   message : String
@@ -160,12 +160,12 @@ def elabCheckSynth : CommandElab := fun stx => do
     let name ← liftCoreM (Lean.Elab.realizeGlobalConstNoOverloadWithInfo f)
     let findings ← liftTermElabM (lintConstant name)
     if findings.isEmpty then
-      logInfoAt f m!"✅ `{name}` passes the conservative synthesizability lint ({findings.size} findings). See docs/KnownIssues.md § Non-synthesizable Signal DSL patterns if `#writeDesign` still fails."
+      logInfoAt f m!"✅ `{name}` passes the conservative synthesizability lint ({findings.size} findings). See docs/known-issues/KnownIssues.md § Non-synthesizable Signal DSL patterns if `#writeDesign` still fails."
     else
       let mut msg := m!"⚠  `{name}` has {findings.size} synthesizability finding(s):"
       for f in findings do
         msg := msg ++ m!"\n  [{f.tag}] {f.message}"
-      msg := msg ++ m!"\nSee docs/KnownIssues.md § Non-synthesizable Signal DSL patterns (N1-N7) for fixes. Note: this linter is conservative — false positives are possible; use judgement."
+      msg := msg ++ m!"\nSee docs/known-issues/KnownIssues.md § Non-synthesizable Signal DSL patterns (N1-N7) for fixes. Note: this linter is conservative — false positives are possible; use judgement."
       logWarningAt f msg
   | _ => throwUnsupportedSyntax
 

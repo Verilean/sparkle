@@ -25,7 +25,7 @@
   a proof about SPARKLE-AUTHORED designs, not the XiangShan-scale ingest
   path, which is checked by co-sim + yosys equiv in CI instead).
 
-  ⚠ same caveat as `#verify_eq` (docs/KnownIssues.md Issue 2): call this
+  ⚠ same caveat as `#verify_eq` (docs/known-issues/KnownIssues.md Issue 2): call this
   from interactively-run files / `lake env lean` drivers, not from
   modules imported by the default build target.
 -/

@@ -1,7 +1,7 @@
 /-
   RV32 LR/SC across trap — sequential invariant D
 
-  Invariant D from `docs/RV32_Architecture_Status.md` §2.2:
+  Invariant D from `docs/architecture/RV32_Architecture_Status.md` §2.2:
 
       "An LR followed by a trap then an SC (same addr) → SC
        fails (returns 1)."

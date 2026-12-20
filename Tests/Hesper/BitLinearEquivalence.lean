@@ -6,7 +6,7 @@
   same weights and activations. We work entirely over `Int`; float
   and fixed-point bridges live in later files.
 
-  See docs/Hesper_Equivalence.md.
+  See docs/reference/Hesper_Equivalence.md.
 
   This file establishes the **abstract sum-shape equivalence**:
   Sparkle's `treeReduce (· + ·) 0 xs` over a list of `Int` summands is

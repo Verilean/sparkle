@@ -1,7 +1,7 @@
 /-
   Sparkle ≡ Hesper Attention — via DSL interpreters.
 
-  Closes step 17 of `docs/Hesper_Equivalence.md`: makes a real
+  Closes step 17 of `docs/reference/Hesper_Equivalence.md`: makes a real
   Sparkle ↔ Hesper equivalence claim for attention's Q·K^T dot
   product, using the **DSL interpreters** built in Phase 66:
 

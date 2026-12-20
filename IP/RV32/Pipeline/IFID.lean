@@ -24,7 +24,7 @@
   the same IMEM word. NOP-ing IFID on the stall-release cycle
   prevents the duplicate from entering IDEX twice.
 
-  Reference: docs/RV32_Architecture_Status.md §1.2 (pipeline
+  Reference: docs/architecture/RV32_Architecture_Status.md §1.2 (pipeline
   policy: "IFID hold during load-use stall, NOP-flush on
   branch/JAL/JALR/trap").
 -/

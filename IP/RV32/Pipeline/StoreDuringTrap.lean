@@ -1,7 +1,7 @@
 /-
   RV32 store-during-async-trap idempotency — invariant E
 
-  Invariant E from `docs/RV32_Architecture_Status.md` §2.2:
+  Invariant E from `docs/architecture/RV32_Architecture_Status.md` §2.2:
 
       "A store in IDEX when async-trap fires either commits
        exactly once, or commits twice with identical data —

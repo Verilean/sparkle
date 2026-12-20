@@ -18,7 +18,7 @@
   Intended for small widths — `bv_decide` SAT-scales with `cycles ×
   arity × bitwidth`. 4-bit inputs and 4-8 cycles are the sweet spot.
 
-  ⚠  KNOWN ISSUE (docs/KnownIssues.md Issue 2): `bv_decide` hangs in
+  ⚠  KNOWN ISSUE (docs/known-issues/KnownIssues.md Issue 2): `bv_decide` hangs in
   `lake build` compilation mode on Lean 4.28.0-rc1, but works in the
   interpreter (`lake env lean`) and in VSCode. This module itself never
   calls `bv_decide` — it only defines elaborators and a handful of

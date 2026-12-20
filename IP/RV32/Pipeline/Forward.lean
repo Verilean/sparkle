@@ -23,7 +23,7 @@
   wrote to the same register (and is not a load — load-use is
   handled by stalling, not forwarding).
 
-  Reference: docs/RV32_Architecture_Status.md §1.2 (pipeline policy:
+  Reference: docs/architecture/RV32_Architecture_Status.md §1.2 (pipeline policy:
   "no general forwarding, only WB→EX, with load-use stall").
 -/
 

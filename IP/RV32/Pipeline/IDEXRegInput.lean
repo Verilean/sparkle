@@ -27,7 +27,7 @@
     * On squash without freeze, squashable fields → 0/false.
     * On no-event, all fields take the ID-stage input.
 
-  Reference: `docs/RV32_Architecture_Status.md` §1.2 (pipeline
+  Reference: `docs/architecture/RV32_Architecture_Status.md` §1.2 (pipeline
   policy: "freezeIDEX hold during load-use stall + AMO writeback
   bubble; squash on branch/JAL/JALR/trap").
 -/

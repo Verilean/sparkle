@@ -32,7 +32,7 @@
     repo's existing pure-Lean reference in `IP/BitNet/Types.lean`)
     via `native_decide`.
 
-  See `docs/Hesper_Equivalence.md` step 9.
+  See `docs/reference/Hesper_Equivalence.md` step 9.
 -/
 
 import IP.BitNet.Types
