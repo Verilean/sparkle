@@ -63,3 +63,28 @@ python scripts/yolo_golden_gen.py
 ```
 
 ---
+
+### What the tests check, and what is not done
+
+The phase plan and TODO pages were folded into this section (they listed paths under
+`Examples/YOLOv8/` that moved to `IP/YOLOv8/`).
+
+**Checked:**
+- `Tests/YOLOv8/TestBottleneck`, `TestC2f`, `TestBackbone`, `TestNeck`, `TestHead`: the controller
+  FSMs' state sequencing (for example `IDLE → CONV1 → CONV2 → DONE`), with fixed stand-in results,
+  not the arithmetic of real layers.
+- `Tests/YOLOv8/TestEndToEnd`: the golden data pipeline: the golden files load, and the software
+  model's arithmetic (`macOp`, `requantizeOp`) and layer diversity. It does not run the hardware and
+  does not measure detection accuracy.
+- The golden value checks shown above, and Verilog synthesis of the 15 modules.
+
+**Not done** (targets of the old plan, still open):
+- numerical agreement of block outputs with the float model (the plan's cosine similarity ≥ 0.999 per
+  block and ≥ 0.99 per stage);
+- end-to-end detection quality against the float model (the plan's mAP within 10 %);
+- per-layer weight ROMs: only the text embedding uses `Signal.memoryWithInit`; the convolution
+  weights are not stored in ROMs per layer;
+- a double-buffered (ping-pong) activation memory integrated and tested end to end
+  (`IP/YOLOv8/ActivationBuffer.lean` exists and is referenced by the backbone, neck and top, but no
+  test checks it).
+
