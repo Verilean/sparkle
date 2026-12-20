@@ -1,6 +1,7 @@
 # I/O boundary structure check for the Tang Nano 20K tops: plan
 
-Status: plan for review, revision 2 (Issue sparkle-io-boundary-check). Revision 1 was ca3695d7. Base:
+Status: plan approved by the reviewer at 18c2251d (revision 3; revisions 1 and 2 were ca3695d7 and
+0c3a2979). Approval covers the design only, not CDC or analog safety. Base:
 main 5818b146. `matvec_top.v` is in #231/#232. This check is separate from #233: #233 fixes the
 UART RX state machine's behaviour, while this checks the structure around it in the netlist.
 
@@ -62,7 +63,7 @@ The checker resolves each name to yosys bit IDs in the top module of the (flatte
 | C4 reset template (structure only) | the core reset net matches one allowed template: `rst_core = R` where R is a DFF Q on the SPEC clock whose D is the OR of `~LOCK_s` (`LOCK` through two DFFs on the SPEC clock), the POR register Q, and the synchronised button, with reset active high | any other structure: `LOCK` unused, `LOCK` masked by another input (AND), the wrong polarity, `LOCK` only observed |
 
 **C4 is a structure match, not a functional proof.** Whether reset is actually held while `LOCK` is
-low, and released only after it rises, is checked separately by a **bounded functional control** on
+low (after the template's propagation delay of three edges), and released only after it rises, is checked separately by a **bounded functional control** on
 the wrapper: a simulation of the wrapper alone with a small stub for the PLL and the core.
 - **Model.** The scoreboard follows the template's registers exactly. All registers update on the
   clock edge at the end of cycle t:
