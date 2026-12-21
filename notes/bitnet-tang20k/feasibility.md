@@ -1,8 +1,10 @@
 # Small ternary LM on Tang Nano 20K: feasibility notes
 
 Status: **PC reproduction, checkpoint tensor inventory and integer-path reference experiment
-done** (second pass, weights available); SDRAM clock still an **assumption** (no primary
-source offline). Tags: **(measured)** = run on the real files in this study, **(derived)** =
+done**; primary numbers are from a rerun on the host (torch 2.11.0), see
+`evidence/README.md` (scripts, logs, exact commands, input pins). An earlier pod run used
+torch 2.5.1; differences are stated where they exist. SDRAM clock still an **assumption**
+(no primary source offline). Tags: **(measured)** = run on the real files in this study, **(derived)** =
 arithmetic from measured/code facts, **(est.)** = assumption or estimate.
 The weight files were hashed locally in the second pass: `model_packed.bin` and
 `qat_ternary_embed.pt` match the hashes in the table below (**measured**).
@@ -15,9 +17,9 @@ under-trained TinyStories derivative, not an official release**. Validation loss
 
 | item | pin | how obtained |
 |---|---|---|
-| candidate model repository | revision `5807fbdabc6d71f19eb5b89e4abed191ef5ae0fd` | hub API |
-| candidate code repository | commit `7ba1af7154c2aed780da445b241ef56a244173a6` | hosting API; archive sha256 `9024b005...a1c` (`9024b0054c74681a188a3a9309ebf8367bb27e0efb65cb1fad17f512db707a06`) |
-| tokenizer + data (a separate dataset repository named in the card) | revision `0f68e203b2fc57b364c098259712aee33ac4e716` | hub API |
+| candidate model repository (URL recorded in Issue sparkle-bitnet-feasibility) | revision `5807fbdabc6d71f19eb5b89e4abed191ef5ae0fd` | hub API |
+| candidate code repository (URL in the Issue) | commit `7ba1af7154c2aed780da445b241ef56a244173a6` | hosting API; archive sha256 `9024b005...a1c` (`9024b0054c74681a188a3a9309ebf8367bb27e0efb65cb1fad17f512db707a06`) |
+| tokenizer + data (a separate dataset repository named in the card; URL in the Issue) | revision `0f68e203b2fc57b364c098259712aee33ac4e716` | hub API |
 
 Model repository files (size; sha256 = LFS oid from the hub tree API at that revision; recomputed locally for
 `model_packed.bin` and `qat_ternary_embed.pt`, marked "local" where recomputed):
@@ -46,7 +48,9 @@ Library version of `tokenizers` used by the author is not recorded (code require
 
 Code files read (local sha256): `bitllm/model.py` 7fd6c7c7...a1 (`7fd6c7c72576e98b6db65ae7d39b6df817b7979876b0967c6a7787ba555ad04f`),
 `bitllm/quant.py` e71fcf25...3820, `bitllm/pack.py` 381ef686...e551, `bitllm/sample.py` ac7f7184...5e72,
-`wasm/kernel.c` 34a18e4f...e2, `LICENSE` 56f142ca...be39. (Full digests in the report-dir summary.)
+`wasm/kernel.c` 34a18e4f...e2, `LICENSE` 56f142ca...be39. Source URLs are recorded in
+Issue sparkle-bitnet-feasibility; the pins above and `evidence/README.md` suffice to fetch
+and verify by revision and sha256.
 
 ### Licenses
 - Model card front matter: `license: mit`. The model repository has **no separate license
@@ -57,9 +61,11 @@ Code files read (local sha256): `bitllm/model.py` 7fd6c7c7...a1 (`7fd6c7c72576e9
   `.gitattributes, meta.json, tokenizer.json, train*.bin, val.bin`). The card names the
   original TinyStories dataset only as a citation; its license is **not stated in the
   candidate materials** and was not checked here. Treat tokenizer and training-data license
-  as **unknown / missing** until verified.
+  as **unknown / missing** until verified. The MIT of the model card field and of the code
+  repository does **not** cover the tokenizer or the data; redistributing the tokenizer
+  (e.g. in a bitstream or a repository) or training data needs a separate license resolution.
 
-### Inference code (read, not run)
+### Inference code (read in full; run only for the PC reproduction below)
 `bitllm/model.py`, `quant.py`, `pack.py` read in full. No network, subprocess or exec in the
 model/quant/pack path (`data.py` downloads data; not needed). `sample.py` uses
 `torch.load(..., weights_only=False)` — **unsafe for untrusted pickles; do not use it**.
@@ -114,17 +120,19 @@ accumulators and one dequantize multiply (activation scale x weight scale) per o
 
 ## (1b) PC reproduction (measured)
 
-Environment deviation: the Python env named in the task (torch 2.11.0) was **not present** in
-the job's nix store, so the run used **Python 3.11.11, torch 2.5.1, tokenizers 0.20.3,
-numpy 1.26.4** (CPU) assembled from store paths. Results below are from these versions.
-Driver `repro.py` (kept in the report dir) loads `model_packed.bin` with the candidate
+Primary run: host, **Python 3.13.17, torch 2.11.0, tokenizers 0.22.2, numpy 2.4.4** (CPU).
+The earlier pod run used Python 3.11.11, torch 2.5.1, tokenizers 0.20.3, numpy 1.26.4; the
+quoted sampled/greedy texts are identical in both runs where compared (greedy text) and the
+reference numbers differ only at the 1e-6 level (pod 2.4e-6, host 5.7e-6 max abs).
+Driver `evidence/repro.py` (log `evidence/repro.log`) loads `model_packed.bin` with the candidate
 `load_packed_model` (JSON header + raw blobs, no pickle; `.pt` only ever loaded with
 `weights_only=True`) and calls the candidate `LM.generate`. Command:
-`python3.11 repro.py $INPUT_DIR $CODE_DIR` (CODE_DIR = extracted archive at commit 7ba1af71).
+`python -I repro.py $INPUT_DIR $CODE_DIR` (CODE_DIR = extracted archive at commit 7ba1af71);
+prompt token IDs, input pins and cropping semantics are in `evidence/README.md`.
 
 - **reference.json** (8-token prompt "Once upon a time there was a little", argmax per
   position, last-position logits): argmax per position **8/8 agree**; last-position
-  logits max abs diff 2.4e-6 (relative to max |logit| 11.1: 2.1e-7), top-1 and top-10 sets
+  logits max abs diff 5.7e-6 on the host (relative to max |logit| 11.1: 5.2e-7; pod 2.4e-6), top-1 and top-10 sets
   identical. The packed file reproduces the author's reference.
 - Sampled, `torch.manual_seed(1337)`, temperature 0.8, top-k 100, 128 new tokens, prompt
   "Once upon a time": "Once upon a time, there was a little girl who wanted to learn what
@@ -142,7 +150,7 @@ Driver `repro.py` (kept in the report dir) loads `model_packed.bin` with the can
 
 ## (2) Checkpoint inventory (measured)
 
-`tensors_check.py` lists every tensor of the packed file and compares with the `.pt`
+`evidence/tensors_check.py` (log `tensors_check.log`) lists every tensor of the packed file and compares with the `.pt`
 (`weights_only=True`). The header (12,009 B JSON) says: format_version 2, full_dtype
 fp32, tied_head true, config = vocab 4096, d 320, 8 layers, 8 heads, mult 4,
 weight_mode ternary, embed_mode ternary, act_bits 8; counts ternary 11,141,120, fp32
@@ -165,9 +173,9 @@ weight_mode ternary, embed_mode ternary, act_bits 8; counts ternary 11,141,120, 
 - **Packed file and `.pt` agree**: recomputing `g = mean|W|` and the states from the `.pt`
   master weights gives file scales within 7.5e-9 (1 ulp) for all 49 tensors; states
   identical for 48/49 tensors and for embed. **One deviation**: in `blocks.1.down.weight`
-  a single weight (row 77, col 748) has `W/g = -0.50000006`, i.e. exactly on the rounding
-  boundary, and is 0 in the packed file but -1 on recomputation from the `.pt` (1 of
-  409,600 weights). The packed file is the reference used everywhere below. The 33 fp32 norm
+  a single weight (row 77, col 748) has `W/g = -0.50000006`, i.e. just beyond the -0.5 rounding
+  boundary (a near-boundary case, not exactly on it), and is 0 in the packed file but -1 on recomputation from the `.pt` (1 of
+  409,600 weights; `evidence/mismatch.log`; the same in float64). The packed file is the reference used everywhere below. The 33 fp32 norm
   tensors are bit-identical to the `.pt` (max abs diff 0). (The `.pt` note field says "41
   RMSNorm vectors" in fp16; the file has 8x4+1 = 33 norm tensors, stored fp32; 41 is
   a discrepancy in the author's wording, not investigated.)
@@ -177,30 +185,49 @@ weight_mode ternary, embed_mode ternary, act_bits 8; counts ternary 11,141,120, 
 
 ## (2b) Integer-path reference experiment (measured; reference only, not hardware)
 
-`intpath.py`: independent numpy forward (own packed-file parser, no candidate code in the
-numpy path). Activations to every BitLinear: per-token absmax int8 (`round(x*127/s)`,
-half-even), ternary x int8 products accumulated in **int32**, **one fp32 multiply per
-matrix output vector** (`s/127 * w_scale`) to dequantize; RMSNorm, RoPE, softmax,
-attention, ReLU^2, residuals fp32; head on unquantized fp32 activations as in the code.
-Compared with the torch reference (candidate code on the packed file), 3 prompts, 128
-greedy tokens each (teacher-forced on the torch greedy sequence; torch 2.5.1, numpy 1.26.4):
+`evidence/intpath.py`: independent numpy forward (own packed-file parser, no candidate code
+in the numpy path). Activations to every BitLinear: per-token absmax int8
+(`round(x*127/s)`, half-even), ternary x int8 products accumulated in **int32**, **one fp32
+multiply per output element** of a matrix (`s/127 * w_scale`, i.e. one scalar dequantize
+per element of the output vector) to dequantize; RMSNorm, RoPE, softmax, attention,
+ReLU^2, residuals fp32; head on unquantized fp32 activations as in the code. Compared with
+the torch reference (candidate code on the packed file), 3 prompts, 128 greedy tokens each.
+**Host run, torch 2.11.0 / numpy 2.4.4** (`evidence/intpath.log`); TF = teacher-forced on the
+torch greedy sequence, FR = free-running numpy greedy (definitions in `evidence/README.md`):
 
-| variant | block-L7 rel L2 | final logits max abs / rel L2 | teacher-forced top-1 | free-running greedy identical |
+| variant | block-L7 rel L2 | final logits max abs / rel L2 (max logit ~17) | TF top-1 | FR identical prefix (of 128) |
 |---|---|---|---|---|
-| int8 act x ternary, fp32 KV | 4.6e-3 .. 7.6e-3 | 0.061 .. 0.100 / 3.2e-3 .. 4.5e-3 (max logit ~17) | **384/384** | 128, 107, 128 of 128 tokens |
-| + int8 KV (per token per head scale, k after RoPE and v) | 1.04e-2 .. 1.08e-2 | 0.123 .. 0.139 / 5.9e-3 .. 6.4e-3 | 382/384 | 19, 60, 128 of 128 tokens |
+| int8 act x ternary, fp32 KV | 6.8e-3 .. 8.5e-3 | 0.084 .. 0.093 / 4.1e-3 .. 5.4e-3 | **383/384** (128, 127, 128) | 128, 107, 128 |
+| + int8 KV (per token per head scale, k after RoPE and v) | 1.04e-2 .. 1.07e-2 | 0.104 .. 0.148 / 6.1e-3 .. 6.7e-3 | 382/384 (127, 127, 128) | 19, 60, 128 |
 
-Per-layer errors grow smoothly with depth (L0 ~1e-7 .. 1e-4 relative for fp32 KV, up to
-7e-3 at L7); the L0 error with fp32 KV is the activation-rounding flip scale, not a
-structural difference. Reading: **integer accumulation + a single dequantize multiply is
-numerically faithful** (all teacher-forced top-1 equal; the one free-running split at token
-107 is a near-tie flip). **int8 KV adds ~1% relative noise**: teacher-forced top-1 still
-382/384 but free-running greedy text diverges early on 2 of 3 prompts (a few tokens
-differ; the continuations stay fluent, e.g. "too hard" vs "too high"). Whether this
-matters for the product goal is a judgment call; no loss/ppl was measured here. A
-quality measurement on held data (ppl with int8 KV) remains to be done.
+Earlier pod run (torch 2.5.1, numpy 1.26.4), where it differs: fp32 KV TF top-1 was
+**384/384** (logit max abs 0.061 .. 0.100, L7 rel L2 4.6e-3 .. 7.6e-3), int8 KV 382/384
+(logit max abs 0.123 .. 0.139), FR prefixes 128, 107, 128 and 19, 60, 128 (same).
+
+**Explanation of the one fp32-KV miss and the free-running split (prompt 2, generated
+index 107)** (`tfcheck.log`, `divcheck.log`): (a) torch full-forward argmax equals the
+incremental greedy sequence at every generated index of all 3 prompts, so the torch
+reference is self-consistent. (b) At index 107 of prompt 2 the torch top-2 logits are
+11.2533 / 11.2575, a gap of **0.0041**, the smallest of all generated positions
+(others >= 0.030), while the numpy integer-path logit error reaches ~0.1 (max abs 0.093 on
+that prompt); numpy's top-2 there are 11.2364 / 11.2603 with the other token on top (304
+vs torch 263). (c) numpy teacher-forced and free-running logits on the same history are
+**identical** (max diff 0.0), so there is no cache or execution-order difference inside the
+numpy path; the free-run split is exactly this near-tie flip, which also appears as the
+single TF miss (127/128) on torch 2.11. On torch 2.5.1 the TF run showed 128/128 for that
+prompt: the torch-side logits at the tie differ at the float-ordering level between
+versions, which is consistent with a gap of 0.004 but was not bisected further. So the
+claim is **not** "faithful everywhere": the integer path (with fp32 KV) agrees on the argmax
+at 383/384 generated positions (one prompt-2 near-tie), and any position whose torch
+top-2 gap is below roughly the logit error (~0.1) can flip. Greedy text can then diverge
+(free-running 107/128 on prompt 2; the continuation after the flip remained fluent).
+**int8 KV adds ~1% relative noise** (rel L2 6e-3 vs 4-5e-3 of the logits): TF top-1 382/384,
+but free-running greedy text diverges early on 2 of 3 prompts (19 and 60 tokens; the
+continuations stay fluent, e.g. "too hard" vs "too high"). Whether this matters for the
+product goal is a judgment call; no loss/ppl was measured. A quality measurement on held
+data (ppl with int8 KV) remains to be done.
 Measured int32 accumulator extremes (3 prompts x 128 tokens, so not a bound): q 15,936,
-k 15,866, v 17,284, o 5,744, up 9,807, down 4,440 -> all fit in **int16 in practice**; the
+k 15,866, v 17,284, o 5,744, up 9,807 (int8-KV run; 9,058 with fp32 KV), down 4,440 -> all fit in **int16 in practice**; the
 worst case is 127 x 1280 = 162,560 (19 bits, **derived**), so hardware should use >= 19-bit
 accumulators unless the observed range is separately justified.
 
@@ -225,11 +252,20 @@ equals this plus the 72,960 B fp32 norms in decimal MB: confirmed). FP32 KV128 i
 Total **A (fp32 KV)** = 5,631,428 B = 5.37 MiB, margin 2,757,180 B (2.63 MiB).
 Total **B (int8 KV)** = 3,730,884 B = 3.56 MiB, margin 4,657,724 B (4.44 MiB).
 (Calculation: weights+scales+norms+rope+scratch+control+KV.) The trained context is 256;
-at 256 fp32 KV doubles to 5.0 MiB and total ~8.0+ MiB: **does not fit with fp32 KV**,
-int8 KV fits. Whether SDRAM can be used in full and whether activations fit in BRAM were
+at 256 the fp32 KV doubles to 5,242,880 B and RoPE to 40,960 B, giving a total of
+**8,273,348 B** against 8,388,608 B: a margin of only **115,260 B** with the current
+scratch/control reservations (65,536 B each). That is **marginal and unverified**, not
+"does not fit": a larger scratch/control size or a real layout could push it over, or
+it may fit; int8 KV fits comfortably. Context 128 remains the recommendation. Whether SDRAM can be used in full and whether activations fit in BRAM were
 not checked (est.). Everything above is a **budget**, not a verified layout.
 
-## (4) Per-token time (estimates)
+## (4) Per-token time: SDRAM bandwidth ceilings only (estimates)
+
+The times and tokens/s in this section are **SDRAM transfer-bandwidth ceilings**, not token
+latency. Not modelled: compute for the fp32 head (1.31M terms on unquantized fp32
+activations, which an int8 x ternary lane array does not cover), nonlinear ops
+(softmax/exp, rsqrt, reciprocal), scale/norm reads, KV writes, scratch traffic, and how
+much of this overlaps with weight streaming. **Total tokens/s is therefore unknown.**
 
 SDRAM facts: the board's embedded SDRAM is 64 Mbit SDR, 32-bit wide (board vendor's
 comparison table and a press article, found by web search). **The clock is not stated in
@@ -241,14 +277,16 @@ Bytes read per token: weights 2,785,280 (all matrices incl. head; embedding look
 80 B). KV read at position t = t x 640 values x 8 layers: at t=128, int8 655,360 B,
 fp32 2,621,440 B (average over a 128-token run is half). Writes: 5,120 values (int8: 5 KB).
 
-| case | bytes/token | 240 MB/s | 128 MB/s |
+| case | bytes/token | 240 MB/s (ceiling) | 128 MB/s (ceiling) |
 |---|---|---|---|
 | int8 KV, t=128 | 3,440,640 | 14.3 ms | 26.9 ms |
 | fp32 KV, t=128 | 5,406,720 | 22.5 ms | 42.2 ms |
 | weights only (t~0) | 2,785,280 | 11.6 ms | 21.8 ms |
 
-Ternary add/sub count per token = 11,141,120 (body 9,830,400 + head 1,310,720). With L
-lanes at f MHz: 100 MHz, L=16 -> 7.0 ms, L=64 -> 1.7 ms, L=4 -> 27.9 ms. A 32-bit bus
+Ternary add/sub count per token = 11,141,120 (body 9,830,400 + head 1,310,720; the head's
+1.31M terms act on fp32 activations, so they are fp32 adds/sign-selects, not int8 lane
+operations, and need their own throughput assumption). With L lanes at f MHz (body-style
+lanes only; head and nonlinear compute not included): 100 MHz, L=16 -> 7.0 ms, L=64 -> 1.7 ms, L=4 -> 27.9 ms. A 32-bit bus
 delivers 16 two-bit weights per cycle, so ~16 lanes saturate the bus at peak; **bandwidth-
 bound for L>=~10** (est.); the existing 64x64 matvec is a building block, a tiled version
 streaming 2-bit weights is needed.
@@ -263,21 +301,31 @@ exp, rsqrt, reciprocal units. Head output is 4096 logits: sending them over UART
 cost problem (fp32 16 KB ~ 1.4 s at 115200 baud); do top-k/argmax on the FPGA and return
 k candidates, or FPGA-side sampling.
 
-**Split (proposed):** PC: text input, tokenization (BPE), detokenization, display, (optional)
-sampling from returned top-k. FPGA: embedding, all 8 layers, KV cache, final norm, head
-logits, top-k. Expected (est.): ~25-70 tokens/s (128-240 MB/s effective bandwidth, int8 KV, t=128);
-**an order-of-magnitude figure, not measured**.
+**Split (proposed, default):** PC: text input, tokenization (BPE), detokenization and
+display only. FPGA: embedding, all 8 layers, KV cache, final norm, head logits and
+**argmax (greedy)**, returning one token ID per step. *Optional later mode, separate from
+this scope:* the FPGA returns top-k candidates and the PC samples; this exceeds the
+PC input/tokenize/display scope and is not part of the baseline.
+
+**Initial baseline: fp32 KV** (it fits at context 128, 5.37 MiB, and is the fidelity
+reference). int8 KV is an **optional, quality-changing optimisation** (see 2b).
+Bandwidth ceilings from the table (t=128, 128-240 MB/s effective, **bandwidth only, compute
+excluded**): fp32 KV approx **24-44 tok/s**; int8 KV approx **37-70 tok/s**. Real token/s is
+unknown until compute and overlap are specified or measured.
 
 ## Risks / open items
-- Memory table (3) and time estimate (4): **no number changed** after the checkpoint
+- Memory table (3) and bandwidth ceilings (4): **no number changed** after the checkpoint
   inventory (byte counts and op counts confirmed by the real tensor shapes); they remain
-  budget/estimate, not a verified layout or measured speed.
+  budget/ceiling, not a verified layout or measured speed. Compute (fp32 head, nonlinear
+  ops) and overlap are not modelled; token/s is unknown.
 - SDRAM clock/bandwidth is still an **assumption** (100 MHz, 60% -> 240 MB/s; pessimistic
   128 MB/s): needs the board's SDRAM datasheet/schematic or a measured streaming test.
 - int8 KV costs ~1% relative logit noise and early greedy divergence; quality (ppl) with
   int8 KV, fixed-point softmax/exp/rsqrt and fp16 norms is not measured.
-- The PC reproduction ran with torch 2.5.1 / tokenizers 0.20.3 (not the 2.11.0 env named in
-  the task, which was missing); numbers agree with the author's reference to 2e-6, so this
-  is not expected to matter.
-- Tokenizer and training-data licenses are unknown. Model is an individual's
+- The primary numbers are the host rerun (torch 2.11.0 / tokenizers 0.22.2 / numpy 2.4.4); the
+  earlier pod run (torch 2.5.1) differs only as stated in 1b/2b (notably fp32-KV TF 384/384
+  vs 383/384 at a 0.004 near-tie). Scripts, logs and pins: `evidence/`.
+- The integer path agrees on argmax except at near-ties (logit error ~0.1); outputs are not
+  bit-faithful to the float reference.
+- Tokenizer and training-data licenses are unknown and redistribution needs separate resolution (model/code MIT does not cover them). Model is an individual's
   under-trained TinyStories derivative (ppl 10.1), generation is repetitive under greedy.
