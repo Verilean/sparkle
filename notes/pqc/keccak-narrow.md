@@ -68,7 +68,11 @@ How each step is handled:
 Selection logic (all narrow): X_s input = load `in` / last-cycle `{chunk3,N}` / rotate / hold (a 4-way select
 with common control signals, per bit); Cr_x = last / rotate; N, CN free-running shift (no select); parity
 source = prep or chi (80 bits, 2:1); round-constant chunk = 4:1 of 16 bits; window counter and round counter.
-No data-dependent select over more than 4 sources and none wider than 16 bits.
+No variable-index read mux: no lane or bit position is chosen by a run-time index, and every
+rho/theta tap is a constant wire. The per-lane selects remain: each of the 25 64-bit lanes (1,600 state
+bits) still has the 4-way load / new / rotate / hold select on every bit, driven by shared control
+signals, not by data. The only selects narrower than a lane are the 2:1 parity source (80 bits) and the
+4:1 round-constant chunk (16 bits).
 
 ## 4. Cycle table (one permutation, start cycle = cycle 0)
 
