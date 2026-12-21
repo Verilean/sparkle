@@ -1,0 +1,243 @@
+/-
+  BitNet BitLinear — Tiled Ternary Linear Engine — Signal DSL
+
+  Streams 2-bit packed ternary weights (32-bit words, 16 weights per word) from a
+  memory model and multiplies them with an int8 activation vector held in a
+  BSRAM-style buffer, `L` lanes per cycle, then applies the integer dequant of the
+  fixed-point reference (`notes/bitnet-tang20k/fixedpoint/fxref.py`, `FX.blin`):
+
+      acc = sum_k  w[n,k] * xq[k]                    (int8 x ternary, 20-bit signed)
+      P   = acc * a                                  (a = absmax of the layer input, 20-bit unsigned)
+      out = clamp_outW( (P * M + 2^(k-1)) >>s k )    (M: 16-bit mantissa, k: shift, round half up)
+
+  Weight packing (row-major, one weight row = one output neuron n, K weights):
+      word j of row n holds k = 16j .. 16j+15; weight k = 16j+i is in bits [2i+1 : 2i]
+      code 10 = +1, 01 = 0, 00 = -1 (11 is treated as 0)      (same codes as `Types.lean`)
+      row n starts at word n*K/16; the stream is N*K/16 words in total.
+
+  Datapath (per cycle, `L` lanes, L | 16, SUBS = 16/L chunks per word):
+      stage 1  : word register -> activation address (chunk index), slice of 2L weight bits
+      stage 2  : act data (1-cycle BSRAM latency) * ternary -> lane adder tree -> accumulate
+      stage 3  : P = acc * a            stage 4: out = clamp(rshr(P * M, k))
+  Weight stream is ready/valid: `wReady` depends only on registers, so a memory model with
+  waits can drive `wValid` freely (no word is dropped).  No SDRAM controller here.
+
+  Interface contract (all outputs are functions of registers only):
+      inputs : start, wValid, wData, actData (L*8 bit, = buffer[actAddr of the previous cycle]),
+               aIn (20), mIn (16), kIn (6)   (held constant during a run)
+      outputs: wReady, actAddr (16), outValid, outData (32, sign-extended clamped value),
+               outRow (16, row of outData), busy, cycles (32, busy-cycle counter)
+-/
+
+import Sparkle.Core.Signal
+import Sparkle.Core.Domain
+import IP.BitNet.SignalHelpers
+
+namespace Sparkle.IP.BitNet.BitLinear
+
+open Sparkle.Core.Signal
+open Sparkle.Core.Domain
+open Sparkle.IP.BitNet.SignalHelpers
+
+variable {dom : DomainConfig}
+
+/-- One lane: ternary code × int8 activation → 20-bit signed contribution. -/
+def tiledLane (code : Signal dom (BitVec 2)) (act : Signal dom (BitVec 8))
+    : Signal dom (BitVec 20) :=
+  let a20 : Signal dom (BitVec 20) := Signal.map (BitVec.signExtend 20 ·) act
+  Signal.mux (code === (Signal.pure 0b10#2 : Signal dom (BitVec 2))) a20
+    (Signal.mux (code === (Signal.pure 0b00#2 : Signal dom (BitVec 2)))
+      (-a20) (Signal.pure 0#20 : Signal dom (BitVec 20)))
+
+/-- Sum of the first `n` lanes (list-recursive so it reduces at elaboration time). -/
+def tiledLanes (L : Nat) (w : Signal dom (BitVec (2 * L))) (x : Signal dom (BitVec (8 * L)))
+    : List (Signal dom (BitVec 20)) :=
+  (List.range L).map fun i =>
+    tiledLane (Signal.map (BitVec.extractLsb' (2 * i) 2 ·) w)
+              (Signal.map (BitVec.extractLsb' (8 * i) 8 ·) x)
+
+/-- Tiled ternary linear engine.
+
+    * `L` lanes (divides 16) is the only elaboration-time parameter.
+    * Layer shape and format are run-time inputs, constant during a run:
+      `nM1` = N-1, `kwM1` = K/16-1, `totalW` = N*K/16 (words in the stream),
+      `hiB` = 2^(outW-1)-1 (positive saturation bound; lower bound is -hiB-1),
+      `aIn`/`mIn`/`kIn` = absmax, 16-bit mantissa, shift of the layer (fxref `blin`).
+
+    Output bundle (nested pairs, MSB-first as listed):
+      wReady × actAddr × outValid × outData × outRow × busy × cycles -/
+def tiledLinear (L : Nat)
+    (start : Signal dom Bool)
+    (wValid : Signal dom Bool) (wData : Signal dom (BitVec 32))
+    (actData : Signal dom (BitVec (8 * L)))
+    (aIn : Signal dom (BitVec 20)) (mIn : Signal dom (BitVec 16)) (kIn : Signal dom (BitVec 6))
+    (nM1 : Signal dom (BitVec 16)) (kwM1 : Signal dom (BitVec 16))
+    (totalW : Signal dom (BitVec 24)) (hiB : Signal dom (BitVec 32))
+    : Signal dom (Bool × (BitVec 16 × (Bool × (BitVec 32 × (BitVec 16 × (Bool × BitVec 32)))))) :=
+  let SUBS : Nat := 16 / L          -- chunks per word
+  let lgSubs : Nat := Nat.log2 SUBS
+  -- state: run × hv × wreg × wIn × sub × acnt × s2v × s2w × s2first × s2last × acc × d1v × P × d2v × ovalid × odata × orow × cyc
+  let st := Signal.loop (dom := dom)
+    (α := Bool × (Bool × (BitVec 32 × (BitVec 16 × (BitVec 5 × (BitVec 24 ×
+          (Bool × (BitVec (2 * L) × (Bool × (Bool × (BitVec 20 × (Bool × (BitVec 40 ×
+          (Bool × (Bool × (BitVec 32 × (BitVec 16 × BitVec 32)))))))))))))))))
+    fun self =>
+    let run    := Signal.fst self
+    let r1     := Signal.snd self
+    let hv   := Signal.fst r1
+    let r2     := Signal.snd r1
+    let wreg   := Signal.fst r2
+    let r3     := Signal.snd r2
+    let wIn    := Signal.fst r3
+    let r4     := Signal.snd r3
+    let sub    := Signal.fst r4
+    let r5     := Signal.snd r4
+    let acnt   := Signal.fst r5
+    let r6     := Signal.snd r5
+    let s2v    := Signal.fst r6
+    let r7     := Signal.snd r6
+    let s2w    := Signal.fst r7
+    let r8     := Signal.snd r7
+    let s2first := Signal.fst r8
+    let r9     := Signal.snd r8
+    let s2last := Signal.fst r9
+    let r10    := Signal.snd r9
+    let acc    := Signal.fst r10
+    let r11    := Signal.snd r10
+    let d1v    := Signal.fst r11
+    let r12    := Signal.snd r11
+    let pReg   := Signal.fst r12
+    let r13    := Signal.snd r12
+    let d2v    := Signal.fst r13
+    let r14    := Signal.snd r13
+    let ovalid := Signal.fst r14
+    let r15    := Signal.snd r14
+    let odata  := Signal.fst r15
+    let r16    := Signal.snd r15
+    let orow   := Signal.fst r16
+    let cyc    := Signal.snd r16
+
+    let tt : Signal dom Bool := Signal.pure true
+    let ff : Signal dom Bool := Signal.pure false
+    let startRun : Signal dom Bool := start &&& (~~~run)
+    let lastSub : Signal dom Bool := sub === (Signal.pure (BitVec.ofNat 5 (SUBS - 1)) : Signal dom (BitVec 5))
+    let wInLast : Signal dom Bool := wIn === kwM1
+    let wInZero : Signal dom Bool := wIn === (Signal.pure 0#16 : Signal dom (BitVec 16))
+    let subZero : Signal dom Bool := sub === (Signal.pure 0#5 : Signal dom (BitVec 5))
+    let moreWords : Signal dom Bool := Signal.ult acnt totalW
+    -- stage 0: word acceptance (ready depends on registers only)
+    let ready : Signal dom Bool := run &&& moreWords &&& ((~~~hv) ||| lastSub)
+    let accept : Signal dom Bool := ready &&& wValid
+    let hv' : Signal dom Bool :=
+      Signal.mux startRun ff (Signal.mux accept tt (hv &&& (~~~lastSub)))
+    let wreg' := Signal.mux accept wData wreg
+    let wInNext : Signal dom (BitVec 16) :=
+      Signal.mux wInLast (Signal.pure 0#16 : Signal dom (BitVec 16)) (wIn + (Signal.pure 1#16 : Signal dom (BitVec 16)))
+    let wIn' := Signal.mux startRun kwM1
+                  (Signal.mux accept wInNext wIn)
+    let sub' : Signal dom (BitVec 5) :=
+      Signal.mux startRun (Signal.pure 0#5 : Signal dom (BitVec 5))
+        (Signal.mux accept (Signal.pure 0#5 : Signal dom (BitVec 5))
+          (Signal.mux hv
+            (Signal.mux lastSub (Signal.pure 0#5 : Signal dom (BitVec 5)) (sub + (Signal.pure 1#5 : Signal dom (BitVec 5))))
+            sub))
+    let acnt' : Signal dom (BitVec 24) :=
+      Signal.mux startRun (Signal.pure 0#24 : Signal dom (BitVec 24))
+        (Signal.mux accept (acnt + (Signal.pure 1#24 : Signal dom (BitVec 24))) acnt)
+    -- stage 1: issue (activation address = wIn*SUBS + sub), slice 2L weight bits
+    let sub32 : Signal dom (BitVec 32) := Signal.map (BitVec.zeroExtend 32 ·) sub
+    let shamt : Signal dom (BitVec 32) := sub32 * (Signal.pure (BitVec.ofNat 32 (2 * L)) : Signal dom (BitVec 32))
+    let wsl : Signal dom (BitVec (2 * L)) :=
+      Signal.map (BitVec.extractLsb' 0 (2 * L) ·) (wreg >>> shamt)
+    let s2v' := hv
+    let s2w' := wsl
+    let s2first' := wInZero &&& subZero
+    let s2last' := wInLast &&& lastSub
+    -- stage 2: lane tree + accumulate
+    let lanes := tiledLanes L s2w actData
+    let lsum : Signal dom (BitVec 20) := treeReduce (· + ·) (Signal.pure 0#20 : Signal dom (BitVec 20)) lanes
+    let base : Signal dom (BitVec 20) := Signal.mux s2first (Signal.pure 0#20 : Signal dom (BitVec 20)) acc
+    let acc' := Signal.mux s2v (base + lsum) acc
+    let d1v' := s2v &&& s2last
+    -- stage 3: P = acc * a
+    let acc40 : Signal dom (BitVec 40) := Signal.map (BitVec.signExtend 40 ·) acc
+    let a40 : Signal dom (BitVec 40) := Signal.map (BitVec.zeroExtend 40 ·) aIn
+    let pReg' := Signal.mux d1v (acc40 * a40) pReg
+    let d2v' := d1v
+    -- stage 4: out = clamp(rshr(P * M, k))
+    let p64 : Signal dom (BitVec 64) := Signal.map (BitVec.signExtend 64 ·) pReg
+    let m64 : Signal dom (BitVec 64) := Signal.map (BitVec.zeroExtend 64 ·) mIn
+    let k64 : Signal dom (BitVec 64) := Signal.map (BitVec.zeroExtend 64 ·) kIn
+    let half : Signal dom (BitVec 64) :=
+      (Signal.pure 1#64 : Signal dom (BitVec 64)) <<< (k64 - (Signal.pure 1#64 : Signal dom (BitVec 64)))
+    let prod : Signal dom (BitVec 64) := p64 * m64
+    let rs : Signal dom (BitVec 64) := Signal.ashr (prod + half) k64
+    let hiV : Signal dom (BitVec 64) := Signal.map (BitVec.signExtend 64 ·) hiB
+    let loV : Signal dom (BitVec 64) := (~~~hiV)          -- -hi-1 = -2^(outW-1)
+    let tooBig : Signal dom Bool := Signal.slt hiV rs
+    let tooSmall : Signal dom Bool := Signal.slt rs loV
+    let clamped : Signal dom (BitVec 64) := Signal.mux tooBig hiV (Signal.mux tooSmall loV rs)
+    let odata' : Signal dom (BitVec 32) :=
+      Signal.mux d2v (Signal.map (BitVec.extractLsb' 0 32 ·) clamped) odata
+    let ovalid' := d2v
+    let orow' : Signal dom (BitVec 16) :=
+      Signal.mux startRun (Signal.pure 0#16 : Signal dom (BitVec 16))
+        (Signal.mux ovalid (orow + (Signal.pure 1#16 : Signal dom (BitVec 16))) orow)
+    let lastOut : Signal dom Bool :=
+      ovalid &&& (orow === nM1)
+    let run' := startRun ||| (run &&& (~~~lastOut))
+    let cyc' : Signal dom (BitVec 32) :=
+      Signal.mux startRun (Signal.pure 0#32 : Signal dom (BitVec 32))
+        (Signal.mux run (cyc + (Signal.pure 1#32 : Signal dom (BitVec 32))) cyc)
+    bundle2 (Signal.register false run')
+     (bundle2 (Signal.register false hv')
+      (bundle2 (Signal.register 0#32 wreg')
+       (bundle2 (Signal.register 0#16 wIn')
+        (bundle2 (Signal.register 0#5 sub')
+         (bundle2 (Signal.register 0#24 acnt')
+          (bundle2 (Signal.register false s2v')
+           (bundle2 (Signal.register (0 : BitVec (2 * L)) s2w')
+            (bundle2 (Signal.register false s2first')
+             (bundle2 (Signal.register false s2last')
+              (bundle2 (Signal.register 0#20 acc')
+               (bundle2 (Signal.register false d1v')
+                (bundle2 (Signal.register 0#40 pReg')
+                 (bundle2 (Signal.register false d2v')
+                  (bundle2 (Signal.register false ovalid')
+                   (bundle2 (Signal.register 0#32 odata')
+                    (bundle2 (Signal.register 0#16 orow') (Signal.register 0#32 cyc')))))))))))))))))
+  -- unpack outputs
+  let run    := Signal.fst st
+  let r1     := Signal.snd st
+  let hv   := Signal.fst r1
+  let r2     := Signal.snd r1
+  let r3     := Signal.snd r2
+  let wIn    := Signal.fst r3
+  let r4     := Signal.snd r3
+  let sub    := Signal.fst r4
+  let r5     := Signal.snd r4
+  let acnt   := Signal.fst r5
+  let r6     := Signal.snd r5
+  let r7     := Signal.snd r6
+  let r8     := Signal.snd r7
+  let r9     := Signal.snd r8
+  let r10    := Signal.snd r9
+  let r11    := Signal.snd r10
+  let r12    := Signal.snd r11
+  let r13    := Signal.snd r12
+  let r14    := Signal.snd r13
+  let ovalid := Signal.fst r14
+  let r15    := Signal.snd r14
+  let odata  := Signal.fst r15
+  let r16    := Signal.snd r15
+  let orow   := Signal.fst r16
+  let cyc    := Signal.snd r16
+  let lastSub : Signal dom Bool := sub === (Signal.pure (BitVec.ofNat 5 (SUBS - 1)) : Signal dom (BitVec 5))
+  let moreWords : Signal dom Bool := Signal.ult acnt totalW
+  let ready : Signal dom Bool := run &&& moreWords &&& ((~~~hv) ||| lastSub)
+  let wInS : Signal dom (BitVec 16) := wIn <<< (Signal.pure (BitVec.ofNat 16 lgSubs) : Signal dom (BitVec 16))
+  let actAddr : Signal dom (BitVec 16) :=
+    wInS + (Signal.map (BitVec.zeroExtend 16 ·) sub : Signal dom (BitVec 16))
+  bundle2 ready (bundle2 actAddr (bundle2 ovalid (bundle2 odata (bundle2 orow (bundle2 run cyc)))))
+
+end Sparkle.IP.BitNet.BitLinear

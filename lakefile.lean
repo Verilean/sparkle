@@ -1679,6 +1679,10 @@ lean_exe «golden-compare-test» where
   root := `Tests.Synthesis.GoldenCompare
   supportInterpreter := true
 
+lean_exe «tiled-linear-test» where
+  root := `Tests.BitNet.TiledLinearTest
+  supportInterpreter := true
+
 lean_exe «ffn-golden-test» where
   root := `Tests.Synthesis.FFNGolden
   supportInterpreter := true
