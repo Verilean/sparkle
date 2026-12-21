@@ -97,7 +97,8 @@ The run took about 25 minutes wall clock (JIT), so it is NOT registered in `.git
 Measured: b=1 150,519; b=2 297,433; b=3 591,433. Differences are about 73.5 k cycles per added leaf
 (unit 1: 73,371 per wotsPk, plus loop overhead, plus the tree nodes). Arithmetic, not measured:
 cycles ~ 73.5 k x 2^b + a small term (key derivation, 2^b - 1 node hashes, up to 19 fold hashes);
-b = 10 is about 75 M cycles. Full b = 10 was not run. Clock frequency not measured.
+b = 10 was estimated at about 75 M cycles. It was later run in RTL: 75,309,890 cycles, see "Unit 2 at b = 10"
+below. Clock frequency not measured.
 
 ## Verilog
 `Tests/PQC/KeygenHWVerilog.lean` (`kjob lake build Tests.PQC.KeygenHWVerilog`) writes `/tmp/pqc_keygen_hw.sv`:
@@ -142,13 +143,47 @@ Seed 0x80..0x9f; every kept node of every level, all surrogates, P, prf and root
 - Reset note: the top-level registers use a synchronous reset (the sponge registers are asynchronous), so busy clears
   at the first clock edge with rst high; the benches sample after two edges. The JIT tests' reset takes effect at once.
 
+## Unit 2 at b = 10 (the official height): PASS
+
+Run: `kjob-run-sparkle-pqckg-62eb`, at pqc/keygen `ba7f8078`, on the baseline core.
+- **Verilog:** `pqc_keygen_hw.sv`, sha256 c90bc10e…. This is the same file as in the b = 1..3 runs.
+- **Simulator:** Icarus 12, from the pinned flake. That flake comes from `sparkle-io` at `b8958290`; see the fit
+  report.
+- **Bench:** `tb_keygen.sv` with `+B=10 +MODE=0`, seed bytes 0x80..0x9f.
+- **Expected values:** from `pqc_ref.py`. The Python reference wrote a manifest of the pk and 2,060 kept entries
+  (2,047 tree nodes plus surrogates, P, prf and root). It took 14 m 11 s.
+
+Result:
+
+| check | value |
+|---|---|
+| pk | 4b6343830085…29a18c6a067d5ec9a48c4e48, equal to the reference |
+| kept entries read back | 2,060, with 0 bad bytes |
+| result | **PASS** |
+| cycles | **75,309,890**, start edge to `done` |
+| simulator wall time | 8 h 57 m (one core) |
+
+The cycle count matches the earlier estimate of 73.5 k x 2^b. There is no JIT run at b = 10 to compare the count
+with: the bench's expected count was −1, meaning not checked. 75.3 M cycles at the 13.5 MHz board clock is about
+5.6 s. That figure is arithmetic only: no clock was measured, and the keygen has no board fit.
+
+The run's driver, logs, seed and manifest are outside the tree, in `pqc-rtl-out/keygen-b10/`:
+`drive2.sh`, `sim.log`, `ref.log`, `seed.hex`, `b10.man`.
+
+| file | sha256 |
+|---|---|
+| `b10.man` | 11cff1ab6bd1c17617eec1fb1e54df431b2bce2a212ddc3d3a5848064b7945a3 |
+| `seed.hex` | 618b419d4d058f2ccd13cd142200a668899a611daef797906a655c30050f0255 |
+
+Not run: b = 4..9, b = 10 on the narrow core, and a reset or back-to-back run at b = 10.
+
 ## Negative control
 `BENCH_EXPECT_MUTATE=1` (env of the run scripts, not a source mutation) corrupts one expected value of the first case:
 `run_wots.sh` prints FAIL for (0,0,0) (pk `d0cd...` vs expected `f0cd...`) and exits 1; `run_keygen.sh` reports
 `ERROR: entry level 0 idx 0 byte 0: got 6e want 0e`, FAIL, exit 1. Logs of the runs are kept outside the tree.
 
 ## Still not done
-FPGA fit of the 64 KiB kept array, keygen on the narrow core, signer, b = 4..10, CI registration of the RTL benches.
+FPGA fit of the 64 KiB kept array, keygen on the narrow core, signer, b = 4..9 (b = 10 passed later, see above), CI registration of the RTL benches.
 
 # Narrow Keccak core: WotsHW and KeygenHW (unapproved candidate), memory mapping, fit screen
 
