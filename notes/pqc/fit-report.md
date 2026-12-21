@@ -383,3 +383,32 @@ The framed verifier in this flow is the same design as the RTL-simulated one (fr
 flake: 16 vectors + 3 error cases ALL PASS, 219,427 cycles per full VERIFY; `pqc_verifier_frame_narrow.sv` sha256
 d8075215…, written by `Tests/PQC/VerifierFrameNarrowVerilog.lean`; at that time the bench had a fixed DUT name, so the
 module was renamed with sed for this run. Superseded by the next section, which runs the committed entry without edits).
+
+### Frame RTL from the committed entry (no edits to the generated RTL)
+
+`kjob-run-sparkle-pqcfit-rtl-aea2` at pqc/fit `cf51df78` (the bench change; RTL and generators as at `bbc071af`).
+It generated both frame designs and passed each one, as written, to
+`scripts/pqc/rtl_sim/run_frame.sh <file>`. It used the pinned flake above (Icarus 12) and made no renames.
+
+| design | DUT picked by the runner | result | cycles, full VERIFY | sha256 of the generated `.sv` |
+|---|---|---|---|---|
+| narrow (`Tests/PQC/VerifierFrameNarrowVerilog.lean`) | `verifierFrameNarrowRtl` | 16 vectors + 3 errors ALL PASS | 219,427 | d8075215a278c1f04ba0445e038ac0cc1753b3e43f59070ecdaef885a91d9df0 |
+| baseline (`Tests/PQC/VerifierFrameVerilog.lean`) | `verifierFrameRtl` | 16 vectors + 3 errors ALL PASS | 149,507 | 860cecdebc8407bd249c2f15e50f9c311256ab4c74f92e2c227ed3ee36962f8d |
+
+The narrow file is byte-identical to the one in the previous section. The reject cases took the following
+cycles:
+
+| case | narrow | baseline |
+|---|---|---|
+| reversed message | 55,137 | 40,545 |
+| digit sum 376 | 108,717 | 76,037 |
+
+The error cases took the same cycles on both designs:
+
+| case | cycles |
+|---|---|
+| length 6853 | 6,860 |
+| unknown cmd | 10 |
+| SIGN | 47 |
+
+This is the frame module only, not the board top. Logs are in `pqc-rtl-out/fit/frame-entry/` (outside the tree).
