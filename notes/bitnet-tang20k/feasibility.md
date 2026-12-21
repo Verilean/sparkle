@@ -172,7 +172,7 @@ k candidates, or FPGA-side sampling.
 
 **Split (proposed):** PC: text input, tokenization (BPE), detokenization, display, (optional)
 sampling from returned top-k. FPGA: embedding, all 8 layers, KV cache, final norm, head
-logits, top-k. Expected (est.): 15-45 tokens/s at 100 MHz, ~50-60% bus efficiency, int8 KV;
+logits, top-k. Expected (est.): ~25-70 tokens/s (128-240 MB/s effective bandwidth, int8 KV, t=128);
 **an order-of-magnitude figure, not measured**.
 
 ## Risks / open items
