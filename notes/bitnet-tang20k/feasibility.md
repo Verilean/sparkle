@@ -124,7 +124,7 @@ Primary run: host, **Python 3.13.17, torch 2.11.0, tokenizers 0.22.2, numpy 2.4.
 The earlier pod run used Python 3.11.11, torch 2.5.1, tokenizers 0.20.3, numpy 1.26.4; the
 quoted sampled/greedy texts are identical in both runs where compared (greedy text) and the
 reference numbers differ only at the 1e-6 level (pod 2.4e-6, host 5.7e-6 max abs).
-Driver `evidence/repro.py` (log `evidence/repro.log`) loads `model_packed.bin` with the candidate
+Driver `evidence/repro.py` (log `evidence/repro.txt`) loads `model_packed.bin` with the candidate
 `load_packed_model` (JSON header + raw blobs, no pickle; `.pt` only ever loaded with
 `weights_only=True`) and calls the candidate `LM.generate`. Command:
 `python -I repro.py $INPUT_DIR $CODE_DIR` (CODE_DIR = extracted archive at commit 7ba1af71);
@@ -145,12 +145,12 @@ prompt token IDs, input pins and cropping semantics are in `evidence/README.md`.
   "Once upon a time, there was a little girl named Lily. She loved to play with her toys
   and run around outside. One day, she saw a big, red ball in the park. She wanted to play
   with it, but her mom said it was too expensive. ..." and it falls into repetition ("She
-  tried to fix it, but it was too hard." repeated). Full texts in `repro.log`.
+  tried to fix it, but it was too hard." repeated). Full texts in `repro.txt`.
 - CPU time for the four 128-token runs plus loads: 6.9 s wall (not a hardware figure).
 
 ## (2) Checkpoint inventory (measured)
 
-`evidence/tensors_check.py` (log `tensors_check.log`) lists every tensor of the packed file and compares with the `.pt`
+`evidence/tensors_check.py` (log `tensors_check.txt`) lists every tensor of the packed file and compares with the `.pt`
 (`weights_only=True`). The header (12,009 B JSON) says: format_version 2, full_dtype
 fp32, tied_head true, config = vocab 4096, d 320, 8 layers, 8 heads, mult 4,
 weight_mode ternary, embed_mode ternary, act_bits 8; counts ternary 11,141,120, fp32
@@ -164,18 +164,18 @@ weight_mode ternary, embed_mode ternary, act_bits 8; counts ternary 11,141,120, 
   confirmed in names, shapes and counts**; nothing differs.
 - Element totals: ternary 11,141,120, fp32 18,240, total 11,159,360 (matches).
 - Ternary value counts over all 49 tensors: -1: 3,593,710, 0: 3,863,173, +1: 3,684,237
-  (zero fraction 0.3467). Per-tensor counts are in `tensors_check.log`; every body matrix
+  (zero fraction 0.3467). Per-tensor counts are in `tensors_check.txt`; every body matrix
   has zero fraction 0.31-0.37 and a roughly symmetric -1/+1 split; embed: -1 329,902,
   0 625,305, +1 355,513 (zero 0.477, the most sparse tensor).
 - Scales (fp32, per tensor): embed 0.074748; body 0.0160-0.0353 (q 0.0314 at block 0 up to
   0.0353 at block 7; v 0.0220-0.0240; o 0.0161-0.0325; up 0.0226-0.0295; down
-  0.0169-0.0279). All 49 listed in `tensors_check.log`.
+  0.0169-0.0279). All 49 listed in `tensors_check.txt`.
 - **Packed file and `.pt` agree**: recomputing `g = mean|W|` and the states from the `.pt`
   master weights gives file scales within 7.5e-9 (1 ulp) for all 49 tensors; states
   identical for 48/49 tensors and for embed. **One deviation**: in `blocks.1.down.weight`
   a single weight (row 77, col 748) has `W/g = -0.50000006`, i.e. just beyond the -0.5 rounding
   boundary (a near-boundary case, not exactly on it), and is 0 in the packed file but -1 on recomputation from the `.pt` (1 of
-  409,600 weights; `evidence/mismatch.log`; the same in float64). The packed file is the reference used everywhere below. The 33 fp32 norm
+  409,600 weights; `evidence/mismatch.txt`; the same in float64). The packed file is the reference used everywhere below. The 33 fp32 norm
   tensors are bit-identical to the `.pt` (max abs diff 0). (The `.pt` note field says "41
   RMSNorm vectors" in fp16; the file has 8x4+1 = 33 norm tensors, stored fp32; 41 is
   a discrepancy in the author's wording, not investigated.)
@@ -192,7 +192,7 @@ multiply per output element** of a matrix (`s/127 * w_scale`, i.e. one scalar de
 per element of the output vector) to dequantize; RMSNorm, RoPE, softmax, attention,
 ReLU^2, residuals fp32; head on unquantized fp32 activations as in the code. Compared with
 the torch reference (candidate code on the packed file), 3 prompts, 128 greedy tokens each.
-**Host run, torch 2.11.0 / numpy 2.4.4** (`evidence/intpath.log`); TF = teacher-forced on the
+**Host run, torch 2.11.0 / numpy 2.4.4** (`evidence/intpath.txt`); TF = teacher-forced on the
 torch greedy sequence, FR = free-running numpy greedy (definitions in `evidence/README.md`):
 
 | variant | block-L7 rel L2 | final logits max abs / rel L2 (max logit ~17) | TF top-1 | FR identical prefix (of 128) |
@@ -200,23 +200,38 @@ torch greedy sequence, FR = free-running numpy greedy (definitions in `evidence/
 | int8 act x ternary, fp32 KV | 6.8e-3 .. 8.5e-3 | 0.084 .. 0.093 / 4.1e-3 .. 5.4e-3 | **383/384** (128, 127, 128) | 128, 107, 128 |
 | + int8 KV (per token per head scale, k after RoPE and v) | 1.04e-2 .. 1.07e-2 | 0.104 .. 0.148 / 6.1e-3 .. 6.7e-3 | 382/384 (127, 127, 128) | 19, 60, 128 |
 
-Earlier pod run (torch 2.5.1, numpy 1.26.4), where it differs: fp32 KV TF top-1 was
-**384/384** (logit max abs 0.061 .. 0.100, L7 rel L2 4.6e-3 .. 7.6e-3), int8 KV 382/384
-(logit max abs 0.123 .. 0.139), FR prefixes 128, 107, 128 and 19, 60, 128 (same).
+Separate experiments, same prompts, same scripts, context = prompt + 128 generated tokens,
+fp32 KV appended per token (no cropping below the 256 trained context), greedy argmax:
 
-**Explanation of the one fp32-KV miss and the free-running split (prompt 2, generated
-index 107)** (`tfcheck.log`, `divcheck.log`): (a) torch full-forward argmax equals the
+| run | machine | torch / numpy | TF top-1 (p1, p2, p3) | FR identical prefix | evidence |
+|---|---|---|---|---|---|
+| A | job pod (earlier) | 2.5.1 / 1.26.4 | 128, **128**, 128 = 384/384 | 128, 107, 128 | earlier pod log, not committed; numbers quoted from it |
+| B | host | 2.5.1 / 1.26.4 (same nix store path as A) | 128, **127**, 128 = 383/384 | 128, 107, 128 | `evidence/intpath_torch2.5.1_host.txt` |
+| C | host | 2.11.0 / 2.4.4 | 128, **127**, 128 = 383/384 | 128, 107, 128 | `evidence/intpath.txt` |
+
+On one history (prompt 2, generated index 107, the 107 earlier tokens identical in every run;
+raw IDs in `evidence/tiecheck_torch2.5.1.txt` and `evidence/tiecheck_torch2.11.txt`):
+
+| run | torch incremental top-2 | torch full-forward top-2 | numpy TF top-2 | numpy FR top-2 |
+|---|---|---|---|---|
+| B (2.5.1) | 263: 11.25746, 304: 11.25335 | same | 304: 11.28393, 263: 11.25120 | same as TF |
+| C (2.11) | 263: 11.25746, 304: 11.25335 | same | 304: 11.26034, 263: 11.23642 | same as TF |
+
+In B and C the teacher-forced miss and the free-running split are the same event: a 0.004 torch
+near-tie that the integer path resolves the other way. Run A's 128/128 for prompt 2 together
+with its free-running split at 107 is **not explained**: B reproduces A's versions on the same
+inputs and gives 127/128. The remaining differences between A and B are the machine (CPU, so
+possibly different fp32 kernel paths at a 0.004 tie) and the run environment; this was not
+bisected. A is kept only as a historical figure.
+
+**Explanation of the one fp32-KV miss and the free-running split (runs B and C)**
+(`tfcheck.txt`, `divcheck.txt`, `tiecheck_*.txt`): (a) torch full-forward argmax equals the
 incremental greedy sequence at every generated index of all 3 prompts, so the torch
-reference is self-consistent. (b) At index 107 of prompt 2 the torch top-2 logits are
-11.2533 / 11.2575, a gap of **0.0041**, the smallest of all generated positions
-(others >= 0.030), while the numpy integer-path logit error reaches ~0.1 (max abs 0.093 on
-that prompt); numpy's top-2 there are 11.2364 / 11.2603 with the other token on top (304
-vs torch 263). (c) numpy teacher-forced and free-running logits on the same history are
-**identical** (max diff 0.0), so there is no cache or execution-order difference inside the
-numpy path; the free-run split is exactly this near-tie flip, which also appears as the
-single TF miss (127/128) on torch 2.11. On torch 2.5.1 the TF run showed 128/128 for that
-prompt: the torch-side logits at the tie differ at the float-ordering level between
-versions, which is consistent with a gap of 0.004 but was not bisected further. So the
+reference is self-consistent. (b) At index 107 of prompt 2 the torch top-2 gap is **0.0041**,
+the smallest of all generated positions (others >= 0.030), while the numpy integer-path
+logit error reaches ~0.1. (c) numpy teacher-forced and free-running logits on the same
+history are **identical** (max diff 0.0), so there is no cache or execution-order difference
+inside the numpy path. So the
 claim is **not** "faithful everywhere": the integer path (with fp32 KV) agrees on the argmax
 at 383/384 generated positions (one prompt-2 near-tie), and any position whose torch
 top-2 gap is below roughly the logit error (~0.1) can flip. Greedy text can then diverge
@@ -324,7 +339,7 @@ unknown until compute and overlap are specified or measured.
   int8 KV, fixed-point softmax/exp/rsqrt and fp16 norms is not measured.
 - The primary numbers are the host rerun (torch 2.11.0 / tokenizers 0.22.2 / numpy 2.4.4); the
   earlier pod run (torch 2.5.1) differs only as stated in 1b/2b (notably fp32-KV TF 384/384
-  vs 383/384 at a 0.004 near-tie). Scripts, logs and pins: `evidence/`.
+  vs 383/384 at a 0.004 near-tie, not reproduced on the host with the same versions). Scripts, logs and pins: `evidence/`.
 - The integer path agrees on argmax except at near-ties (logit error ~0.1); outputs are not
   bit-faithful to the float reference.
 - Tokenizer and training-data licenses are unknown and redistribution needs separate resolution (model/code MIT does not cover them). Model is an individual's

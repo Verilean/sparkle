@@ -1,0 +1,96 @@
+torch 2.11.0 numpy 2.4.4
+
+######## variant: int8 act x ternary int32-acc, fp32 KV
+
+prompt 'Once upon a time'  seq_len 132
+ per-layer block output (all positions):  max|d|   rel L2 (||d||/||ref||)
+   L0: 3.815e-06  3.517e-07   (max|ref| 4.36)
+   L1: 6.624e-03  6.033e-04   (max|ref| 5.66)
+   L2: 2.097e-02  1.629e-03   (max|ref| 6.40)
+   L3: 3.138e-02  2.887e-03   (max|ref| 7.03)
+   L4: 4.844e-02  4.009e-03   (max|ref| 8.09)
+   L5: 6.256e-02  4.917e-03   (max|ref| 9.94)
+   L6: 8.749e-02  6.038e-03   (max|ref| 12.82)
+   L7: 1.139e-01  6.764e-03   (max|ref| 15.67)
+ final logits: max|d| 8.360e-02  mean|d| 9.141e-03  rel L2 4.093e-03 (max|ref| 17.60)
+ teacher-forced top-1 agreement over generated positions: 128/128  (all positions 132/132)
+ free-running greedy 128 tokens: identical to torch for first 128/128 tokens; positionwise equal 128/128
+
+prompt 'One day, a little girl named Lily found a'  seq_len 138
+ per-layer block output (all positions):  max|d|   rel L2 (||d||/||ref||)
+   L0: 1.841e-03  1.252e-04   (max|ref| 4.95)
+   L1: 1.068e-02  6.409e-04   (max|ref| 5.48)
+   L2: 1.896e-02  2.011e-03   (max|ref| 6.37)
+   L3: 4.386e-02  3.407e-03   (max|ref| 6.98)
+   L4: 6.891e-02  4.764e-03   (max|ref| 7.99)
+   L5: 9.032e-02  5.938e-03   (max|ref| 10.03)
+   L6: 9.910e-02  7.196e-03   (max|ref| 11.51)
+   L7: 1.166e-01  7.946e-03   (max|ref| 16.39)
+ final logits: max|d| 9.312e-02  mean|d| 1.162e-02  rel L2 4.846e-03 (max|ref| 17.23)
+ teacher-forced top-1 agreement over generated positions: 127/128  (all positions 137/138)
+ free-running greedy 128 tokens: identical to torch for first 107/128 tokens; positionwise equal 107/128
+   torch: ' can play with the rock." Lily was happy' numpy: ' can play with it." Lily was happy to'
+
+prompt 'The big dog and the small cat were'  seq_len 136
+ per-layer block output (all positions):  max|d|   rel L2 (||d||/||ref||)
+   L0: 6.578e-03  2.191e-04   (max|ref| 4.27)
+   L1: 1.827e-02  9.537e-04   (max|ref| 5.56)
+   L2: 2.621e-02  2.518e-03   (max|ref| 6.31)
+   L3: 3.689e-02  4.192e-03   (max|ref| 7.60)
+   L4: 5.171e-02  5.617e-03   (max|ref| 8.03)
+   L5: 8.772e-02  6.881e-03   (max|ref| 10.36)
+   L6: 9.816e-02  8.193e-03   (max|ref| 11.34)
+   L7: 1.220e-01  8.531e-03   (max|ref| 16.04)
+ final logits: max|d| 9.051e-02  mean|d| 1.244e-02  rel L2 5.403e-03 (max|ref| 16.81)
+ teacher-forced top-1 agreement over generated positions: 128/128  (all positions 136/136)
+ free-running greedy 128 tokens: identical to torch for first 128/128 tokens; positionwise equal 128/128
+
+ int32 accumulator max |acc| per matrix kind (all prompts, this variant): {'q': 15936, 'k': 15866, 'v': 17284, 'o': 5744, 'up': 9058, 'down': 4432}
+
+######## variant: int8 act x ternary int32-acc, int8 KV (per token per head scale)
+
+prompt 'Once upon a time'  seq_len 132
+ per-layer block output (all positions):  max|d|   rel L2 (||d||/||ref||)
+   L0: 3.096e-02  6.873e-03   (max|ref| 4.36)
+   L1: 4.817e-02  7.406e-03   (max|ref| 5.66)
+   L2: 5.707e-02  7.851e-03   (max|ref| 6.40)
+   L3: 8.388e-02  8.316e-03   (max|ref| 7.03)
+   L4: 8.435e-02  8.816e-03   (max|ref| 8.09)
+   L5: 1.281e-01  9.252e-03   (max|ref| 9.94)
+   L6: 1.337e-01  1.009e-02   (max|ref| 12.82)
+   L7: 1.842e-01  1.042e-02   (max|ref| 15.67)
+ final logits: max|d| 1.479e-01  mean|d| 1.436e-02  rel L2 6.076e-03 (max|ref| 17.60)
+ teacher-forced top-1 agreement over generated positions: 127/128  (all positions 131/132)
+ free-running greedy 128 tokens: identical to torch for first 19/128 tokens; positionwise equal 22/128
+   torch: ' and run around outside. One day, she' numpy: ' and run around in the park. One day'
+
+prompt 'One day, a little girl named Lily found a'  seq_len 138
+ per-layer block output (all positions):  max|d|   rel L2 (||d||/||ref||)
+   L0: 3.653e-02  6.954e-03   (max|ref| 4.95)
+   L1: 4.681e-02  7.533e-03   (max|ref| 5.48)
+   L2: 6.012e-02  8.128e-03   (max|ref| 6.37)
+   L3: 7.169e-02  8.411e-03   (max|ref| 6.98)
+   L4: 8.362e-02  9.022e-03   (max|ref| 7.99)
+   L5: 1.108e-01  9.556e-03   (max|ref| 10.03)
+   L6: 1.384e-01  1.016e-02   (max|ref| 11.51)
+   L7: 1.533e-01  1.055e-02   (max|ref| 16.39)
+ final logits: max|d| 1.389e-01  mean|d| 1.493e-02  rel L2 6.139e-03 (max|ref| 17.23)
+ teacher-forced top-1 agreement over generated positions: 127/128  (all positions 137/138)
+ free-running greedy 128 tokens: identical to torch for first 60/128 tokens; positionwise equal 127/128
+   torch: ' it was too hard. She tried to pull' numpy: ' it was too high. She tried to pull'
+
+prompt 'The big dog and the small cat were'  seq_len 136
+ per-layer block output (all positions):  max|d|   rel L2 (||d||/||ref||)
+   L0: 3.457e-02  6.273e-03   (max|ref| 4.27)
+   L1: 4.413e-02  7.013e-03   (max|ref| 5.56)
+   L2: 5.576e-02  7.608e-03   (max|ref| 6.31)
+   L3: 6.441e-02  8.503e-03   (max|ref| 7.60)
+   L4: 7.927e-02  9.164e-03   (max|ref| 8.03)
+   L5: 9.597e-02  9.737e-03   (max|ref| 10.36)
+   L6: 1.147e-01  1.077e-02   (max|ref| 11.34)
+   L7: 1.437e-01  1.072e-02   (max|ref| 16.04)
+ final logits: max|d| 1.043e-01  mean|d| 1.541e-02  rel L2 6.677e-03 (max|ref| 16.81)
+ teacher-forced top-1 agreement over generated positions: 128/128  (all positions 136/136)
+ free-running greedy 128 tokens: identical to torch for first 128/128 tokens; positionwise equal 128/128
+
+ int32 accumulator max |acc| per matrix kind (all prompts, this variant): {'q': 15936, 'k': 15866, 'v': 17284, 'o': 5724, 'up': 9807, 'down': 4440}

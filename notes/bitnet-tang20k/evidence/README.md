@@ -5,7 +5,7 @@ numpy 2.4.4, CPU, python env built from nixpkgs). An earlier run in a job pod us
 2.5.1 / tokenizers 0.20.3 / numpy 1.26.4; where it differs this is stated in feasibility.md.
 Model, code and tokenizer repository names and URLs are recorded in Issue
 sparkle-bitnet-feasibility (not repeated here); the revision/commit/sha256 pins are below
-and in feasibility.md. One log line (`tensors_check.log` line 4, `meta` dict) had the dataset
+and in feasibility.md. One log line (`tensors_check.txt` line 4, `meta` dict) had the dataset
 repository identifier replaced by `<dataset-repository>`; nothing else was edited.
 
 ## Input files (download by revision, then check sha256)
@@ -27,15 +27,20 @@ How: fetch each file at the pinned revision/commit from the repositories named i
 place them as above, run `sha256sum` and compare. The scripts' own sha256 are in
 `SHA256SUMS` here. Files are not committed (44 MB checkpoint).
 
+Logs are committed as `.txt` (the repository ignores `*.log`).
+`tiecheck.py` writes `tiecheck_torch2.5.1.txt` / `tiecheck_torch2.11.txt`: raw prompt and generated token IDs, torch
+incremental / full-forward and numpy teacher-forced / free-running argmax, and the top-3 logits at every disagreement.
+`intpath_torch2.5.1_host.txt` is `intpath.py` rerun on the host with torch 2.5.1 / numpy 1.26.4 (nixos-24.11 packages).
+
 ## Commands (run from this directory; `$PY` = python with the versions above)
 
 ```
-PY -I repro.py          $I $CODE > repro.log
-PY -I tensors_check.py  $I $CODE > tensors_check.log
-PY -I intpath.py        $I $CODE > intpath.log      # 3 prompts x 2 variants
-PY -I tfcheck.py        $I $CODE > tfcheck.log
-PY -I divcheck.py       $I $CODE > divcheck.log
-PY -I mismatch.py       $I $CODE > mismatch.log
+PY -I repro.py          $I $CODE > repro.txt
+PY -I tensors_check.py  $I $CODE > tensors_check.txt
+PY -I intpath.py        $I $CODE > intpath.txt      # 3 prompts x 2 variants
+PY -I tfcheck.py        $I $CODE > tfcheck.txt
+PY -I divcheck.py       $I $CODE > divcheck.txt
+PY -I mismatch.py       $I $CODE > mismatch.txt
 ```
 (`repro.py` sets 4 torch threads; the log header says 6 available.) Dependencies: torch,
 tokenizers, numpy only.
@@ -49,7 +54,7 @@ tokenizers, numpy only.
 | `The big dog and the small cat were` | 378 412 625 265 263 798 701 434 | 8 |
 
 reference.json prompt (8 tokens, decoded "Once upon a time there was a little") is read from
-the file. Generated token IDs are printed in `repro.log` (first 20) and recomputable.
+the file. Generated token IDs are printed in `repro.txt` (first 20) and recomputable.
 
 ## Context / cropping semantics
 
@@ -69,23 +74,23 @@ the file. Generated token IDs are printed in `repro.log` (first 20) and recomput
 
 ## Results (host run, torch 2.11.0)
 
-- `repro.log`: reference.json argmax per position 8/8; last logits max|diff| 5.7e-6
+- `repro.txt`: reference.json argmax per position 8/8; last logits max|diff| 5.7e-6
   (rel 5.2e-7); greedy runs deterministic.
-- `tfcheck.log`: torch full-forward argmax equals incremental greedy at every generated
+- `tfcheck.txt`: torch full-forward argmax equals incremental greedy at every generated
   index for all 3 prompts (no disagreement). Smallest top-1/top-2 logit gap during greedy:
   0.0407 (idx 19), **0.0041 (idx 107, prompt 2)**, 0.0301 (idx 12).
-- `divcheck.log` (prompt 2): numpy FR first differs from torch at generated index 107. There
+- `divcheck.txt` (prompt 2): numpy FR first differs from torch at generated index 107. There
   torch top-2 logits are 11.2533 / 11.2575 (gap 0.0041) while the numpy integer path has
   11.2364 / 11.2603 with the **other** token on top (304 vs 263). numpy TF and FR logits on
   the same history are identical (max diff 0.0), TF numpy top-1 agreement 127/128.
-- `intpath.log`, fp32 KV: TF top-1 128/128, 127/128, 128/128 = **383/384** (prompt 2 miss is
+- `intpath.txt`, fp32 KV: TF top-1 128/128, 127/128, 128/128 = **383/384** (prompt 2 miss is
   the same index 107); FR identical for 128, 107, 128 tokens. Final-logit max abs error
   0.084 / 0.093 / 0.091, rel L2 4.1e-3 .. 5.4e-3; block-7 rel L2 6.8e-3 .. 8.5e-3.
   int8 KV: TF 127, 127, 128 = **382/384**; FR identical for 19, 60, 128 tokens; logit max abs
   0.148 / 0.139 / 0.104, rel L2 6.1e-3 .. 6.7e-3; block-7 rel L2 1.04e-2 .. 1.07e-2.
   Accumulator maxima (|acc|, per variant): fp32 KV q 15936 k 15866 v 17284 o 5744 up 9058
   down 4432; int8 KV o 5724 up 9807 down 4440.
-- `mismatch.log`: the single weight (blocks.1.down.weight row 77 col 748) has
+- `mismatch.txt`: the single weight (blocks.1.down.weight row 77 col 748) has
   W/g = -0.500000060, packed value 0, recomputed -1 (also in float64).
 - Earlier pod run (torch 2.5.1): fp32-KV TF top-1 was 384/384 (float ordering at the same
   near-tie happened to give the packed-path argmax); the free-running split at 107 was the
