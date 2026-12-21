@@ -17,7 +17,7 @@ commit; where an old "Not done", "nothing pushed" or "not run" line contradicts 
   33 / 46 BSRAM, routed Fmax 116.54 MHz. This is a b = 2 result of a diagnosis wrapper (see "Step 3").
 
 **Not shown / not evaluated**
-- b = 4..9 on any core; b = 10 on the narrow core; b = 3 on the narrow core.
+- b = 5..9 on any core (b = 4 ran once as a short path check on the base core: PASS, no measured cycle count, below); b = 10 on the narrow core; b = 3 on the narrow core.
 - b = 10 on the post-fix RTL (argued, not run).
 - Any fit, LUT count or Fmax at b = 10 or with a variable `bIn`; any board fit of the narrow keygen with a variable b; the
   baseline core has no physical result at all.
@@ -138,7 +138,7 @@ sha256 64b8466368a640abb31d705ccb7c4d280af7450bd96abdd29dd67cd443fec258). It hol
 
 ## Not done (at the time of this unit-2 commit, history; see the current status above)
 No signer; no FPGA fit (the 64 KiB kept array vs Tang20K BSRAM is not checked);
-no sponge change; b = 4..10 not run; no CI registration (run time). (Later: b = 10 RTL, the narrow core and a fit screen.)
+no sponge change; b = 4..10 not run at that commit (b = 4 ran later as a path check, b = 10 later still); no CI registration (run time). (Later: b = 10 RTL, the narrow core and a fit screen.)
 
 # History: RTL (Icarus) simulation of units 1 and 2 (at the time of those runs)
 
@@ -206,7 +206,7 @@ The run's driver, logs, seed and manifest are outside the tree, in `pqc-rtl-out/
 | `b10.man` | 11cff1ab6bd1c17617eec1fb1e54df431b2bce2a212ddc3d3a5848064b7945a3 |
 | `seed.hex` | 618b419d4d058f2ccd13cd142200a668899a611daef797906a655c30050f0255 |
 
-Not run: b = 4..9, b = 10 on the narrow core, and a reset or back-to-back run at b = 10 (still true).
+Not run: b = 5..9 (b = 4 only as a short path check, below), b = 10 on the narrow core, and a reset or back-to-back run at b = 10 (still true).
 
 ### Mapping of this b = 10 run to the committed entry (added after review)
 - **RTL of the run:** Verilog sha256 c90bc10e… = the keygen RTL **before** the idle-load fix (see "Output holding"). The fix
@@ -234,7 +234,7 @@ Not run: b = 4..9, b = 10 on the narrow core, and a reset or back-to-back run at
 `ERROR: entry level 0 idx 0 byte 0: got 6e want 0e`, FAIL, exit 1. Logs of the runs are kept outside the tree.
 
 ## Still not done (at the time of the baseline RTL runs; history)
-FPGA fit of the 64 KiB kept array, keygen on the narrow core (both done later, below), signer, b = 4..9 (still open; b = 10 passed later, see above), CI registration of the RTL benches (still open for keygen).
+FPGA fit of the 64 KiB kept array, keygen on the narrow core (both done later, below), signer, b = 5..9 (still open; b = 4 ran as a path check; b = 10 passed later, see above), CI registration of the RTL benches (still open for keygen).
 
 # Review follow-up: output holding contract, public single-b entry
 
@@ -339,7 +339,7 @@ Cycles against the baseline:
 
 Arithmetic, not measured: about 120.1 k cycles per added leaf (b=1 to 2: 240,166 for two leaves), so b = 10 is about 123 M
 cycles (baseline about 75 M). At the 13.5 MHz board clock that is about 9 s, at 100 MHz about 1.2 s; the clock of a full
-keygen design was not measured. b = 4..10 not run.
+keygen design was not measured. At that commit b = 4..10 were not run (later: b = 4 path check, b = 10 pre-fix RTL).
 
 ## Step 2: how the kept array maps (yosys 0.55 synth_gowin)
 Netlist of `keygenTop` alone, default `synth_gowin` and again with `-nowidelut` (the second inside the wrapper, step 3):

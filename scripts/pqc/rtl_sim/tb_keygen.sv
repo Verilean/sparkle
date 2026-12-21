@@ -7,6 +7,7 @@
 //   port (idle) and compared (kept nodes, surrogates, P, prf, root). The set of entries must be exactly the
 //   expected one for b (2^(b+1)-1 tree nodes, 20-b surrogates, P, prf, root: 2060 entries for b = 10): a
 //   missing, duplicated or out-of-range entry fails the run (not only nEnt > 0).
+//   Every entry has 20 bytes (32 for prf, level 13); another count, a short or malformed line fails the run.
 //   +CYC absent: the cycle count is not checked and the RESULT line says "cycles not checked".
 //   +MODE=2 reset mid-run: 20000 cycles after start (busy must be 1), rst for two clock edges (busy, done 0
 //   after; the top-level registers reset synchronously), reload, run again.
@@ -18,7 +19,7 @@
 //     same cycle as start: pk must equal the first pk (the byte is taken).
 // Read port latency is measured, not assumed: after the run the address is changed from P byte k to root byte k
 // (different values) and the number of clock edges until rdData shows the new byte is LAT (the old byte is shown
-// for fewer); every read of the bench waits exactly LAT edges.
+// for fewer); every read of the bench waits exactly LAT edges. LAT must be 2 (the contract): another value fails.
 // Cycles = clock edges from the start edge (counted) until done is visible, the JIT test's count.
 // Prints one line: RESULT ... PASS|FAIL, and ends with $fatal (nonzero vvp exit) on FAIL.
 module tb_keygen;
@@ -34,7 +35,7 @@ module tb_keygen;
   reg [7:0] mem2 [0:31];
   reg seenN [0:2047]; reg seenS [0:19]; reg [14:12] seenX;
   integer i, k, cyc, lim, expc, mode, b, c1, c2, c3, ok, busyBefore, busyAfter, doneAfter, fd, r, lvl, idx, n, nEnt, bad, nodes, haveNeq;
-  integer c0, ctl, lat, latOk, nExp, nodeN, surN, missing, dups, unknown, off, okA, okB, okC, okD, sameLoad, sameByte, valid;
+  integer malformed, badLen, stop, c0, ctl, lat, latOk, nExp, nodeN, surN, missing, dups, unknown, off, okA, okB, okC, okD, sameLoad, sameByte, valid;
   reg [319:0] pk0, expPk, gotPk, neqPk, pk2, gotPk2, gotPk3;
   reg [479:0] snap0, snap1; reg [319:0] snapPk0, snapPk1;
   reg [255:0] ev; reg [7:0] got, want, vOld, vNew;
@@ -120,13 +121,21 @@ module tb_keygen;
       end
     end
     if (!latOk) begin $display("ERROR: read latency not measurable"); ok = 0; end
+    else if (lat != 2) begin $display("ERROR: read latency %0d clock edges, the contract is 2", lat); ok = 0; end
     bad = 0; nEnt = 0; nodes = 0; missing = 0; dups = 0; unknown = 0;
     for (i = 0; i < 2048; i = i + 1) seenN[i] = 0;
     for (i = 0; i < 20; i = i + 1) seenS[i] = 0;
     seenX = 3'b000;
-    while (!$feof(fd)) begin
+    malformed = 0; badLen = 0; stop = 0;
+    while (!stop && !$feof(fd)) begin
       r = $fscanf(fd, "%d %d %d %h\n", lvl, idx, n, ev);
-      if (r == 4) begin
+      if (r != 4) begin
+        // a clean end of file after the last entry gives r = -1 with feof set; anything else is malformed
+        if (!(r == -1 && $feof(fd))) begin
+          malformed = malformed + 1; stop = 1;
+          $display("ERROR: malformed manifest line (fscanf matched %0d of 4 fields)", r);
+        end
+      end else begin
         nEnt = nEnt + 1; if (lvl < 11) nodes = nodes + 1;
         valid = 0;
         if (lvl >= 0 && lvl <= b && idx >= 0 && idx < (1 << (b - lvl))) begin
@@ -137,8 +146,13 @@ module tb_keygen;
         end else if ((lvl == 12 || lvl == 13 || lvl == 14) && idx == 0) begin
           valid = 1; if (seenX[lvl]) dups = dups + 1; seenX[lvl] = 1;
         end
+        // byte count: 32 for prf (level 13), 20 for nodes, surrogates, P and root; checked before the bytes are read
+        if (n != ((lvl == 13) ? 32 : 20)) begin
+          badLen = badLen + 1;
+          $display("ERROR: entry level %0d idx %0d has %0d bytes, expected %0d", lvl, idx, n, (lvl == 13) ? 32 : 20);
+        end
         if (!valid) unknown = unknown + 1;
-        else for (k = 0; k < n; k = k + 1) begin
+        else if (n == ((lvl == 13) ? 32 : 20)) for (k = 0; k < n; k = k + 1) begin
           rd(lvl, idx, k); want = ev[8*(n-1-k) +: 8];
           if (got !== want) begin
             bad = bad + 1;
@@ -150,9 +164,10 @@ module tb_keygen;
     for (i = 0; i < nodeN; i = i + 1) if (!seenN[i]) missing = missing + 1;
     for (i = 0; i < surN; i = i + 1) if (!seenS[i]) missing = missing + 1;
     for (i = 12; i <= 14; i = i + 1) if (!seenX[i]) missing = missing + 1;
+    if (malformed != 0 || badLen != 0) $display("ERROR: manifest: %0d malformed line, %0d entries with a wrong byte count", malformed, badLen);
     if (missing != 0 || dups != 0 || unknown != 0 || nEnt != nExp)
       $display("ERROR: entry set: %0d entries read, %0d expected; missing %0d duplicate %0d out of range %0d", nEnt, nExp, missing, dups, unknown);
-    ok = ok && bad == 0 && missing == 0 && dups == 0 && unknown == 0 && nEnt == nExp;
+    ok = ok && malformed == 0 && badLen == 0 && bad == 0 && missing == 0 && dups == 0 && unknown == 0 && nEnt == nExp;
     if (mode == 2) ok = ok && busyBefore == 1 && busyAfter == 0 && doneAfter == 0;
     okA = -1; okB = -1; okC = -1; okD = -1; c2 = -1; c3 = -1;
     if (ctl != 0) begin
