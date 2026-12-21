@@ -63,8 +63,9 @@ Licences of external repositories are [Q] from hosting metadata (`sources.md`).
 Build the **offline walking map** in stages (`map-plan.md`): (1) SD tiles shown
 with pan/zoom by buttons, HDMI first; (2) GNSS position/track/visited areas;
 (3) portable power and enclosure later. Reasons: no CPU needed; reuses UART,
-SPI, board flow, and the UBX parser; independent of BitNet; own tile format
-means own data/style. Open risks are in `map-plan.md` (data licensing,
+SPI, board flow, and the UBX parser; independent of BitNet; an own tile format
+and style avoid format/style licences but give no rights over the map data,
+whose licence and attribution still apply. Open risks are in `map-plan.md` (data licensing,
 throughput, pin budget, power, HDMI serialiser).
 
 ## 3. Alternatives (shortened)
