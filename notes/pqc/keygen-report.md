@@ -143,7 +143,7 @@ no sponge change; b = 4..10 not run; no CI registration (run time). (Later: b = 
 # History: RTL (Icarus) simulation of units 1 and 2 (at the time of those runs)
 
 Tool: Icarus Verilog 12.0 (nix store build `iverilog-12.0`; the pinned flake path
-`/home/junji-hashimoto/git/verilean/workspaces/sparkle-io/fpga/tangNano20k/nix` does not exist in the job Pod, so the
+`<sparkle-io>/fpga/tangNano20k/nix` does not exist in the job Pod, so the
 store binary was put on PATH directly). Verilog generated at ee3b7a23 with `kjob lake build Tests.PQC.WotsHWVerilog
 Tests.PQC.KeygenHWVerilog`, sha256:
 - `pqc_wots_hw.sv` (67,549 B) `d4347d18756f31042eb3756d853a2684ce52b642193c834b18d90868403aa554`
