@@ -93,7 +93,7 @@ widths are unchanged).
 | ss_final | sum x^2 (final_norm) | 46 | 39 | **46 (exact, no clamp)** |
 | ss_subln | sum y^2 (subln, 320) | 40 | 33 | **40 (exact, no clamp)** |
 | ss_ffn_subln | sum u2^2 (ffn_subln, 1280) | 48 | 35 | **48 (exact, no clamp)** |
-| z_attn | normalised z=x/sqrt(sum x^2), | z | 18 | **16** |
+| z_attn | normalised z = x / sqrt(sum x^2), magnitude of z | 18 | 16 | **18 (exact, no clamp)** |
 | z_ffn_subln | idem 1280 | 18 | 17 | **18 (exact, no clamp)** |
 | pa_q | acc*a (dequant stage A) | 34 | 26 | **34 (exact, no clamp)** |
 | pa_down | acc*a, K=1280 | 36 | 26 | **36 (exact, no clamp)** |
