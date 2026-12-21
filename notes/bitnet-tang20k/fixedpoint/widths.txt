@@ -1,0 +1,42 @@
+| signal | meaning | theory worst-case bits | tight bound (actual weight nnz) | observed bits (recommended) | observed bits (default fmt) |
+|---|---|---|---|---|---|
+| acc_q | ternary dot q (K=320) | 17 | 17 | 15 | 15 |
+| acc_k | ternary dot k | 17 | 17 | 15 | 15 |
+| acc_v | ternary dot v | 17 | 17 | 16 | 16 |
+| acc_o | ternary dot o | 17 | 16 | 14 | 14 |
+| acc_up | ternary dot up | 17 | 17 | 15 | 15 |
+| acc_down | ternary dot down (K=1280) | 19 | 18 | 14 | 14 |
+| acc_head | head dot, h register x ternary (K=320) | 27 | 27 | 19 | 23 |
+| ss_attn | sum x^2 (attn_norm, input = residual reg) | 46 | - | 38 | 46 |
+| ss_ffn | sum x^2 (ffn_norm) | 46 | - | 38 | 46 |
+| ss_final | sum x^2 (final_norm) | 46 | - | 39 | 47 |
+| ss_subln | sum y^2 (subln, 320) | 40 | - | 33 | 37 |
+| ss_ffn_subln | sum u2^2 (ffn_subln, 1280) | 48 | - | 35 | 39 |
+| z_attn | normalised z=x/sqrt(sum x^2), |z|<=1 | 18 | - | 16 | 20 |
+| z_ffn_subln | idem 1280 | 18 | - | 17 | 21 |
+| pa_q | acc*a (dequant stage A) | 34 | - | 26 | 30 |
+| pa_down | acc*a, K=1280 | 36 | - | 26 | 30 |
+| prod_q | acc*a*M (stage B, M<2^16) | 50 | - | 42 | 46 |
+| prod_down | acc*a*M, K=1280 | 52 | - | 42 | 46 |
+| prod_head | head acc*M | 43 | - | 35 | 39 |
+| rope | a1*cos-a2*sin >> CB (output) | 16 | - | 14 | 16 |
+| acc_score | q.k int dot (40 x 127 x 127) | 21 | - | 19 | 19 |
+| g | a_q*a_k*CS >> sh (score multiplier) | 17 | - | 13 | 19 |
+| acc_g | acc_score*g | 36 | - | 30 | 36 |
+| score | score register | 15 | - | 14 | 16 |
+| exp_arg | d*log2e (Q FS+15) | 32 | - | 30 | 32 |
+| e | exp table value (<=2^EX_O) | 14 | - | 14 | 18 |
+| Z | sum e over <=256 keys | 22 | - | 20 | 24 |
+| w_e_av | e*a_v >> WS | 15 | - | 13 | 19 |
+| acc_pv | sum w*vq over <=256 keys | 30 | - | 25 | 31 |
+| pv_r | acc_pv*r (reciprocal mantissa) | 42 | - | 37 | 47 |
+| pv_cv | (acc_pv*r>>RC_O)*CV | 43 | - | 38 | 44 |
+| attn_y | attention output register | 16 | - | 15 | 17 |
+| u2 | relu^2 register | 19 | - | 18 | 20 |
+| x | residual register | 19 | - | 18 | 22 |
+| logit | logit register | 19 | - | 18 | 18 |
+
+nnz per row (max over layers): {'q': 305, 'k': 294, 'v': 313, 'o': 250, 'up': 304, 'down': 978, 'head': 294}  CS 168416 CV 8257 score shift 30
+table sizes: rsqrt 49 x 13 bit; recip 17 x 13 bit; exp 17 x 13 bit; rope 256 x 20 x 2 x 14 bit
+dequant mantissas M: min 32810 max 65535 (16 bit), shift k range 25 28
+norm weight w*sqrt(D)*2^WF: max 169793 bits 19
