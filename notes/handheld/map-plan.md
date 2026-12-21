@@ -95,15 +95,25 @@ the available primitives is **unverified** and must be tried. Scan-out at
 SDRAM the read rate is about 9 MB/s at 640x480@60 (16 bpp: about 37 MB/s),
 against an SDRAM bandwidth that depends on the controller and was not measured.
 
-SD read need for panning [E]: a full new 480x272 view at 4 bpp is 65 KB, which
-touches at most 4 tiles (up to 128 KB read, because whole tiles are read unless
-rows are read selectively). Time for 128 KB at an effective rate R:
+SD read need for panning [E]: a full new 480x272 view at 4 bpp is 65 KB of
+pixels, but at an arbitrary position it spans up to 3 tiles across (480 px over
+256 px tiles) and up to 3 tiles down (272 px > 256 px), so up to **3x3 = 9
+tiles = 294,912 B** when whole tiles are read. Time for 294,912 B at an
+effective rate R (MB = 10^6 B):
 
-| Effective SD read rate | Time for 128 KB |
+| Effective SD read rate | Time for 9 tiles (294,912 B) |
 |---|---|
-| 0.25 MB/s | ~0.5 s |
-| 1 MB/s | ~0.13 s |
-| 3 MB/s | ~0.04 s |
+| 0.25 MB/s | ~1.18 s |
+| 1 MB/s | ~0.295 s |
+| 3 MB/s | ~0.098 s |
+
+Fewer tiles are read only under a pan constraint: if the view origin is kept on
+a tile-aligned grid horizontally the width spans 2 tiles (480 <= 512), but the
+272 px height still spans 2 or 3 rows; reading only the needed rows of each tile
+(row-selective sector reads; a 256 px row at 4 bpp is 128 B, 4 rows per sector)
+reduces the bytes to roughly the visible area plus sector rounding. Which of
+these is used is a Stage 1 design choice; the table above is the unconstrained
+worst case.
 
 Stepwise panning (edge strips of one tile row or column) needs far less.
 The acceptance question is "how long after a button press does the new view
@@ -121,7 +131,13 @@ clock: the earlier signer top ran at 13.5 MHz [Q], so SCLK would be under
 1 MB/s band above. A faster clock from the PLL is possible. **What must be
 measured** (Stage 0):
 
-1. Per-byte gap of `SPIHW` in a streaming loop at the intended clock.
+1. Per-byte gap of `SPIHW` in a streaming loop at the intended clock, and the
+   reuse boundary: `SPIHW` drives its own `cs`, low on `start` and high again
+   after every byte [V `IP/Bus/SPIHW.lean` lines 172-175], whereas SD commands
+   and multi-block reads need CS held low across many bytes. So the SD path
+   uses an independent CS held by the SD controller (the block's `cs` output
+   left unused), or a modified block; check this with a multi-byte waveform in
+   simulation (sequence of bytes, CS, SCLK and gaps) before any wiring.
 2. Sustained sector read rate of the chosen card in SPI mode, including
    multi-block read command overhead and the card's own latency.
 3. Whether 4-bit SD mode is worth the new logic (it is only needed if
@@ -182,8 +198,11 @@ constraint files [Q C3]:
   (unverified); the pin list above leaves about 4 to 5 candidate header pins
   (52, 53, 71, 72, 87) which is **not enough for 6 buttons plus 3 GNSS
   pins**, so either buttons are scanned in a matrix or the console UART bridge
-  pins (69/70) are reused for GNSS temporarily. Decide after reading the
-  schematic.
+  pins (69/70) are reused for GNSS temporarily. Reusing 69/70 is only
+  possible if the onboard USB UART bridge's output on those pins is
+  disconnected or high-impedance (otherwise two drivers fight on the FPGA RX
+  pin); check the schematic and the bridge firmware/jumper options first.
+  Decide after reading the schematic.
 - Antenna: a passive or active patch antenna with sky view; indoor bring-up
   needs recorded NMEA/UBX logs replayed over the UART (a test mode, no
   hardware needed).
@@ -217,7 +236,9 @@ image or repository content.
   fetching even a few tiles; the preferred route is to download a data extract
   that the provider allows and render it locally.
 - **Style**: a map style (colours, symbol sheets) is separately licensed from
-  the data; own style is simplest.
+  the data; an own style avoids a style licence. Neither an own style nor an
+  own tile/storage format creates any rights over the map data: the data's
+  licence and attribution terms still apply to every tile rendered from it.
 - **Fonts and symbols**: a rendering font has its own licence (open font
   licences often require the licence text to travel with the font, restrict
   selling the font alone and restrict reuse of the font name for modified

@@ -2,7 +2,13 @@
 
 Replaces the old `[C1..C11]` index, which was never committed. Source
 repositories are described without owner names and pinned by commit SHA;
-the full addresses are recorded in the tracking Issue, not in this repository.
+the full addresses are recorded only in the internal tracking Issue, not in this
+repository. **The external retrieval path is therefore incomplete**: an outside
+reader can verify a fetched revision against the SHAs here but cannot locate
+the repositories from this repository alone. Whether the addresses may be
+published follows the same open decision as the BitNet notes (source URLs
+containing account handles); publishing them, or an equivalent public list, is
+required before these notes are used as public evidence.
 Revisions were read with `git ls-remote <address> HEAD` on 2026-12-21.
 
 Three classes of statement are kept apart everywhere in these notes:
