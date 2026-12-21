@@ -43,7 +43,12 @@ chunk, so with `L=16` the engine consumes one word per cycle with no bubble, als
 
 ## Results (JIT, `#sim`; all output bits compared with fxref) (measured)
 
-Real block-0 weights and real activations (recommended-setting fixed-point model, 3 tokens, last token's BitLinear inputs captured).
+Two golden sets, both produced by `gen_golden.py` through the same fxref forward (recommended setting, 3 tokens, the last token's
+block-0 BitLinear inputs captured):
+- **Committed (CI)**: `gen_golden.py INPUT_DIR OUT synth`. Every ternary tensor is replaced by a seeded random ternary matrix with the
+  same shape and zero fraction, so the repository holds **no model weights**; the pinned model's per-tensor scales and norms still set
+  the scale/shift values. CI result: all rows bit-exact, 0 mismatches.
+- **Real weights (local evidence, not committed)**: the model's own block-0 weights; full q/up/down run locally with 0 mismatches (table).
 
 | layer | shape | rows run | words | cycles | overhead | lane utilisation | mismatches |
 |---|---|---|---|---|---|---|---|
@@ -56,7 +61,8 @@ first 64 rows of down; the full up/down runs above were done with files regenera
 (`tiled-linear-test DIR` runs any directory in this format). Lane utilisation = N*K/L / cycles.
 
 Other lane counts (first 24 rows of q): L=16 485 cycles, L=8 965, L=4 1,925, L=1 7,685 (ideal 480/960/1,920/7,680; overhead 5), 0 mismatches.
-Saturation: with `outW = 10` 174 of 320 q outputs clamp; matches an independent Lean integer model (which itself equals the fxref golden on the real layers).
+Saturation: with `outW = 10`, 174 of 320 q outputs clamp on the real weights and 80 of 320 on the committed synthetic golden; both match an
+independent Lean integer model (which itself equals the fxref golden).
 
 **Bandwidth-bound case** (q, L=16; memory model offers a word only in some cycles, engine back-pressures through `wReady`; no word is lost):
 

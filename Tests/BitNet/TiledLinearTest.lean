@@ -1,8 +1,10 @@
 /-
   Tiled ternary linear engine — JIT simulation test (`IP/BitNet/BitLinear/TiledLinear.lean`).
 
-  * Real-model layers of block 0 (q 320->320, up 320->1280, down 1280->320) with real packed weights and
-    real activations; the expected outputs were produced by `fxref.py` (`gen_golden.py`).  Every output
+  * Layers with the shapes of block 0 (q 320->320, up 320->1280, down 1280->320).  The committed golden uses
+    seeded synthetic ternary weights (`gen_golden.py ... synth`; no model weights in the repository) through
+    the same fxref forward; the expected outputs were produced by `fxref.py` (`gen_golden.py`).  A directory
+    generated from the real weights can be passed as argument (local evidence).  Every output
     word must match bit for bit.  The committed golden holds all of q and the first 256 (up) / 64 (down)
     rows (size limit); pass a directory with the full files as argument to run complete layers.
   * Lane counts L = 16 / 8 / 4 / 1, memory at one word per cycle and with waits.

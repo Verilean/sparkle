@@ -1,5 +1,9 @@
 """Golden vectors for the tiled ternary linear engine, produced with fxref.py (the bit-exact reference).
-usage: python3 -I gen_golden.py INPUT_DIR OUT_DIR [full]
+usage: python3 -I gen_golden.py INPUT_DIR OUT_DIR [full|synth]
+'synth' (the committed golden): every ternary tensor of the model is replaced by a seeded random ternary matrix of the
+same shape and zero fraction (numpy default_rng(SEED)), so the committed files hold no model weights; only the
+per-tensor fp32 scales and norm vectors of the pinned model enter through the scale/shift arithmetic. The forward
+and capture are unchanged. 'full' / default use the real weights (local evidence only, not committed).
 Real weights of block 0 (q, up, down), real activations: tokens TOKS run through the recommended-setting fixed-point
 model; the BitLinear calls of the LAST token in block 0 are captured (xq int8, a = absmax, expected output).
 Per layer NAME it writes   NAME.meta  (text: N K a M k outW rows_in_file_note)
@@ -16,6 +20,7 @@ import fxref
 from fxref import FX, rec_cfg
 
 TOKS = [1, 17, 500]
+SEED = 20261222
 ROWS = {'q': 320, 'up': 256, 'down': 64}          # rows kept in the committed (reduced) golden
 KINDS = {'q': 'blocks.0.q.weight', 'up': 'blocks.0.up.weight', 'down': 'blocks.0.down.weight'}
 
@@ -31,8 +36,16 @@ class Rec(FX):
         s.cap = getattr(s, 'cap', {}); s.cap[name] = (xq.copy(), a, out.copy(), outW); return out
 
 def main():
-    I, O = sys.argv[1:3]; full = len(sys.argv) > 3 and sys.argv[3] == 'full'
-    W, H = parse(os.path.join(I, 'model_packed.bin')); fx = Rec(W, H, rec_cfg())
+    I, O = sys.argv[1:3]; mode = sys.argv[3] if len(sys.argv) > 3 else ''; full = mode == 'full'
+    W, H = parse(os.path.join(I, 'model_packed.bin'))
+    if mode == 'synth':
+        rng = np.random.default_rng(SEED)
+        for key in sorted(W):
+            if isinstance(W[key], tuple):
+                Wt, sc = W[key]; z = float((Wt == 0).mean())
+                r = rng.random(Wt.shape); sgn = np.where(rng.random(Wt.shape) < 0.5, -1, 1)
+                W[key] = (np.where(r < z, 0, sgn).astype(np.int8), sc)
+    fx = Rec(W, H, rec_cfg())
     for t in TOKS: fx.cap = {}; fx.step(t)
     os.makedirs(O, exist_ok=True)
     for nm, key in KINDS.items():
