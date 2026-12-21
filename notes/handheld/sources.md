@@ -9,7 +9,7 @@ Three classes of statement are kept apart everywhere in these notes:
 
 - **[V]** verified now: a file in this repository read at the SHA named below,
   or a remote HEAD SHA queried now.
-- **[Q]** quoted from an earlier report (`C#` below, or the sibling repository);
+- **[Q]** quoted from an earlier report (`C#` below, or the sibling branch's fit report);
   not re-checked now.
 - **[E]** estimate.
 
@@ -41,15 +41,18 @@ GPL-2.0 SPDX lines above. **Not** done: a per-file header audit of the whole
 tree. So these notes do not say that all code is Apache-2.0; they say the root
 licence is Apache-2.0 and at least the two files above carry a different one.
 
-## Sibling repository (board tops, FPGA flow)
+## Sibling branch (board tops, FPGA flow)
 
-Not available in the pod that wrote this revision (no local clone found; the
-remote needs credentials). Revision **not pinned**, path/SHA **not verified**.
-Everything from it is [Q] from the earlier report: `notes/tang20k/fit-report.md`
-(matvec: LUT4 1136/20736, DFF 407/15552, BSRAM 1/46, timing pass at 13.5 MHz,
-place-and-route only), the `matvec_*` tops, the pinned tool flake, the I/O
-boundary checker. To make these [V], record `git rev-parse HEAD` of that
-repository and re-read the paths above.
+"Sibling" is this same repository, branch `fpga/io-boundary` (PR #239, open, not
+merged), at `0231e9767827e813b1530a486622a29c1146ee19` (remote branch head, checked
+by the coder after this revision was written). Paths present at that SHA: [V]
+`notes/tang20k/fit-report.md` (lines 53/60/62: LUT4 1136/20736, DFF 407/15552,
+BSRAM 1/46; 13.5 MHz timing gate, place-and-route only, not run on a board),
+`fpga/tangNano20k/matvec_top.v`, `matvec.cst`, `matvec_build.sh`,
+`fpga/tangNano20k/nix/flake.nix` + `flake.lock` (pinned tool flake),
+`scripts/fpga/io_boundary.py` (I/O boundary checker). The figures are read from
+that report (a recorded result); the fit itself was not re-run for these notes.
+Until PR #239 merges, these paths exist only on that branch.
 
 ## External sources (all [Q]: earlier report, plus a SHA queried now)
 

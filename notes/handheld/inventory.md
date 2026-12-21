@@ -7,9 +7,9 @@ alternatives (section 3). Sources, revisions and the split between verified,
 quoted and estimated values are in `sources.md`.
 
 Tags: **[V]** verified now (file at a SHA, `sources.md`), **[Q]** quoted from an
-earlier report, **[E]** estimate. "Main" = this repository; "sibling" = the
-repository with board tops, not available when this revision was written, so
-everything from it is [Q] and its revision is not pinned.
+earlier report, **[E]** estimate. "Main" = this repository; "sibling" = branch
+`fpga/io-boundary` of this repository (PR #239, open) at 0231e976, which holds the
+board tops; paths there are [V], its fit figures are [Q] from its report.
 
 ## 1. Inventory of existing assets
 
@@ -34,7 +34,7 @@ work. A GNSS-related UBX parser and a UART receiver exist (below).
 | Sparkle-16 | `Examples/Sparkle16/` | sim and proofs | 16-bit toy core |
 | BitNet, H.264 pieces | `IP/BitNet/`, `IP/Video/H264/` | sim | not a dependency; H.264 is not a display path |
 | Board tops, flow | `fpga/tangNano20k/` (`build.sh`, signer tops, `.cst`) [V listing] | board | flow: yosys `synth_gowin`, `nextpnr-himbaechel`, `gowin_pack`, `openFPGALoader` [Q] |
-| Sibling: matvec top, pinned tool flake, I/O boundary checker | sibling `fpga/`, `nix/`, `scripts/fpga/` | [Q], revision not pinned | matvec fit: LUT4 1136/20736, DFF 407/15552, BSRAM 1/46, timing pass at 13.5 MHz, place-and-route only |
+| Sibling: matvec top, pinned tool flake, I/O boundary checker | sibling `fpga/`, `nix/`, `scripts/fpga/` | [V] paths at branch `fpga/io-boundary` 0231e976 (PR #239); figures quoted from its fit report | matvec fit: LUT4 1136/20736, DFF 407/15552, BSRAM 1/46, timing pass at 13.5 MHz, place-and-route only |
 | 50K board | `fpga/tangNano50K/` | untested | different board |
 
 ### 1.3 Board facts and pins
@@ -107,5 +107,5 @@ An article about an ESP32-S3 desk build was read only through a summarising tool
 
 Schematic (headers, I/O bank voltages, speaker/TF); any tool or board run;
 per-file licence headers in main; licence files of external repositories at the
-pinned SHAs; the sibling repository at a pinned SHA; the vendor wiki pin image;
+pinned SHAs; the vendor wiki pin image;
 cost and resource figures (estimates).

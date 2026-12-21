@@ -252,8 +252,8 @@ No comparison with the earlier game estimate is made.
 
 ## 9. Stage 0: engineering work before any wiring (not user decisions)
 
-1. Record `git rev-parse HEAD` of the sibling repository and re-read the cited
-   paths (`sources.md`).
+1. (Done: sibling branch pinned at 0231e976, see `sources.md`.) Re-check the
+   paths if PR #239 changes before it merges.
 2. Read the board schematic: header pins, voltage of each I/O bank, the TF
    slot, the LCD connector pinout; correct section 4.
 3. Measure the four items in section 3 in simulation where possible and on
