@@ -20,11 +20,33 @@
   Interface (all inputs registered by the caller, one clock):
     start / bIn         one cycle while idle; latches b (1..10)
     loadEn / loadData   idle only: shift one byte of S (32 bytes, first byte first) in
-    rdLevel / rdIdx / rdByte   idle only: byte `rdByte` of an entry of kept, on rdData a few
-                        cycles after the inputs are stable. rdLevel 0..b: tree node (rdLevel, rdIdx);
+    rdLevel / rdIdx / rdByte   idle only: byte `rdByte` of an entry of kept, on rdData exactly 2 clock edges
+                        after the inputs change (see the contract). rdLevel 0..b: tree node (rdLevel, rdIdx);
                         11: surrogate rdIdx; 12: P; 13: prf; 14: root (rdByte 0..19, prf 0..31)
-  Outputs: busy, done (one cycle, the cycle after the last step; results valid then and held until the
-  next start), stage, pk = P || root (P in pHi(32) || pMid(64) || pLo(64), root likewise), rdData.
+  Outputs: busy, done (one cycle, the cycle after the last step), stage, pk = P || root (P in
+  pHi(32) || pMid(64) || pLo(64), root likewise), rdData.
+
+  Contract (checked by Tests/PQC/KeygenHW*JIT.lean and scripts/pqc/rtl_sim/tb_keygen.sv):
+  * Results. From the cycle `done` is visible, and while the unit stays idle (busy = 0) until the clock edge at
+    which the next `start` is accepted, these are held: the pk outputs (P in pR, root in curR) and every entry of
+    `kept` (tree nodes of levels 0..b, surrogates, P, prf, root). They are valid only for a run that finished:
+    after reset, or after a run that was reset, the registers are 0 and the RAM content is undefined.
+  * Seed load. `loadEn` while idle shifts one byte into the 256-bit S register and changes NOTHING else: not the
+    pk outputs, not P, not `kept`. A partial load (fewer than 32 bytes) leaves a mixed S that only the next
+    `start` consumes; the previous results stay valid until then. `loadEn` while busy is ignored. The unit loads
+    only S (32 bytes); P always comes from the KEYS hash of the run.
+  * load and start in the same cycle (idle): both are taken; the byte presented with `start` is shifted into S
+    at that edge, so it is the last byte of S for the run (a 32nd byte may be sent together with start).
+  * start. `start` while idle begins a run; the results are overwritten as the run proceeds and are not valid
+    while busy. `start` while busy is ignored.
+  * Reset. `rst` clears the control and data registers (pk outputs read 0, idle), not the RAMs (`scratch`,
+    `kept` are inferred block RAM without a reset): after a reset the entries of `kept` are not defined until a
+    run has finished.
+  * Read port latency, measured in the RTL bench: after the inputs (rdLevel, rdIdx, rdByte) change at clock edge
+    t, rdData shows the new byte after edge t+2 (the old byte is still shown after edge t+1). It is valid when the
+    unit is idle (busy = 0) and the inputs have been stable for at least 2 clock edges; rdLevel 15..31, rdLevel
+    greater than b among 0..10, or an index/byte beyond the entry size reads another address (not defined).
+    While busy the address register belongs to the FSM and rdData is not defined.
 -/
 import Sparkle
 import IP.PQC.SpongeHW
@@ -177,7 +199,7 @@ def keygenHW {dom : DomainConfig}
     let rotCur := (accept &&& (kWR ||| (isHash &&& ((srcR : Signal dom (BitVec 3)) === (1#3 : BitVec 3) : Signal dom Bool) : Signal dom Bool) : Signal dom Bool) : Signal dom Bool)
     let rotP := ((accept &&& isHash : Signal dom Bool) &&& ((srcR : Signal dom (BitVec 3)) === (3#3 : BitVec 3) : Signal dom Bool) : Signal dom Bool)
     let rotS := ((accept &&& isHash : Signal dom Bool) &&& ((srcR : Signal dom (BitVec 3)) === (4#3 : BitVec 3) : Signal dom Bool) : Signal dom Bool)
-    let ldP := (isIDLE &&& loadEn : Signal dom Bool)
+    let ldS := (isIDLE &&& loadEn : Signal dom Bool)   -- seed load: shifts S only; P and the kept memory are untouched
 
     -- decisions
     let lastLeaf := ((((leafR : Signal dom (BitVec 32)).map (fun v => BitVec.extractLsb' 0 11 v) : Signal dom (BitVec 11)) + (Signal.pure 1#11 : Signal dom (BitVec 11)) : Signal dom (BitVec 11)) === (cntR : Signal dom (BitVec 11)) : Signal dom Bool)
@@ -207,8 +229,8 @@ def keygenHW {dom : DomainConfig}
     remR <~ (Signal.mux ((launchR : Signal dom Bool) ||| segEnd : Signal dom Bool) dLen (Signal.mux accept ((remR : Signal dom (BitVec 10)) - (Signal.pure 1#10 : Signal dom (BitVec 10)) : Signal dom (BitVec 10)) (remR : Signal dom (BitVec 10)) : Signal dom (BitVec 10)) : Signal dom (BitVec 10))
     addrR <~ (Signal.mux ((launchR : Signal dom Bool) ||| segEnd : Signal dom Bool) dAddr (Signal.mux (accept &&& srcMem : Signal dom Bool) ((addrR : Signal dom (BitVec 16)) + (Signal.pure 1#16 : Signal dom (BitVec 16)) : Signal dom (BitVec 16)) (Signal.mux isIDLE rdAddr (addrR : Signal dom (BitVec 16)) : Signal dom (BitVec 16)) : Signal dom (BitVec 16)) : Signal dom (BitVec 16))
     curR <~ (Signal.mux isKY_L (((Signal.pure 2417311976357674910710272268407971541126479872#152 : Signal dom (BitVec 152)) ++ (((Signal.pure 0#4 : Signal dom (BitVec 4)) ++ (bR : Signal dom (BitVec 4))) : Signal dom (BitVec 8))) : Signal dom (BitVec 160)) (Signal.mux capCur ((((curR : Signal dom (BitVec 160)).map (fun v => BitVec.extractLsb' 0 152 v) : Signal dom (BitVec 152)) ++ sp.outByte) : Signal dom (BitVec 160)) (Signal.mux copyCur ((((curR : Signal dom (BitVec 160)).map (fun v => BitVec.extractLsb' 0 152 v) : Signal dom (BitVec 152)) ++ memByte) : Signal dom (BitVec 160)) (Signal.mux rotCur ((((curR : Signal dom (BitVec 160)).map (fun v => BitVec.extractLsb' 0 152 v) : Signal dom (BitVec 152)) ++ ((curR : Signal dom (BitVec 160)).map (fun v => BitVec.extractLsb' 152 8 v) : Signal dom (BitVec 8))) : Signal dom (BitVec 160)) (curR : Signal dom (BitVec 160)) : Signal dom (BitVec 160)) : Signal dom (BitVec 160)) : Signal dom (BitVec 160)) : Signal dom (BitVec 160))
-    pR <~ (Signal.mux capP ((((pR : Signal dom (BitVec 160)).map (fun v => BitVec.extractLsb' 0 152 v) : Signal dom (BitVec 152)) ++ sp.outByte) : Signal dom (BitVec 160)) (Signal.mux ldP ((((pR : Signal dom (BitVec 160)).map (fun v => BitVec.extractLsb' 0 152 v) : Signal dom (BitVec 152)) ++ ((sR : Signal dom (BitVec 256)).map (fun v => BitVec.extractLsb' 248 8 v) : Signal dom (BitVec 8))) : Signal dom (BitVec 160)) (Signal.mux rotP ((((pR : Signal dom (BitVec 160)).map (fun v => BitVec.extractLsb' 0 152 v) : Signal dom (BitVec 152)) ++ ((pR : Signal dom (BitVec 160)).map (fun v => BitVec.extractLsb' 152 8 v) : Signal dom (BitVec 8))) : Signal dom (BitVec 160)) (pR : Signal dom (BitVec 160)) : Signal dom (BitVec 160)) : Signal dom (BitVec 160)) : Signal dom (BitVec 160))
-    sR <~ (Signal.mux ldP ((((sR : Signal dom (BitVec 256)).map (fun v => BitVec.extractLsb' 0 248 v) : Signal dom (BitVec 248)) ++ loadData) : Signal dom (BitVec 256)) (Signal.mux rotS ((((sR : Signal dom (BitVec 256)).map (fun v => BitVec.extractLsb' 0 248 v) : Signal dom (BitVec 248)) ++ ((sR : Signal dom (BitVec 256)).map (fun v => BitVec.extractLsb' 248 8 v) : Signal dom (BitVec 8))) : Signal dom (BitVec 256)) (sR : Signal dom (BitVec 256)) : Signal dom (BitVec 256)) : Signal dom (BitVec 256))
+    pR <~ (Signal.mux capP ((((pR : Signal dom (BitVec 160)).map (fun v => BitVec.extractLsb' 0 152 v) : Signal dom (BitVec 152)) ++ sp.outByte) : Signal dom (BitVec 160)) (Signal.mux rotP ((((pR : Signal dom (BitVec 160)).map (fun v => BitVec.extractLsb' 0 152 v) : Signal dom (BitVec 152)) ++ ((pR : Signal dom (BitVec 160)).map (fun v => BitVec.extractLsb' 152 8 v) : Signal dom (BitVec 8))) : Signal dom (BitVec 160)) (pR : Signal dom (BitVec 160)) : Signal dom (BitVec 160)) : Signal dom (BitVec 160))
+    sR <~ (Signal.mux ldS ((((sR : Signal dom (BitVec 256)).map (fun v => BitVec.extractLsb' 0 248 v) : Signal dom (BitVec 248)) ++ loadData) : Signal dom (BitVec 256)) (Signal.mux rotS ((((sR : Signal dom (BitVec 256)).map (fun v => BitVec.extractLsb' 0 248 v) : Signal dom (BitVec 248)) ++ ((sR : Signal dom (BitVec 256)).map (fun v => BitVec.extractLsb' 248 8 v) : Signal dom (BitVec 8))) : Signal dom (BitVec 256)) (sR : Signal dom (BitVec 256)) : Signal dom (BitVec 256)) : Signal dom (BitVec 256))
     adrsSh <~ (Signal.mux (launchR : Signal dom Bool) adrsC (Signal.mux ((accept &&& isHash : Signal dom Bool) &&& ((srcR : Signal dom (BitVec 3)) === (2#3 : BitVec 3) : Signal dom Bool) : Signal dom Bool) ((((adrsSh : Signal dom (BitVec 176)).map (fun v => BitVec.extractLsb' 0 168 v) : Signal dom (BitVec 168)) ++ (Signal.pure 0#8 : Signal dom (BitVec 8))) : Signal dom (BitVec 176)) (adrsSh : Signal dom (BitVec 176)) : Signal dom (BitVec 176)) : Signal dom (BitVec 176))
     bR <~ (Signal.mux (isIDLE &&& start : Signal dom Bool) bIn (bR : Signal dom (BitVec 4)) : Signal dom (BitVec 4))
     layerR <~ (Signal.mux isKY_L (Signal.pure 0#8 : Signal dom (BitVec 8)) (Signal.mux isKY_D (Signal.pure 2#8 : Signal dom (BitVec 8)) (layerR : Signal dom (BitVec 8)) : Signal dom (BitVec 8)) : Signal dom (BitVec 8))

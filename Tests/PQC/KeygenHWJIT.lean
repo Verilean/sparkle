@@ -108,6 +108,13 @@ def checkAll (h : JITHandle) (S : Bytes) (b : Nat) (r : RunResult) : IO (Bool ×
   let msg := s!"pk={hexOf pkHw} (ref {hexOf pk}) pk:{pkOk} kept nodes:{nNodes} {nodesOk} surrogates:{sk.surrogates.length} {surOk} P:{pRd == sk.P} prf:{prfRd == sk.prf} root:{rootRd == sk.root}"
   return (allOk, msg)
 
+/-- What an idle unit shows: the pk outputs and kept P, root, node (0,0), node (b,0). -/
+def snapshot (h : JITHandle) (b : Nat) : IO (Bytes × Bytes × Bytes × Bytes × Bytes × Bytes) := do
+  JIT.eval h
+  let P := wordBytes (← JIT.getOutput h 5) (← JIT.getOutput h 4) (← JIT.getOutput h 3)
+  let root := wordBytes (← JIT.getOutput h 8) (← JIT.getOutput h 7) (← JIT.getOutput h 6)
+  return (P, root, ← readEntry h 12 0 20, ← readEntry h 14 0 20, ← readEntry h 0 0 20, ← readEntry h b 0 20)
+
 def main : IO UInt32 := do
   IO.println "=== keygenHW (JIT) vs the reference keygen S b ==="
   let sim ← keygenHWTop.Sim.load
@@ -135,6 +142,23 @@ def main : IO UInt32 := do
   let hwDiffers := r.P ++ r.root != (keygen S b).1
   IO.println s!"  {if hwDiffers then "✓" else "✗"} control: the hardware pk of the flipped S differs from the reference pk of S"
   ok := ok && hwDiffers
+  -- local control (output holding): after a completed run, loading S without start changes nothing
+  -- visible (pk outputs, kept P / root / node); the next start gives the reference pk of the new S
+  let S2 := S.set 20 (S.getD 20 0 ^^^ 0x55)
+  let before ← snapshot h 2
+  load h [0x5a]
+  let after1 ← snapshot h 2
+  let ok1 := before == after1
+  IO.println s!"  {if ok1 then "✓" else "✗"} control (a): 1 byte of a new S loaded, no start: pk outputs and kept P/root/node unchanged"
+  load h S2
+  let after2 ← snapshot h 2
+  let ok2 := before == after2
+  IO.println s!"  {if ok2 then "✓" else "✗"} control (b): 32 bytes of the new S loaded, no start: pk outputs and kept P/root/node unchanged"
+  let r ← run h 2 100000000
+  let (good, msg) ← checkAll h S2 2 r
+  let ok3 := good && r.cycles == 297433 && (keygen S2 2).1 != (keygen S' 2).1
+  IO.println s!"  {if ok3 then "✓" else "✗"} control (c): start after the loads, new S, b=2: {r.cycles} cycles (expected 297433); {msg}"
+  ok := ok && ok1 && ok2 && ok3
   -- reset in the middle of a run, then a clean run
   load h S
   startRun h 2

@@ -92,11 +92,33 @@ w('''/-
   Interface (all inputs registered by the caller, one clock):
     start / bIn         one cycle while idle; latches b (1..10)
     loadEn / loadData   idle only: shift one byte of S (32 bytes, first byte first) in
-    rdLevel / rdIdx / rdByte   idle only: byte `rdByte` of an entry of kept, on rdData a few
-                        cycles after the inputs are stable. rdLevel 0..b: tree node (rdLevel, rdIdx);
+    rdLevel / rdIdx / rdByte   idle only: byte `rdByte` of an entry of kept, on rdData exactly 2 clock edges
+                        after the inputs change (see the contract). rdLevel 0..b: tree node (rdLevel, rdIdx);
                         11: surrogate rdIdx; 12: P; 13: prf; 14: root (rdByte 0..19, prf 0..31)
-  Outputs: busy, done (one cycle, the cycle after the last step; results valid then and held until the
-  next start), stage, pk = P || root (P in pHi(32) || pMid(64) || pLo(64), root likewise), rdData.
+  Outputs: busy, done (one cycle, the cycle after the last step), stage, pk = P || root (P in
+  pHi(32) || pMid(64) || pLo(64), root likewise), rdData.
+
+  Contract (checked by Tests/PQC/KeygenHW*JIT.lean and scripts/pqc/rtl_sim/tb_keygen.sv):
+  * Results. From the cycle `done` is visible, and while the unit stays idle (busy = 0) until the clock edge at
+    which the next `start` is accepted, these are held: the pk outputs (P in pR, root in curR) and every entry of
+    `kept` (tree nodes of levels 0..b, surrogates, P, prf, root). They are valid only for a run that finished:
+    after reset, or after a run that was reset, the registers are 0 and the RAM content is undefined.
+  * Seed load. `loadEn` while idle shifts one byte into the 256-bit S register and changes NOTHING else: not the
+    pk outputs, not P, not `kept`. A partial load (fewer than 32 bytes) leaves a mixed S that only the next
+    `start` consumes; the previous results stay valid until then. `loadEn` while busy is ignored. The unit loads
+    only S (32 bytes); P always comes from the KEYS hash of the run.
+  * load and start in the same cycle (idle): both are taken; the byte presented with `start` is shifted into S
+    at that edge, so it is the last byte of S for the run (a 32nd byte may be sent together with start).
+  * start. `start` while idle begins a run; the results are overwritten as the run proceeds and are not valid
+    while busy. `start` while busy is ignored.
+  * Reset. `rst` clears the control and data registers (pk outputs read 0, idle), not the RAMs (`scratch`,
+    `kept` are inferred block RAM without a reset): after a reset the entries of `kept` are not defined until a
+    run has finished.
+  * Read port latency, measured in the RTL bench: after the inputs (rdLevel, rdIdx, rdByte) change at clock edge
+    t, rdData shows the new byte after edge t+2 (the old byte is still shown after edge t+1). It is valid when the
+    unit is idle (busy = 0) and the inputs have been stable for at least 2 clock edges; rdLevel 15..31, rdLevel
+    greater than b among 0..10, or an index/byte beyond the entry size reads another address (not defined).
+    While busy the address register belongs to the FSM and rdData is not defined.
 -/
 import Sparkle
 import IP.PQC.SpongeHW
@@ -228,7 +250,7 @@ w(f"    let copyCur := {AND('kCOPY', 'accept')}")
 w(f"    let rotCur := {AND('accept', OR('kWR', AND('isHash', EQ(src,3,1))))}")
 w(f"    let rotP := {AND('accept', 'isHash', EQ(src,3,3))}")
 w(f"    let rotS := {AND('accept', 'isHash', EQ(src,3,4))}")
-w(f"    let ldP := {AND('isIDLE', 'loadEn')}")
+w(f"    let ldS := {AND('isIDLE', 'loadEn')}   -- seed load: shifts S only; P and the kept memory are untouched")
 w("")
 w("    -- decisions")
 w(f"    let lastLeaf := {EQS(ADDC(SL(lef,0,11),11,1), cnt)}")
@@ -292,8 +314,8 @@ w(f"    remR <~ {UPD(rem, [(loadSeg, 'dLen'), ('accept', SUBC(rem,10,1))], 10)}"
 w(f"    addrR <~ {UPD(addr, [(loadSeg, 'dAddr'), (AND('accept','srcMem'), ADDC(addr,16,1)), ('isIDLE', 'rdAddr')], 16)}")
 hdr = CAT(K(152, TAGHEX << 64), 152, Z(bb,4,4), 8)
 w(f"    curR <~ {UPD(cur, [('isKY_L', hdr), ('capCur', shl_in(cur,8,160,'sp.outByte')), ('copyCur', shl_in(cur,8,160,'memByte')), ('rotCur', rotl8(cur,160))], 160)}")
-w(f"    pR <~ {UPD(pp, [('capP', shl_in(pp,8,160,'sp.outByte')), ('ldP', CAT(SL(pp,0,152),152,SL(ss,248,8),8)), ('rotP', rotl8(pp,160))], 160)}")
-w(f"    sR <~ {UPD(ss, [('ldP', shl_in(ss,8,256,'loadData')), ('rotS', rotl8(ss,256))], 256)}")
+w(f"    pR <~ {UPD(pp, [('capP', shl_in(pp,8,160,'sp.outByte')), ('rotP', rotl8(pp,160))], 160)}")
+w(f"    sR <~ {UPD(ss, [('ldS', shl_in(ss,8,256,'loadData')), ('rotS', rotl8(ss,256))], 256)}")
 w(f"    adrsSh <~ {UPD(adsh, [(launch, 'adrsC'), (AND('accept','isHash',EQ(src,3,2)), shl(adsh,8,176))], 176)}")
 latch = AND('isIDLE', 'start')
 w(f"    bR <~ {UPD(bb, [(latch, 'bIn')], 4)}")
