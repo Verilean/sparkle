@@ -1,7 +1,7 @@
 """Evaluate fxref.FX configs against the numpy fp32 float reference (fref.Float; torch not used) on the 3 prompts.
 usage: evalfx.py INPUT_DIR TIECHECK_TXT CACHE_NPZ OUT_JSONL NAME:key=val,key=val ...   (NAME:  alone = default config)
 Teacher-forced sequence = prompt + torch greedy ids (from the committed torch-2.11 tie-check log), 128 generated tokens."""
-import sys, json, os
+import sys, json, os, hashlib, platform
 for _v in ('OPENBLAS_NUM_THREADS','OMP_NUM_THREADS','MKL_NUM_THREADS'): os.environ[_v]='1'
 import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -15,8 +15,22 @@ def mkcfg(spec):
     for p in filter(None, kv.split(',')):
         k, v = p.split('='); cur = getattr(c, k); setattr(c, k, (v == '1' or v == 'True') if isinstance(cur, bool) else int(v))
     return name, c
+_FP = None
+def fingerprint():
+    """Inputs the float cache depends on: model, tie-check log, float reference + parser code, fixed-point code, numpy and python versions."""
+    global _FP
+    if _FP is None:
+        h = lambda p: hashlib.sha256(open(p, 'rb').read()).hexdigest(); d = os.path.dirname(os.path.abspath(__file__))
+        _FP = json.dumps(dict(model=h(I + '/model_packed.bin'), tiecheck=h(TIE), fref=h(os.path.join(d, 'fref.py')), fxref=h(os.path.join(d, 'fxref.py')),
+                              numpy=np.__version__, python=platform.python_version(), N=N), sort_keys=True)
+    return _FP
 def float_cache():
-    if os.path.exists(CACHE): return dict(np.load(CACHE, allow_pickle=True))
+    if os.path.exists(CACHE):
+        R = dict(np.load(CACHE, allow_pickle=True)); got = str(R['fingerprint']) if 'fingerprint' in R else None
+        if got == fingerprint(): return R
+        msg = f'float cache {CACHE} fingerprint mismatch (stale or foreign): cache={got} current={fingerprint()}'
+        if os.environ.get('FX_CACHE_STRICT') == '1': print('evalfx: REFUSED: ' + msg, file=sys.stderr); sys.exit(2)
+        print('evalfx: ' + msg + ' -> recomputing', file=sys.stderr, flush=True)
     W, H = parse(I + '/model_packed.bin'); R = {}; P = {}
     for pi, (name, ids, gen) in enumerate(torch_ids(TIE)):
         seq = ids + gen; f = Float(W, H, P); col = [[] for _ in range(f.L)]
@@ -26,7 +40,7 @@ def float_cache():
         cur = ids[-1]; fr = []
         for _ in range(N): cur = int(f.step(cur).argmax()); fr.append(cur)
         R[f'fr{pi}'] = np.array(fr)
-    R['probe'] = np.array(json.dumps(P)); np.savez(CACHE, **R); return R
+    R['probe'] = np.array(json.dumps(P)); R['fingerprint'] = np.array(fingerprint()); tmp = CACHE + f'.{os.getpid()}.tmp.npz'; np.savez(tmp, **R); os.replace(tmp, CACHE); return R
 _W = None
 def work(a):
     global _W
@@ -62,6 +76,7 @@ def work(a):
     r['cfg'] = asdict(cfg); return r
 if __name__ == '__main__':
     float_cache()
+    if not SPECS: print('evalfx: float cache valid (fingerprint ok), no configs requested'); sys.exit(0)
     cfgs = [mkcfg(s) for s in SPECS]; jobs = [(c, pi) for c in cfgs for pi in range(3)]
     with mp.get_context('spawn').Pool(min(6, len(jobs))) as p: res = p.map(work, jobs, chunksize=1)
     with open(OUT, 'a') as f:

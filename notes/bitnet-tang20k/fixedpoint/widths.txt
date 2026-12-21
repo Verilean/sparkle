@@ -1,42 +1,98 @@
-| signal | meaning | theory worst-case bits | tight bound (actual weight nnz) | observed bits (recommended) | observed bits (default fmt) |
-|---|---|---|---|---|---|
-| acc_q | ternary dot q (K=320) | 17 | 17 | 15 | 15 |
-| acc_k | ternary dot k | 17 | 17 | 15 | 15 |
-| acc_v | ternary dot v | 17 | 17 | 16 | 16 |
-| acc_o | ternary dot o | 17 | 16 | 14 | 14 |
-| acc_up | ternary dot up | 17 | 17 | 15 | 15 |
-| acc_down | ternary dot down (K=1280) | 19 | 18 | 14 | 14 |
-| acc_head | head dot, h register x ternary (K=320) | 27 | 27 | 19 | 23 |
-| ss_attn | sum x^2 (attn_norm, input = residual reg) | 46 | - | 38 | 46 |
-| ss_ffn | sum x^2 (ffn_norm) | 46 | - | 38 | 46 |
-| ss_final | sum x^2 (final_norm) | 46 | - | 39 | 47 |
-| ss_subln | sum y^2 (subln, 320) | 40 | - | 33 | 37 |
-| ss_ffn_subln | sum u2^2 (ffn_subln, 1280) | 48 | - | 35 | 39 |
-| z_attn | normalised z=x/sqrt(sum x^2), |z|<=1 | 18 | - | 16 | 20 |
-| z_ffn_subln | idem 1280 | 18 | - | 17 | 21 |
-| pa_q | acc*a (dequant stage A) | 34 | - | 26 | 30 |
-| pa_down | acc*a, K=1280 | 36 | - | 26 | 30 |
-| prod_q | acc*a*M (stage B, M<2^16) | 50 | - | 42 | 46 |
-| prod_down | acc*a*M, K=1280 | 52 | - | 42 | 46 |
-| prod_head | head acc*M | 43 | - | 35 | 39 |
-| rope | a1*cos-a2*sin >> CB (output) | 16 | - | 14 | 16 |
-| acc_score | q.k int dot (40 x 127 x 127) | 21 | - | 19 | 19 |
-| g | a_q*a_k*CS >> sh (score multiplier) | 17 | - | 13 | 19 |
-| acc_g | acc_score*g | 36 | - | 30 | 36 |
-| score | score register | 15 | - | 14 | 16 |
-| exp_arg | d*log2e (Q FS+15) | 32 | - | 30 | 32 |
-| e | exp table value (<=2^EX_O) | 14 | - | 14 | 18 |
-| Z | sum e over <=256 keys | 22 | - | 20 | 24 |
-| w_e_av | e*a_v >> WS | 15 | - | 13 | 19 |
-| acc_pv | sum w*vq over <=256 keys | 30 | - | 25 | 31 |
-| pv_r | acc_pv*r (reciprocal mantissa) | 42 | - | 37 | 47 |
-| pv_cv | (acc_pv*r>>RC_O)*CV | 43 | - | 38 | 44 |
-| attn_y | attention output register | 16 | - | 15 | 17 |
-| u2 | relu^2 register | 19 | - | 18 | 20 |
-| x | residual register | 19 | - | 18 | 22 |
-| logit | logit register | 19 | - | 18 | 18 |
+Unified width table (signed bits). impl = recommended implementation width = theoretical worst case (never below it); "register" rows are the saturating registers of `rec` (clamp at the stated width, 0 hits measured).
+| signal | meaning | theory worst-case bits | tight (actual nnz) | observed bits (3 prompts, rec) | observed (default fmt, wider registers: not bounded by this theory) | impl width |
+|---|---|---|---|---|---|---|
+| acc_q | ternary dot q (K=320) | 17 | 17 | 15 | 15 | 17 (exact, no clamp) |
+| acc_k | ternary dot k | 17 | 17 | 15 | 15 | 17 (exact, no clamp) |
+| acc_v | ternary dot v | 17 | 17 | 16 | 16 | 17 (exact, no clamp) |
+| acc_o | ternary dot o | 17 | 16 | 14 | 14 | 17 (exact, no clamp) |
+| acc_up | ternary dot up | 17 | 17 | 15 | 15 | 17 (exact, no clamp) |
+| acc_down | ternary dot down (K=1280) | 19 | 18 | 14 | 14 | 19 (exact, no clamp) |
+| acc_head | head dot, h register x ternary (K=320) | 27 | 27 | 19 | 23 | 27 (exact, no clamp) |
+| ss_attn | sum x^2 (attn_norm, input = residual reg) | 46 | - | 38 | 46 | 46 (exact, no clamp) |
+| ss_ffn | sum x^2 (ffn_norm) | 46 | - | 38 | 46 | 46 (exact, no clamp) |
+| ss_final | sum x^2 (final_norm) | 46 | - | 39 | 47 | 46 (exact, no clamp) |
+| ss_subln | sum y^2 (subln, 320) | 40 | - | 33 | 37 | 40 (exact, no clamp) |
+| ss_ffn_subln | sum u2^2 (ffn_subln, 1280) | 48 | - | 35 | 39 | 48 (exact, no clamp) |
+| z_attn | normalised z=x/sqrt(sum x^2), |z|<=1 | 18 | - | 16 | 20 | 18 (exact, no clamp) |
+| z_ffn_subln | idem 1280 | 18 | - | 17 | 21 | 18 (exact, no clamp) |
+| pa_q | acc*a (dequant stage A) | 34 | - | 26 | 30 | 34 (exact, no clamp) |
+| pa_down | acc*a, K=1280 | 36 | - | 26 | 30 | 36 (exact, no clamp) |
+| prod_q | acc*a*M (stage B, M<2^16) | 50 | - | 42 | 46 | 50 (exact, no clamp) |
+| prod_down | acc*a*M, K=1280 | 52 | - | 42 | 46 | 52 (exact, no clamp) |
+| prod_head | head acc*M | 43 | - | 35 | 39 | 43 (exact, no clamp) |
+| rope | a1*cos-a2*sin >> CB (output) | 17 | - | 14 | 16 | 17 (adder output before the clamp to the 15-bit q/k register) |
+| acc_score | q.k int dot (40 x 127 x 127) | 21 | - | 19 | 19 | 21 (exact, no clamp) |
+| g | a_q*a_k*CS >> sh (score multiplier) | 17 | - | 13 | 19 | 17 (exact, no clamp) |
+| acc_g | acc_score*g | 36 | - | 30 | 36 | 36 (exact, no clamp) |
+| score | score register | 15 | - | 14 | 16 | 15 (saturating register (clamp)) |
+| exp_arg | d*log2e (Q FS+15) | 32 | - | 30 | 32 | 32 (exact, no clamp) |
+| e | exp table value (<=2^EX_O) | 14 | - | 14 | 18 | 14 (exact, no clamp) |
+| Z | sum e over <=256 keys | 22 | - | 20 | 24 | 22 (exact, no clamp) |
+| w_e_av | e*a_v >> WS | 16 | - | 13 | 19 | 16 (exact, no clamp) |
+| acc_pv | sum w*vq over <=256 keys | 30 | - | 25 | 31 | 30 (exact, no clamp) |
+| pv_r | acc_pv*r (reciprocal mantissa) | 42 | - | 37 | 47 | 42 (exact, no clamp) |
+| pv_cv | (acc_pv*r>>RC_O)*CV | 44 | - | 38 | 44 | 44 (exact, no clamp) |
+| attn_y | attention output register | 16 | - | 15 | 17 | 16 (saturating register (clamp)) |
+| u2 | relu^2 register | 19 | - | 18 | 20 | 19 (saturating register (clamp)) |
+| x | residual register | 19 | - | 18 | 22 | 19 (saturating register (clamp)) |
+| logit | logit register | 19 | - | 18 | 18 | 19 (saturating register (clamp)) |
+
+Saturating registers of `rec` (clamp to -2^(w-1)..2^(w-1)-1; observed over 3 prompts, TF+FR passes; hits = saturation events in all rec@rec runs of main.jsonl):
+| register | width | observed bits | clamp hits |
+|---|---|---|---|
+| x residual | 19 | 18 | 0 |
+| h norm output | 18 | 17 | 0 |
+| q/k/v | 15 | 14 | 0 |
+| up | 17 | 16 | 0 |
+| u2 | 19 | 18 | 0 |
+| y attn out | 16 | 15 | 0 |
+| score | 15 | 14 | 0 |
+| logit | 19 | 18 | 0 |
+total clamp hits (all registers): 0
 
 nnz per row (max over layers): {'q': 305, 'k': 294, 'v': 313, 'o': 250, 'up': 304, 'down': 978, 'head': 294}  CS 168416 CV 8257 score shift 30
 table sizes: rsqrt 49 x 13 bit; recip 17 x 13 bit; exp 17 x 13 bit; rope 256 x 20 x 2 x 14 bit
 dequant mantissas M: min 32810 max 65535 (16 bit), shift k range 25 28
 norm weight w*sqrt(D)*2^WF: max 169793 bits 19
+
+Endpoint control (extreme values through the implementation formulas; "ok" = |result| <= theory bound):
+  sum x^2, x=-2^18: |value| 21990232555520 (bits 46) <= theory 21990232555520 (bits 46): ok
+  z: |value| 3664 (bits 13) <= theory 65536 (bits 18): ok
+  sum x^2, x=-2^18: |value| 21990232555520 (bits 46) <= theory 21990232555520 (bits 46): ok
+  z: |value| 3664 (bits 13) <= theory 65536 (bits 18): ok
+  sum y^2 (subln): |value| 343597383680 (bits 40) <= theory 343597383680 (bits 40): ok
+  sum u2^2 (ffn_subln): |value| 87960930222080 (bits 48) <= theory 87960930222080 (bits 48): ok
+  z (1280): |value| 1832 (bits 12) <= theory 65536 (bits 18): ok
+  acc_q (row nnz 305, h=-2^17*sign): |value| 38735 (bits 17) <= theory 40640 (bits 17): ok
+  acc*a_q: |value| 5077073920 (bits 34) <= theory 5326766080 (bits 34): ok
+  acc*a*M_q: |value| 272207318220800 (bits 49) <= theory 349089615052800 (bits 50): ok
+  acc_k (row nnz 294, h=-2^17*sign): |value| 37338 (bits 17) <= theory 40640 (bits 17): ok
+  acc*a_k: |value| 4893966336 (bits 34) <= theory 5326766080 (bits 34): ok
+  acc*a*M_k: |value| 256854929178624 (bits 49) <= theory 349089615052800 (bits 50): ok
+  acc_v (row nnz 313, h=-2^17*sign): |value| 39751 (bits 17) <= theory 40640 (bits 17): ok
+  acc*a_v: |value| 5210243072 (bits 34) <= theory 5326766080 (bits 34): ok
+  acc*a*M_v: |value| 250956567805952 (bits 49) <= theory 349089615052800 (bits 50): ok
+  acc_o (row nnz 250, h=-2^17*sign): |value| 31750 (bits 16) <= theory 40640 (bits 17): ok
+  acc*a_o: |value| 4161536000 (bits 33) <= theory 5326766080 (bits 34): ok
+  acc*a*M_o: |value| 179487047680000 (bits 49) <= theory 349089615052800 (bits 50): ok
+  acc_up (row nnz 304, h=-2^17*sign): |value| 38608 (bits 17) <= theory 40640 (bits 17): ok
+  acc*a_up: |value| 5060427776 (bits 34) <= theory 5326766080 (bits 34): ok
+  acc*a*M_up: |value| 245638224674816 (bits 49) <= theory 349089615052800 (bits 50): ok
+  acc_down (row nnz 978, h=-2^17*sign): |value| 124206 (bits 18) <= theory 162560 (bits 19): ok
+  acc*a_down: |value| 16279928832 (bits 35) <= theory 21307064320 (bits 36): ok
+  acc*a*M_down: |value| 583081931046912 (bits 51) <= theory 1396358460211200 (bits 52): ok
+  acc_head (h=-2^17*sign(row)): |value| 38535168 (bits 27) <= theory 41943040 (bits 27): ok
+  acc_head*M (M=65535): |value| 2525402234880 (bits 43) <= theory 2748737126400 (bits 43): ok
+  acc_score (40 x 127 x 127): |value| 645160 (bits 21) <= theory 645160 (bits 21): ok
+  g (aq=ak=-2^14): |value| 42104 (bits 17) <= theory 42104 (bits 17): ok
+  acc_score*g: |value| 27163816640 (bits 36) <= theory 27163816640 (bits 36): ok
+  score (clamp endpoint -2^14): |value| 16384 (bits 16) <= theory 16384 (bits 16): ok
+  exp_arg (d=2^15-1): |value| 1549027158 (bits 32) <= theory 1549074432 (bits 32): ok
+  e (table max): |value| 4096 (bits 14) <= theory 4096 (bits 14): ok
+  Z = 256 x 2^EX_O: |value| 1048576 (bits 22) <= theory 1048576 (bits 22): ok
+  w=e*a_v>>WS (a_v=-2^14): |value| 16384 (bits 16) <= theory 16384 (bits 16): ok
+  acc_pv: |value| 532676608 (bits 30) <= theory 532676608 (bits 30): ok
+  acc_pv*r: |value| 2181843386368 (bits 42) <= theory 2181843386368 (bits 42): ok
+  (acc_pv*r>>RC_O)*CV: |value| 4398310752256 (bits 44) <= theory 4398310752256 (bits 44): ok
+  rope a1*cos-a2*sin (a1=a2=-2^14, cos=-sin... extreme): |value| 32768 (bits 17) <= theory 32768 (bits 17): ok
+endpoint control: ALL WITHIN BOUNDS
