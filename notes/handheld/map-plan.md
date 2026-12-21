@@ -138,6 +138,13 @@ measured** (Stage 0):
    uses an independent CS held by the SD controller (the block's `cs` output
    left unused), or a modified block; check this with a multi-byte waveform in
    simulation (sequence of bytes, CS, SCLK and gaps) before any wiring.
+   **Done in simulation [V], not hardware**: see `stage0-spi.md`.
+   `IP/Bus/SDSPIFront.lean` wraps `SPIHW` unchanged, ignores its `cs` and holds
+   an independent CS across the byte sequence (CMD0 and CMD17 frames with a
+   card model pass; taking CS from SPIHW fails as a negative control). Per-byte
+   gap 3 cycles (bitDiv 0) to 17 cycles (bitDiv 7) plus the controller delay,
+   about 8.5 SCLK periods per byte: up to about 1.5 MB/s at 27 MHz and
+   0.75 MB/s at 13.5 MHz (bitDiv 0), card latency not included.
 2. Sustained sector read rate of the chosen card in SPI mode, including
    multi-block read command overhead and the card's own latency.
 3. Whether 4-bit SD mode is worth the new logic (it is only needed if
@@ -278,7 +285,8 @@ No comparison with the earlier game estimate is made.
 2. Read the board schematic: header pins, voltage of each I/O bank, the TF
    slot, the LCD connector pinout; correct section 4.
 3. Measure the four items in section 3 in simulation where possible and on
-   the board where not.
+   the board where not. (Item 1, SPI gap and independent CS: done in
+   simulation [V], `stage0-spi.md`; items 2 to 4 and the on-board check open.)
 4. Synthetic tile generator and card-image writer (host script).
 5. Choose and read the data/style/font licences (section 7).
 
