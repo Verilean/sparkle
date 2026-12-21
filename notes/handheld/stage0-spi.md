@@ -69,9 +69,10 @@ registers `done` first. Rise-to-rise is the full byte period.
 | 7 | sys/16 | 1 | 17 | 137 |
 | 7 | sys/16 | 2 | 18 | 138 |
 
-Fit: cycles per byte = 17 (bitDiv + 1) + (start delay), i.e. about 8.5 SCLK
-periods per byte instead of 8: the gap is one SCLK half-period (SPIHW's post
-state) plus one for the idle-to-first-edge wait, plus the controller delay.
+Fit to the measured values: gap = 2 (bitDiv + 1) + (start delay), cycles per
+byte = 17 (bitDiv + 1) + (start delay), i.e. about 8.5 SCLK periods per byte
+instead of 8 (the gap is one full SCLK period, split over SPIHW's post state
+and the wait for the first edge, plus the controller delay).
 Overhead is about 6% over the ideal SCLK/8.
 
 ### Throughput, from the cycle counts above (start delay 1)
@@ -96,7 +97,7 @@ included.
 Reading: the block does not limit SD SPI mode at 27 MHz (up to about 1.5 MB/s,
 inside the 0.25 to 3 MB/s band of map-plan §3); the gap costs about 6%, not a
 factor. Whether a card and the board's wiring tolerate SCLK of 6.75 to 13.5 MHz
-is a hardware question (sections 5). Initialisation needs SCLK at or below
+is a hardware question (section 5). Initialisation needs SCLK at or below
 400 kHz: 27 MHz needs bitDiv >= 33 (16-bit field, fine).
 
 ## 5. What remains
@@ -111,9 +112,9 @@ is a hardware question (sections 5). Initialisation needs SCLK at or below
 - A real controller (init sequence, CMD17/CMD18 sequencing, a sector buffer
   interface) on top of `sdSpiFront`; not written. Synthesis of `sdSpiFront`
   was not run in this job (only the JIT simulation).
-- Option (b) (fused byte engine without the half-period gap) only if the card
-  turns out faster than 6.75 MB/s-class links allow, which is not expected at
-  these clocks.
+- Option (b) (a fused byte engine with no gap, about 6% faster) is only worth
+  building if on-board measurement shows the byte rate, not the card, limits
+  the jump time; not expected.
 
 ## 6. Effect on map-plan
 
