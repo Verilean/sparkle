@@ -1,8 +1,19 @@
 #!/bin/bash
 # usage: run_all.sh INPUT_DIR   (run from this directory; python3 with numpy only; writes *.jsonl and *.txt here)
-set -e
-I=$1; PY="python3 -I"; TIE=../evidence/tiecheck_torch2.11.txt; C=${CACHE:-/tmp/fxref_float_cache.npz}
-sha256sum "$I/model_packed.bin" | grep -q 48083ec5aac44ff28dbc50525802ce90740b3bc42eafd7e792e3609fae2075da && echo "model sha256 ok"
+set -euo pipefail
+I=${1:?usage: run_all.sh INPUT_DIR}; PY="python3 -I"; TIE=../evidence/tiecheck_torch2.11.txt; C=${CACHE:-/tmp/fxref_float_cache.npz}
+MODEL_SHA=${MODEL_SHA:-48083ec5aac44ff28dbc50525802ce90740b3bc42eafd7e792e3609fae2075da}
+die() { echo "run_all: FATAL: $*" >&2; exit 1; }
+# fail closed on input identity: every check exits non-zero explicitly (a bare `cmd | grep -q && echo` would not stop under set -e)
+[ -f "$I/model_packed.bin" ] || die "missing $I/model_packed.bin"
+[ -f "$TIE" ] || die "missing $TIE"
+got=$(sha256sum "$I/model_packed.bin" | cut -d' ' -f1)
+[ "$got" = "$MODEL_SHA" ] || die "model_packed.bin sha256 $got != expected $MODEL_SHA"
+echo "model sha256 ok"
+exp=$(grep -F "tiecheck_torch2.11.txt" ../evidence/SHA256SUMS | cut -d' ' -f1); [ -n "$exp" ] || die "tiecheck_torch2.11.txt not listed in ../evidence/SHA256SUMS"
+got=$(sha256sum "$TIE" | cut -d' ' -f1)
+[ "$got" = "$exp" ] || die "$TIE sha256 $got != ../evidence/SHA256SUMS $exp"
+echo "tiecheck log sha256 ok"
 $PY refjson.py "$I" > refjson.txt
 rm -f main.jsonl sweep_default.jsonl sweep_rec.jsonl
 WIDE="XW=40,HW=40,QKW=40,UW=40,U2W=40,YW=40,SW=40,LW=40"
