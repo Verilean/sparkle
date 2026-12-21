@@ -1,11 +1,11 @@
 # Small ternary LM on Tang Nano 20K: feasibility notes
 
-Status: **partial**. Items (1b) text reproduction and the checkpoint-derived part of (2) were
-**not done**: the weight files are served from a CDN host that does not resolve in the
-sandbox (`Could not resolve host`), so no `.pt`/`.bin` was downloaded or hashed by us.
-Everything below marked *code* or *card* comes from reading the pinned code/card and
-counting; it must be re-checked against the real tensors once the files are available.
-Estimates are marked **(est.)**.
+Status: **PC reproduction, checkpoint tensor inventory and integer-path reference experiment
+done** (second pass, weights available); SDRAM clock still an **assumption** (no primary
+source offline). Tags: **(measured)** = run on the real files in this study, **(derived)** =
+arithmetic from measured/code facts, **(est.)** = assumption or estimate.
+The weight files were hashed locally in the second pass: `model_packed.bin` and
+`qat_ternary_embed.pt` match the hashes in the table below (**measured**).
 
 ## Provenance of the candidate
 
@@ -19,13 +19,13 @@ under-trained TinyStories derivative, not an official release**. Validation loss
 | candidate code repository | commit `7ba1af7154c2aed780da445b241ef56a244173a6` | hosting API; archive sha256 `9024b005...a1c` (`9024b0054c74681a188a3a9309ebf8367bb27e0efb65cb1fad17f512db707a06`) |
 | tokenizer + data (a separate dataset repository named in the card) | revision `0f68e203b2fc57b364c098259712aee33ac4e716` | hub API |
 
-Model repository files (size; sha256 = LFS oid from the hub tree API at that revision, *not
-recomputed by us*, except where marked "local"):
+Model repository files (size; sha256 = LFS oid from the hub tree API at that revision; recomputed locally for
+`model_packed.bin` and `qat_ternary_embed.pt`, marked "local" where recomputed):
 
 | file | bytes | sha256 |
 |---|---|---|
-| model_packed.bin | 2,313,205 | 48083ec5aac44ff28dbc50525802ce90740b3bc42eafd7e792e3609fae2075da |
-| qat_ternary_embed.pt | 44,668,509 | 8634196b031278e3de52b2e715ae2cc00af62b3338e1247d1d724f6e65eefc9a |
+| model_packed.bin (local) | 2,313,205 | 48083ec5aac44ff28dbc50525802ce90740b3bc42eafd7e792e3609fae2075da |
+| qat_ternary_embed.pt (local) | 44,668,509 | 8634196b031278e3de52b2e715ae2cc00af62b3338e1247d1d724f6e65eefc9a |
 | qat_ternary.pt | 44,669,133 | f683b12464ffbe7c605793ec017917c0da1c3e027bb4b4d0d3aa5884e555c283 |
 | rung7_fp32.pt | 44,667,637 | ca58cb74f7af51596f68427c948d71db4bc562b2a4a5d7725d42ec7e28776661 |
 | fp16_d128.pt | 8,447,517 | 1e5fc9a30005c361dc40423eb85ecfd31667239ed3f5d8db1e9ee96b751456c5 |
@@ -72,7 +72,7 @@ The packed loader `load_packed` parses a JSON header + raw blobs (no pickle).
 Config (*card + results.json*): vocab 4096, d 320, 8 layers, 8 heads (head dim 40), FFN
 1280 (mult 4), trained context 256, W1.58A8, tied ternary embedding/head.
 
-Tensor inventory **derived from `model.py`/`pack.py`** (not yet listed from the checkpoint):
+Tensor inventory **derived from `model.py`/`pack.py`** (confirmed against the checkpoint, see (2) Checkpoint inventory):
 
 | tensor | shape | count | kind in packed file |
 |---|---|---|---|
@@ -109,8 +109,101 @@ Forward pass (*code*), per token, with precision in the reference (fp32 on PC):
 5. Sampling in the reference: temperature, top-k, multinomial (PC side is fine).
 
 Because ternary x int8 products are exact integers, the A8 path can be done with integer
-accumulators and one dequantize multiply (activation scale x weight scale) per output; the
-reference's float emulation should match up to fp32 rounding (to be verified per layer).
+accumulators and one dequantize multiply (activation scale x weight scale) per output;
+**verified** in (2b) against the float reference up to fp32 rounding and rounding flips.
+
+## (1b) PC reproduction (measured)
+
+Environment deviation: the Python env named in the task (torch 2.11.0) was **not present** in
+the job's nix store, so the run used **Python 3.11.11, torch 2.5.1, tokenizers 0.20.3,
+numpy 1.26.4** (CPU) assembled from store paths. Results below are from these versions.
+Driver `repro.py` (kept in the report dir) loads `model_packed.bin` with the candidate
+`load_packed_model` (JSON header + raw blobs, no pickle; `.pt` only ever loaded with
+`weights_only=True`) and calls the candidate `LM.generate`. Command:
+`python3.11 repro.py $INPUT_DIR $CODE_DIR` (CODE_DIR = extracted archive at commit 7ba1af71).
+
+- **reference.json** (8-token prompt "Once upon a time there was a little", argmax per
+  position, last-position logits): argmax per position **8/8 agree**; last-position
+  logits max abs diff 2.4e-6 (relative to max |logit| 11.1: 2.1e-7), top-1 and top-10 sets
+  identical. The packed file reproduces the author's reference.
+- Sampled, `torch.manual_seed(1337)`, temperature 0.8, top-k 100, 128 new tokens, prompt
+  "Once upon a time": "Once upon a time, there was a little girl who wanted to learn what
+  was going to do. She had never been so scared. Suddenly, she saw a big, mean boy. The man
+  was worried. He wanted a place to be a bird, so he ran towards them. ..." (fluent
+  sentences, weak coherence across sentences, as expected for ppl 10).
+  Prompt "One day, a little girl named Lily found a": "... found a small box in the woods.
+  She was so excited to go inside to wash her paper. She put on her original blue dress ..."
+- Greedy (temperature 1e-5, top-k 1), 128 tokens, run twice: **identical** (deterministic).
+  "Once upon a time, there was a little girl named Lily. She loved to play with her toys
+  and run around outside. One day, she saw a big, red ball in the park. She wanted to play
+  with it, but her mom said it was too expensive. ..." and it falls into repetition ("She
+  tried to fix it, but it was too hard." repeated). Full texts in `repro.log`.
+- CPU time for the four 128-token runs plus loads: 6.9 s wall (not a hardware figure).
+
+## (2) Checkpoint inventory (measured)
+
+`tensors_check.py` lists every tensor of the packed file and compares with the `.pt`
+(`weights_only=True`). The header (12,009 B JSON) says: format_version 2, full_dtype
+fp32, tied_head true, config = vocab 4096, d 320, 8 layers, 8 heads, mult 4,
+weight_mode ternary, embed_mode ternary, act_bits 8; counts ternary 11,141,120, fp32
+18,240. File = 8 magic + 4 length + 12,009 header + 2,301,184 blob = 2,313,205 B (blob =
+2,228,224 ternary base-3 + 72,960 fp32).
+- **82 tensors**: 49 ternary (embed.weight 4096x320; per block q,k,v,o 320x320, up
+  1280x320, down 320x1280) + 33 fp32 (per block attn_norm, subln, ffn_norm 320, ffn_subln
+  1280; final_norm 320). `head.weight` exists only in the `.pt` (tied; `torch.equal` with
+  `embed.weight` is true) and is not stored in the packed file. All `.pt` tensors are
+  float32 (training master weights, not ternarised). **The code-derived inventory above is
+  confirmed in names, shapes and counts**; nothing differs.
+- Element totals: ternary 11,141,120, fp32 18,240, total 11,159,360 (matches).
+- Ternary value counts over all 49 tensors: -1: 3,593,710, 0: 3,863,173, +1: 3,684,237
+  (zero fraction 0.3467). Per-tensor counts are in `tensors_check.log`; every body matrix
+  has zero fraction 0.31-0.37 and a roughly symmetric -1/+1 split; embed: -1 329,902,
+  0 625,305, +1 355,513 (zero 0.477, the most sparse tensor).
+- Scales (fp32, per tensor): embed 0.074748; body 0.0160-0.0353 (q 0.0314 at block 0 up to
+  0.0353 at block 7; v 0.0220-0.0240; o 0.0161-0.0325; up 0.0226-0.0295; down
+  0.0169-0.0279). All 49 listed in `tensors_check.log`.
+- **Packed file and `.pt` agree**: recomputing `g = mean|W|` and the states from the `.pt`
+  master weights gives file scales within 7.5e-9 (1 ulp) for all 49 tensors; states
+  identical for 48/49 tensors and for embed. **One deviation**: in `blocks.1.down.weight`
+  a single weight (row 77, col 748) has `W/g = -0.50000006`, i.e. exactly on the rounding
+  boundary, and is 0 in the packed file but -1 on recomputation from the `.pt` (1 of
+  409,600 weights). The packed file is the reference used everywhere below. The 33 fp32 norm
+  tensors are bit-identical to the `.pt` (max abs diff 0). (The `.pt` note field says "41
+  RMSNorm vectors" in fp16; the file has 8x4+1 = 33 norm tensors, stored fp32; 41 is
+  a discrepancy in the author's wording, not investigated.)
+- Differences from the code-derived expectations: none in shapes/dtypes. Worth knowing:
+  the embedding is much sparser (47.7% zeros) than the body; scales differ per layer by
+  2x, so each of the 49 scales must be kept.
+
+## (2b) Integer-path reference experiment (measured; reference only, not hardware)
+
+`intpath.py`: independent numpy forward (own packed-file parser, no candidate code in the
+numpy path). Activations to every BitLinear: per-token absmax int8 (`round(x*127/s)`,
+half-even), ternary x int8 products accumulated in **int32**, **one fp32 multiply per
+matrix output vector** (`s/127 * w_scale`) to dequantize; RMSNorm, RoPE, softmax,
+attention, ReLU^2, residuals fp32; head on unquantized fp32 activations as in the code.
+Compared with the torch reference (candidate code on the packed file), 3 prompts, 128
+greedy tokens each (teacher-forced on the torch greedy sequence; torch 2.5.1, numpy 1.26.4):
+
+| variant | block-L7 rel L2 | final logits max abs / rel L2 | teacher-forced top-1 | free-running greedy identical |
+|---|---|---|---|---|
+| int8 act x ternary, fp32 KV | 4.6e-3 .. 7.6e-3 | 0.061 .. 0.100 / 3.2e-3 .. 4.5e-3 (max logit ~17) | **384/384** | 128, 107, 128 of 128 tokens |
+| + int8 KV (per token per head scale, k after RoPE and v) | 1.04e-2 .. 1.08e-2 | 0.123 .. 0.139 / 5.9e-3 .. 6.4e-3 | 382/384 | 19, 60, 128 of 128 tokens |
+
+Per-layer errors grow smoothly with depth (L0 ~1e-7 .. 1e-4 relative for fp32 KV, up to
+7e-3 at L7); the L0 error with fp32 KV is the activation-rounding flip scale, not a
+structural difference. Reading: **integer accumulation + a single dequantize multiply is
+numerically faithful** (all teacher-forced top-1 equal; the one free-running split at token
+107 is a near-tie flip). **int8 KV adds ~1% relative noise**: teacher-forced top-1 still
+382/384 but free-running greedy text diverges early on 2 of 3 prompts (a few tokens
+differ; the continuations stay fluent, e.g. "too hard" vs "too high"). Whether this
+matters for the product goal is a judgment call; no loss/ppl was measured here. A
+quality measurement on held data (ppl with int8 KV) remains to be done.
+Measured int32 accumulator extremes (3 prompts x 128 tokens, so not a bound): q 15,936,
+k 15,866, v 17,284, o 5,744, up 9,807, down 4,440 -> all fit in **int16 in practice**; the
+worst case is 127 x 1280 = 162,560 (19 bits, **derived**), so hardware should use >= 19-bit
+accumulators unless the observed range is separately justified.
+
 
 ## (3) Memory table, context 128 (8 MiB = 8,388,608 B)
 
@@ -140,7 +233,7 @@ not checked (est.). Everything above is a **budget**, not a verified layout.
 
 SDRAM facts: the board's embedded SDRAM is 64 Mbit SDR, 32-bit wide (board vendor's
 comparison table and a press article, found by web search). **The clock is not stated in
-what we found**; assumption (est.): 100 MHz -> 400 MB/s peak, 60% achievable (row
+what we found, and no primary source (datasheet/schematic) was reachable offline in the second pass either**; assumption (est.): 100 MHz -> 400 MB/s peak, 60% achievable (row
 activations/refresh, sequential streaming of weights) -> **240 MB/s**; pessimistic 64 MHz
 and 50% -> 128 MB/s. Datasheet clock limit must be confirmed.
 
@@ -176,8 +269,15 @@ logits, top-k. Expected (est.): ~25-70 tokens/s (128-240 MB/s effective bandwidt
 **an order-of-magnitude figure, not measured**.
 
 ## Risks / open items
-- Weights not downloaded -> tensor list, ternary value histogram, scale values and the
-  PC reproduction (commands, seed, sampling settings, text) are **not done**.
-- int8 KV, fp32 norms, activations math and SDRAM clock are assumptions; quality impact of
-  int8 KV/attention fixed-point must be measured against the float reference.
-- Tokenizer and training-data licenses are unknown.
+- Memory table (3) and time estimate (4): **no number changed** after the checkpoint
+  inventory (byte counts and op counts confirmed by the real tensor shapes); they remain
+  budget/estimate, not a verified layout or measured speed.
+- SDRAM clock/bandwidth is still an **assumption** (100 MHz, 60% -> 240 MB/s; pessimistic
+  128 MB/s): needs the board's SDRAM datasheet/schematic or a measured streaming test.
+- int8 KV costs ~1% relative logit noise and early greedy divergence; quality (ppl) with
+  int8 KV, fixed-point softmax/exp/rsqrt and fp16 norms is not measured.
+- The PC reproduction ran with torch 2.5.1 / tokenizers 0.20.3 (not the 2.11.0 env named in
+  the task, which was missing); numbers agree with the author's reference to 2e-6, so this
+  is not expected to matter.
+- Tokenizer and training-data licenses are unknown. Model is an individual's
+  under-trained TinyStories derivative (ppl 10.1), generation is repetitive under greedy.
