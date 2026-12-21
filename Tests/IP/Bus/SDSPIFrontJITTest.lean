@@ -216,6 +216,52 @@ def check (name : String) (cond : Bool) : IO Bool := do
 def cmd0 : Array Nat := #[0x40, 0, 0, 0, 0, 0x95] ++ Array.replicate 8 0xFF
 def cmd17 : Array Nat := #[0x51, 0, 0, 0, 0, 0xFF] ++ Array.replicate 518 0xFF
 
+/-! ## Start-acceptance contract (direct pulses, no closed loop) -/
+
+structure PulseRes where
+  csFirstLow : Option Nat := none   -- first cycle `cs` output is low
+  dones : Nat := 0                  -- bytes finished
+  secondBusy : Bool := false        -- busy rose again after the first done
+  doneAt : Option Nat := none
+
+/-- csAssert rises at cycle 2; one `start` pulse at cycle 4 (byte 0xA5); a
+    second one-cycle `start` pulse (byte 0x3C) either in the cycle `done` is
+    seen (`sameCycle`, applied combinationally before the clock edge) or in the
+    next cycle. No other pulses. Counts finished bytes and records busy. -/
+def pulseRun (h : JITHandle) (bd : Nat) (sameCycle : Bool) : IO PulseRes := do
+  JIT.reset h
+  JIT.setInput h 2 (UInt64.ofNat bd)
+  let mut r : PulseRes := {}
+  let mut pendingNext := false
+  for t in [0:40 + 3 * 16 * (bd + 1)] do
+    JIT.setInput h 0 (if t ≥ 2 then 1 else 0)
+    let st1 := t == 4
+    JIT.setInput h 1 (if st1 || pendingNext then 1 else 0)
+    if st1 then JIT.setInput h 3 0xA5
+    if pendingNext then JIT.setInput h 3 0x3C
+    pendingNext := false
+    JIT.setInput h 4 1
+    JIT.eval h
+    let cs := (← JIT.getOutput h 2) != 0
+    let done := (← JIT.getOutput h 4) != 0
+    let busy := (← JIT.getOutput h 5) != 0
+    if !cs && r.csFirstLow.isNone then r := { r with csFirstLow := some t }
+    if busy && r.doneAt.isSome && t > r.doneAt.get! + 0 then
+      r := { r with secondBusy := true }
+    if done then
+      r := { r with dones := r.dones + 1 }
+      if r.doneAt.isNone then
+        r := { r with doneAt := some t }
+        if sameCycle then
+          JIT.setInput h 1 1
+          JIT.setInput h 3 0x3C
+          JIT.eval h
+        else
+          pendingNext := true
+    JIT.tick h
+    JIT.setInput h 1 0
+  pure r
+
 def main : IO Unit := do
   IO.println "=== sdSpiFront — JIT co-sim (independent CS, SD SPI mode 0) ==="
   (← IO.getStdout).flush
@@ -283,6 +329,17 @@ def main : IO Unit := do
   ok := (← check s!"CMD0 flagged and R1 not delivered (rx = {ro0.rxBytes.toList.map hexB}, card aborted frames: {co0.aborted})"
           (!ro0.errs.isEmpty && !(ro0.rxBytes.size > 7 && ro0.rxBytes[7]! == 0x01))) && ok
   let _ := co
+  IO.println "-- start acceptance contract (bitDiv=1, direct pulses)"
+  let pS ← pulseRun h 1 true
+  let pN ← pulseRun h 1 false
+  IO.println s!"    same-cycle pulse: done at {pS.doneAt}, bytes {pS.dones}, busy again {pS.secondBusy}"
+  IO.println s!"    next-cycle pulse: done at {pN.doneAt}, bytes {pN.dones}, busy again {pN.secondBusy}"
+  ok := (← check "a one-cycle start in the cycle of done is not accepted (1 byte, busy stays low)"
+    (pS.dones == 1 && !pS.secondBusy)) && ok
+  ok := (← check "a one-cycle start in the cycle after done is accepted (2 bytes, busy rises again)"
+    (pN.dones == 2 && pN.secondBusy)) && ok
+  ok := (← check s!"cs goes low one cycle after csAssert rises (csAssert at 2, cs low at {pN.csFirstLow})"
+    (pN.csFirstLow == some 3)) && ok
   JIT.destroy h
   JIT.destroy h2
   if !ok then

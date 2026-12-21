@@ -21,7 +21,11 @@ CRC. SPIHW's own `cs` cannot be used for that.
 - its `cs` output is not used;
 - an independent CS register follows an input level `csAssert` (one cycle
   delay); the controller holds it across the whole byte sequence;
-- `start` is accepted only while CS is asserted and no byte is running (`busy`);
+- `start` is a one-cycle pulse accepted only while CS is asserted and no byte
+  is running (`busy` low); in the cycle of `done` `busy` is still high, so a
+  pulse there is dropped and the earliest accepted `start` is the cycle after
+  `done` (tested directly, section 3); CS goes low one cycle after `csAssert`
+  rises and the controller holds `csAssert` until the last `done`;
 - outputs `sclk`, `mosi`, `cs` (active low), `rxByte` (valid at `done`), `done`,
   `busy`.
 
@@ -44,6 +48,7 @@ closed loop per cycle: controller + card model on the pins). Result: ALL PASS.
 | CMD0 `40 00 00 00 00 95` + 8 x `FF`: exact bit stream; card model returns `FF` until byte 7, R1 = `0x01` captured at rx byte 7; no frame aborted | pass |
 | CMD17 `51 00 00 00 00 FF` + 518 x `FF` (524 bytes): exact bit stream; rx bytes: `FF`, R1 `0x00` (byte 7), `FF`, token `0xFE` (byte 9), 512 data bytes (pattern), 2 filler CRC bytes; no frame aborted | pass |
 | Gap constant at every byte boundary, bitDiv 0/1/3/7, start 1 or 2 cycles after `done` | pass |
+| Start acceptance (direct one-cycle pulses, bitDiv 1): a `start` in the cycle of `done` is dropped (1 byte, `busy` stays low); a `start` in the cycle after `done` is accepted (2 bytes, `busy` rises again); `cs` low exactly one cycle after `csAssert` rises | pass |
 | Negative control: same runs on SPIHW alone with CS = SPIHW's own `cs` | flagged: CS falls 5 times for 5 bytes; for CMD0 the card model sees 14 aborted frames and R1 never arrives (rx all `0xFF`) |
 
 The card model is simple (byte-aligned answers, drops the frame when CS rises);
@@ -73,7 +78,10 @@ Fit to the measured values: gap = 2 (bitDiv + 1) + (start delay), cycles per
 byte = 17 (bitDiv + 1) + (start delay), i.e. about 8.5 SCLK periods per byte
 instead of 8 (the gap is one full SCLK period, split over SPIHW's post state
 and the wait for the first edge, plus the controller delay).
-Overhead is about 6% over the ideal SCLK/8.
+Compared with the ideal 16 (bitDiv + 1) cycles per byte (8 SCLK periods), the
+structural part (one extra SCLK period) is about 6.25%, and the controller
+delay adds on top: at bitDiv 0 with delay 1, 18 vs 16 cycles = 12.5% longer
+byte period; at bitDiv 7 with delay 1, 137 vs 128 = 7.0%.
 
 ### Throughput, from the cycle counts above (start delay 1)
 
@@ -95,8 +103,8 @@ included.
 | 13.5 MHz | 7 | 0.84 MHz | 0.099 M | 0.098 M | 3.0 s |
 
 Reading: the block does not limit SD SPI mode at 27 MHz (up to about 1.5 MB/s,
-inside the 0.25 to 3 MB/s band of map-plan §3); the gap costs about 6%, not a
-factor. Whether a card and the board's wiring tolerate SCLK of 6.75 to 13.5 MHz
+inside the 0.25 to 3 MB/s band of map-plan §3); the gap costs 7% to 12.5% of the
+byte period (depending on bitDiv), not a factor. Whether a card and the board's wiring tolerate SCLK of 6.75 to 13.5 MHz
 is a hardware question (section 5). Initialisation needs SCLK at or below
 400 kHz: 27 MHz needs bitDiv >= 33 (16-bit field, fine).
 
@@ -112,7 +120,8 @@ is a hardware question (section 5). Initialisation needs SCLK at or below
 - A real controller (init sequence, CMD17/CMD18 sequencing, a sector buffer
   interface) on top of `sdSpiFront`; not written. Synthesis of `sdSpiFront`
   was not run in this job (only the JIT simulation).
-- Option (b) (a fused byte engine with no gap, about 6% faster) is only worth
+- Option (b) (a fused byte engine with no gap, 7% to 12.5% shorter byte
+  period at delay 1) is only worth
   building if on-board measurement shows the byte rate, not the card, limits
   the jump time; not expected.
 
@@ -120,6 +129,6 @@ is a hardware question (section 5). Initialisation needs SCLK at or below
 
 §3 item 1 (per-byte gap and the reuse boundary) is answered in simulation
 [V]: SPIHW is reused unchanged, `cs` is ignored, CS is held by `sdSpiFront`;
-the gap is 3 to 4 cycles at bitDiv 0 and 17 + delay cycles per byte at
-bitDiv 7 (about 8.5 SCLK periods per byte). No burst SPI block is needed on
+the gap is 3 to 4 cycles at bitDiv 0, and a byte takes 136 + delay
+cycles at bitDiv 7 (about 8.5 SCLK periods per byte). No burst SPI block is needed on
 simulation grounds. Items 2 to 4 stay open; this note is not a hardware result.

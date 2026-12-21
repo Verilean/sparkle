@@ -24,8 +24,15 @@
       busy       : Bool — a byte is in progress (set the cycle after an
                     accepted `start`, cleared the cycle after `done`)
 
-  The next `start` may be issued in the cycle of `done` (combinational reaction)
-  or later; the gap is then set by the controller, not by this block.
+  Contract:
+  - `cs` goes low one cycle after `csAssert` rises and stays low while
+    `csAssert` is held; the controller holds `csAssert` until the last byte's
+    `done` has been seen.
+  - `start` is a one-cycle pulse accepted only while CS is asserted and `busy`
+    is low.  In the cycle of `done`, `busy` is still high (and SPIHW is still
+    in its post state), so a `start` pulse in that cycle is **dropped**.  The
+    earliest accepted `start` is the cycle after `done`; the gap between bytes
+    is then set by the controller's delay, not by this block.
 -/
 import Sparkle
 import IP.Bus.SPIHW
