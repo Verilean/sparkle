@@ -79,9 +79,11 @@ byte = 17 (bitDiv + 1) + (start delay), i.e. about 8.5 SCLK periods per byte
 instead of 8 (the gap is one full SCLK period, split over SPIHW's post state
 and the wait for the first edge, plus the controller delay).
 Compared with the ideal 16 (bitDiv + 1) cycles per byte (8 SCLK periods), the
-structural part (one extra SCLK period) is about 6.25%, and the controller
+structural part (one extra half SCLK period, bitDiv + 1 cycles) is 6.25%, and the controller
 delay adds on top: at bitDiv 0 with delay 1, 18 vs 16 cycles = 12.5% longer
-byte period; at bitDiv 7 with delay 1, 137 vs 128 = 7.0%.
+byte period than ideal; at bitDiv 7 with delay 1, 137 vs 128 = 7.0% longer.
+Seen from the other side, removing the gap would shorten the byte period by
+11.1% (18 -> 16) and 6.57% (137 -> 128).
 
 ### Throughput, from the cycle counts above (start delay 1)
 
@@ -103,7 +105,7 @@ included.
 | 13.5 MHz | 7 | 0.84 MHz | 0.099 M | 0.098 M | 3.0 s |
 
 Reading: the block does not limit SD SPI mode at 27 MHz (up to about 1.5 MB/s,
-inside the 0.25 to 3 MB/s band of map-plan §3); the gap costs 7% to 12.5% of the
+inside the 0.25 to 3 MB/s band of map-plan §3); the gap makes a byte 7.0% to 12.5% longer than the ideal
 byte period (depending on bitDiv), not a factor. Whether a card and the board's wiring tolerate SCLK of 6.75 to 13.5 MHz
 is a hardware question (section 5). Initialisation needs SCLK at or below
 400 kHz: 27 MHz needs bitDiv >= 33 (16-bit field, fine).
@@ -120,8 +122,8 @@ is a hardware question (section 5). Initialisation needs SCLK at or below
 - A real controller (init sequence, CMD17/CMD18 sequencing, a sector buffer
   interface) on top of `sdSpiFront`; not written. Synthesis of `sdSpiFront`
   was not run in this job (only the JIT simulation).
-- Option (b) (a fused byte engine with no gap, 7% to 12.5% shorter byte
-  period at delay 1) is only worth
+- Option (b) (a fused byte engine with no gap, 6.57% to 11.1% shorter byte
+  period than the measured one at delay 1) is only worth
   building if on-board measurement shows the byte rate, not the card, limits
   the jump time; not expected.
 
