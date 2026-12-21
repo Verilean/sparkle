@@ -42,7 +42,7 @@ combinational arithmetic in the model (the table's widths are the register / bou
 | `expUnit` | `inV`, `d` 15 bit unsigned (`max - score`) | valid, `e` 14 bit [T] (<= 2^12) | 2 | 0 <= d < 2^15 (`exp_arg = d*47274` is 32 bit [T]) |
 | `reluSqUnit` | `inV`, `u` 17 bit | valid, `u2` 19 bit [T] saturating | 1 | -2^16 <= u < 2^16 |
 | `ropeUnit` | `inV`, `t` 8 bit, `j` 5 bit, `a1`,`a2` 15 bit | valid, `o1`,`o2` 15 bit (clamped; adder 17 bit [T]) | 2 | t < 256, j < 20, a in [-2^14, 2^14-1]; cos/sin ROM 5120 x 14 bit each |
-| `rmsNormUnit inW ssW` | `inV`, `x` inW bit, `inLast`, `eps` 24 bit, `wq` 19 bit (returned 1 cycle after `wAddr`) | `ready`, `wAddr` 11 bit, valid, `y` 18 bit [T], `outLast` | first input -> last output **2D+5** (D=320: 645, D=1280: 2565); `ready` again ~7 cycles after the last input | D in 1..2048, x in inW-bit range, eps < 2^24, `D*4^(inW-1)+eps < 2^(ssW-1)` |
+| `rmsNormUnit inW ssW` | `inV`, `x` inW bit, `inLast`, `eps` 24 bit, `wq` 19 bit (returned 1 cycle after `wAddr`) | `ready`, `wAddr` 11 bit, valid, `y` 18 bit [T], `outLast` | first input -> last output **2D+5** (D=320: 645, D=1280: 2565); `ready` again D+3 cycles after the last input | D in 1..2048, x in inW-bit range, eps < 2^24, `D*4^(inW-1)+eps < 2^(ssW-1)` |
 | `softmaxPVUnit` | `inV`, `score` 15 bit, `inLast`, `nD1` 6 bit (HD-1), `vq` 8 bit and `a_v` 15 bit unsigned (1 cycle after `kvT`,`kvD`) | `ready`, `kvT` 8 bit, `kvD` 6 bit, valid, `y` 16 bit [T], `outLast` | first score -> last output **T*(HD+2)+9** (T=24, HD=40: 1017) | T 1..256, HD 1..64, score in [-2^14, 2^14-1], a_v in [0, 2^14], vq in [-128, 127] |
 
 Instances of `rmsNormUnit`: attn_norm / ffn_norm / final_norm: inW 19, ssW 46 [T `ss_attn/ffn/final`], D=320; subln: inW 16 (the y register),
@@ -76,7 +76,7 @@ Datapath (all as in fxref, round half up `rshr`):
 | softmax + PV 9 heads (T = 1, 2, 24, 33, 8, 16, 12, 256, 256; HD 40 or 2; 284 values) | all equal |
 | acceptance predicate meta-controls (9: wrong value, missing, extra, reordered, timeout, not completed, both, empty, + good record accepted) | all as required |
 | out-of-domain configurations (19, e.g. D=1280 on the 46-bit ss register, D=2049, x=2^18 on 19 bit, T=257, rope t=256) rejected before BitVec conversion; 6 boundary configs accepted | all as required |
-| negative controls (13 faulty variants: table index +1 / interpolation or output shift +1 / RoPE address +1 for recip, rsqrt, exp, relu, RoPE, RMSNorm, softmax) | all detected (35-100 % of the values differ) |
+| negative controls (13 faulty variants: table index +1 / interpolation or output shift +1 / RoPE address +1 for recip, rsqrt, exp, relu, RoPE, RMSNorm, softmax) | all detected (29-100 % of the values differ) |
 
 Acceptance predicate: one pure function `accepts expected run` = not timed out, completed, exact output count, exact values in order. Streaming
 units are driven with a bubble after every third input (valid gating); the RMSNorm / softmax drivers run several vectors back to back

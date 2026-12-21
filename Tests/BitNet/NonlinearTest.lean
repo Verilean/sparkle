@@ -34,8 +34,6 @@ abbrev D := defaultDomain
 /-- One simulation step: inputs as Nat (BitVec-encoded, in parameter order), returns the packed output. -/
 abbrev StepFn := Array Nat → IO Nat
 
-@[reducible] def dummy : Nat := 0
-
 -- ---------------------------------------------------------------------------------------------
 -- DUT wrappers (generated: unit variants; `I` = table index off by one, `S` = wrong shift)
 -- ---------------------------------------------------------------------------------------------
