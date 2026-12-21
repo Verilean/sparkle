@@ -6,7 +6,7 @@
   BSRAM-style buffer, `L` lanes per cycle, then applies the integer dequant of the
   fixed-point reference (`notes/bitnet-tang20k/fixedpoint/fxref.py`, `FX.blin`):
 
-      acc = sum_k  w[n,k] * xq[k]                    (int8 x ternary, 20-bit signed)
+      acc = sum_k  w[n,k] * xq[k]                    (int8 x ternary, 20-bit signed; see domain below)
       P   = acc * a                                  (a = absmax of the layer input, 20-bit unsigned)
       out = clamp_outW( (P * M + 2^(k-1)) >>s k )    (M: 16-bit mantissa, k: shift, round half up)
 
@@ -21,6 +21,21 @@
       stage 3  : P = acc * a            stage 4: out = clamp(rshr(P * M, k))
   Weight stream is ready/valid: `wReady` depends only on registers, so a memory model with
   waits can drive `wValid` freely (no word is dropped).  No SDRAM controller here.
+
+  Supported numerical domain (the engine equals `FX.blin` ON THIS DOMAIN ONLY; it is not a generic
+  int32 / generic `FX.blin` implementation):
+      K in {320, 1280}; lane count L in {16, 8, 4, 1} (all tested); N in 1..65536 with
+      totalW = N*K/16 exactly (stream length; < 2^24); activations int8 in [-128, 127]
+      (fxref quantises to [-127, 127], -128 is still covered); a < 2^20 (20-bit unsigned);
+      M < 2^16 (16-bit unsigned); shift k in 1..62 (k = 0 would shift by -1); outW in 2..32;
+      aIn/mIn/kIn/nM1/kwM1/totalW/hiB constant during a run (never changed while busy).
+  Why a 20-bit accumulator suffices: |acc| <= K * 128 <= 1280 * 128 = 163,840 < 2^18 = 262,144, so the
+      range [-163,840, +163,840] (negative endpoint: 1280 * (-128) = -163,840 >= -2^18) fits a 19-bit
+      signed value (range -262,144 .. 262,143); 20 bits keep one bit of margin.  Every lane value
+      (+-128 = 8-bit sign-extended) and every partial sum is bounded by the same figure.
+      P = acc * a: |P| <= 163,840 * (2^20 - 1) < 2^38, fits the 40-bit signed P register;
+      P * M: |P*M| < 2^38 * 2^16 = 2^54, plus the rounding half 2^(k-1) <= 2^61, fits 64 bits signed.
+  Outside this domain the result is not defined (the test's validator rejects such configurations).
 
   Interface contract (all outputs are functions of registers only):
       inputs : start, wValid, wData, actData (L*8 bit, = buffer[actAddr of the previous cycle]),

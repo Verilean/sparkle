@@ -179,16 +179,47 @@ def specLayer (l : Layer) (outW k : Nat) : Array Int := Id.run do
 -- driver
 -- ---------------------------------------------------------------------------------------------
 
+/-- Numerical domain of the engine (see the module doc of `TiledLinear.lean`).  Returns the list of violated
+    conditions (empty = in domain).  Checked on plain `Nat`/`Int` values BEFORE anything is converted to a `BitVec`
+    (a conversion would silently truncate). -/
+def domainErrors (L : Nat) (l : Layer) (nWords kUsed outW : Nat) : List String :=
+  let errs : List (Bool × String) :=
+    [ (L ∈ [16, 8, 4, 1], s!"lane count L={L} not in [16,8,4,1]")
+    , (l.K ∈ [320, 1280], s!"K={l.K} not in [320,1280]")
+    , (1 ≤ l.N && l.N ≤ 65536, s!"N={l.N} not in 1..65536")
+    , (nWords == l.N * l.K / 16 && l.N * l.K % 16 == 0, s!"stream words {nWords} != N*K/16 = {l.N * l.K / 16}")
+    , (l.N * l.K / 16 < 2^24, s!"totalW={l.N * l.K / 16} does not fit 24 bits")
+    , (l.a < 2^20, s!"a={l.a} does not fit 20 bits unsigned")
+    , (l.M < 2^16, s!"M={l.M} does not fit 16 bits unsigned")
+    , (1 ≤ kUsed && kUsed ≤ 62, s!"shift k={kUsed} not in 1..62")
+    , (2 ≤ outW && outW ≤ 32, s!"outW={outW} not in 2..32")
+    , (l.x.size == l.K, s!"activation count {l.x.size} != K={l.K}")
+    , (l.x.all fun v => -128 ≤ v && v ≤ 127, "activation outside int8") ]
+  errs.filterMap fun (ok, msg) => if ok then none else some msg
+
+/-- Result of one engine run (a plain record, so the acceptance predicate can be exercised on made-up records). -/
 structure Run where
-  outs : Array (Nat × Int)      -- (row, value)
+  outs : Array (Nat × Int)      -- (row, value) in output order
   cycles : Nat                  -- busy-cycle counter of the engine
   steps : Nat                   -- steps from the start pulse to the last output
   wordsTaken : Nat
+  done : Bool                   -- engine was seen busy and then idle again
+  timedOut : Bool               -- step budget exhausted (never an ordinary result)
+
+/-- The single acceptance predicate: run completed, not timed out, exactly N outputs, output i is row i with
+    value y[i], and exactly N*K/16 weight words consumed. -/
+def accepts (r : Run) (N K : Nat) (y : Array Int) : Bool :=
+  !r.timedOut && r.done && y.size == N && r.outs.size == N
+    && (List.range N).all (fun i => r.outs[i]! == (i, y[i]!))
+    && r.wordsTaken == N * K / 16
 
 /-- Drive one layer.  `mem t` says whether the memory presents a word in cycle t (waits when false).
     `words` is the stream the memory serves (possibly shifted for the negative control). -/
 def runLayer (step : StepFn) (L : Nat) (l : Layer) (words : Array Nat) (kUsed outW : Nat)
     (mem : Nat → Bool) : IO Run := do
+  let errs := domainErrors L l words.size kUsed outW
+  if !errs.isEmpty then
+    throw (IO.userError s!"layer {l.name}: configuration outside the supported domain: {errs}")
   let cfg : Cfg := { a := l.a, m := l.M, k := kUsed, nM1 := l.N - 1, kwM1 := l.K/16 - 1
                      total := l.N * (l.K/16), hi := 2^(outW-1) - 1 }
   let startT := 2
@@ -200,6 +231,7 @@ def runLayer (step : StepFn) (L : Nat) (l : Layer) (words : Array Nat) (kUsed ou
   let maxT := 40000000
   let mut t := 0
   let mut everBusy := false
+  let mut done := false
   while t < maxT do
     let wv := mem t && wptr < words.size
     let wd := if wptr < words.size then words[wptr]! else 0
@@ -223,8 +255,10 @@ def runLayer (step : StepFn) (L : Nat) (l : Layer) (words : Array Nat) (kUsed ou
     cyc := (o.extractLsb' 0 32).toNat
     r1 := o
     t := t + 1
-    if everBusy && !busy then break
-  pure { outs, cycles := cyc, steps := lastT + 1 - startT, wordsTaken := wptr }
+    if everBusy && !busy then
+      done := true
+      break
+  pure { outs, cycles := cyc, steps := lastT + 1 - startT, wordsTaken := wptr, done, timedOut := !done }
 
 def mismatches (r : Run) (y : Array Int) : Nat := Id.run do
   let mut bad := 0
@@ -256,6 +290,58 @@ def main (args : List String) : IO UInt32 := do
     let ok := specLayer l l.outW l.k == l.y
     check s!"spec model == fxref golden ({l.name}, {l.N} rows)" ok
     if !ok then fails := fails + 1
+  -- 0. numerical domain: every configuration used below is validated before any BitVec conversion
+  IO.println "\n-- domain validation (every layer configuration) --"
+  let cfgs : List (String × Nat × Layer × Nat × Nat) :=
+    [(s!"q", 16, q, q.k, q.outW), ("up", 16, up, up.k, up.outW), ("down", 16, dn, dn.k, dn.outW),
+     ("q saturation", 16, q, q.k, 10), ("q wrong shift", 16, q, q.k + 1, q.outW)]
+    ++ [8, 4, 1].map fun L => (s!"q[0:24] L={L}", L,
+          { q with N := 24, words := q.words.extract 0 (24 * 20), y := q.y.extract 0 24 }, q.k, q.outW)
+  for (nm, L, l, kU, ow) in cfgs do
+    let errs := domainErrors L l l.words.size kU ow
+    check s!"in domain: {nm}" errs.isEmpty
+    if !errs.isEmpty then
+      IO.println s!"    out of domain: {errs}"
+      fails := fails + 1
+  if fails != 0 then
+    IO.println s!"\n{fails} FAILURE(S) (configuration outside the supported domain; nothing was simulated)"
+    return 1
+  let bigK : Layer := { q with K := 8192, x := Array.replicate 8192 0 }
+  let bads : List (String × Bool) :=
+    [ ("K=8192", !(domainErrors 16 bigK (bigK.N * 8192 / 16) q.k q.outW).isEmpty)
+    , ("K=640", !(domainErrors 16 { q with K := 640 } (q.N * 640 / 16) q.k q.outW).isEmpty)
+    , ("L=2", !(domainErrors 2 q q.words.size q.k q.outW).isEmpty)
+    , ("activation 200", !(domainErrors 16 { q with x := q.x.set! 0 200 } q.words.size q.k q.outW).isEmpty)
+    , ("activation -129", !(domainErrors 16 { q with x := q.x.set! 0 (-129) } q.words.size q.k q.outW).isEmpty)
+    , ("shift 0", !(domainErrors 16 q q.words.size 0 q.outW).isEmpty)
+    , ("outW 33", !(domainErrors 16 q q.words.size q.k 33).isEmpty)
+    , ("a = 2^20", !(domainErrors 16 { q with a := 2^20 } q.words.size q.k q.outW).isEmpty)
+    , ("word count != N*K/16", !(domainErrors 16 q (q.words.size - 1) q.k q.outW).isEmpty) ]
+  for (nm, rejected) in bads do
+    check s!"out-of-domain config rejected: {nm}" rejected
+    if !rejected then fails := fails + 1
+  -- acceptance-predicate meta-controls: made-up bad run records must be rejected, a good one accepted
+  IO.println "\n-- acceptance meta-controls (bad run records must be rejected) --"
+  let yN : Array Int := #[5, -3, 7, 0]
+  let good : Run := { outs := #[(0, 5), (1, -3), (2, 7), (3, 0)], cycles := 9, steps := 9,
+                      wordsTaken := 4 * 320 / 16, done := true, timedOut := false }
+  let metas : List (String × Run × Bool) :=
+    [ ("good record", good, true)
+    , ("row out of range", { good with outs := good.outs.set! 3 (4, 0) }, false)
+    , ("duplicate row", { good with outs := good.outs.set! 3 (2, 0) }, false)
+    , ("missing row", { good with outs := good.outs.pop }, false)
+    , ("extra output", { good with outs := good.outs.push (4, 1) }, false)
+    , ("reordered rows", { good with outs := #[(1, -3), (0, 5), (2, 7), (3, 0)] }, false)
+    , ("wrong value", { good with outs := good.outs.set! 1 (1, -2) }, false)
+    , ("timeout flag", { good with timedOut := true }, false)
+    , ("stuck busy (never idle)", { good with done := false }, false)
+    , ("stuck busy + timeout", { good with done := false, timedOut := true }, false)
+    , ("too few words taken", { good with wordsTaken := 4 * 320 / 16 - 1 }, false)
+    , ("too many words taken", { good with wordsTaken := 4 * 320 / 16 + 1 }, false) ]
+  for (nm, rec, expect) in metas do
+    let got := accepts rec 4 320 yN
+    check s!"meta-control {nm}: {if expect then "accepted" else "rejected"}" (got == expect)
+    if got != expect then fails := fails + 1
   let step16 ← mkStep 16
   -- 1. real layers, L=16, one word per cycle
   IO.println "\n-- real layers, L=16, memory = 1 word/cycle --"
@@ -265,8 +351,9 @@ def main (args : List String) : IO UInt32 := do
     let words := l.N * (l.K/16)
     IO.println s!"  {l.name}: N={l.N} K={l.K} words={words} cycles={r.cycles} steps={r.steps} \
       ideal(N*K/L)={l.N*l.K/16} overhead={r.cycles - words} util={fmt2 words r.cycles} mismatches={bad}"
-    check s!"{l.name} L=16 bit-exact ({l.N} rows)" (bad == 0 && r.outs.size == l.N)
-    if bad != 0 || r.outs.size != l.N then fails := fails + 1
+    let ok := bad == 0 && accepts r l.N l.K l.y
+    check s!"{l.name} L=16 bit-exact, complete, in order, all words taken ({l.N} rows)" ok
+    if !ok then fails := fails + 1
     summary := summary.push (l.name, words, r.cycles)
   -- 2. memory with waits (bandwidth bound), q layer
   IO.println "\n-- bandwidth-bound: q layer, L=16, memory with waits --"
@@ -277,8 +364,9 @@ def main (args : List String) : IO UInt32 := do
     let words := q.N * (q.K/16)
     IO.println s!"  {nm}: cycles={r.cycles} cycles/word={fmt2 r.cycles words} lane-util={fmt2 (words) r.cycles}\
       (ideal 1 word/cycle={words}) mismatches={bad}"
-    check s!"q L=16 {nm} bit-exact" (bad == 0 && r.outs.size == q.N)
-    if bad != 0 || r.outs.size != q.N then fails := fails + 1
+    let ok := bad == 0 && accepts r q.N q.K q.y
+    check s!"q L=16 {nm} bit-exact, complete, in order, all words taken" ok
+    if !ok then fails := fails + 1
   -- 3. other lane counts (first 24 rows of q: prefix of the word stream)
   IO.println "\n-- lane counts (q, first 24 rows) --"
   let sub : Layer := { q with N := 24, words := q.words.extract 0 (24 * 20), y := q.y.extract 0 24 }
@@ -288,8 +376,9 @@ def main (args : List String) : IO UInt32 := do
     let bad := mismatches r sub.y
     let ideal := sub.N * sub.K / L
     IO.println s!"  L={L}: cycles={r.cycles} ideal(N*K/L)={ideal} overhead={r.cycles - ideal} util={fmt2 ideal r.cycles} mismatches={bad}"
-    check s!"q[0:24] L={L} bit-exact" (bad == 0 && r.outs.size == 24)
-    if bad != 0 || r.outs.size != 24 then fails := fails + 1
+    let ok := bad == 0 && accepts r sub.N sub.K sub.y
+    check s!"q[0:24] L={L} bit-exact, complete, in order, all words taken" ok
+    if !ok then fails := fails + 1
   -- 4. saturation: outW = 10 so that many outputs clamp; compare with the independent Lean model
   IO.println "\n-- saturation (outW=10, q) --"
   let satY := specLayer q 10 q.k
@@ -297,8 +386,9 @@ def main (args : List String) : IO UInt32 := do
   let r ← runLayer step16 16 q q.words q.k 10 (fun _ => true)
   let bad := mismatches r satY
   IO.println s!"  clamped outputs in golden-spec: {clamped}/{q.N}, mismatches={bad}"
-  check "saturation bit-exact vs Lean integer model" (bad == 0 && clamped > 0 && r.outs.size == q.N)
-  if bad != 0 || clamped == 0 then fails := fails + 1
+  let okSat := bad == 0 && clamped > 0 && accepts r q.N q.K satY
+  check "saturation bit-exact vs Lean integer model" okSat
+  if !okSat then fails := fails + 1
   -- 5. negative controls
   IO.println "\n-- negative controls (must be detected as mismatches) --"
   let shifted := (q.words.extract 1 q.words.size).push 0

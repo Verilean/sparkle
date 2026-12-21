@@ -20,7 +20,14 @@ Code: `IP/BitNet/BitLinear/TiledLinear.lean` (engine), `Tests/BitNet/TiledLinear
 | outValid / outData / outRow | out | 1 / 32 / 16 | one result per row, in row order; `outData` = clamped value sign-extended to 32 bits |
 | busy, cycles | out | 1, 32 | busy flag, busy-cycle counter (start to last output) |
 
-Arithmetic (exactly `FX.blin`): `acc = sum_k w[n,k]*xq[k]` (20-bit signed; worst case K=1280 x 127 needs 19 bits), `P = acc*a` (40 bit),
+**Supported domain** (the engine equals `FX.blin` on this domain, not generically): K in {320, 1280}; L in {16, 8, 4, 1}; N in 1..65536 with
+`totalW = N*K/16` exactly; activations int8 in [-128, 127] (fxref quantises to [-127, 127], -128 is still covered); `a` < 2^20; `M` < 2^16;
+shift `k` in 1..62; `outW` in 2..32; all per-layer inputs constant during a run. The test validates every configuration against this
+domain before converting to `BitVec` and checks that out-of-domain configurations (e.g. K=8192) are rejected.
+Why 20 bits: |acc| <= 1280 x 128 = 163,840 < 2^18 (negative endpoint 1280 x (-128) = -163,840 >= -2^18), so 19 signed bits suffice
+(range -262,144..262,143) and the 20-bit accumulator has one bit of margin; |P| < 2^38 fits the 40-bit register; |P*M| + half < 2^62 fits 64 bits.
+
+Arithmetic (`FX.blin` on that domain): `acc = sum_k w[n,k]*xq[k]` (20-bit signed), `P = acc*a` (40 bit),
 `out = clamp_outW(rshr(P*M, k))`, `rshr(x,k) = (x + 2^(k-1)) >>s k` (round half up, 64-bit product). The clamp width is
 the layer's register width from `rec_cfg` (q/k/v 15, up 17, o/down 19 bits).
 
@@ -74,7 +81,7 @@ independent Lean integer model (which itself equals the fxref golden).
 | 1 word / 8 cycles | 51,203 | 8.000 | 0.125 | 0 |
 | 50 % pseudo-random waits | 12,812 | 2.002 | 0.500 | 0 |
 
-So the engine is limited by the weight stream only: cycles = words x (cycles per word) + 5.
+So the engine is limited by the weight stream only: cycles ~ words x (cycles per word) + 5 for L=16 (approximate and phase-dependent: the 4- and 8-cycle results differ from the formula by a few cycles).
 
 **Comparison with `feasibility.md`**: body = 9,830,400 terms/token = 614,400 words (4 x 6,400 + 25,600 + 25,600 = 76,800 words per block x 8).
 At one word per cycle and L=16 this is 614,400 cycles + 48 layer starts x 5 = 614,640 cycles = 6.146 ms at 100 MHz, i.e. the 6.144 ms lane-bound
@@ -91,7 +98,7 @@ no layer sequencing, no head, no nonlinear units). A 1 word/2-cycle memory gives
 
 `#synthesizeVerilog eng16` (L=16 instance) in the test file generates Verilog; `#sim` also compiles the engine through the same IR path. The DRC
 note "output driven by combinational logic" is expected (outputs are decoded from registers). Resource/timing numbers were not measured; the 64-bit
-`P*M` product and the 20-lane tree are written for clarity, not timing.
+`P*M` product, the 20-bit accumulator and the L-lane adder tree are written for clarity, not timing.
 
 ## Not covered
 
