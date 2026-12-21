@@ -2,11 +2,16 @@
 // RTL test bench of the framed verifier (contract §5.1, VERIFY only): sends one frame over the
 // valid/ready byte stream and collects the response until done.
 //   +HEX=<payload hex file>  +CMD=<cmd byte> +LEN=<len field> +EXP=<expected status*256+payload or -1>
+// The DUT module is chosen with -DFRAME_DUT=<name> (run_frame.sh sets it from the generated file):
+// verifierFrameRtl (baseline core) or verifierFrameNarrowRtl (narrow Keccak core).
+`ifndef FRAME_DUT
+`define FRAME_DUT verifierFrameRtl
+`endif
 module tb;
   reg clk = 0, rst = 1, inValid = 0, outReady = 1;
   reg [7:0] inData = 0;
   wire inReady, outValid, busy, done; wire [7:0] outData; wire [2:0] phase;
-  verifierFrameRtl dut(._gen_inValid(inValid), ._gen_inData(inData), ._gen_outReady(outReady),
+  `FRAME_DUT dut(._gen_inValid(inValid), ._gen_inData(inData), ._gen_outReady(outReady),
                        .clk(clk), .rst(rst), .inReady(inReady), .outValid(outValid), .outData(outData),
                        .busy(busy), .done(done), .phase(phase));
   always #5 clk = ~clk;
