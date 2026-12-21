@@ -48,9 +48,12 @@ Library version of `tokenizers` used by the author is not recorded (code require
 
 Code files read (local sha256): `bitllm/model.py` 7fd6c7c7...a1 (`7fd6c7c72576e98b6db65ae7d39b6df817b7979876b0967c6a7787ba555ad04f`),
 `bitllm/quant.py` e71fcf25...3820, `bitllm/pack.py` 381ef686...e551, `bitllm/sample.py` ac7f7184...5e72,
-`wasm/kernel.c` 34a18e4f...e2, `LICENSE` 56f142ca...be39. Source URLs are recorded in
-Issue sparkle-bitnet-feasibility; the pins above and `evidence/README.md` suffice to fetch
-and verify by revision and sha256.
+`wasm/kernel.c` 34a18e4f...e2, `LICENSE` 56f142ca...be39. Source URLs are recorded only in
+the internal Issue sparkle-bitnet-feasibility. **The public retrieval path is not complete**:
+the pins above and `evidence/README.md` verify files once obtained, but an outside reader
+cannot yet locate the repositories from this repository alone. Whether the URLs may be
+published is an open decision; publishing them (or an equivalent public source list) is a
+required condition before this note is used as reproducible public evidence.
 
 ### Licenses
 - Model card front matter: `license: mit`. The model repository has **no separate license
@@ -301,7 +304,7 @@ fp32 2,621,440 B (average over a 128-token run is half). Writes: 5,120 values (i
 Ternary add/sub count per token = 11,141,120 (body 9,830,400 + head 1,310,720; the head's
 1.31M terms act on fp32 activations, so they are fp32 adds/sign-selects, not int8 lane
 operations, and need their own throughput assumption). With L lanes at f MHz (body-style
-lanes only; head and nonlinear compute not included): 100 MHz, L=16 -> 7.0 ms, L=64 -> 1.7 ms, L=4 -> 27.9 ms. A 32-bit bus
+lanes only; head and nonlinear compute not included): body 9,830,400 terms at 100 MHz: L=16 -> 6.144 ms, L=64 -> 1.536 ms, L=4 -> 24.576 ms. A 32-bit bus
 delivers 16 two-bit weights per cycle, so ~16 lanes saturate the bus at peak; **bandwidth-
 bound for L>=~10** (est.); the existing 64x64 matvec is a building block, a tiled version
 streaming 2-bit weights is needed.

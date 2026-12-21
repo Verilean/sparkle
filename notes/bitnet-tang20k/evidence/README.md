@@ -22,9 +22,11 @@ Layout used by the scripts (`$I` = input dir, `$CODE` = extracted code archive):
 | `$I/dl/tok/meta.json` | same revision | `bcb550af72419d7439f5748517bc6d6558300222ed173d673884cd7279fa08dc` |
 | `$CODE` = archive of code repository, commit `7ba1af7154c2aed780da445b241ef56a244173a6` | | archive `9024b0054c74681a188a3a9309ebf8367bb27e0efb65cb1fad17f512db707a06` |
 
-How: fetch each file at the pinned revision/commit from the repositories named in the Issue
-(hub download by revision for model and tokenizer; source archive for the code commit),
-place them as above, run `sha256sum` and compare. The scripts' own sha256 are in
+How: fetch each file at the pinned revision/commit (hub download by revision for model and
+tokenizer; source archive for the code commit), place them as above, run `sha256sum` and
+compare. The repository locations are currently recorded only in the internal Issue
+sparkle-bitnet-feasibility; a public retrieval path is not yet provided (open decision, see
+feasibility.md). The scripts' own sha256 are in
 `SHA256SUMS` here. Files are not committed (44 MB checkpoint).
 
 Logs are committed as `.txt` (the repository ignores `*.log`).
@@ -32,15 +34,22 @@ Logs are committed as `.txt` (the repository ignores `*.log`).
 incremental / full-forward and numpy teacher-forced / free-running argmax, and the top-3 logits at every disagreement.
 `intpath_torch2.5.1_host.txt` is `intpath.py` rerun on the host with torch 2.5.1 / numpy 1.26.4 (nixos-24.11 packages).
 
-## Commands (run from this directory; `$PY` = python with the versions above)
+## Commands (run from this directory)
 
 ```
-PY -I repro.py          $I $CODE > repro.txt
-PY -I tensors_check.py  $I $CODE > tensors_check.txt
-PY -I intpath.py        $I $CODE > intpath.txt      # 3 prompts x 2 variants
-PY -I tfcheck.py        $I $CODE > tfcheck.txt
-PY -I divcheck.py       $I $CODE > divcheck.txt
-PY -I mismatch.py       $I $CODE > mismatch.txt
+PY=python3      # python with the versions above (torch 2.11 / numpy 2.4.4, or torch 2.5.1 / numpy 1.26.4)
+I=/path/to/inputs CODE=/path/to/code
+"$PY" -I repro.py          "$I" "$CODE" > repro.txt
+"$PY" -I tensors_check.py  "$I" "$CODE" > tensors_check.txt
+"$PY" -I intpath.py        "$I" "$CODE" > intpath.txt      # 3 prompts x 2 variants
+"$PY" -I tfcheck.py        "$I" "$CODE" > tfcheck.txt
+"$PY" -I divcheck.py       "$I" "$CODE" > divcheck.txt
+"$PY" -I mismatch.py       "$I" "$CODE" > mismatch.txt
+# tie check, once per environment:
+PY211=/path/to/python-torch2.11  PY251=/path/to/python-torch2.5.1
+"$PY211" -I tiecheck.py "$I" "$CODE" > tiecheck_torch2.11.txt
+"$PY251" -I tiecheck.py "$I" "$CODE" > tiecheck_torch2.5.1.txt
+"$PY251" -I intpath.py  "$I" "$CODE" > intpath_torch2.5.1_host.txt
 ```
 (`repro.py` sets 4 torch threads; the log header says 6 available.) Dependencies: torch,
 tokenizers, numpy only.
@@ -92,6 +101,7 @@ the file. Generated token IDs are printed in `repro.txt` (first 20) and recomput
   down 4432; int8 KV o 5724 up 9807 down 4440.
 - `mismatch.txt`: the single weight (blocks.1.down.weight row 77 col 748) has
   W/g = -0.500000060, packed value 0, recomputed -1 (also in float64).
-- Earlier pod run (torch 2.5.1): fp32-KV TF top-1 was 384/384 (float ordering at the same
-  near-tie happened to give the packed-path argmax); the free-running split at 107 was the
+- Earlier pod run (torch 2.5.1): fp32-KV TF top-1 was 384/384 (cause not
+  explained; it does not reproduce on the host with the same versions, where the same
+  near-tie gives 383/384); the free-running split at 107 was the
   same. Other numbers were within the ranges quoted in feasibility.md.
