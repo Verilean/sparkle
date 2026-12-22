@@ -5,7 +5,7 @@
     load : D elements x_i (inW-bit signed, one per cycle, `inV`; `inLast` marks the last one) are written to the buffer
            and ss = sum x_i^2 accumulates (ssW-bit unsigned register).  eps (run-time input, held during the load) is
            added at the last element: ss' = ss + eps  (eps = round(1e-6 * D * 2^(2 F_in)), computed by the caller).
-    wait : ss' goes through `rsqrtUnit` (3 cycles): r (13 bit), e = n & ~1 -> e2 = e/2.
+    wait : ss' goes through `rsqrtUnit` (2 cycles): r (13 bit), e = n & ~1 -> e2 = e/2.
     emit : element i is read at cycle c (`wAddr` = i, outputs are registers only), x_i is available at c+1 together with
            the norm weight wq_i that the caller supplies at c+1 (BSRAM read latency 1).  Then
              c+1: p = x_i * r        c+2: z = rshr(p, 12 + e2 - 16)  (left shift if e2 < 4)
@@ -13,7 +13,7 @@
   Outputs: ready (accepts a new vector's first element; high in `load`), wAddr (11 bit), outV, y (18 bit signed), outLast.
   The unit is idle again (ready) once the last element has been issued; the output pipeline drains independently.
   Domain: 1 <= D <= 2048 (buffer 2^11), x_i in [-2^(inW-1), 2^(inW-1)-1], wq_i 19-bit signed,
-          1 <= ss + eps < 2^(ssW-1) (ssW chosen so that D * 4^(inW-1) + eps <= 2^(ssW-1) - 1), eps < 2^24,
+          1 <= ss + eps (actual value, so a zero vector needs eps >= 1; rsqrt is undefined at 0) and ss + eps < 2^(ssW-1) (ssW chosen so that D * 4^(inW-1) + eps <= 2^(ssW-1) - 1), eps < 2^24,
           inputs `inV`/`inLast` only while `ready`.  Latency from the last input element to the first output: see notes.
 -/
 

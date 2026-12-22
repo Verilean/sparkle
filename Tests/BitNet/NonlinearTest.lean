@@ -287,10 +287,95 @@ structure Run where
   outs : Array Int       -- flattened output fields, in output order
   completed : Bool       -- the unit was seen to finish (last marker / drained)
   timedOut : Bool        -- step budget exhausted
+  protoErrs : Nat := 0   -- output-protocol violations found by the collectors (valid/last/schedule/drain/counts)
 
-/-- THE acceptance predicate: not timed out, completed, exact output count, exact values in order. -/
+/-- THE acceptance predicate: not timed out, completed, no protocol violation, exact output count, exact values in order. -/
 def accepts (expected : Array Int) (r : Run) : Bool :=
-  !r.timedOut && r.completed && r.outs.size == expected.size && r.outs == expected
+  !r.timedOut && r.completed && r.protoErrs == 0 && r.outs.size == expected.size && r.outs == expected
+
+-- ---------------------------------------------------------------------------------------------
+-- output collection (pure, so that faults can be injected into recorded traces)
+-- ---------------------------------------------------------------------------------------------
+/-- One recorded cycle of a packet unit (RMSNorm / softmax): output valid, output last, decoded value. -/
+structure Obs where
+  v : Bool
+  last : Bool
+  val : Int
+  deriving Inhabited
+
+/-- Everything recorded by a packet driver. -/
+structure Capture where
+  trace : Array Obs
+  inCounts : Array Nat   -- input elements accepted per case
+  inExp : Array Nat      -- input elements expected per case (RMSNorm D / softmax T)
+  outExp : Array Nat     -- output elements expected per case (RMSNorm D / softmax HD)
+  timedOut : Bool
+
+/-- idle cycles observed after the final result of a packet run / of a streaming run -/
+def drainLen : Nat := 16
+def streamDrain : Nat := 6
+
+/-- Collector: `last` must coincide with `v` on exactly the expected n-th output of each case, no `last` without `v`, no output
+    after the final case completed, input acceptance per case as expected, and `drainLen` observed idle cycles after the
+    final result.  Every violation counts. -/
+def collectPackets (cap : Capture) : Run := Id.run do
+  let n := cap.outExp.size
+  let mut outs : Array Int := #[]
+  let mut ci := 0
+  let mut k := 0
+  let mut errs := 0
+  let mut doneAt : Option Nat := none
+  let mut idx := 0
+  for o in cap.trace do
+    if o.last && !o.v then errs := errs + 1                  -- last without valid
+    if o.v then
+      if ci ≥ n then
+        errs := errs + 1                                     -- output after completion
+      else
+        outs := outs.push o.val
+        k := k + 1
+        let atEnd := k == cap.outExp[ci]!
+        if o.last != atEnd then errs := errs + 1             -- last misplaced (early / missing)
+        if atEnd then
+          ci := ci + 1
+          k := 0
+          if ci == n then doneAt := some idx
+    idx := idx + 1
+  if cap.inCounts != cap.inExp then errs := errs + 1
+  match doneAt with
+  | none => errs := errs + 1
+  | some d => if cap.trace.size < d + 1 + drainLen then errs := errs + 1
+  pure { outs := outs, completed := ci == n && k == 0 && doneAt.isSome, timedOut := cap.timedOut, protoErrs := errs }
+
+/-- One recorded cycle of a streaming unit. -/
+structure SObs where
+  v : Bool
+  vals : Array Int
+  deriving Inhabited
+
+structure SCap where
+  trace : Array SObs
+  sched : Array Nat      -- cycles at which an output must be valid (input slot + latency)
+  nSent : Nat
+  nItems : Nat
+  timedOut : Bool
+
+/-- Streaming collector: output valid exactly at the scheduled cycles (fixed latency), all inputs sent, all scheduled outputs
+    seen, `streamDrain` clean cycles after the last scheduled output. -/
+def collectStream (c : SCap) : Run := Id.run do
+  let mut outs : Array Int := #[]
+  let mut errs := 0
+  let mut seen := 0
+  let mut t := 0
+  for o in c.trace do
+    let want := c.sched.contains t
+    if o.v != want then errs := errs + 1
+    if o.v then outs := outs ++ o.vals
+    if o.v && want then seen := seen + 1
+    t := t + 1
+  if c.nSent != c.nItems then errs := errs + 1
+  if c.trace.size < (c.sched.foldl max 0) + 1 + streamDrain then errs := errs + 1
+  pure { outs := outs, completed := errs == 0 && seen == c.sched.size, timedOut := c.timedOut, protoErrs := errs }
 
 -- domain validation (before any BitVec conversion) -------------------------------------------
 def rng (name : String) (v lo hi : Int) : List String :=
@@ -301,12 +386,15 @@ def dExp (d : Int) := rng "exp d" d 0 (2 ^ 15 - 1)
 def dRelu (u : Int) := rng "relu u" u (-(2 ^ 16)) (2 ^ 16 - 1)
 def dRope (t j a b : Int) :=
   rng "rope t" t 0 255 ++ rng "rope j" j 0 19 ++ rng "rope a1" a (-(2 ^ 14)) (2 ^ 14 - 1) ++ rng "rope a2" b (-(2 ^ 14)) (2 ^ 14 - 1)
-/-- RMSNorm: D in 1..2048, x in inW-bit signed, wq 19-bit signed, eps < 2^24, 1 <= D*4^(inW-1)+eps < 2^(ssW-1) is the
-    worst case of ss + eps (so the ssW-bit accumulator cannot wrap), ssW <= 48 (rsqrt input). -/
+/-- RMSNorm: D in 1..2048, x in inW-bit signed, wq 19-bit signed, eps < 2^24, D*4^(inW-1)+eps < 2^(ssW-1) is the
+    worst case of ss + eps (so the ssW-bit accumulator cannot wrap), ssW <= 48 (rsqrt input), and the ACTUAL
+    sum(x*x)+eps >= 1 (rsqrt is undefined at 0). -/
 def dRms (inW ssW D : Nat) (eps : Int) (xs wq : Array Int) : List String :=
   rng "rms D" D 1 2048 ++ rng "rms eps" eps 0 (2 ^ 24 - 1)
   ++ (if ssW ≤ 48 then [] else [s!"ssW={ssW} > 48"])
   ++ (if (D : Int) * 4 ^ (inW - 1) + eps < 2 ^ (ssW - 1) then [] else [s!"worst-case ss+eps {(D : Int) * 4 ^ (inW - 1) + eps} >= 2^{ssW - 1}"])
+  ++ (let act : Int := xs.foldl (fun a x => a + x * x) 0 + eps
+      if act ≥ 1 then [] else [s!"actual sum(x*x)+eps = {act} < 1 (rsqrt undefined at 0)"])
   ++ (if xs.size == D then [] else [s!"x length {xs.size} /= D {D}"])
   ++ xs.toList.flatMap (fun x => rng "rms x" x (-(2 ^ (inW - 1))) (2 ^ (inW - 1) - 1))
   ++ (if wq.size ≥ D then [] else ["wq shorter than D"])
@@ -325,14 +413,15 @@ def orThrow (what : String) (errs : List String) : IO Unit :=
 -- drivers
 -- ---------------------------------------------------------------------------------------------
 /-- Streaming unit: items (first element = valid flag 1) are issued with a bubble after every third one, the rest of
-    the time the inputs are idle (valid 0).  `vOut`/`dec` decode the packed output.  Returns the run and the measured
-    latency (cycles from the first input to the first valid output). -/
+    the time the inputs are idle (valid 0).  `vOut`/`dec` decode the packed output.  Every cycle is recorded; the schedule
+    (output for input i at cycle slot(i) + lat) is judged by `collectStream`.  Also returns the measured latency (first
+    valid output cycle, the first input being at cycle 0). -/
 def runStream (step : StepFn) (nIn : Nat) (items : Array (Array Nat)) (vOut : Nat → Bool) (dec : Nat → Array Int)
-    (lat : Nat) : IO (Run × Nat) := do
+    (lat : Nat) : IO (SCap × Nat) := do
   let idle : Array Nat := Array.replicate nIn 0
   let slot (i : Nat) : Nat := i + i / 3
-  let total := (if items.isEmpty then 0 else slot (items.size - 1) + 1) + lat + 6
-  let mut outs : Array Int := #[]
+  let total := (if items.isEmpty then 0 else slot (items.size - 1) + 1) + lat + streamDrain
+  let mut trace : Array SObs := #[]
   let mut firstOut : Option Nat := none
   let mut nxt := 0
   for t in [0:total] do
@@ -340,9 +429,12 @@ def runStream (step : StepFn) (nIn : Nat) (items : Array (Array Nat)) (vOut : Na
     if nxt < items.size ∧ slot nxt == t then nxt := nxt + 1
     let o ← step ins
     if vOut o then
-      outs := outs ++ dec o
+      trace := trace.push { v := true, vals := dec o }
       if firstOut.isNone then firstOut := some t
-  pure ({ outs := outs, completed := nxt == items.size, timedOut := false }, firstOut.getD 0)
+    else
+      trace := trace.push { v := false, vals := #[] }
+  pure ({ trace := trace, sched := (Array.range items.size).map (fun i => slot i + lat), nSent := nxt, nItems := items.size,
+          timedOut := false }, firstOut.getD 0)
 
 structure RmsCase where
   name : String
@@ -353,8 +445,10 @@ structure RmsCase where
 
 /-- RMSNorm driver: cases back to back on ONE simulator; the next vector starts as soon as `ready` rises again (the output
     pipeline of the previous vector may still be draining).  wq_i is supplied one cycle after the address (BSRAM model). -/
-def runRms (step : StepFn) (inW : Nat) (wq : Array Int) (cases : Array RmsCase) : IO (Run × Array (String × Nat)) := do
-  let mut outs : Array Int := #[]
+def runRms (step : StepFn) (inW : Nat) (wq : Array Int) (cases : Array RmsCase) : IO (Capture × Array (String × Nat)) := do
+  let mut trace : Array Obs := #[]
+  let mut inCnt : Array Nat := Array.replicate cases.size 0
+  let mut drainLeft := drainLen
   let mut ci := 0
   let mut ei := 0
   let mut mode := 0           -- 0 feeding, 1 wait for ready to drop, 2 wait for ready
@@ -363,13 +457,14 @@ def runRms (step : StepFn) (inW : Nat) (wq : Array Int) (cases : Array RmsCase) 
   let mut cur := 0
   let mut starts : Array Nat := #[]
   let mut cyc : Array (String × Nat) := #[]
-  let budget := cases.foldl (fun a c => a + 4 * c.x.size + 60) 100
+  let budget := cases.foldl (fun a c => a + 4 * c.x.size + 60) (100 + drainLen)
   let mut t := 0
   let mut timedOut := false
-  while olCount < cases.size do
+  while olCount < cases.size ∨ drainLeft > 0 do
     if t ≥ budget then
       timedOut := true
       break
+    let draining := olCount ≥ cases.size
     let feeding := mode == 0 ∧ ci < cases.size
     if feeding ∧ ei == 0 then
       starts := starts.push t
@@ -380,6 +475,7 @@ def runRms (step : StepFn) (inW : Nat) (wq : Array Int) (cases : Array RmsCase) 
                              enc 24 c.eps, enc 19 (wq[prevAddr]!)]
     let o ← step ins
     if feeding then
+      inCnt := inCnt.modify cur (· + 1)
       ei := ei + 1
       if ei == c.x.size then
         ei := 0
@@ -390,12 +486,14 @@ def runRms (step : StepFn) (inW : Nat) (wq : Array Int) (cases : Array RmsCase) 
     else if mode == 2 ∧ bitsN o 31 1 == 1 then
       mode := 0
     prevAddr := bitsN o 20 11
-    if bitsN o 19 1 == 1 then outs := outs.push (sgn 18 (bitsN o 1 18))
-    if bitsN o 0 1 == 1 then
+    trace := trace.push { v := bitsN o 19 1 == 1, last := bitsN o 0 1 == 1, val := sgn 18 (bitsN o 1 18) }
+    if bitsN o 0 1 == 1 ∧ olCount < cases.size then
       cyc := cyc.push (cases[olCount]!.name, t - starts[olCount]!)
       olCount := olCount + 1
+    if draining then drainLeft := drainLeft - 1
     t := t + 1
-  pure ({ outs := outs, completed := olCount == cases.size, timedOut := timedOut }, cyc)
+  pure ({ trace := trace, inCounts := inCnt, inExp := cases.map (·.x.size), outExp := cases.map (·.x.size),
+          timedOut := timedOut }, cyc)
 
 structure SmCase where
   name : String
@@ -408,8 +506,10 @@ structure SmCase where
   deriving Inhabited
 
 /-- Softmax+PV driver: heads back to back on one simulator.  a_v[t] and vq[t][d] are supplied one cycle after (kvT, kvD). -/
-def runSoftmax (step : StepFn) (cases : Array SmCase) : IO (Run × Array (String × Nat)) := do
-  let mut outs : Array Int := #[]
+def runSoftmax (step : StepFn) (cases : Array SmCase) : IO (Capture × Array (String × Nat)) := do
+  let mut trace : Array Obs := #[]
+  let mut inCnt : Array Nat := Array.replicate cases.size 0
+  let mut drainLeft := drainLen
   let mut ci := 0
   let mut ei := 0
   let mut mode := 0
@@ -419,13 +519,14 @@ def runSoftmax (step : StepFn) (cases : Array SmCase) : IO (Run × Array (String
   let mut cur := 0
   let mut starts : Array Nat := #[]
   let mut cyc : Array (String × Nat) := #[]
-  let budget := cases.foldl (fun a c => a + 3 * c.T + c.T * c.HD * 2 + 80) 100
+  let budget := cases.foldl (fun a c => a + 3 * c.T + c.T * c.HD * 2 + 80) (100 + drainLen)
   let mut t := 0
   let mut timedOut := false
-  while olCount < cases.size do
+  while olCount < cases.size ∨ drainLeft > 0 do
     if t ≥ budget then
       timedOut := true
       break
+    let draining := olCount ≥ cases.size
     let feeding := mode == 0 ∧ ci < cases.size
     if feeding ∧ ei == 0 then
       starts := starts.push t
@@ -436,6 +537,7 @@ def runSoftmax (step : StepFn) (cases : Array SmCase) : IO (Run × Array (String
                              enc 6 ((c.HD : Int) - 1), enc 8 (c.v.getD (pT * c.HD + pD) 0), enc 15 (c.a.getD pT 0)]
     let o ← step ins
     if feeding then
+      inCnt := inCnt.modify cur (· + 1)
       ei := ei + 1
       if ei == c.T then
         ei := 0
@@ -447,20 +549,22 @@ def runSoftmax (step : StepFn) (cases : Array SmCase) : IO (Run × Array (String
       mode := 0
     pT := bitsN o 24 8
     pD := bitsN o 18 6
-    if bitsN o 17 1 == 1 then outs := outs.push (sgn 16 (bitsN o 1 16))
-    if bitsN o 0 1 == 1 then
+    trace := trace.push { v := bitsN o 17 1 == 1, last := bitsN o 0 1 == 1, val := sgn 16 (bitsN o 1 16) }
+    if bitsN o 0 1 == 1 ∧ olCount < cases.size then
       cyc := cyc.push (cases[olCount]!.name, t - starts[olCount]!)
       olCount := olCount + 1
+    if draining then drainLeft := drainLeft - 1
     t := t + 1
-  pure ({ outs := outs, completed := olCount == cases.size, timedOut := timedOut }, cyc)
+  pure ({ trace := trace, inCounts := inCnt, inExp := cases.map (·.T), outExp := cases.map (·.HD),
+          timedOut := timedOut }, cyc)
 
 -- ---------------------------------------------------------------------------------------------
 -- per-unit runs (return the run and the expected flattened outputs)
 -- ---------------------------------------------------------------------------------------------
 abbrev UnitRun := IO StepFn → IO (Run × Array Int)
 
-def runRecipLike (file : String) (w : Nat) (dom : Int → List String) (swap : Bool) (dir : String) (mk : IO StepFn) :
-    IO (Run × Array Int) := do
+def runRecipLikeCap (file : String) (w : Nat) (dom : Int → List String) (swap : Bool) (dir : String) (mk : IO StepFn) :
+    IO (SCap × Array Int) := do
   let ls ← readLines s!"{dir}/{file}"
   let recs := ls.map parseInts
   let mut items : Array (Array Nat) := #[]
@@ -472,8 +576,13 @@ def runRecipLike (file : String) (w : Nat) (dom : Int → List String) (swap : B
     exp := exp.push r[1]!      -- r
   let step ← mk
   let (run, lat) ← runStream step 2 items (fun o => bitsN o 19 1 == 1) (fun o => #[(bitsN o 13 6 : Int), (bitsN o 0 13 : Int)]) 2
-  if !swap then IO.println s!"    {file}: {recs.size} vectors, latency {lat} cycles"
+  if !swap then IO.println s!"    {file}: {recs.size} vectors, latency {lat} cycles (schedule checked: output for input at slot+2)"
   pure (run, exp)
+
+def runRecipLike (file : String) (w : Nat) (dom : Int → List String) (swap : Bool) (dir : String) (mk : IO StepFn) :
+    IO (Run × Array Int) := do
+  let (c, e) ← runRecipLikeCap file w dom swap dir mk
+  pure (collectStream c, e)
 
 def runExp (dir : String) (mk : IO StepFn) : IO (Run × Array Int) := do
   let recs := (← readLines s!"{dir}/exp.txt").map parseInts
@@ -486,7 +595,7 @@ def runExp (dir : String) (mk : IO StepFn) : IO (Run × Array Int) := do
   let step ← mk
   let (run, lat) ← runStream step 2 items (fun o => bitsN o 14 1 == 1) (fun o => #[(bitsN o 0 14 : Int)]) 2
   IO.println s!"    exp.txt: {recs.size} vectors, latency {lat} cycles"
-  pure (run, exp)
+  pure (collectStream run, exp)
 
 def runRelu (dir : String) (mk : IO StepFn) : IO (Run × Array Int) := do
   let recs := (← readLines s!"{dir}/relu.txt").map parseInts
@@ -499,7 +608,7 @@ def runRelu (dir : String) (mk : IO StepFn) : IO (Run × Array Int) := do
   let step ← mk
   let (run, lat) ← runStream step 2 items (fun o => bitsN o 19 1 == 1) (fun o => #[sgn 19 (bitsN o 0 19)]) 1
   IO.println s!"    relu.txt: {recs.size} vectors, latency {lat} cycles"
-  pure (run, exp)
+  pure (collectStream run, exp)
 
 def runRope (dir : String) (mk : IO StepFn) : IO (Run × Array Int) := do
   let recs := (← readLines s!"{dir}/rope.txt").map parseInts
@@ -513,7 +622,7 @@ def runRope (dir : String) (mk : IO StepFn) : IO (Run × Array Int) := do
   let step ← mk
   let (run, lat) ← runStream step 5 items (fun o => bitsN o 30 1 == 1) (fun o => #[sgn 15 (bitsN o 15 15), sgn 15 (bitsN o 0 15)]) 2
   IO.println s!"    rope.txt: {recs.size} pairs, latency {lat} cycles"
-  pure (run, exp)
+  pure (collectStream run, exp)
 
 /-- Parse rms.txt: per kind a header, the weights and the cases. -/
 def loadRms (dir : String) : IO (Array (String × Nat × Nat × Nat × Array Int × Array RmsCase)) := do
@@ -536,15 +645,19 @@ def loadRms (dir : String) : IO (Array (String × Nat × Nat × Nat × Array Int
       i := i + 1
   pure res
 
-def runRmsKind (dir kind : String) (ssW : Nat) (maxCases : Nat) (mk : IO StepFn) : IO (Run × Array Int) := do
+def runRmsKindCap (dir kind : String) (ssW : Nat) (maxCases : Nat) (mk : IO StepFn) : IO (Capture × Array Int) := do
   let ks ← loadRms dir
   let some (_, Dm, inW, _, wq, cs) := ks.find? (fun k => k.1 == kind) | throw (IO.userError s!"kind {kind} missing")
   let cs := cs.extract 0 maxCases
   for c in cs do orThrow s!"rms {kind}/{c.name}" (dRms inW ssW Dm c.eps c.x wq)
   let step ← mk
-  let (run, cyc) ← runRms step inW wq cs
+  let (cap, cyc) ← runRms step inW wq cs
   IO.println s!"    rms {kind} (D={Dm}, in {inW} bit, ss {ssW} bit): {cs.size} vectors, cycles first-input..last-output {cyc.toList}"
-  pure (run, cs.foldl (fun a c => a ++ c.y) #[])
+  pure (cap, cs.foldl (fun a c => a ++ c.y) #[])
+
+def runRmsKind (dir kind : String) (ssW : Nat) (maxCases : Nat) (mk : IO StepFn) : IO (Run × Array Int) := do
+  let (c, e) ← runRmsKindCap dir kind ssW maxCases mk
+  pure (collectPackets c, e)
 
 def loadSoftmax (dir : String) : IO (Array SmCase) := do
   let ls ← readLines s!"{dir}/softmax.txt"
@@ -558,13 +671,17 @@ def loadSoftmax (dir : String) : IO (Array SmCase) := do
     i := i + 5
   pure cs
 
-def runSm (dir : String) (maxCases : Nat) (mk : IO StepFn) : IO (Run × Array Int) := do
+def runSmCap (dir : String) (maxCases : Nat) (mk : IO StepFn) : IO (Capture × Array Int) := do
   let cs := (← loadSoftmax dir).extract 0 maxCases
   for c in cs do orThrow s!"softmax {c.name}" (dSoftmax c.T c.HD c.s c.a c.v)
   let step ← mk
-  let (run, cyc) ← runSoftmax step cs
+  let (cap, cyc) ← runSoftmax step cs
   IO.println s!"    softmax+PV: {cs.size} heads, cycles first-score..last-output {cyc.toList}"
-  pure (run, cs.foldl (fun a c => a ++ c.y) #[])
+  pure (cap, cs.foldl (fun a c => a ++ c.y) #[])
+
+def runSm (dir : String) (maxCases : Nat) (mk : IO StepFn) : IO (Run × Array Int) := do
+  let (c, e) ← runSmCap dir maxCases mk
+  pure (collectPackets c, e)
 
 -- ---------------------------------------------------------------------------------------------
 -- main
@@ -593,7 +710,8 @@ def main (args : List String) : IO UInt32 := do
     , ("timeout flag", { good with timedOut := true }, false)
     , ("not completed", { good with completed := false }, false)
     , ("timeout and not completed", { good with completed := false, timedOut := true }, false)
-    , ("empty record", { good with outs := #[] }, false) ]
+    , ("empty record", { good with outs := #[] }, false)
+    , ("protocol violation (values and count right)", { good with protoErrs := 1 }, false) ]
   for (nm, r, want) in metas do
     fails := fails + (← check s!"meta-control {nm}: {if want then "accepted" else "rejected"}" (accepts e r == want))
 
@@ -628,12 +746,16 @@ def main (args : List String) : IO UInt32 := do
     , ("softmax T = 257", dSoftmax 257 1 (Array.replicate 257 0) (Array.replicate 257 1) (Array.replicate 257 0))
     , ("softmax a_v = 2^14 + 1", dSoftmax 1 1 #[0] #[2 ^ 14 + 1] #[0])
     , ("softmax score = 2^14", dSoftmax 1 1 #[2 ^ 14] #[1] #[0])
+    , ("rms zero vector, eps = 0 (ss+eps = 0)", dRms 19 46 1 0 #[0] #[0])
+    , ("rms zero vector D=3, eps = 0", dRms 19 46 3 0 #[0, 0, 0] oneWq)
     , ("softmax vq = 128", dSoftmax 1 1 #[0] #[1] #[128]) ]
   for (nm, errs) in bad do
     fails := fails + (← check s!"out-of-domain rejected: {nm}" (!errs.isEmpty))
   let good : List (String × List String) :=
     [ ("recip a = 2^22 - 1", dRecip (2 ^ 22 - 1)), ("rsqrt ss = 2^48 - 1", dRsqrt (2 ^ 48 - 1)), ("exp d = 2^15 - 1", dExp (2 ^ 15 - 1))
     , ("relu u = -2^16", dRelu (-(2 ^ 16))), ("rope t = 255 j = 19", dRope 255 19 (-(2 ^ 14)) (2 ^ 14 - 1))
+    , ("rms zero vector, eps = 1 (ss+eps = 1)", dRms 19 46 1 1 #[0] #[0])
+    , ("rms nonzero vector, eps = 0", dRms 19 46 1 0 #[1] #[0])
     , ("rms D=1280 ffn_subln on 48 bit", dRms 19 48 1280 21475 (Array.replicate 1280 (-(2 ^ 18))) oneWq) ]
   for (nm, errs) in good do
     fails := fails + (← check s!"in-domain accepted: {nm}" errs.isEmpty)
@@ -671,10 +793,61 @@ def main (args : List String) : IO UInt32 := do
   fails := fails + (← reject "softmax exp table index +1" (← runSm dir 3 mk_smI))
   fails := fails + (← reject "softmax w shift 13 instead of 12" (← runSm dir 3 mk_smS))
 
-  IO.println "\n-- table / buffer sizes (rough BSRAM / LUT estimate; 1 BSRAM = 18 Kbit) --"
+  -- driver-level fault controls: faults are injected into the recorded per-cycle traces (collection level)
+  IO.println "\n-- driver-level collection fault controls (injected into recorded traces; each must be detected) --"
+  let finalLast := fun (tr : Array Obs) => (List.range tr.size).foldl (fun a i => if tr[i]!.last then i else a) 0
+  let delayLast : Array Obs → Array Obs := fun tr =>
+    let cleared := tr.map (fun o => { o with last := false })
+    (List.range tr.size).foldl (fun a i => if tr[i]!.last ∧ i + 1 < a.size then a.modify (i + 1) (fun o => { o with last := true }) else a) cleared
+  let delayFinal : Array Obs → Array Obs := fun tr =>
+    let i := finalLast tr
+    (tr.modify i (fun o => { o with last := false })).modify (i + 1) (fun o => { o with last := true })
+  let earlyFinal : Array Obs → Array Obs := fun tr =>
+    let i := finalLast tr
+    let j := (List.range i).foldr (fun k a => if a.isNone ∧ tr[k]!.v then some k else a) none |>.getD 0
+    (tr.modify i (fun o => { o with last := false })).modify j (fun o => { o with last := true })
+  let lastNoValid : Array Obs → Array Obs := fun tr => tr.modify (finalLast tr + 2) (fun o => { o with last := true, v := false })
+  let extraOut : Array Obs → Array Obs := fun tr => tr.modify (finalLast tr + 3) (fun o => { o with v := true, val := 7 })
+  let extraOutLast : Array Obs → Array Obs := fun tr => tr.modify (finalLast tr + 3) (fun o => { o with v := true, last := true, val := 7 })
+  let noLast : Array Obs → Array Obs := fun tr => tr.map (fun o => { o with last := false })
+  let noDrain : Array Obs → Array Obs := fun tr => tr.extract 0 (finalLast tr + 1)
+  let faults : List (String × (Array Obs → Array Obs)) :=
+    [ ("every last delayed one cycle", delayLast), ("final last delayed one cycle onto an invalid cycle", delayFinal)
+    , ("final last one output early", earlyFinal), ("last without valid", lastNoValid)
+    , ("extra output after completion", extraOut), ("extra output with last after completion", extraOutLast)
+    , ("no last at all", noLast), ("drain window missing", noDrain) ]
+  let pktCtl := fun (unit : String) (cap : Capture) (expd : Array Int) => do
+    let mut f := 0
+    f := f + (← check s!"fault-control baseline {unit}: unmodified trace accepted" (accepts expd (collectPackets cap)))
+    for (nm, inj) in faults do
+      f := f + (← check s!"fault-control {unit}: {nm}: detected" (!accepts expd (collectPackets { cap with trace := inj cap.trace })))
+    f := f + (← check s!"fault-control {unit}: one input element short: detected"
+      (!accepts expd (collectPackets { cap with inCounts := cap.inCounts.modify 0 (· - 1) })))
+    pure f
+  let (rcap, rexp) ← runRmsKindCap dir "attn" 46 3 mk_rmsA0
+  fails := fails + (← pktCtl "RMSNorm" rcap rexp)
+  let (scap, sexp) ← runSmCap dir 3 mk_sm0
+  fails := fails + (← pktCtl "softmax+PV" scap sexp)
+  let (ccap, cexp) ← runRecipLikeCap "recip.txt" 22 dRecip true dir mk_recip0
+  let cexp := cexp
+  let sFinal := fun (tr : Array SObs) => (List.range tr.size).foldl (fun a i => if tr[i]!.v then i else a) 0
+  let sFirst := fun (tr : Array SObs) => (List.range tr.size).foldr (fun i a => if tr[i]!.v then i else a) 0
+  let sfaults : List (String × (Array SObs → Array SObs)) :=
+    [ ("first output one cycle late", fun tr =>
+        let i := sFirst tr
+        (tr.modify i (fun _ => { v := false, vals := #[] })).modify (i + 1) (fun _ => tr[i]!))
+    , ("first output dropped", fun tr => tr.modify (sFirst tr) (fun _ => { v := false, vals := #[] }))
+    , ("extra output after the last scheduled one", fun tr => tr.modify (sFinal tr + 3) (fun _ => { v := true, vals := #[1, 1] })) ]
+  fails := fails + (← check "fault-control stream baseline: unmodified recip schedule accepted" (accepts cexp (collectStream ccap)))
+  for (nm, inj) in sfaults do
+    fails := fails + (← check s!"fault-control stream recip: {nm}: detected" (!accepts cexp (collectStream { ccap with trace := inj ccap.trace })))
+  fails := fails + (← check "fault-control stream recip: one input never sent: detected" (!accepts cexp (collectStream { ccap with nSent := ccap.nSent - 1 })))
+
+  IO.println "\n-- table / buffer sizes (capacity arithmetic, not synthesised; 1 BSRAM = 18 Kbit) --"
   IO.println "    rsqrt 49 x 13 bit = 637 bit; recip 17 x 13 = 221 bit; exp 17 x 13 = 221 bit  (each as logic ROM, tens of LUT4)"
-  IO.println "    RoPE cos+sin 2 x 5120 x 14 bit = 143,360 bit = 17.5 KiB (about 8 BSRAM; 256 positions x 20 pairs)"
-  IO.println "    RMSNorm buffer 320 x 19 = 6,080 bit (1 BSRAM) / 1280 x 19 = 24,320 bit (2 BSRAM); softmax buffers 256 x 15 + 256 x 14 = 7,424 bit (1-2 BSRAM)"
+  IO.println "    RoPE cos+sin 2 x 5120 x 14 bit = 143,360 bit = 17.5 KiB: a MUX ROM; ~8 BSRAM is a capacity conversion only, no BSRAM mapping demonstrated"
+  IO.println "    RMSNorm useful payload D x inW: 320 x 19 = 6,080 bit / 1280 x 19 = 24,320 bit; DECLARED storage 2048 x inW = 38,912 bit for inW 19 (RmsNorm.lean)"
+  IO.println "    softmax buffers 256 x 15 + 256 x 14 = 7,424 bit declared for T = 256 (1-2 BSRAM by capacity); nothing synthesised"
 
   IO.println s!"\n=== {if fails == 0 then "ALL PASSED" else s!"{fails} CHECK(S) FAILED"} ==="
   return (if fails == 0 then 0 else 1)

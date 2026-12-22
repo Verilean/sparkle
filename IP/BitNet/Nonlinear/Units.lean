@@ -58,13 +58,13 @@ def normInterp (W : Nat) (nmask : Nat) (tab : List Nat) (idxOff shDelta : Nat)
   bundle2 (Signal.register false v1) (bundle2 (Signal.register 0#6 ne1) (Signal.register 0#13 r13))
 
 /-- Reciprocal unit: input a (22 bit unsigned, 1 <= a < 2^22); output (valid, n, r) with
-    1/a ~ r * 2^-(12+n), r 13 bit (<= 4096), n 5 bit (0..21).  Latency 3 cycles (input -> output valid). -/
+    1/a ~ r * 2^-(12+n), r 13 bit (<= 4096), n 6 bit (0..21).  Latency 2 cycles (input -> output valid). -/
 def recipUnit (inV : Signal dom Bool) (a : Signal dom (BitVec 22)) (idxOff shDelta : Nat := 0)
     : Signal dom (Bool × (BitVec 6 × BitVec 13)) :=
   normInterp 22 63 Tables.recipL.toList idxOff shDelta inV a
 
 /-- rsqrt unit: input ss (48 bit unsigned, 1 <= ss < 2^48); output (valid, e, r) with e = n & ~1 (6 bit, even, <= 46):
-    1/sqrt(ss) ~ r * 2^-(12 + e/2), r 13 bit (<= 4096).  Latency 3 cycles. -/
+    1/sqrt(ss) ~ r * 2^-(12 + e/2), r 13 bit (<= 4096).  Latency 2 cycles. -/
 def rsqrtUnit (inV : Signal dom Bool) (ss : Signal dom (BitVec 48)) (idxOff shDelta : Nat := 0)
     : Signal dom (Bool × (BitVec 6 × BitVec 13)) :=
   normInterp 48 62 Tables.rsqrtL.toList idxOff shDelta inV ss

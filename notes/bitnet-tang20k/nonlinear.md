@@ -42,7 +42,7 @@ combinational arithmetic in the model (the table's widths are the register / bou
 | `expUnit` | `inV`, `d` 15 bit unsigned (`max - score`) | valid, `e` 14 bit [T] (<= 2^12) | 2 | 0 <= d < 2^15 (`exp_arg = d*47274` is 32 bit [T]) |
 | `reluSqUnit` | `inV`, `u` 17 bit | valid, `u2` 19 bit [T] saturating | 1 | -2^16 <= u < 2^16 |
 | `ropeUnit` | `inV`, `t` 8 bit, `j` 5 bit, `a1`,`a2` 15 bit | valid, `o1`,`o2` 15 bit (clamped; adder 17 bit [T]) | 2 | t < 256, j < 20, a in [-2^14, 2^14-1]; cos/sin ROM 5120 x 14 bit each |
-| `rmsNormUnit inW ssW` | `inV`, `x` inW bit, `inLast`, `eps` 24 bit, `wq` 19 bit (returned 1 cycle after `wAddr`) | `ready`, `wAddr` 11 bit, valid, `y` 18 bit [T], `outLast` | first input -> last output **2D+5** (D=320: 645, D=1280: 2565); `ready` again D+3 cycles after the last input | D in 1..2048, x in inW-bit range, eps < 2^24, `D*4^(inW-1)+eps < 2^(ssW-1)` |
+| `rmsNormUnit inW ssW` | `inV`, `x` inW bit, `inLast`, `eps` 24 bit, `wq` 19 bit (returned 1 cycle after `wAddr`) | `ready`, `wAddr` 11 bit, valid, `y` 18 bit [T], `outLast` | first input -> last output **2D+5** (D=320: 645, D=1280: 2565); `ready` again D+3 cycles after the last input | D in 1..2048, x in inW-bit range, eps < 2^24, `D*4^(inW-1)+eps < 2^(ssW-1)` (no wrap), and the actual `sum(x*x)+eps >= 1` (rsqrt is undefined at 0: a zero vector needs eps >= 1) |
 | `softmaxPVUnit` | `inV`, `score` 15 bit, `inLast`, `nD1` 6 bit (HD-1), `vq` 8 bit and `a_v` 15 bit unsigned (1 cycle after `kvT`,`kvD`) | `ready`, `kvT` 8 bit, `kvD` 6 bit, valid, `y` 16 bit [T], `outLast` | first score -> last output **T*(HD+2)+9** (T=24, HD=40: 1017) | T 1..256, HD 1..64, score in [-2^14, 2^14-1], a_v in [0, 2^14], vq in [-128, 127] |
 
 Instances of `rmsNormUnit`: attn_norm / ffn_norm / final_norm: inW 19, ssW 46 [T `ss_attn/ffn/final`], D=320; subln: inW 16 (the y register),
@@ -74,26 +74,39 @@ Datapath (all as in fxref, round half up `rshr`):
 | recip 138 vectors, rsqrt 139, exp 156, relu 144, RoPE 320 pairs (8 positions x 2 heads x 20 pairs; 640 values) | all values equal, in order, complete |
 | RMSNorm attn kind 6 vectors (1920 values), subln kind 6 (1920), ffn_subln kind 4 (5120) | all equal |
 | softmax + PV 9 heads (T = 1, 2, 24, 33, 8, 16, 12, 256, 256; HD 40 or 2; 284 values) | all equal |
-| acceptance predicate meta-controls (9: wrong value, missing, extra, reordered, timeout, not completed, both, empty, + good record accepted) | all as required |
-| out-of-domain configurations (19, e.g. D=1280 on the 46-bit ss register, D=2049, x=2^18 on 19 bit, T=257, rope t=256) rejected before BitVec conversion; 6 boundary configs accepted | all as required |
+| acceptance predicate meta-controls (10: wrong value, missing, extra, reordered, timeout, not completed, both, empty, protocol violation, + good record accepted) | all as required |
+| out-of-domain configurations (21, e.g. zero vector with eps 0, D=1280 on the 46-bit ss register, D=2049, x=2^18 on 19 bit, T=257, rope t=256) rejected before BitVec conversion; 8 boundary configs accepted | all as required |
+| driver-level collection fault controls: RMSNorm 8 trace faults + short input, softmax the same, streaming recip 3 trace faults + unsent input, plus baselines | all detected / accepted as required |
 | negative controls (13 faulty variants: table index +1 / interpolation or output shift +1 / RoPE address +1 for recip, rsqrt, exp, relu, RoPE, RMSNorm, softmax) | all detected (29-100 % of the values differ) |
 
 Acceptance predicate: one pure function `accepts expected run` = not timed out, completed, exact output count, exact values in order. Streaming
 units are driven with a bubble after every third input (valid gating); the RMSNorm / softmax drivers run several vectors back to back
 on one simulator, starting the next as soon as `ready` rises, and compare the concatenated outputs.
+Output collection (RMSNorm / softmax): every cycle is recorded as (valid, last, value) and a pure collector checks that `last` coincides with
+`valid` on exactly the D-th (RMSNorm) / HD-th (softmax) output of each vector, that no `last` appears without `valid`, that input acceptance
+(elements fed) and completion are right per case, and that nothing is output during a 16-cycle idle drain after the final result. Driver-level
+fault controls injected into the recorded trace (last delayed one cycle onto an invalid cycle, last moved one output early, last without valid,
+an extra output after completion, missing drain) must each be rejected; the test exits non-zero if any is not. Streaming units (recip, rsqrt,
+exp, relu, RoPE) are checked against the fixed-latency schedule (output for input at cycle s at cycle s+L exactly, L = 2 / 2 / 2 / 1 / 2) and
+count as completed only when every expected output was seen at its scheduled cycle and the drain is clean; trace controls (output one cycle late,
+extra output) are rejected.
+Domain: the RMSNorm validator checks the actual `sum(x*x)+eps >= 1` as well as the worst-case upper bound; controls: zero vector with eps = 0
+rejected, zero vector with positive eps accepted, nonzero vector with eps = 0 accepted.
 `#synthesizeVerilog` succeeds for recip, rsqrt, exp, relu, RoPE, the three RMSNorm instances and softmax (output not committed).
 
 ## Table / buffer size (rough, not synthesised)
 
-| item | entries x bits | bits | estimate |
+| item | useful payload (entries x bits) | declared storage in the code | estimate |
 |---|---|---|---|
-| rsqrt table | 49 x 13 | 637 | logic ROM, tens of LUT4 |
-| recip table | 17 x 13 | 221 | logic ROM |
-| exp 2^-f table | 17 x 13 | 221 | logic ROM |
-| RoPE cos + sin | 2 x 5120 x 14 | 143,360 (17.5 KiB for 256 positions; 138 positions: 9.7 KiB, the figure in `fixedpoint.md`) | ~8 BSRAM (18 Kbit each) |
-| RMSNorm buffer | 320 x 19 / 1280 x 19 | 6,080 / 24,320 | 1 / 2 BSRAM |
-| softmax buffers S and E | 256 x 15 + 256 x 14 | 7,424 | 1-2 BSRAM |
-| norm weights (not in the unit, supplied by the caller) | D x 19 | 6,080 / 24,320 | caller's BSRAM |
+| rsqrt table | 49 x 13 = 637 bit | same | logic ROM, tens of LUT4 |
+| recip table | 17 x 13 = 221 bit | same | logic ROM |
+| exp 2^-f table | 17 x 13 = 221 bit | same | logic ROM |
+| RoPE cos + sin | 2 x 5120 x 14 = 143,360 bit (17.5 KiB for 256 positions; 138 positions: 9.7 KiB, the figure in `fixedpoint.md`) | mux ROM (balanced mux tree, address `t*20+j`), not a memory primitive | ~8 BSRAM is a capacity conversion only (143,360 / 18 Kbit); no BSRAM mapping is demonstrated |
+| RMSNorm buffer | D x inW: 320 x 19 = 6,080 bit; 1280 x 19 = 24,320 bit | `RmsNorm.lean` always declares 2048 x inW (11-bit address): 38,912 bit for inW 19, 32,768 bit for inW 16, independent of D | payload alone would fit 1 / 2 BSRAM; the declared 2048 x 19 needs 3 BSRAM by capacity |
+| softmax buffers S and E | 256 x 15 + 256 x 14 = 7,424 bit | sized for the maximum T = 256 | 1-2 BSRAM by capacity |
+| norm weights (not in the unit, supplied by the caller) | D x 19 = 6,080 / 24,320 bit | none (caller's BSRAM) | caller's BSRAM |
+
+All estimates are capacity arithmetic; nothing was synthesised.
 
 ## Not covered
 
