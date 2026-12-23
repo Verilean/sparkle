@@ -52,7 +52,8 @@ def testInit (ok : IO.Ref Bool) : IO Unit := do
   let (r, m) ← runFresh mkDutGood p #[] always 30000 (minCycles := p.initWait + 400)
   let cl ← m.cmds
   IO.println s!"    commands: {cl.size}, first {(cl.extract 0 3).toList}, init done at cycle {r.initDoneCyc}"
-  check ok (cl.size == 1 + p.initRefreshes + 1) s!"{cl.size} commands in the init sequence (1 PRE + {p.initRefreshes} REF + 1 MRS)"
+  -- the window after the init sequence is `refInterval`-dependent: at a short refresh interval (40.5 MHz profile: 283 cycles) periodic refreshes may already follow; they must be AUTO REFRESH only
+  check ok (cl.size ≥ 1 + p.initRefreshes + 1 && (cl.extract (1 + p.initRefreshes + 1) cl.size).all (·.2 == 1)) s!"{cl.size} commands: the init sequence (1 PRE + {p.initRefreshes} REF + 1 MRS), then only periodic AUTO REFRESH"
   check ok (cl[0]!.2 == 2 && cl[0]!.1 ≥ p.initWait) s!"first command is PRECHARGE after the {p.initWait}-cycle wait (cycle {cl[0]!.1})"
   let refs := cl.extract 1 (1 + p.initRefreshes)
   check ok (refs.all (·.2 == 1)) "AUTO REFRESH x N follows"
@@ -384,7 +385,7 @@ def testControls (ok : IO.Ref Bool) : IO Unit := do
     ("model tWR+1", .tWR, { p with tWR := p.tWR + 1 }),
     ("model tMRD+1", .tMRD, { p with tMRD := p.tMRD + 1 }),
     ("model tRFC+1", .tRFC, { p with tRFC := p.tRFC + 1 }),
-    ("model refMaxGap=500 (< controller interval)", .refreshMissed, { p with refMaxGap := 500 }),
+    ("model refMaxGap=refInterval/2 (< controller interval)", .refreshMissed, { p with refMaxGap := p.refInterval / 2 }),
     ("model needs 1000 more power-up cycles", .initEarly, { p with initWait := p.initWait + 1000 }),
     ("model needs 9 init refreshes", .initOrder, { p with initRefreshes := p.initRefreshes + 1 })]
   for (name, cls, mp) in variants do
