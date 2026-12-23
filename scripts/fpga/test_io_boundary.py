@@ -1,0 +1,358 @@
+#!/usr/bin/env python3
+"""Fixture tests of io_boundary.py (notes/fpga/io-boundary-plan.md §3): small hand-built netlists,
+one passing and several failing cases per rule. Python only, no yosys. Exit 0 iff all pass."""
+import json
+import os
+import sys
+import tempfile
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import io_boundary as iob  # noqa: E402
+
+FF_PINS = {"D": "input", "CLK": "input", "Q": "output", "CE": "input", "SET": "input",
+           "RESET": "input", "CLEAR": "input", "PRESET": "input"}
+
+
+class B:
+    """A tiny netlist builder: nets are ints, constants "0"/"1"."""
+
+    def __init__(self):
+        self.n = 10
+        self.ports, self.cells, self.nets = {}, {}, {}
+
+    def net(self, name=None):
+        self.n += 1
+        if name:
+            self.nets[name] = {"bits": [self.n]}
+        return self.n
+
+    def port(self, name, direction):
+        b = self.net(name)
+        self.ports[name] = {"direction": direction, "bits": [b]}
+        return b
+
+    def cell(self, typ, conns, params=None, dirs=None):
+        name = f"c{len(self.cells)}"
+        if dirs is None:
+            dirs = {p: FF_PINS.get(p, "output" if p in ("O", "F", "Q", "LOCK", "CLKOUT") else "input")
+                    for p in conns}
+        self.cells[name] = {"type": typ, "connections": {p: [b] for p, b in conns.items()},
+                            "port_directions": dirs, "parameters": params or {}}
+        return name
+
+    def ff(self, d, clk, typ="DFF", **ctl):
+        q = self.net()
+        self.cell(typ, dict(D=d, CLK=clk, Q=q, **ctl))
+        return q
+
+    def lut(self, ins, init):
+        f = self.net()
+        conns = {f"I{i}": b for i, b in enumerate(ins)}
+        conns["F"] = f
+        self.cell(f"LUT{len(ins)}", conns, {"INIT": init})
+        return f
+
+    def ibuf(self, pin):
+        o = self.net()
+        self.cell("IBUF", {"I": pin, "O": o})
+        return o
+
+    def obuf(self, i, pin):
+        self.cell("OBUF", {"I": i, "O": pin})
+
+    def json(self, top="top"):
+        return {"modules": {top: {"ports": self.ports, "cells": self.cells, "netnames": self.nets}}}
+
+
+def base():
+    """A board top in the shape of the approved template: everything passes."""
+    b = B()
+    clkin = b.port("clk", "input")
+    clk = b.net("clk_div")
+    lock = b.net("lock")
+    b.cell("rPLL", {"CLKIN": clkin, "CLKOUT": clk, "LOCK": lock})
+    rx = b.port("uart_rx_line", "input")
+    s1 = b.ff(b.ibuf(rx), clk, "DFFS", SET="0")
+    s2 = b.ff(s1, clk, "DFFS", SET="0")
+    b.nets["rx_sync"] = {"bits": [s2]}
+    btn = b.port("rst", "input")
+    b1 = b.ff(b.ibuf(btn), clk)
+    bs = b.ff(b1, clk)
+    b.nets["btn_sync"] = {"bits": [bs]}
+    por = b.ff("1", clk)
+    b.nets["por"] = {"bits": [por]}
+    q1 = b.ff(lock, clk)
+    q2 = b.ff(q1, clk)
+    # D = ~q2 | por | bs : LUT3 with I0=q2, I1=por, I2=bs
+    init = "".join("1" if ((not (i & 1)) or (i & 2) or (i & 4)) else "0" for i in reversed(range(8)))
+    d = b.lut([q2, por, bs], init)
+    r = b.ff(d, clk)
+    b.nets["core_rst"] = {"bits": [r]}
+    tx = b.port("uart_tx", "output")
+    txq = b.ff(s2, clk, "DFFSE", CE="1", SET="0")
+    b.obuf(txq, tx)
+    return b
+
+
+SPEC = {"top": "top", "clock": {"net": "clk_div", "edge": "pos"},
+        "rules": {"C1": {"level": "required", "pins": ["uart_rx_line"], "sync_nets": {"uart_rx_line": "rx_sync"}},
+                  "C2": {"level": "required", "pins": ["uart_tx"]},
+                  "C3": {"level": "required", "reset_net": "core_rst"},
+                  "C4": {"level": "required", "reset_net": "core_rst", "pll_type": "rPLL",
+                         "por_net": "por", "button_sync_net": "btn_sync"}}}
+
+
+def run(b, spec=SPEC):
+    with tempfile.TemporaryDirectory() as t:
+        n, s = os.path.join(t, "n.json"), os.path.join(t, "s.json")
+        json.dump(b.json(), open(n, "w"))
+        json.dump(spec, open(s, "w"))
+        return {rid: (st, msg) for rid, _lvl, st, msg in iob.run(n, s)}
+
+
+def find(b, pred):
+    return next(c for c in b.cells.values() if pred(c))
+
+
+def ff_with_d(b, bit):
+    return find(b, lambda c: c["type"].startswith("DFF") and c["connections"]["D"] == [bit])
+
+
+def mutate(f):
+    b = base()
+    f(b)
+    return b
+
+
+# --- mutations -----------------------------------------------------------------
+
+def one_stage(b):          # stage 2 reads the IBUF directly: stage 1 dropped
+    ib = find(b, lambda c: c["type"] == "IBUF" and c["connections"]["I"] == b.ports["uart_rx_line"]["bits"])
+    s1 = ff_with_d(b, ib["connections"]["O"][0])
+    s2 = ff_with_d(b, s1["connections"]["Q"][0])
+    s2["connections"]["D"] = ib["connections"]["O"]
+    del b.cells[next(k for k, v in b.cells.items() if v is s1)]
+
+
+def other_clock(b):
+    ib = find(b, lambda c: c["type"] == "IBUF" and c["connections"]["I"] == b.ports["uart_rx_line"]["bits"])
+    s1 = ff_with_d(b, ib["connections"]["O"][0])
+    s2 = ff_with_d(b, s1["connections"]["Q"][0])
+    s2["connections"]["CLK"] = [b.net()]
+
+
+def negedge(b):
+    ib = find(b, lambda c: c["type"] == "IBUF" and c["connections"]["I"] == b.ports["uart_rx_line"]["bits"])
+    ff_with_d(b, ib["connections"]["O"][0])["type"] = "DFFNS"
+
+
+def raw_on_control(b):
+    ib = find(b, lambda c: c["type"] == "IBUF" and c["connections"]["I"] == b.ports["uart_rx_line"]["bits"])
+    s1 = ff_with_d(b, ib["connections"]["O"][0])
+    s2 = ff_with_d(b, s1["connections"]["Q"][0])
+    s2["connections"]["SET"] = ib["connections"]["O"]
+
+
+def stage1_branch(b):
+    ib = find(b, lambda c: c["type"] == "IBUF" and c["connections"]["I"] == b.ports["uart_rx_line"]["bits"])
+    s1 = ff_with_d(b, ib["connections"]["O"][0])
+    b.lut([s1["connections"]["Q"][0]], "01")
+
+
+def lut_before_obuf(b):
+    ob = find(b, lambda c: c["type"] == "OBUF")
+    ob["connections"]["I"] = [b.lut(ob["connections"]["I"], "01")]
+
+
+def tx_other_clock(b):
+    ob = find(b, lambda c: c["type"] == "OBUF")
+    src = find(b, lambda c: c["connections"].get("Q") == ob["connections"]["I"])
+    src["connections"]["CLK"] = [b.net()]
+
+
+def raw_button_in_reset(b):     # the button IBUF output goes into the reset LUT instead of btn_sync
+    ib = find(b, lambda c: c["type"] == "IBUF" and c["connections"]["I"] == b.ports["rst"]["bits"])
+    lut = find(b, lambda c: c["type"] == "LUT3")
+    lut["connections"]["I2"] = ib["connections"]["O"]
+
+
+def other_clock_in_reset(b):
+    por = b.nets["por"]["bits"][0]
+    find(b, lambda c: c["connections"].get("Q") == [por])["connections"]["CLK"] = [b.net()]
+
+
+def lock_unused(b):
+    pll = find(b, lambda c: c["type"] == "rPLL")
+    pll["connections"]["LOCK"] = [b.net()]
+
+
+def lock_masked(b):              # ~q2 ANDed with another input: LUT function changes
+    lut = find(b, lambda c: c["type"] == "LUT3")
+    lut["parameters"]["INIT"] = "".join(
+        "1" if ((not (i & 1)) and (i & 2)) or (i & 4) else "0" for i in reversed(range(8)))
+
+
+def lock_polarity(b):            # q2 | por | btn instead of ~q2
+    lut = find(b, lambda c: c["type"] == "LUT3")
+    lut["parameters"]["INIT"] = "".join(
+        "1" if (i & 1) or (i & 2) or (i & 4) else "0" for i in reversed(range(8)))
+
+
+def lock_only_observed(b):       # LOCK read by unrelated logic; reset without LOCK stage
+    lut = find(b, lambda c: c["type"] == "LUT3")
+    lut["connections"]["I0"] = ["0"]
+
+
+def reset_ff_with_enable(b):
+    r = b.nets["core_rst"]["bits"][0]
+    c = find(b, lambda c: c["connections"].get("Q") == [r])
+    c["type"] = "DFFE"
+    c["connections"]["CE"] = [b.net()]
+    c["port_directions"]["CE"] = "input"
+
+
+def reset_ff_sync_set(b):        # yosys shape: POR term on a synchronous SET, the rest in the LUT
+    r = b.nets["core_rst"]["bits"][0]
+    c = find(b, lambda c: c["connections"].get("Q") == [r])
+    lut = find(b, lambda c: c["type"] == "LUT3")
+    c["type"] = "DFFS"
+    c["connections"]["SET"] = lut["connections"]["I1"]          # por
+    c["port_directions"]["SET"] = "input"
+    lut["connections"]["I1"] = ["0"]                             # D = ~q2 | btn
+
+
+def reset_ff_async_preset(b):
+    r = b.nets["core_rst"]["bits"][0]
+    c = find(b, lambda c: c["connections"].get("Q") == [r])
+    c["type"] = "DFFP"
+    c["connections"]["PRESET"] = [b.net()]
+    c["port_directions"]["PRESET"] = "input"
+
+
+def obuf_two_drivers(b):        # a LUT and the DFF both drive the OBUF input; the DFF comes last
+    ob = find(b, lambda c: c["type"] == "OBUF")
+    i = ob["connections"]["I"][0]
+    src = find(b, lambda c: c["connections"].get("Q") == [i])
+    b.cells["zz_lut"] = {"type": "LUT1", "connections": {"I0": [b.net()], "F": [i]},
+                         "port_directions": {"I0": "input", "F": "output"}, "parameters": {"INIT": "01"}}
+    # move the DFF after the LUT in the cell order
+    k = next(k for k, v in b.cells.items() if v is src)
+    b.cells[k + "_last"] = b.cells.pop(k)
+
+
+def extra_driver(b, bit):       # a LUT output also drives `bit` (loads unchanged)
+    b.cells["zz_extra"] = {"type": "LUT1", "connections": {"I0": [b.net()], "F": [bit]},
+                           "port_directions": {"I0": "input", "F": "output"}, "parameters": {"INIT": "01"}}
+
+
+def rx_ibuf_two_drivers(b):
+    ib = find(b, lambda c: c["type"] == "IBUF")
+    extra_driver(b, ib["connections"]["O"][0])
+
+
+def rx_stage1_two_drivers(b):
+    ib = find(b, lambda c: c["type"] == "IBUF")
+    s1 = ff_with_d(b, ib["connections"]["O"][0])
+    extra_driver(b, s1["connections"]["Q"][0])
+
+
+def lock_stage1_two_drivers(b):
+    pll = find(b, lambda c: c["type"] == "rPLL")
+    s1 = ff_with_d(b, pll["connections"]["LOCK"][0])
+    extra_driver(b, s1["connections"]["Q"][0])
+
+
+def lock_two_drivers(b):
+    pll = find(b, lambda c: c["type"] == "rPLL")
+    extra_driver(b, pll["connections"]["LOCK"][0])
+
+
+def unknown_cell(b):
+    ob = find(b, lambda c: c["type"] == "OBUF")
+    src = find(b, lambda c: c["connections"].get("Q") == ob["connections"]["I"])
+    src["type"] = "MYSTERY"
+
+
+CASES = [
+    ("all rules pass on the template", base(), {"C1": "PASS", "C2": "PASS", "C3": "PASS", "C4": "PASS"}),
+    ("C1 one stage only", mutate(one_stage), {"C1": "FAIL"}),
+    ("C1 stage 2 on another clock", mutate(other_clock), {"C1": "FAIL"}),
+    ("C1 negative-edge stage, SPEC posedge", mutate(negedge), {"C1": "FAIL"}),
+    ("C1 raw pin on a stage's SET", mutate(raw_on_control), {"C1": "FAIL"}),
+    ("C1 branch from stage 1 into a LUT", mutate(stage1_branch), {"C1": "FAIL"}),
+    ("C2 LUT before the OBUF", mutate(lut_before_obuf), {"C2": "FAIL"}),
+    ("C2 output flip-flop on another clock", mutate(tx_other_clock), {"C2": "FAIL"}),
+    ("C3 raw button in the reset cone", mutate(raw_button_in_reset), {"C3": "FAIL"}),
+    ("C3 flip-flop of another clock in the cone", mutate(other_clock_in_reset), {"C3": "FAIL"}),
+    ("C4 LOCK unused", mutate(lock_unused), {"C4": "FAIL"}),
+    ("C4 LOCK masked by AND", mutate(lock_masked), {"C4": "FAIL"}),
+    ("C4 inverted LOCK polarity", mutate(lock_polarity), {"C4": "FAIL"}),
+    ("C4 LOCK not in the reset function", mutate(lock_only_observed), {"C4": "FAIL"}),
+    ("C4 reset flip-flop with an enable", mutate(reset_ff_with_enable), {"C4": "FAIL"}),
+    ("C4 POR folded into a synchronous SET (same function)", mutate(reset_ff_sync_set), {"C4": "PASS"}),
+    ("C4 reset flip-flop with an asynchronous preset", mutate(reset_ff_async_preset), {"C4": "FAIL"}),
+    ("unknown cell on a path -> UNKNOWN", mutate(unknown_cell), {"C2": "UNKNOWN"}),
+    ("two drivers on the OBUF input (LUT + DFF, DFF last) -> ERROR", mutate(obuf_two_drivers), {"C2": "ERROR"}),
+    ("two drivers on the RX IBUF output -> ERROR", mutate(rx_ibuf_two_drivers), {"C1": "ERROR"}),
+    ("two drivers on RX stage 1 Q -> ERROR", mutate(rx_stage1_two_drivers), {"C1": "ERROR"}),
+    ("two drivers on LOCK -> ERROR", mutate(lock_two_drivers), {"C4": "ERROR"}),
+    ("two drivers on LOCK stage 1 Q -> ERROR", mutate(lock_stage1_two_drivers), {"C4": "ERROR"}),
+]
+
+
+def resolution_cases():
+    out = []
+    s = json.loads(json.dumps(SPEC))
+    s["rules"]["C1"]["pins"] = ["no_such_pin"]
+    out.append(("unresolved pin -> ERROR", base(), s, {"C1": "ERROR"}))
+    s = json.loads(json.dumps(SPEC))
+    s["rules"]["C1"]["pins"] = []
+    out.append(("no pins listed -> ERROR", base(), s, {"C1": "ERROR"}))
+    s = json.loads(json.dumps(SPEC))
+    s["top"] = "other"
+    out.append(("wrong top -> ERROR", base(), s, {"resolve": "ERROR"}))
+    s = json.loads(json.dumps(SPEC))
+    s["rules"] = {}
+    out.append(("no rules -> ERROR", base(), s, {"resolve": "ERROR"}))
+    b = base()
+    b.nets["core_rst"]["bits"].append(b.net())
+    out.append(("reset net of 2 bits -> ERROR", b, SPEC, {"C3": "ERROR"}))
+    s = json.loads(json.dumps(SPEC))
+    s["rules"]["C2"]["level"] = "requird"
+    out.append(("misspelt level -> ERROR", base(), s, {"C2": "ERROR"}))
+    s = json.loads(json.dumps(SPEC))
+    s["clock"]["edge"] = "rising"
+    out.append(("unknown clock edge -> ERROR", base(), s, {"resolve": "ERROR"}))
+    s = json.loads(json.dumps(SPEC))
+    s["rules"]["C4"]["button_active"] = "lo"
+    out.append(("unknown button polarity -> ERROR", base(), s, {"C4": "ERROR"}))
+    return out
+
+
+def main():
+    ok = True
+    for name, b, want in CASES:
+        got = run(b)
+        good = all(got.get(k, ("missing",))[0] == v for k, v in want.items())
+        print(f"  {'ok  ' if good else 'FAIL'} {name}: " + ", ".join(f"{k}={got.get(k, ('missing', ''))[0]}" for k in want))
+        ok &= good
+    for name, b, spec, want in resolution_cases():
+        got = run(b, spec)
+        good = all(got.get(k, ("missing",))[0] == v for k, v in want.items())
+        print(f"  {'ok  ' if good else 'FAIL'} {name}: " + ", ".join(f"{k}={got.get(k, ('missing', ''))[0]}" for k in want))
+        ok &= good
+    # an overall run with a non-PASS required rule must exit non-zero
+    with tempfile.TemporaryDirectory() as t:
+        n, s = os.path.join(t, "n.json"), os.path.join(t, "s.json")
+        json.dump(mutate(lock_unused).json(), open(n, "w"))
+        json.dump(SPEC, open(s, "w"))
+        code = iob.main([n, s])
+    good = code == 1
+    print(f"  {'ok  ' if good else 'FAIL'} required C4 FAIL makes the run exit 1 (got {code})")
+    ok &= good
+    print("ALL PASS" if ok else "FAIL")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
