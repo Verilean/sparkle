@@ -78,21 +78,27 @@ module bitnet_top #(
         else begin tx_ready_r <= tx_ready; just_sent <= lk_tx_valid; end
     end
 
+    // loader port of the SDRAM controller (link -> genTopL); controller outputs: done 195, sData 196..227, sValid 228, wReady 232, reqReady 233
+    wire ld_sel, ld_req_v, ld_write, ld_sready; wire [20:0] ld_addr; wire [21:0] ld_len; wire [31:0] ld_wdata;
+    wire [363:0] gt;
     wire seq_start, seq_reset, seq_self, seq_done, init_done; wire [15:0] seq_tok, seq_tokout;
     wire lk_busy; wire [2:0] lk_phase; wire [3:0] err_seen;
     bitnet_link #(.MAXPOS(MAXPOS), .VOCAB(VOCAB)) u_link(.clk(clk_div), .rst(rst_core),
         .rx_valid(rx_valid), .rx_byte(rx_byte), .tx_can(tx_can), .tx_valid(lk_tx_valid), .tx_byte(lk_tx_byte),
         .seq_start(seq_start), .seq_reset(seq_reset), .seq_tok(seq_tok), .seq_self(seq_self),
         .seq_done(seq_done), .seq_tokout(seq_tokout), .seq_init_done(init_done),
-        .busy(lk_busy), .phase(lk_phase), .err_seen(err_seen));
+        .busy(lk_busy), .phase(lk_phase), .err_seen(err_seen),
+        .ld_sel(ld_sel), .ld_req_v(ld_req_v), .ld_write(ld_write), .ld_addr(ld_addr), .ld_len(ld_len), .ld_wdata(ld_wdata), .ld_sready(ld_sready),
+        .ld_req_ready(gt[233]), .ld_wtake(gt[232]), .ld_svalid(gt[228]), .ld_sdata(gt[227:196]), .ld_done(gt[195]));
 
     // ---- sequencer + binding + SDRAM controller (Sparkle) ----
     // out bits (LSB first): sequencer 0..194 (token 44..59, done 60), SDRAM 195..282 (cmd 280..282 {RAS#,CAS#,WE#}, ba 278..279,
     // addr 267..277, dqOe 266, dqOut 234..265, initDone 229), binding 283..363 (violation flags 361..362)
-    wire [363:0] gt;
     wire [31:0] dq_in = IO_sdram_dq;
     `GENTOP u_gen(.clk(clk_div), .rst(rst_core), ._gen_startTok(seq_start), ._gen_tokIn(seq_tok), ._gen_selfFeed(seq_self),
-                  ._gen_seqReset(seq_reset), ._gen_dbgFault(3'b000), ._gen_dqIn(dq_in), .out(gt));
+                  ._gen_seqReset(seq_reset), ._gen_dbgFault(3'b000), ._gen_dqIn(dq_in),
+                  ._gen_ldSel(ld_sel), ._gen_ldReqV(ld_req_v), ._gen_ldWrite(ld_write), ._gen_ldAddr(ld_addr), ._gen_ldLen(ld_len),
+                  ._gen_ldWData(ld_wdata), ._gen_ldSReady(ld_sready), .out(gt));
     assign seq_done = gt[60];
     assign seq_tokout = gt[59:44];
     assign init_done = gt[229];
