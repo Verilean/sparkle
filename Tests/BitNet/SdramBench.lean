@@ -46,6 +46,18 @@ def mkDutNoAct : IO Dut := do
              return o.out.toNat
          , destroy := sim.destroy }
 
+def mkDutOldDone : IO Dut := do
+  let sim ← sdramTopOldDone.Sim.load
+  return { step := fun rv rw ra rl wv wd sr dq => do
+             Sparkle.Core.Sim.Sim.step sim
+               ({ _gen_reqValid := bit rv, _gen_reqWriteIn := bit rw,
+                  _gen_reqAddrIn := BitVec.ofNat 21 ra, _gen_reqLenIn := BitVec.ofNat 22 rl,
+                  _gen_wValid := bit wv, _gen_wData := BitVec.ofNat 32 wd,
+                  _gen_sReady := bit sr, _gen_dqIn := BitVec.ofNat 32 dq } : sdramTopOldDone.Sim.SimInput)
+             let o ← Sparkle.Core.Sim.Sim.read sim
+             return o.out.toNat
+         , destroy := sim.destroy }
+
 /-- Packed output fields (see `sdramTop`). -/
 def fld (o lo w : Nat) : Nat := o / 2 ^ lo % 2 ^ w
 def oDone (o : Nat) : Bool := fld o 0 1 == 1
@@ -88,6 +100,16 @@ structure RunResult where
   nWr : Nat := 0
   /-- read commands seen by the model, per cycle (for stall analysis) -/
   rdCmdCyc : Array Nat := #[]
+  /-- cycles in which a read word entered the stream buffer (`rdValid`) -/
+  rdValidCyc : Array Nat := #[]
+  /-- cycles where `done` was high while accepted work was outstanding (requests accepted in earlier
+  cycles: read words not all consumed, or write DQ beats not all driven) -/
+  earlyDone : Array Nat := #[]
+  /-- cycle of the last consumed stream word and of the last driven DQ beat; first `done` cycle after both -/
+  lastWordCyc : Nat := 0
+  lastBeatCyc : Nat := 0
+  /-- first cycle at which `done` was high after the last request was accepted -/
+  firstDoneAfter : Nat := 0
 
 /-- Run `reqs` in order. `ready t` is the consumer's `sReady` in cycle `t`. Stops `drain` cycles
 after everything is accepted and `done`, or at `maxCycles` (timeout). -/
@@ -102,6 +124,11 @@ def run (dut : Dut) (m : Model) (reqs : Array Req) (ready : Nat → Bool) (maxCy
   let mut sawInit := false
   let mut t := 0
   let mut finished := false
+  let mut rdOut := 0      -- read words requested by requests accepted in earlier cycles
+  let mut wrOut := 0      -- write words of requests accepted in earlier cycles
+  let mut beats := 0      -- DQ beats driven so far (including this cycle)
+  let mut consumed := 0
+  let mut fda := false
   while t < maxCycles do
     let hasReq := ri < reqs.size
     let rq : Req := if hasReq then reqs[ri]! else { write := false, addr := 0, len := 0 }
@@ -110,20 +137,35 @@ def run (dut : Dut) (m : Model) (reqs : Array Req) (ready : Nat → Bool) (maxCy
     let sr := ready t
     let reqV := hasReq && (!rq.write || wIdx ≥ wsrc.size)
     let o ← dut.step reqV rq.write rq.addr rq.len true wd sr dqv
+    let rdPrev := rdOut
+    let wrPrev := wrOut
+    let allAccPrev := ri ≥ reqs.size
     -- handshakes of this cycle (all outputs are register-only)
     if oWReady o then wIdx := wIdx + 1
     if reqV && oReqReady o then
       res := { res with acceptCyc := res.acceptCyc.push t }
       ri := ri + 1
+      if rq.write then wrOut := wrOut + rq.len else rdOut := rdOut + rq.len
       if rq.write then
         wIdx := 0
         wsrc := rq.data
+    if allAccPrev && !fda && oDone o && sawInit then
+      fda := true
+      res := { res with firstDoneAfter := t }
+    if oOe o then
+      beats := beats + 1
+      res := { res with lastBeatCyc := t }
+    -- completion must never precede the outstanding work (checked on every cycle)
+    if oDone o && sawInit && (consumed < rdPrev || beats < wrPrev) then
+      res := { res with earlyDone := res.earlyDone.push t }
     if oSValid o && sr then
+      consumed := consumed + 1
+      res := { res with lastWordCyc := t }
       res := { res with words := res.words.push (UInt32.ofNat (oSData o)), wordCyc := res.wordCyc.push t }
     if oInit o && !sawInit then
       sawInit := true
       res := { res with initDoneCyc := t }
-    if oRdValid o then res := { res with rdValidSeen := res.rdValidSeen + 1 }
+    if oRdValid o then res := { res with rdValidSeen := res.rdValidSeen + 1, rdValidCyc := res.rdValidCyc.push t }
     if oRdLast o then res := { res with rdLastSeen := res.rdLastSeen + 1 }
     if oCmd o == 5 then res := { res with rdCmdCyc := res.rdCmdCyc.push t }
     m.step { cmd := oCmd o, ba := oBa o, addr := oAddr o, oe := oOe o, dq := oDqOut o }
