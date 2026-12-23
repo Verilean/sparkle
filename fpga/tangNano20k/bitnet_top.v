@@ -1,7 +1,7 @@
 // Tang Nano 20K board top of the BitNet generation path (notes/bitnet-tang20k/board-top.md): clock, reset, UART, host link, the
 // Sparkle-generated sequencer + weight binding + SDRAM controller (`genTop`, Tests/BitNet/BoardVerilog.lean) and the SDRAM pins.
 // Nothing here was run on a board (notes/bitnet-tang20k/integration.md).
-//   clock : rPLL 27 MHz -> CLK_HZ (parameters below)
+//   clock : rPLL 27 MHz -> 40.5 MHz (parameters below, notes/bitnet-tang20k/clock.md); the SDRAM parameters of the generated top are `boardParams` (cycle counts for 40.5 MHz)
 //   UART  : 115200 8-N-1, bitDiv = CLK_HZ/115200 - 1; RX pin 70, TX pin 69 (BL616 bridge, as the PQC tops), `uartRxHWChk` receiver
 //   reset : async assert from the key on pin 88 (low = reset), release synchronous after debounce + stable PLL LOCK; same circuit as
 //           fpga/tangNano20k/pqc_top.v (notes/pqc/io-boundary-top.md), counters widened for the faster clock
@@ -19,12 +19,12 @@
 `define GENTOP bitnetGenRealKv        // real configuration, 256 KV positions in the SDRAM, write FIFO (the board)
 `endif
 module bitnet_top #(
-    parameter [15:0] BITDIV = 16'd859,       // CLK_HZ / 115200 - 1 at 99 MHz (859.4)
-    parameter [19:0] DBN = 20'd990000,       // button-released count before release: 10 ms at 99 MHz (assumed bounce bound, not measured)
+    parameter [15:0] BITDIV = 16'd351,       // CLK_HZ / 115200 - 1 at 40.5 MHz (350.6): 352 cycles per bit = 115,057 baud, -0.12 %
+    parameter [19:0] DBN = 20'd405000,       // button-released count before release: 10 ms at 40.5 MHz (assumed bounce bound, not measured)
     parameter [7:0]  LKN = 8'd255,           // LOCK-high count before release
     parameter MAXPOS = 256,                  // KV positions of the sequencer build (256 board, 48 small KV, 16 internal-KV builds)
     parameter [15:0] VOCAB = 16'd4096,       // vocabulary (64 small synthetic, 4096 real)
-    parameter integer PLL_IDIV = 2, parameter integer PLL_FBDIV = 10, parameter integer PLL_ODIV = 8   // 27 * 11 / 3 = 99 MHz, VCO 792 MHz
+    parameter integer PLL_IDIV = 1, parameter integer PLL_FBDIV = 2, parameter integer PLL_ODIV = 16   // IDIV_SEL 1 / FBDIV_SEL 2 / ODIV_SEL 16: 27 * 3 / 2 = 40.5 MHz, VCO 648 MHz (notes/bitnet-tang20k/clock.md)
 ) (
     input  clk, input rst,
     input  uart_rx_line,

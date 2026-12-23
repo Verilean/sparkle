@@ -2,16 +2,16 @@
 // A Verilog counterpart of IP/BitNet/SDRAM/Model.lean for the commands the controller issues (ACT, READ, PRE, REF, MRS),
 // (WRITE: the data beats are captured from `dq` on the command edge and the following BL-1 edges, wrapped inside the burst like the reads; a PRECHARGE
 // less than BL-1+TWR edges after a WRITE, a PRECHARGE or READ during a write burst are violations `tWR` / `writeTrunc` / `wrToRd`.)
-// with the same ASSUMED timings (sdram.md: tRCD 3, tRP 3, tRC 9, tRAS 6, tRFC 9, tMRD 2, max refresh gap 780 cycles, CL/BL from the
+// with the same ASSUMED timings (clock.md, 40.5 MHz: tRCD 2, tRP 2, tRC 4, tRAS 3, tRFC 4, tMRD 2, max refresh gap 315 cycles, CL/BL from the
 // mode register).  Not a vendor model.  Counts violations; `viol` must stay 0.  Word address {row(11), bank(2), col(8)}.
-module sdram_model #(parameter TRCD = 3, TWR = 2, TRP = 3, TRC = 9, TRAS = 6, TRFC = 9, TMRD = 2, REFMAX = 780, RETENTION = 6000000) (
+module sdram_model #(parameter TRCD = 2, TWR = 2, TRP = 2, TRC = 4, TRAS = 3, TRFC = 4, TMRD = 2, REFMAX = 315, RETENTION = 2430000) (
     input clk, input cke, input cs_n, input ras_n, input cas_n, input we_n, input [3:0] dqm,
     input [10:0] addr, input [1:0] ba, inout [31:0] dq
 );
     reg [31:0] mem [0:(1<<21)-1];
     // `win`: set by the bench when the core was reset (the controller restarts its power-up sequence) and cleared by the next mode register set.
     // A refresh gap longer than REFMAX inside this window is not a protocol violation of the controller but the interruption by the reset: it is recorded
-    // (`resetgap`) and must stay below RETENTION cycles (ASSUMED data retention, 60 ms at 100 MHz; no datasheet value) or the stored image is lost.
+    // (`resetgap`) and must stay below RETENTION cycles (ASSUMED data retention, 60 ms = 2,430,000 cycles at 40.5 MHz; no datasheet value) or the stored image is lost.
     reg win = 0; integer resetgap = 0, resetgap_bad = 0;
     integer cyc = 0, viol = 0, nact = 0, npre = 0, nref = 0, nrd = 0, nwr = 0, nmrs = 0, maxgap = 0, refgap_bad = 0;
     reg mrs_done = 0; integer cl = 3, bl = 8;

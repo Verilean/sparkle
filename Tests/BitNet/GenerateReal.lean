@@ -80,7 +80,29 @@ def serve (imgPath : String) : IO UInt32 := do
     if !(r.done && !r.timedOut && r.sdViols.isEmpty && r.bindViol == 0) then return .error "simulation did not complete cleanly"
     return .ok (r.toks.extract (ids.size - 1) r.toks.size)
 
+/-- Timing run on a SEEDED SYNTHETIC image of the real size (no model weights): the schedule of the sequencer does not depend on the weight values, so
+the cycle counts are those of the real configuration; the values are meaningless and nothing is compared with fxref (only completion, SDRAM protocol
+violations, binding violations, KV / arbiter status and the word counts are checked). -/
+def synthTiming (seed steps : Nat) : IO UInt32 := do
+  let n := Sparkle.IP.BitNet.Placement.Table.imageBytes / 4
+  let mut s := seed
+  let mut a : Array UInt32 := Array.mkEmpty n
+  for _ in [0:n] do
+    s := (s * 1664525 + 1013904223) % 4294967296
+    a := a.push (UInt32.ofNat s)
+  let r ← runOn a { nSteps := steps, prompt := #[1], maxCycles := 200000000 }
+  let c := realKvCfg
+  let wordsPerTok := 2 + c.D / 16 + c.L * c.layerWords + c.D + c.V * c.D / 16 + (if c.ropeExt then c.ropeRowWords else 0)
+  IO.println s!"=== real configuration, SYNTHETIC seeded image ({n} words, seed {seed}), {steps} steps, SDRAM clock {defaultParams.clkKHz} kHz ==="
+  IO.println s!"done={r.done} timedOut={r.timedOut} cycles={r.cycles} initDone={r.initDone}; cycles per token {r.tokCycles}"
+  IO.println s!"SDRAM: violations {r.sdViols.size}, ACT {r.nAct} PRE {r.nPre} REF {r.nRef} RD {r.nRd}, max refresh gap {r.maxRefGap} (limit {defaultParams.refMaxGap}); binding violations {r.bindViol}; KV status {r.kvStat} arbiter {r.arbStat}"
+  IO.println s!"weight words consumed {r.words} (expected {steps * wordsPerTok}); KV requests {r.kvReqs}, words written {r.kvWrWords}, read {r.kvRdWords}"
+  let ok := r.done && !r.timedOut && r.sdViols.isEmpty && r.bindViol == 0 && r.kvStat == 0 && r.arbStat == 0 && r.words == steps * wordsPerTok && r.maxRefGap ≤ defaultParams.refMaxGap
+  IO.println s!"bitnet-generate-real --synth: {if ok then "OK" else "NOT OK"}"
+  pure (if ok then 0 else 1)
+
 def main' (args : List String) : IO UInt32 := do
+  if args.headD "" == "--synth" then return (← synthTiming ((args.drop 1).headD "1").toNat! ((args.drop 2).headD "2").toNat!)
   if args.headD "" == "--serve" then return (← serve ((args.drop 1).headD ""))
   let imgPath := args.headD ""
   let gdir := (args.drop 1).headD ""

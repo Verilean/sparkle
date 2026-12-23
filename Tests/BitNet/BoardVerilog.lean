@@ -36,7 +36,7 @@ def bitnetGenRealKv (startTok : Signal defaultDomain Bool) (tokIn : Signal defau
     (seqReset : Signal defaultDomain Bool) (dbgFault : Signal defaultDomain (BitVec 3)) (dqIn : Signal defaultDomain (BitVec 32))
     (ldSel ldReqV ldWrite : Signal defaultDomain Bool) (ldAddr : Signal defaultDomain (BitVec 21)) (ldLen : Signal defaultDomain (BitVec 22))
     (ldWValid : Signal defaultDomain Bool) (ldWData : Signal defaultDomain (BitVec 32)) (ldSReady : Signal defaultDomain Bool) :=
-  genTopL realKvCfg { defaultParams with wFifo := true } startTok tokIn selfFeed seqReset dbgFault dqIn ldSel ldReqV ldWrite ldAddr ldLen ldWValid ldWData ldSReady
+  genTopL realKvCfg boardParams startTok tokIn selfFeed seqReset dbgFault dqIn ldSel ldReqV ldWrite ldAddr ldLen ldWValid ldWData ldSReady
 
 /-- Weight binding + SDRAM controller + stream reader of `genTop` WITHOUT the sequencer: the sequencer's request/stream port is an input
     (for a place-and-route estimate of the memory path alone, `fpga/tangNano20k/bitnet_mem_top.v`).  Output: (sdram bundle 88, binding bundle 82). -/
@@ -70,7 +70,7 @@ def bitnetGenSmallKv (startTok : Signal defaultDomain Bool) (tokIn : Signal defa
     (seqReset : Signal defaultDomain Bool) (dbgFault : Signal defaultDomain (BitVec 3)) (dqIn : Signal defaultDomain (BitVec 32))
     (ldSel ldReqV ldWrite : Signal defaultDomain Bool) (ldAddr : Signal defaultDomain (BitVec 21)) (ldLen : Signal defaultDomain (BitVec 22))
     (ldWValid : Signal defaultDomain Bool) (ldWData : Signal defaultDomain (BitVec 32)) (ldSReady : Signal defaultDomain Bool) :=
-  genTopL smallKvCfg { defaultParams with wFifo := true } startTok tokIn selfFeed seqReset dbgFault dqIn ldSel ldReqV ldWrite ldAddr ldLen ldWValid ldWData ldSReady
+  genTopL smallKvCfg boardParams startTok tokIn selfFeed seqReset dbgFault dqIn ldSel ldReqV ldWrite ldAddr ldLen ldWValid ldWData ldSReady
 
 #writeVerilogDesign bitnetGenSmall "fpga/tangNano20k/build/bitnet_gen_small.v"
 #writeVerilogDesign bitnetGenSmallKv "fpga/tangNano20k/build/bitnet_gen_smallkv.v"
