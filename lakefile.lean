@@ -2479,4 +2479,4 @@ lean_lib «Tests.Gaa.RulesDoShareVed» where
 
 -- Tang Nano 20K embedded SDRAM controller + stream reader (simulation only)
 lean_lib «BitNetSdram» where
-  roots := #[`IP.BitNet.SDRAM.Params, `IP.BitNet.SDRAM.Controller]
+  roots := #[`IP.BitNet.SDRAM.Params, `IP.BitNet.SDRAM.Controller, `IP.BitNet.SDRAM.Model]
