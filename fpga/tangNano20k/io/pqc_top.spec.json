@@ -20,20 +20,24 @@
         "uart_tx"
       ]
     },
-    "C3": {
+    "C5": {
       "level": "required",
-      "reset_net": "rst_core"
+      "async_reset_pins": [
+        "rst"
+      ]
     },
-    "C4": {
+    "C6": {
       "level": "required",
+      "reset_pin": "rst",
+      "reset_pin_active": "low",
       "reset_net": "rst_core",
       "pll_type": "rPLL",
-      "por_net": "por",
-      "button_sync_net": "btn_s[1]",
-      "button_active": "low"
-    },
-    "C5": {
-      "level": "required"
+      "release_stages": 2,
+      "capture_stages": 2,
+      "dbn_bus": "dcnt",
+      "dbn_target": 135000,
+      "lock_bus": "lcnt",
+      "lock_target": 255
     }
   }
 }

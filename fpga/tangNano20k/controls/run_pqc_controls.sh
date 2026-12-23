@@ -29,18 +29,32 @@ for T in pqc_top:pqc pqc_narrow_top:pqc_narrow; do
   echo "  source sha256 $(sha256sum "$SRC" | cut -d' ' -f1)  generated: $(cat $GEN/${PFX}_frame.v $GEN/${PFX}_uart_rx.v $GEN/${PFX}_uart_tx.v | sha256sum | cut -d' ' -f1)"
   synth "$SRC" "$TOP" "$PFX" "$OUT/$TOP.json"
   echo "  netlist sha256 $(sha256sum "$OUT/$TOP.json" | cut -d' ' -f1)"
-  for r in C1 C2 C3 C4 C5; do expect "as committed" "$OUT/$TOP.json" "$SPEC" $r PASS; done
-  # negative controls
-  variant unsync-reset "s/^    reg rst_core = 1'b1;/    wire rst_core = por | ~rst;/; /rst_core <= /d" "$SRC" "$OUT/${TOP}_unsync.v"
-  synth "$OUT/${TOP}_unsync.v" "$TOP" "$PFX" "$OUT/${TOP}_unsync.json"
-  for r in C3 C4 C5; do expect "unsynchronised reset button (rst_core = por | ~rst)" "$OUT/${TOP}_unsync.json" "$SPEC" $r FAIL; done
-  variant lock-unused "s/rst_core <= ~lock_s\[1\] \| por/rst_core <= por/" "$SRC" "$OUT/${TOP}_nolock.v"
-  synth "$OUT/${TOP}_nolock.v" "$TOP" "$PFX" "$OUT/${TOP}_nolock.json"
-  expect "LOCK unused" "$OUT/${TOP}_nolock.json" "$SPEC" C4 FAIL
-  variant lock-raw "s/rst_core <= ~lock_s\[1\] \| por/rst_core <= ~lock | por/" "$SRC" "$OUT/${TOP}_lockraw.v"
-  synth "$OUT/${TOP}_lockraw.v" "$TOP" "$PFX" "$OUT/${TOP}_lockraw.json"
-  for r in C3 C4 C5; do expect "LOCK straight into the reset logic" "$OUT/${TOP}_lockraw.json" "$SPEC" $r FAIL; done
-  variant rx-one-stage "s/rxsync <= \{rxsync\[0\], uart_rx_line\}/rxsync <= {uart_rx_line, uart_rx_line}/" "$SRC" "$OUT/${TOP}_rx1.v"
+  for r in C1 C2 C5 C6; do expect "as committed" "$OUT/$TOP.json" "$SPEC" $r PASS; done
+  # the committed (asynchronous-assert) netlist must NOT satisfy the fully synchronous rules C3/C4: they are not relaxed
+  python3 -I - "$SPEC" "$OUT/${TOP}_legacy.spec.json" <<'PY'
+import json, sys
+s = json.load(open(sys.argv[1])); r = s["rules"]
+r["C3"] = {"level": "required", "reset_net": "rst_core"}
+r["C4"] = {"level": "required", "reset_net": "rst_core", "pll_type": "rPLL", "por_net": "dcnt[0]", "button_sync_net": "p2_DFFP_Q", "button_active": "high"}
+del r["C6"]; r["C5"] = {"level": "required"}
+json.dump(s, open(sys.argv[2], "w"))
+PY
+  for r in C3 C4 C5; do expect "async-assert netlist under the fully synchronous rules" "$OUT/$TOP.json" "$OUT/${TOP}_legacy.spec.json" $r FAIL; done
+  # negative controls: each variant of the wrapper must fail the listed rules
+  ctl() {  # $1 name, $2 sed script, $3 label, rest: rules that must FAIL
+    local n=$1 sedscr=$2 label=$3; shift 3
+    variant "$n" "$sedscr" "$SRC" "$OUT/${TOP}_$n.v"
+    synth "$OUT/${TOP}_$n.v" "$TOP" "$PFX" "$OUT/${TOP}_$n.json"
+    for r in "$@"; do expect "$label" "$OUT/${TOP}_$n.json" "$SPEC" $r FAIL; done
+  }
+  ctl syncassert "s/or posedge press\\) if \\(press\\) begin r1/) if (press) begin r1/" "press reaches the reset register synchronously through logic (no async assert)" C5 C6
+  ctl nolock "s/ & \\(lcnt == LKN\\)//" "release gate without the LOCK count" C6
+  ctl nodebounce "s/\\(dcnt == DBN\\) & //" "release gate without the debounce count" C6
+  ctl nocapture "s/ & ~p2;/;/" "release gate without the press-capture term" C6
+  ctl onestage "s/wire rst_core = r2;/wire rst_core = r1;/" "one release stage" C6
+  ctl rawbutton "s/wire rst_core = r2;/wire rst_core = ~rst;/" "raw button as the core reset (old wrapper)" C5 C6
+  ctl lockraw "s/if \\(!lock_s\\[1\\]\\) lcnt/if (!lock) lcnt/" "LOCK read directly by the counter" C5 C6
+  variant rx-one-stage "s/rxsync <= \\{rxsync\\[0\\], uart_rx_line\\}/rxsync <= {uart_rx_line, uart_rx_line}/" "$SRC" "$OUT/${TOP}_rx1.v"
   synth "$OUT/${TOP}_rx1.v" "$TOP" "$PFX" "$OUT/${TOP}_rx1.json"
   expect "one RX stage" "$OUT/${TOP}_rx1.json" "$SPEC" C1 FAIL
 done
