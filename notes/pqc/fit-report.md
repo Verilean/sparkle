@@ -29,12 +29,16 @@ Not achieved and not claimed here:
 Limits of the current candidate before any board run (tracked in Issue sparkle-io-boundary-pqc, a gate before
 flashing):
 
-- **Updated on branch pqc/io-boundary-top (notes/pqc/io-boundary-top.md):** the wrapper now synchronises the
-  button and PLL LOCK (two flip-flops each) into one registered reset, the RX has a start-bit mid-point
-  re-check, and the I/O boundary check passes on both synthesised netlists (structure only). The fit and
+- **Updated on branch pqc/io-boundary-top (notes/pqc/io-boundary-top.md):** the reset is now **asserted
+  asynchronously** when the button is pressed (preset of a press-capture and a reset register chain), and
+  **released synchronously** only after a debounce count of the released button and a count of stable PLL LOCK
+  (LOCK passes two flip-flops first); the RX has a start-bit mid-point re-check, and the I/O boundary check passes on both synthesised netlists (structure only). The fit and
   timing numbers in this report are from **before** that change; a post-route estimate for the changed
   narrow top is in the new note. The earlier wording of this list ("wrapper does not use LOCK", "button
   without a synchroniser", "no I/O boundary check") describes the committed #242 tops and is history.
+- Reset details, the checker rule C6 and the simulated bench results are in `notes/pqc/io-boundary-top.md`.
+  Recovery/removal timing of the asynchronous preset against `clk_div` is **not confirmed** (no timing
+  constraint or report covers it); neither is behaviour on a board.
 - Still open: no board run; real glitch immunity, I/O pin timing and metastability are not measured.
 
 Routing success says nothing about the reset, clock or I/O boundary.

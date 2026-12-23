@@ -32,6 +32,12 @@ ctl "LOCK count removed from the release gate" "s/wire gate = \\(dcnt == DBN\\) 
 ctl "debounce removed from the release gate" "s/wire gate = \\(dcnt == DBN\\) & \\(lcnt == LKN\\) & ~p2;/wire gate = (lcnt == LKN) \& ~p2;/"
 ctl "press is synchronous (no asynchronous assert)" "s/always @\\(posedge clk_div or posedge press\\) if \\(press\\) begin r1/always @(posedge clk_div) if (press) begin r1/"
 ctl "raw button as the core reset (old wrapper)" "s/wire rst_core = r2;/wire rst_core = ~rst;/"
+# controls of the bench itself: unknown values must fail (check(X), check(Z), X / Z injected into a sampled UART data bit)
+xctl() {  # $1 label, rest: plusargs
+  l=$1; shift
+  case "$(vvp -n "$D/short.vvp" +TMO=40000000 "$@" 2>&1)" in *"RESULT FAIL"*) echo "ok   control $l: the bench fails it" ;; *) echo "FAIL control $l: the bench passed it"; fail=1 ;; esac
+}
+xctl "check(X)" +CHECKX; xctl "check(Z)" +CHECKZ; xctl "X in a UART data bit" +INJ=x; xctl "Z in a UART data bit" +INJ=z
 BD=116; [ "$MODE" = short ] && BD=16
 iverilog -g2012 -DTOP="$TOP" $KP -Ptb.BD=$BD -o "$D/ver.vvp" "$H/tb_top.sv" "$W/$TOP.v" "$GEN/${P}_frame.v" "$RX" "$GEN/${P}_uart_tx.v"
 echo "== $TOP: VERIFY accept and reject at BD=$BD"; run "$D/ver.vvp" +ACC="$D/accept_std.hex" +REJ="$D/reject_reversed.hex" +EXPECT_KSTATE

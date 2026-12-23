@@ -428,10 +428,114 @@ def ff_cone_sources(nl, c):
     return out
 
 
+class _BddLimit(Exception):
+    pass
+
+
+class _Bdd:
+    """Minimal reduced ordered BDD. Node 0 = false, 1 = true; other nodes are (var_index, low, high)."""
+
+    def __init__(self, order, limit):
+        self.idx = {b: i for i, b in enumerate(order)}
+        self.nodes = [None, None]
+        self.uniq = {}
+        self.memo = {}
+        self.limit = limit
+
+    def mk(self, v, lo, hi):
+        if lo == hi:
+            return lo
+        k = (v, lo, hi)
+        n = self.uniq.get(k)
+        if n is None:
+            if len(self.nodes) > self.limit:
+                raise _BddLimit(f"BDD exceeds {self.limit} nodes")
+            n = len(self.nodes)
+            self.nodes.append(k)
+            self.uniq[k] = n
+        return n
+
+    def var(self, b):
+        return self.mk(self.idx[b], 0, 1)
+
+    def top(self, n):
+        return self.nodes[n][0] if n > 1 else 1 << 30
+
+    def ite(self, f, g, h):
+        if f == 1:
+            return g
+        if f == 0:
+            return h
+        if g == h:
+            return g
+        if g == 1 and h == 0:
+            return f
+        k = (f, g, h)
+        r = self.memo.get(k)
+        if r is not None:
+            return r
+        v = min(self.top(f), self.top(g), self.top(h))
+        def cof(n, val):
+            if n > 1 and self.nodes[n][0] == v:
+                return self.nodes[n][2 if val else 1]
+            return n
+        r = self.mk(v, self.ite(cof(f, 0), cof(g, 0), cof(h, 0)), self.ite(cof(f, 1), cof(g, 1), cof(h, 1)))
+        self.memo[k] = r
+        return r
+
+    def neg(self, f):
+        return self.ite(f, 0, 1)
+
+    def cube(self, lits):
+        r = 1
+        for b, val in lits:
+            x = self.var(b)
+            r = self.ite(r, x if val else self.neg(x), 0)
+        return r
+
+    def cone(self, nl, bit, cache=None, depth=0):
+        """BDD of net `bit` over the leaves in `order`; LUT/MUX/INV/constants only."""
+        cache = {} if cache is None else cache
+        if bit in cache:
+            return cache[bit]
+        if bit in ("0", "1"):
+            r = int(bit)
+        elif bit in self.idx:
+            r = self.var(bit)
+        else:
+            d = nl.driver.get(bit)
+            if d is None or d[2] is None or depth > 200:
+                raise LookupError(f"cannot evaluate bit {bit}")
+            c = d[2]; t = c["type"]
+            if t in ("VCC", "GND"):
+                r = int(t == "VCC")
+            elif t == "INV":
+                r = self.neg(self.cone(nl, c["connections"]["I"][0], cache, depth + 1))
+            elif t.startswith("LUT"):
+                k = int(t[3:])
+                ins = [self.cone(nl, c["connections"][f"I{i}"][0], cache, depth + 1) for i in range(k)]
+                init = c["parameters"]["INIT"]
+                r = 0
+                for m in range(1 << k):          # sum of minterms
+                    if init[len(init) - 1 - m] == "1":
+                        term = 1
+                        for i in range(k):
+                            term = self.ite(term, ins[i] if (m >> i) & 1 else self.neg(ins[i]), 0)
+                        r = self.ite(r, 1, term)
+            elif t.startswith("MUX2"):
+                s_ = self.cone(nl, c["connections"]["S0"][0], cache, depth + 1)
+                r = self.ite(s_, self.cone(nl, c["connections"]["I1"][0], cache, depth + 1),
+                             self.cone(nl, c["connections"]["I0"][0], cache, depth + 1))
+            else:
+                raise LookupError(f"cannot evaluate {t}")
+        cache[bit] = r
+        return r
+
+
 def check_c6(nl, spec, clk_bit, edge):
     """Asynchronous assert from one named pin, synchronous release gated by debounce and LOCK counts.
-    Every sub-condition below is a structural fact of the netlist, except `gate` which is evaluated
-    exhaustively on single-bit deviations (see below); the counters' behaviour is NOT evaluated, only
+    Every sub-condition below is a structural fact of the netlist, except `gate`, whose whole combinational cone is
+    compared exactly (BDD) with the required release function; the counters' behaviour is NOT evaluated, only
     that they are synchronous and depend on the capture chain / LOCK stage 2 (the RTL bench covers the rest)."""
     pin = spec["reset_pin"]
     active = spec.get("reset_pin_active", "low")
@@ -508,15 +612,25 @@ def check_c6(nl, spec, clk_bit, edge):
     leaves = {b for b, drv in cone_sources(nl, gate) if not isinstance(b, str) and not (drv and drv[2] and drv[2]["type"] in ("VCC", "GND"))}
     if leaves != set(dbus) | set(lbus) | {p_last}:
         return "FAIL", f"the release gate reads {len(leaves)} sources, not exactly the capture chain's last Q, the debounce bus {spec['dbn_bus']} and the LOCK bus {spec['lock_bus']}"
-    def val(bus, v):
-        return {b: bool((v >> i) & 1) for i, b in enumerate(bus)}
-    tgt = {**val(dbus, spec["dbn_target"]), **val(lbus, spec["lock_target"]), p_last: False}
-    if eval_bit(nl, gate, dict(tgt)) is not False:
-        return "FAIL", "the gate does not release (D = 0) with both counters at their targets and the capture flip-flop clear"
-    for b in tgt:
-        e = dict(tgt); e[b] = not e[b]
-        if eval_bit(nl, gate, e) is not True:
-            return "FAIL", "the gate releases although one counter bit or the capture flip-flop deviates from the release condition"
+    # Exact check: the gate's combinational cone is turned into a reduced ordered BDD over its leaves and compared
+    # with the BDD of the required function  gate = NOT(dbus == dbn_target AND lbus == lock_target AND p_last == 0).
+    # Equal canonical nodes <=> the two functions are equal for every assignment of all leaves (2^n, not sampled).
+    order = list(dbus) + list(lbus) + [p_last]
+    try:
+        bdd = _Bdd(order, limit=spec.get("bdd_node_limit", 200000))
+        got = bdd.cone(nl, gate)
+        want = [(b, bool((spec["dbn_target"] >> i) & 1)) for i, b in enumerate(dbus)]
+        want += [(b, bool((spec["lock_target"] >> i) & 1)) for i, b in enumerate(lbus)]
+        want += [(p_last, False)]
+        cube = bdd.cube(want)
+        required = bdd.neg(cube)
+    except _BddLimit as e:
+        return "UNKNOWN", f"release gate: {e}"
+    except LookupError as e:
+        return "UNKNOWN", f"release gate: {e}"
+    if got != required:
+        return "FAIL", ("the release gate is not exactly 'counters at their targets and capture clear': "
+                        "it differs from the required function for at least one assignment of the counter bits and the capture flip-flop")
     # LOCK path and counters
     plls = [c for c in nl.m["cells"].values() if c["type"] == spec.get("pll_type", "rPLL")]
     if len(plls) != 1:
@@ -539,7 +653,7 @@ def check_c6(nl, spec, clk_bit, edge):
             if src not in ff_cone_sources(nl, c):
                 return "FAIL", f"a {name} counter bit does not depend on {what} (not cleared by it)"
     return "PASS", (f"pin {pin} (active {active}) -> IBUF -> inverter -> PRESET of {len(preset_ffs)} flip-flops "
-                    f"({len(ordered)}-stage capture, {len(chain)}-stage release); gate = counters at target and capture clear; LOCK through 2 plain flip-flops")
+                    f"({len(ordered)}-stage capture, {len(chain)}-stage release); gate proved equal (all assignments of its leaves, BDD) to: release iff debounce = target, LOCK count = target, capture clear; LOCK through 2 plain flip-flops")
 
 
 def run(netlist_path, spec_path):

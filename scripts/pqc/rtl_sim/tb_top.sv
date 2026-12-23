@@ -56,20 +56,24 @@ module tb;
   always @(posedge dut.rst_core) nrise = nrise + 1;
   function [31:0] lcg(input [31:0] s); lcg = s * 32'd1664525 + 32'd1013904223; endfunction
 
+  // check passes only on a known 1: 0, X and Z all fail (ok !== 1'b1)
   task check(input ok, input [8*100-1:0] what);
-    begin checks = checks + 1; if (!ok) begin errors = errors + 1; $display("FAIL: %0s (cycle %0d)", what, cyc); end
+    begin checks = checks + 1; if (ok !== 1'b1) begin errors = errors + 1; $display("FAIL: %0s (cycle %0d)", what, cyc); end
           else $display("ok:   %0s", what); end
   endtask
 
   // ---- TX monitor: decodes uart_tx at the bit period, collects bytes
-  reg [7:0] resp [0:63]; integer nresp = 0, txbad = 0; integer k; reg [7:0] mb;
+  // +INJ=x / +INJ=z: negative control, forces data bit 3 of every sampled byte to X / Z (the bench must then FAIL)
+  reg [7:0] resp [0:63]; integer nresp = 0, txbad = 0; integer k; reg [7:0] mb; reg [8*4-1:0] inj; integer injmode = 0;
+  initial if ($value$plusargs("INJ=%s", inj)) injmode = (inj == "z") ? 2 : 1;
   initial forever begin
     @(negedge tx);
     repeat (P / 2) @(posedge clk);
     if (tx !== 1'b0) txbad = txbad + 1;
-    for (k = 0; k < 8; k = k + 1) begin repeat (P) @(posedge clk); mb[k] = tx; end
+    for (k = 0; k < 8; k = k + 1) begin repeat (P) @(posedge clk); mb[k] = (k == 3 && injmode == 1) ? 1'bx : (k == 3 && injmode == 2) ? 1'bz : tx; end
     repeat (P) @(posedge clk);
     if (tx !== 1'b1) txbad = txbad + 1;
+    if ((^mb) === 1'bx) begin txbad = txbad + 1; $display("TX data bits contain X/Z: %b", mb); end   // unknown payload bit
     if (nresp < 64) resp[nresp] = mb; nresp = nresp + 1;
   end
 
@@ -281,6 +285,8 @@ module tb;
     check(dut.rst_core === 1'b1, "S12 clock returns with LOCK low: reset asserted within 12 cycles");
     @(negedge clk); lock_in = 1; wait_rel(lkn + 50); idle(2 * P);
     check(m1bad == 0 && m2bad == 0 && m3bad == 0, "monitors: no early release (M1), async assert on every press (M2), reset follows LOCK loss (M3)");
+    if ($test$plusargs("CHECKX")) check(1'bx, "control: check(X) must fail");     // negative control of check()
+    if ($test$plusargs("CHECKZ")) check(1'bz, "control: check(Z) must fail");
     $display("RESULT %0s checks=%0d errors=%0d cycles=%0d", (errors == 0) ? "PASS" : "FAIL", checks, errors, cyc);
     $finish;
   end

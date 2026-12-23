@@ -124,7 +124,7 @@ is not known and not modelled.)
 | guarantee | basis |
 |---|---|
 | a press asserts `rst_core` without a clock | structural (pin -> PRESET only) + simulated (M2 checks 1 ns after every press) |
-| `rst_core` falls only on a clk_div edge, never before `DBN` cycles after the last pin-high transition and `LKN` cycles after the last LOCK low | simulated, monitors M1 on every release in every section (structural: gate cone checked by C6) |
+| `rst_core` falls only on a clk_div edge, never before `DBN` cycles after the last pin-high transition and `LKN` cycles after the last LOCK low | simulated, monitors M1 on every release in every section (structural: the release gate function is proved exact by C6) |
 | a LOCK loss re-asserts `rst_core` within 8 running edges | simulated (6 edges measured) |
 | the Keccak core flops are cleared by a press even without a clock | simulated, netlist types |
 | limits | the frame layer proper, UART RX/TX and the counters need a clock edge in reset; a stopped or absent clk_div leaves them (and `uart_tx`, LEDs) unreset; a pin glitch resets the core for >= `DBN` cycles; `DBN` is an assumption; recovery/removal of the 1,606 / 3,370 async-clear pins is **not checked** (section 5); the bench is zero-delay RTL; no board run |
@@ -179,8 +179,10 @@ SPECs instead list an explicit rule:
   `dbn_bus`/`dbn_target`, `lock_bus`/`lock_target`. It requires: the named pin goes to exactly one IBUF, which feeds exactly one inverter
   (LUT1/INV, polarity evaluated), whose output reaches **only** PRESET pins of clk_div `DFFP` flops; those flops are exactly a press-capture chain
   (>= 2 stages, first D constant 0) and a reset-register chain (>= 2 stages, `reset_net` = last Q, each inner Q read only by the next stage);
-  the first reset stage's D is a function of exactly {capture chain last Q, debounce bus, LOCK bus}, evaluated to be 0 **only** when the capture flop is clear and
-  both counters are at their targets (every single-bit deviation gives 1); LOCK passes two plain clk_div flops; both counters are synchronous flops that
+  the first reset stage's D is a function of exactly {capture chain last Q, debounce bus, LOCK bus}, and **C6 proves it exact**: the gate's whole combinational
+  cone (LUT/MUX/INV) is converted to a reduced ordered BDD over those leaves (up to 27 bits) and compared with `NOT(debounce = target AND LOCK count = target AND capture = 0)`;
+  PASS means equal for **every** assignment of the leaves, so any early release (`eq(9) OR eq(10)`, `>= target-k`, another count, a LOCK count several bits early) FAILs. A cone with a cell the
+  evaluator does not know, or a BDD above the node limit (`bdd_node_limit`, default 200000), gives UNKNOWN (not PASS); LOCK passes two plain clk_div flops; both counters are synchronous flops that
   structurally depend on the capture Q / on LOCK stage 2. **It does not evaluate counter behaviour** (increment, saturation): that is the bench's job.
 - **C5 option `async_reset_pins`:** only a pin that is also the `reset_pin` of a C6 rule may reach an async PRESET/CLEAR net (only through inverters
   into PRESET/CLEAR pins); any other pin still needs the two-flip-flop synchroniser. A SPEC listing async pins without a matching C6 gives ERROR.
@@ -188,11 +190,15 @@ SPECs instead list an explicit rule:
 Result (**structural**) on both tops: C1 (`uart_rx_line`: IBUF -> DFFS -> DFFS) PASS, C2 (`uart_tx`: DFFSE.Q -> OBUF) PASS, C5 PASS, **C6 PASS**
 (`rst` -> IBUF -> inverter -> PRESET of 4 flops, 2-stage capture, 2-stage release).
 
-Fixtures `scripts/fpga/test_io_boundary.py` (Python only, synthetic hand-built netlists): ALL PASS, 65 checks. New in this round: 29 C6 / C5-async cases (1 positive; negatives: pin also into a LUT or a flip-flop D, an extra
+Fixtures `scripts/fpga/test_io_boundary.py` (Python only, synthetic hand-built netlists): ALL PASS, 73 checks (65 earlier + 8 early-release cases, below). Earlier in this round: 29 C6 / C5-async cases (1 positive; negatives: pin also into a LUT or a flip-flop D, an extra
 preset flop, gate without LOCK, without debounce, without the capture term, one release stage, a release stage read by other logic, the inverter reading LOCK, a buffer instead of the inverter, a 2-input LUT mixing the pin with a signal, an
 asynchronous-clear counter, LOCK counter not cleared by stage 2, LOCK counter reading stage 1, release register on another clock, reset register without preset, another pin into its own async preset,
 wrong SPEC polarity / stage count / targets / counter bus name, unknown polarity ERROR, C5 async pin without or with a different C6 pin ERROR) and 2 cross-checks:
 the fully synchronous template **fails C6** and the async netlist **fails C3/C4/C5** under the old SPEC.
+
+Review fix (previous C6 tested the gate only at the target and at single-bit flips of it, so `eq(9) OR eq(10)` passed): 8 new negative fixtures, all FAIL under the exact check:
+debounce `eq(9) OR eq(10)`, debounce `>= target-2`, debounce `>= target`, debounce a different count (5), LOCK count `eq(2)` (three bits early), LOCK count `>= 2`, LOCK `eq(4) OR eq(5)`, gate constant 0.
+These are synthetic netlists (Python), **simulated/structural results, not estimates**. What C6 still does not prove: counter behaviour (increment, clear, saturation), recovery/removal timing, metastability.
 
 Negative controls, run on the same flow for **both** tops, each flagged as required (first two rows: the committed netlist under the old rules):
 
@@ -220,6 +226,10 @@ period 117 clk_div cycles (BITDIV = 116) in every section of the "full" runs. Ve
 synthetic/official test vectors from `make_vectors.py`; the bounce patterns come from a fixed-seed LCG; nothing is added to the tree.
 Monitors written independently of the wrapper's registers: **M1** at every release the pin has been high >= DBN and LOCK >= LKN clk_div edges,
 **M2** `rst_core` is high 1 ns after every press (with or without a clock), **M3** `rst_core` is high within 8 running edges of a LOCK loss.
+
+Unknown values fail: `check()` passes only on a known 1 (`ok !== 1'b1` fails, so 0, X and Z all fail), and every sampled UART byte is checked for X/Z in its data bits
+(counted as a TX error, which the response checks include). Bench controls in `run_top.sh` (must make the bench report FAIL): `check(X)`, `check(Z)`, X injected into data bit 3 of every
+sampled byte, Z injected likewise (plusargs `CHECKX`, `CHECKZ`, `INJ=x|z`; they alter the monitor only, not the DUT). Simulated, both tops.
 
 | section | what | result |
 |---|---|---|
