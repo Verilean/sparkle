@@ -55,6 +55,17 @@ def sl (lo w : Nat) (x : Signal dom (BitVec n)) : Signal dom (BitVec w) := Signa
   | _, [] => K W 0
   | i, s :: rest => (zx W s <<< (K W (step * i) : Signal dom (BitVec W))) ||| catAt W step (i + 1) rest
 
+/-- Memory of `words` words (2^(aw-1) < words <= 2^aw) of 32 bit as TWO memories: the lower 2^(aw-1) words and the rest (`awH` address bits), each with
+    the address width it needs.  A single `aw`-bit-address memory would occupy a block RAM for every 2^aw / 16 words (the on-chip K / V head
+    buffers: 2,560 words of 32 bit are 5 blocks of 512 words, not 8).  Same behaviour as one memory: the read data of address `ra` appears one cycle later. -/
+def splitMem32 (aw awH : Nat) (wa : Signal dom (BitVec aw)) (wd : Signal dom (BitVec 32)) (we : Signal dom Bool)
+    (ra : Signal dom (BitVec aw)) : Signal dom (BitVec 32) :=
+  let wHi : Signal dom Bool := (sl (aw - 1) 1 wa) === (K 1 1 : Signal dom (BitVec 1))
+  let rHi : Signal dom Bool := (sl (aw - 1) 1 ra) === (K 1 1 : Signal dom (BitVec 1))
+  let lo : Signal dom (BitVec 32) := Signal.memory (addrWidth := aw - 1) (dataWidth := 32) (sl 0 (aw - 1) wa) wd (we &&& (~~~wHi)) (sl 0 (aw - 1) ra)
+  let hi : Signal dom (BitVec 32) := Signal.memory (addrWidth := awH) (dataWidth := 32) (sl 0 awH wa) wd (we &&& wHi) (sl 0 awH ra)
+  Signal.mux (Signal.register false rHi) hi lo
+
 /-- Byte `lane` (little endian) of a 32-bit word. -/
 def laneSel (w : Signal dom (BitVec 32)) (lane : Signal dom (BitVec 2)) : Signal dom (BitVec 8) :=
   Signal.mux (lane === (K 2 0 : Signal dom (BitVec 2))) (sl 0 8 w)
@@ -757,7 +768,7 @@ def layerSeqKV (cfg : SeqCfg)
     let kaRdOld : Signal dom (BitVec 15) := Signal.memory (addrWidth := cfg.awKS) (dataWidth := 15) (sl 0 cfg.awKS sAkv) sD kaE (sl 0 cfg.awKS kaRA)
     -- head buffers read by the attention loop
     let kbufRd : Signal dom (BitVec 32) :=
-      Signal.memory (addrWidth := cfg.awHB) (dataWidth := 32) (sl 0 cfg.awHB ldWA) ldWD kbE (sl 0 cfg.awHB (zx 12 atT * (K 12 HD4 : Signal dom (BitVec 12)) + zx 12 (sl 2 6 atD)))
+      splitMem32 cfg.awHB cfg.awHBhi (sl 0 cfg.awHB ldWA) ldWD kbE (sl 0 cfg.awHB (zx 12 atT * (K 12 HD4 : Signal dom (BitVec 12)) + zx 12 (sl 2 6 atD)))
     let kLn' := sl 0 2 atD
     let kqRd : Signal dom (BitVec 8) := Signal.mux extC (laneSel kbufRd kLn) kqRdOld
     let kaRd : Signal dom (BitVec 15) := Signal.mux extC (Signal.memory (addrWidth := cfg.awMP) (dataWidth := 15) (sl 0 cfg.awMP ldSA) ldSD kaBE (sl 0 cfg.awMP atT)) kaRdOld
@@ -766,7 +777,9 @@ def layerSeqKV (cfg : SeqCfg)
     let atTLast : Signal dom Bool := atT === pos
     let atHLast : Signal dom Bool := atH === (K 8 (cfg.NH - 1) : Signal dom (BitVec 8))
     let g64 : Signal dom (BitVec 64) := rshr64 (zx 64 aq * zx 64 ka * (K 64 cfg.cs : Signal dom (BitVec 64))) ((K 64 30 : Signal dom (BitVec 64)))
-    let scv : Signal dom (BitVec 64) := clamp64 15 (rshr64 (sx 64 acc * g64) ((K 64 16 : Signal dom (BitVec 64))))
+    -- g = aq*ka*CS >> 30 with aq, ka < 2^15 and CS < 2^18: g < 2^18 (unsigned), so acc (32 bit signed) * g is an exact 32 x 18 product
+    let g18 : Signal dom (BitVec 18) := sl 0 18 g64
+    let scv : Signal dom (BitVec 64) := clamp64 15 (rshr64 (sx 64 (mulSU acc g18)) ((K 64 16 : Signal dom (BitVec 64))))
     let score15 : Signal dom (BitVec 15) := sl 0 15 scv
     let smInV : Signal dom Bool := as_ 6
     let smLastIn : Signal dom Bool := as_ 6 &&& atTLast
@@ -783,7 +796,7 @@ def layerSeqKV (cfg : SeqCfg)
         Signal.memory (addrWidth := cfg.awKS) (dataWidth := 15) (sl 0 cfg.awKS sAkv) sD vaE (sl 0 cfg.awKS (vRow * (K 16 cfg.NH : Signal dom (BitVec 16)) + zx 16 atH))
       -- SDRAM mode: head buffers (word = 4 int8, lane selected one cycle later)
       let vbufRd : Signal dom (BitVec 32) :=
-        Signal.memory (addrWidth := cfg.awHB) (dataWidth := 32) (sl 0 cfg.awHB ldWA) ldWD vbE (sl 0 cfg.awHB (zx 12 kvT * (K 12 HD4 : Signal dom (BitVec 12)) + zx 12 (sl 2 4 kvDd)))
+        splitMem32 cfg.awHB cfg.awHBhi (sl 0 cfg.awHB ldWA) ldWD vbE (sl 0 cfg.awHB (zx 12 kvT * (K 12 HD4 : Signal dom (BitVec 12)) + zx 12 (sl 2 4 kvDd)))
       let vLn : Signal dom (BitVec 2) := Signal.register 0#2 (sl 0 2 kvDd)
       let vqRd : Signal dom (BitVec 8) := Signal.mux extC (laneSel vbufRd vLn) vqRdOld
       let vaRd : Signal dom (BitVec 15) :=

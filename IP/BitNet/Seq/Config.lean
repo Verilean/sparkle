@@ -74,6 +74,7 @@ def SeqCfg.awBank (c : SeqCfg) : Nat := awOf (c.dDF / 16)      -- one of the 16 
 def SeqCfg.awNH (c : SeqCfg) : Nat := awOf c.NH                -- q scale
 def SeqCfg.awKV (c : SeqCfg) : Nat := awOf (c.L * c.MAXPOS * c.D)   -- internal K / V cache (unused with kvExt)
 def SeqCfg.awHB (c : SeqCfg) : Nat := awOf (c.MAXPOS * (c.D / c.NH / 4))   -- head buffer (one head, K or V, 4 int8 per word)
+def SeqCfg.awHBhi (c : SeqCfg) : Nat := awOf (c.MAXPOS * (c.D / c.NH / 4) - 2 ^ (c.awHB - 1))   -- upper part of a head buffer split in two memories (`splitMem32`)
 def SeqCfg.awMP (c : SeqCfg) : Nat := awOf c.MAXPOS                         -- head buffer scales
 def SeqCfg.awSt (c : SeqCfg) : Nat := awOf (c.NH * (c.D / c.NH / 4))        -- staging of the new K / V (all heads, 4 int8 per word)
 def SeqCfg.awKS (c : SeqCfg) : Nat := awOf (c.L * c.MAXPOS * c.NH)  -- internal K / V scales
