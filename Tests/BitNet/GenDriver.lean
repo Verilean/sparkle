@@ -51,6 +51,30 @@ structure Opts where
   verbose : Bool := false
   /-- called when token `i` (0-based) has been produced, with the SDRAM model (test hook: corrupt memory) -/
   afterToken : Nat → Model → IO Unit := fun _ _ => pure ()
+  /-- KV positions of the build and vocabulary size: REQUIRED (0 = unset, rejected by `Opts.check`) -/
+  maxPos : Nat := 0
+  vocab : Nat := 0
+  /-- idle cycles observed after the last token (no new start): the legitimate remaining transfers finish, anything else is recorded -/
+  drain : Nat := 2000
+
+/-- The one entry check of every run (CLI, serve, tests): valid step count (1 .. KV positions), non-empty prompt of at most the KV
+    positions (a test may run fewer steps than the prompt is long and compare the prefix), every token inside the vocabulary (and the 16-bit token port).  Checked BEFORE any value is truncated to the hardware widths. -/
+def Opts.checkBase (o : Opts) : Option String :=
+  if o.maxPos == 0 || o.vocab == 0 then some "limits (KV positions, vocabulary) not set"
+  else if o.vocab > 65536 then some s!"vocabulary {o.vocab} does not fit the 16-bit token port"
+  else if o.nSteps == 0 then some "zero steps"
+  else if o.nSteps > o.maxPos then some s!"{o.nSteps} steps exceed the {o.maxPos} KV positions"
+  else if o.prompt.isEmpty then some "empty prompt"
+  else if o.prompt.size > o.maxPos then some s!"prompt of {o.prompt.size} tokens exceeds the {o.maxPos} KV positions"
+  else match o.prompt.find? (· ≥ o.vocab) with
+    | some t => some s!"prompt token {t} outside the vocabulary ({o.vocab})"
+    | none => none
+
+/-- Check for a request that must GENERATE (serve): additionally the prompt has to fit in the steps with at least one generated token. -/
+def Opts.check (o : Opts) : Option String :=
+  match o.checkBase with
+  | some e => some e
+  | none => if o.prompt.size > o.nSteps then some s!"prompt of {o.prompt.size} tokens leaves no generated token in {o.nSteps} steps" else none
 
 structure Run where
   segs : Array Seg := #[]
@@ -83,6 +107,11 @@ structure Run where
   arbStat : Nat := 0
   /-- the packed output word of the last simulated cycle (for stall diagnosis) -/
   lastOut : Nat := 0
+  /-- observed after the last token (drain period): extra token pulses, extra trace records, new requests -/
+  extraTok : Nat := 0
+  extraTrace : Nat := 0
+  extraReq : Nat := 0
+  drained : Nat := 0
 
 def refStats (cmds : Array (Nat × Nat)) : Nat × Nat × Nat := Id.run do
   -- (refreshes after the mode register set, those between reads, largest gap between consecutive refreshes)
@@ -103,6 +132,7 @@ def refStats (cmds : Array (Nat × Nat)) : Nat × Nat × Nat := Id.run do
   return (n, between, gap)
 
 def runGen (dut : GenDut) (m : Model) (o : Opts) : IO Run := do
+  if let some e := o.checkBase then throw (IO.userError s!"invalid run request: {e}")
   let mut r : Run := {}
   let mut cur : Option Seg := none
   let mut running := false
@@ -113,11 +143,16 @@ def runGen (dut : GenDut) (m : Model) (o : Opts) : IO Run := do
   let mut sawInit := false
   let mut prevReq := false
   let mut tokCount := 0
-  while stepIdx < o.nSteps do
+  let mut drainLeft := o.drain
+  while stepIdx < o.nSteps || drainLeft > 0 do
     if t > o.maxCycles then
       r := { r with timedOut := true }
       break
-    let startNow := sawInit && !running && t ≥ nextStart
+    let draining := stepIdx ≥ o.nSteps
+    if draining then
+      drainLeft := drainLeft - 1
+      r := { r with drained := r.drained + 1 }
+    let startNow := sawInit && !running && !draining && t ≥ nextStart
     let tokIn := if stepIdx < o.prompt.size then o.prompt[stepIdx]! else 0
     let dqv := (← m.dq).toNat
     let out ← dut.step startNow tokIn (stepIdx ≥ o.prompt.size) (t == 0) o.fault dqv
@@ -140,10 +175,13 @@ def runGen (dut : GenDut) (m : Model) (o : Opts) : IO Run := do
     if fld out 406 1 == 1 && fld sd 33 1 == 1 && fld arb 2 1 == 1 then r := { r with kvRdWords := r.kvRdWords + 1 }
     r := { r with kvStat := r.kvStat ||| fld out 370 3, arbStat := r.arbStat ||| fld arb 3 2 }
     let rq := fld out 169 1 == 1
-    if rq && !prevReq then r := { r with requests := r.requests + 1 }
+    if rq && !prevReq then
+      r := { r with requests := r.requests + 1 }
+      if draining then r := { r with extraReq := r.extraReq + 1 }
     prevReq := rq
     -- trace tap
-    if fld out 119 1 == 1 then
+    if fld out 119 1 == 1 && draining then r := { r with extraTrace := r.extraTrace + 1 }
+    else if fld out 119 1 == 1 then
       let layer := fld out 115 4
       let tag := fld out 109 6
       let idx := fld out 93 16
@@ -162,7 +200,8 @@ def runGen (dut : GenDut) (m : Model) (o : Opts) : IO Run := do
           cur := some { tok := tokCount, layer, tag, count := 1, hash := hashStep 0 idx v, full := if isFull then #[(idx, v)] else #[] }
     if startNow then
       running := true; startCyc := t
-    if fld out 60 1 == 1 then
+    if fld out 60 1 == 1 && draining then r := { r with extraTok := r.extraTok + 1 }
+    else if fld out 60 1 == 1 then
       r := { r with toks := r.toks.push (fld out 44 16), tokCycles := r.tokCycles.push (t - startCyc) }
       o.afterToken tokCount m
       tokCount := tokCount + 1
@@ -314,5 +353,30 @@ def serveOnce (generate : Array Nat → Nat → IO (Except String (Array Nat))) 
   match ← generate ids maxNew with
   | .error e => reply 0x7F seq e.toUTF8.toList.toArray; return 1
   | .ok g => reply 2 seq (g.foldl (fun a v => a.push v.toUInt8 |>.push (v >>> 8).toUInt8) #[]); return 0
+
+/-- Collector-level injection: wraps a top so that, `delay` cycles after the `nTok`-th token pulse, one extra output appears
+    (kind 0 token pulse, 1 trace record, 2 new sequencer request, 3 binding violation bit, 4 SDRAM ACTIVATE commands that violate the protocol). -/
+def injectDut (dut : GenDut) (nTok delay kind : Nat) : IO GenDut := do
+  let cnt ← IO.mkRef 0
+  let since ← IO.mkRef (none : Option Nat)
+  return { step := fun st tk sf rs dbg dq => do
+             let out ← dut.step st tk sf rs dbg dq
+             match ← since.get with
+             | some d =>
+               since.set (some (d + 1))
+               let hit := d == delay || (kind == 4 && d == delay + 1)
+               if !hit then return out
+               return match kind with
+                 | 0 => out ||| (1 <<< 60) ||| (7 <<< 44)
+                 | 1 => out ||| (1 <<< 119)
+                 | 2 => out ||| (1 <<< 169)
+                 | 3 => out ||| (1 <<< (283 + 79))
+                 | _ => out - (fld out 280 3) * 2 ^ 280 + 3 * 2 ^ 280
+             | none =>
+               if fld out 60 1 == 1 then
+                 cnt.modify (· + 1)
+                 if (← cnt.get) == nTok then since.set (some 0)
+               return out
+         , destroy := dut.destroy }
 
 end Tests.BitNet.Gen

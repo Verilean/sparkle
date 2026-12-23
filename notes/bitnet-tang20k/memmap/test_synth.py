@@ -3,7 +3,7 @@ usage: python3 -I test_synth.py            (exit 1 on any failure)
 Builds a small config (d=64, 4 heads, 2 layers, ffn=128, vocab=32, ctx=16) with seeded random ternary tensors and norm vectors, makes an fxref.FX
 from it, lays it out, packs the SDRAM image, decodes every tensor back and compares with the fxref arrays; checks the packing against
 the TiledLinear golden packer; runs negative controls on the mechanical checks; checks the committed Lean table is regenerated verbatim."""
-import sys, os, math, hashlib
+import sys, os, math, hashlib, subprocess
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE); sys.path.insert(0, os.path.join(HERE, '..', 'fixedpoint'))
 import numpy as np
@@ -28,6 +28,10 @@ def synth_fx(m, seed=SEED):
     H = {'config': {'d': m.d, 'n_head': m.nh, 'n_layer': m.layers}}
     return FX(W, H, m.c), W
 
+def unexpected(res, allow_budget=False):
+    """failed checks; with allow_budget the one expected failure (BSRAM block budget shortfall, matched by check name) is set aside, every other check must pass"""
+    return [x for x in res if not x[1] and not (allow_budget and x[0].startswith('BSRAM blocks'))]
+
 def main():
     c = rec_cfg(); c.MAXPOS = 16
     m = mm.Model(d=64, nh=4, layers=2, ffn=128, vocab=32, ctx=16, fcfg=c)
@@ -35,7 +39,12 @@ def main():
     for kv in ('sdram', 'bsram'):
         rows, init_end, end = mm.build(m, kv, 'sdram'); mems = mm.bsram_mems(m, kv, 'sdram')
         res = mm.check(m, rows, mems, init_end, end)
-        ok(f'all mechanical checks pass (kv={kv})', all(x[1] for x in res) or kv == 'bsram', str([x for x in res if not x[1]]))
+        if os.environ.get('SYNTH_CORRUPT') and kv == 'bsram':    # negative control of this test itself: corrupt the bsram-mode placement
+            next(r for r in rows if r.name == 'blocks.1.k.weight')['addr'] -= 32
+            res = mm.check(m, rows, mems, init_end, end)
+        ok(f'all mechanical checks pass (kv={kv})', not unexpected(res), str(unexpected(res)))
+        tight = mm.check(m, rows, mems, init_end, end, bsram_blocks_avail=1)     # budget shortfall is the only failure, and it is present
+        ok(f'tight BSRAM budget (kv={kv}): only the budget check fails', any(x[0].startswith('BSRAM blocks') for x in tight if not x[1]) and not unexpected(tight, True), str(unexpected(tight, True)))
     rows, init_end, end = mm.build(m); mems = mm.bsram_mems(m)
     res = mm.check(m, rows, mems, init_end, end)
     ok('all mechanical checks pass (small config)', all(x[1] for x in res), str([x for x in res if not x[1]]))
@@ -78,6 +87,23 @@ def main():
     rejected('tensor present twice', d_twice, 'every fxref tensor present exactly once'); rejected('burst crossing a row', d_row, 'alignment')
     res = mm.check(m, rows, mems, init_end, end, bsram_blocks_avail=1)
     ok('NEG BSRAM budget exceeded rejected', any((not x[1]) and x[0].startswith('BSRAM') for x in res))
+    # the budget exemption does not hide corruption: overlap in a bsram-mode placement is still an unexpected failure under a tight budget
+    rb, ib, eb = mm.build(m, 'bsram', 'sdram'); mb = mm.bsram_mems(m, 'bsram', 'sdram'); next(r for r in rb if r.name == 'blocks.1.k.weight')['addr'] -= 32
+    ok('NEG corrupted bsram-mode placement is an unexpected failure', any(x[0].startswith('no overlap') for x in unexpected(mm.check(m, rb, mb, ib, eb, 1), True)))
+    # CLI negative controls: must exit non-zero and write nothing to stdout
+    def cli(*args, env=None):
+        p = subprocess.run([sys.executable, '-I', os.path.join(HERE, 'memmap.py'), *args], capture_output=True, text=True, env=env); return p.returncode, p.stdout
+    for name, args in (('over-budget BSRAM (lean)', ['lean', '--bsram-blocks', '1']), ('over-budget BSRAM (table)', ['table', '--bsram-blocks', '1']),
+                       ('KV in bsram over budget (lean)', ['lean', '--kv', 'bsram']), ('bad --kv', ['table', '--kv', 'typo']), ('bad --rope', ['table', '--rope', 'typo']),
+                       ('ctx 0', ['table', '--ctx', '0']), ('ctx negative', ['lean', '--ctx', '-5']), ('bsram-blocks 0', ['table', '--bsram-blocks', '0']),
+                       ('injected overlap (lean)', ['lean', '--inject-fault', 'overlap']), ('injected misalignment (table)', ['table', '--inject-fault', 'misalign']),
+                       ('injected missing tensor (table)', ['table', '--inject-fault', 'missing'])):
+        rc, out = cli(*args); ok(f'NEG CLI {name}: non-zero exit, no output', rc != 0 and out == '', f'rc={rc} stdout={len(out)} B')
+    rc, out = cli('summary', '--inject-fault', 'overlap'); ok('NEG CLI summary with failing check exits non-zero', rc != 0 and 'FAIL: no overlap' in out)
+    rc, out = cli('lean'); ok('CLI lean with defaults exits 0 and equals committed table', rc == 0 and out == open(os.path.join(HERE, '..', '..', '..', 'IP', 'BitNet', 'Placement', 'Table.lean')).read())
+    if not os.environ.get('SYNTH_CORRUPT'):
+        rc = subprocess.run([sys.executable, '-I', os.path.abspath(__file__)], env={'SYNTH_CORRUPT': '1'}, capture_output=True, text=True).returncode
+        ok('NEG this test exits non-zero when the bsram-mode placement is corrupted', rc != 0, f'rc={rc}')
     # Lean table is regenerated verbatim from the committed generator
     import emit_lean
     full = mm.Model(); fr, fi, fe = mm.build(full); fm = mm.bsram_mems(full)

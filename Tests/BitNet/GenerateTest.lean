@@ -153,6 +153,19 @@ def accepts (expSegs : Array Seg) (expToks : Array Nat) (expWords : Nat) (r : Ru
   !r.timedOut && r.done && r.bindViol == 0 && r.sdViols.isEmpty && r.words == expWords
   && r.maxRefGap ≤ refGapLimit && (r.cycles - r.initDone) ≤ (r.refAfterInit + 1) * refGapLimit && 1 ≤ r.refBetweenReads
   && r.segs == expSegs && r.toks == expToks
+  -- drain period after the last token: it ran, and nothing but the legitimate remaining transfers happened in it
+  && 1000 ≤ r.drained && r.extraTok == 0 && r.extraTrace == 0 && r.extraReq == 0
+
+/-- A top that must never be clocked (the run request has to be refused before the first cycle). -/
+def deadDut : GenDut := { step := fun _ _ _ _ _ _ => throw (IO.userError "clocked"), destroy := pure () }
+
+/-- `true` iff `runGen` refuses the request without clocking the top. -/
+def refused (o : Opts) : IO Bool := do
+  let m ← Model.new defaultParams
+  try
+    let _ ← runGen deadDut m o
+    return false
+  catch e => return (toString e).startsWith "invalid run request"
 
 def firstMismatch (exp got : Array Seg) : String :=
   let n := max exp.size got.size
@@ -181,7 +194,8 @@ def swapRegions (img : Array UInt32) (a b n : Nat) : Array UInt32 := Id.run do
     x := x.set! (b + i) img[a + i]!
   return x
 
-def runOn (starve : Bool) (img : Array UInt32) (o : Opts) : IO Run := do
+def runOn (starve : Bool) (img : Array UInt32) (o0 : Opts) : IO Run := do
+  let o := { o0 with maxPos := smallCfg.MAXPOS, vocab := smallCfg.V }
   let t0 ← IO.monoMsNow
   let m ← Model.new defaultParams
   loadImage m img
@@ -198,9 +212,9 @@ def runOn (starve : Bool) (img : Array UInt32) (o : Opts) : IO Run := do
 def serve (idir : String) : IO UInt32 := do
   let img := toU32 (← readWordsFile (idir ++ "/image.txt"))
   serveOnce fun ids maxNew => do
-    if ids.any (· ≥ smallCfg.V) then return .error s!"token id outside the vocabulary (V={smallCfg.V})"
-    if ids.size - 1 + maxNew > smallCfg.MAXPOS then return .error s!"prompt + generation exceed the {smallCfg.MAXPOS} KV positions"
-    let r ← runOn false img { nSteps := ids.size - 1 + maxNew, prompt := ids }
+    let o : Opts := { nSteps := ids.size - 1 + maxNew, prompt := ids, maxPos := smallCfg.MAXPOS, vocab := smallCfg.V }
+    if let some e := o.check then return .error e
+    let r ← runOn false img o
     if !(r.done && !r.timedOut && r.sdViols.isEmpty && r.bindViol == 0) then return .error "simulation did not complete cleanly"
     return .ok (r.toks.extract (ids.size - 1) r.toks.size)
 
@@ -277,7 +291,11 @@ def main' (args : List String) : IO UInt32 := do
     , ("no refresh at all", { base with refAfterInit := 0, refBetweenReads := 0, maxRefGap := 0 })
     , ("refresh gap beyond the limit", { base with maxRefGap := refGapLimit + 1 })
     , ("no refresh between read bursts", { base with refBetweenReads := 0 })
-    , ("empty record", { base with segs := #[], toks := #[], done := false }) ]
+    , ("empty record", { base with segs := #[], toks := #[], done := false })
+    , ("extra token pulse after the last token", { base with extraTok := 1 })
+    , ("extra trace record after the last token", { base with extraTrace := 1 })
+    , ("new sequencer request after the last token", { base with extraReq := 1 })
+    , ("no drain period observed", { base with drained := 0 }) ]
   for (nm, r) in ctl do
     let rej := !accepts expSegs expToks expW r
     check s!"meta-control rejected: {nm}" rej
@@ -305,6 +323,42 @@ def main' (args : List String) : IO UInt32 := do
     let why := if !r.sdViols.isEmpty then s!"sdram violations {r.sdViols.size}, first {(r.sdViols[0]!.2).name} at cycle {r.sdViols[0]!.1}" else s!"{firstMismatch es2 r.segs}"
     check s!"detected: {nm}   [{why}]" det
     if !det then fails := fails + 1
+  -- 3b. drain period: real delayed extra outputs fed to the collector
+  IO.println "\n-- drain period after the last token: delayed extra outputs injected into the collector's input (2 tokens each) --"
+  check s!"baseline: {good2.drained} drain cycles after the last token, extra token/trace/request {good2.extraTok}/{good2.extraTrace}/{good2.extraReq}" (good2.drained == 2000 && good2.extraTok == 0 && good2.extraTrace == 0 && good2.extraReq == 0)
+  if !(good2.drained == 2000 && good2.extraTok == 0 && good2.extraTrace == 0 && good2.extraReq == 0) then fails := fails + 1
+  let injs : List (String × Nat × Nat) :=
+    [ ("extra token pulse 40 cycles after the last token", 0, 40), ("extra token pulse 1500 cycles after the last token", 0, 1500)
+    , ("extra trace record 40 cycles after", 1, 40), ("new sequencer request 40 cycles after", 2, 40)
+    , ("binding violation bit 1500 cycles after", 3, 1500), ("SDRAM protocol violation (two ACTIVATE commands) 1500 cycles after", 4, 1500) ]
+  for (nm, kind, delay) in injs do
+    let m ← Model.new defaultParams
+    loadImage m img
+    let dut0 ← mkDut false
+    let dut ← injectDut dut0 2 delay kind
+    let r ← runGen dut m { nSteps := 2, prompt, maxPos := smallCfg.MAXPOS, vocab := smallCfg.V }
+    dut.destroy
+    let det := !accepts es2 et2 w2 r
+    let seen := (kind == 0 && r.extraTok == 1) || (kind == 1 && r.extraTrace == 1) || (kind == 2 && r.extraReq == 1) || (kind == 3 && r.bindViol != 0) || (kind == 4 && !r.sdViols.isEmpty)
+    check s!"detected: {nm}   [extra tok/trace/req {r.extraTok}/{r.extraTrace}/{r.extraReq}, bindViol {r.bindViol}, sdram violations {r.sdViols.size}]" (det && seen)
+    if !(det && seen) then fails := fails + 1
+  -- 3c. run-request domain: refused before the first cycle
+  IO.println "\n-- run-request domain (refused before any cycle; the same check serves the CLI and --serve) --"
+  let okO : Opts := { nSteps := 4, prompt := #[1, 2], maxPos := smallCfg.MAXPOS, vocab := smallCfg.V }
+  check "valid request passes both checks" (okO.check.isNone && okO.checkBase.isNone)
+  if okO.check.isSome then fails := fails + 1
+  let doms : List (String × Opts) :=
+    [ ("zero steps", { okO with nSteps := 0 }), ("steps beyond the KV positions", { okO with nSteps := smallCfg.MAXPOS + 1 })
+    , ("empty prompt", { okO with prompt := #[] }), ("prompt beyond the KV positions", { okO with prompt := Array.replicate (smallCfg.MAXPOS + 1) 1, nSteps := smallCfg.MAXPOS })
+    , ("token equal to the vocabulary size", { okO with prompt := #[1, smallCfg.V] }), ("token beyond 16 bits", { okO with prompt := #[1, 65536 + 3] })
+    , ("limits not set", { okO with maxPos := 0 }) ]
+  for (nm, o) in doms do
+    let rf ← refused o
+    check s!"refused: {nm}   [{o.checkBase.getD "NOT REJECTED"}]" (rf && o.checkBase.isSome && o.check.isSome)
+    if !(rf && o.checkBase.isSome && o.check.isSome) then fails := fails + 1
+  let noGen : Opts := { okO with nSteps := 1, prompt := #[1, 2] }
+  check s!"generating request (serve) refused when the prompt leaves no generated token (maxNew 0)   [{noGen.check.getD "NOT REJECTED"}]" (noGen.check.isSome && noGen.checkBase.isNone)
+  if !(noGen.check.isSome && noGen.checkBase.isNone) then fails := fails + 1
   -- 4. cycles and SDRAM statistics
   IO.println "\n-- cycles and SDRAM statistics (simulated) --"
   let inMem : List Nat := [13449, 13785, 14121, 14457, 14793, 15129, 15465, 15801]

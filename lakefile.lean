@@ -2525,6 +2525,10 @@ lean_exe «bitnet-sdram-write-test» where
   root := `Tests.BitNet.SdramWriteTest
   supportInterpreter := true
 
+lean_exe «bitnet-weightbind-test» where
+  root := `Tests.BitNet.WeightBindTest
+  supportInterpreter := true
+
 -- local evidence only (needs the real model image and an fxref reference; not in CI)
 lean_exe «bitnet-generate-real» where
   root := `Tests.BitNet.GenerateReal

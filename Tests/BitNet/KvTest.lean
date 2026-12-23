@@ -94,6 +94,8 @@ def accepts (expSegs : Array Seg) (expToks : Array Nat) (expWords : Nat) (kv : N
   && r.kvWrWords == kv.1 && r.kvRdWords == kv.2.1 && r.kvReqs == kv.2.2.1 && r.kvWrReqs == kv.2.2.2 && r.kvStat == 0 && r.arbStat == 0
   && r.maxRefGap ≤ refGapLimit && (r.cycles - r.initDone) ≤ (r.refAfterInit + 1) * refGapLimit
   && r.segs == expSegs && r.toks == expToks
+  -- finite drain after the last token: it ran, and nothing but the legitimate remaining transfers happened in it
+  && 1000 ≤ r.drained && r.extraTok == 0 && r.extraTrace == 0 && r.extraReq == 0
 
 def firstMismatch (exp got : Array Seg) : String :=
   let n := max exp.size got.size
@@ -107,6 +109,9 @@ def firstMismatch (exp got : Array Seg) : String :=
 
 def expectFor (g : Golden) (nSteps : Nat) : Array Seg × Array Nat :=
   (g.segs.filter (·.tok < nSteps), ((g.get "TOKENS_OUT").take nSteps).toArray)
+
+/-- A top that must never be clocked (the request has to be refused before the first cycle). -/
+def deadDut : GenDut := { step := fun _ _ _ _ _ _ => throw (IO.userError "clocked"), destroy := pure () }
 
 def lcgNext (s : Nat) : Nat := (s * 1664525 + 1013904223) % 4294967296
 
@@ -122,12 +127,17 @@ def prefillKv (m : Model) (seed : Nat) : IO Unit := do
       a := a.set! i (UInt32.ofNat s)
     return a
 
-def runOn (img : Array UInt32) (o : Opts) (prefill : Option Nat := none) (p : SdramParams := defaultParams) : IO Run := do
+def runOn (img : Array UInt32) (o0 : Opts) (prefill : Option Nat := none) (p : SdramParams := defaultParams) (inject : Option (Nat × Nat × Nat) := none) : IO Run := do
+  -- the run request is checked against the build's KV context and vocabulary (a test sets them itself only to bypass the check on purpose)
+  let o := if o0.maxPos == 0 then { o0 with maxPos := smallKvCfg.MAXPOS, vocab := smallKvCfg.V } else o0
   let t0 ← IO.monoMsNow
   let m ← Model.new p
   loadImage m img
   if let some sd := prefill then prefillKv m sd
-  let dut ← mkDut
+  let dut0 ← mkDut
+  let dut ← match inject with
+    | some (n, delay, kind) => injectDut dut0 n delay kind
+    | none => pure dut0
   let t1 ← IO.monoMsNow
   let r ← runGen dut m o
   dut.destroy
@@ -223,7 +233,9 @@ def main' (args : List String) : IO UInt32 := do
     , ("one KV request missing", { base with kvReqs := base.kvReqs - 1 }), ("one KV write request missing", { base with kvWrReqs := base.kvWrReqs - 1 })
     , ("sequencer KV status set (context full)", { base with kvStat := 1 }), ("arbiter status set (KV address overflow)", { base with arbStat := 1 })
     , ("arbiter status set (KV waited for the weight side)", { base with arbStat := 2 }), ("refresh gap beyond the limit", { base with maxRefGap := refGapLimit + 1 })
-    , ("empty record", { base with segs := #[], toks := #[], done := false }) ]
+    , ("empty record", { base with segs := #[], toks := #[], done := false })
+    , ("extra token pulse after the last token", { base with extraTok := 1 }), ("extra trace record after the last token", { base with extraTrace := 1 })
+    , ("new sequencer request after the last token", { base with extraReq := 1 }), ("no drain period observed", { base with drained := 0 }) ]
   for (nm, r) in ctl do
     let rej := !accepts expSegs expToks expW kvx r
     check s!"meta-control rejected: {nm}" rej
@@ -270,10 +282,39 @@ def main' (args : List String) : IO UInt32 := do
   -- this path), so no violation is expected here; the write-to-precharge spacing negative control is in bitnet-sdram-write-test.
   let rt ← runOn img { nSteps := 2, prompt } (p := { defaultParams with tWR := defaultParams.tWR + 1 })
   IO.println s!"  info: model with tWR+1 on the KV path: {rt.sdViols.size} violations (spacing control: bitnet-sdram-write-test)"
+  -- 3b. drain period: real delayed extra outputs fed to the collector
+  IO.println "\n-- drain period after the last token: delayed extra outputs injected into the collector's input (2 tokens each) --"
+  let (es2, et2) := expectFor g 2
+  let w2 := 2 * wordsPerToken smallCfg
+  let kv2 := kvExpected c 2
+  let good2 ← runOn img { nSteps := 2, prompt }
+  let b2 := accepts es2 et2 w2 kv2 good2 && good2.drained == 2000
+  check s!"baseline: {good2.drained} drain cycles after the last token, extra token/trace/request {good2.extraTok}/{good2.extraTrace}/{good2.extraReq}" b2
+  if !b2 then fails := fails + 1
+  for (nm, kind, delay) in [("extra token pulse 40 cycles after the last token", 0, 40), ("extra token pulse 1500 cycles after the last token", 0, 1500)
+      , ("extra trace record 40 cycles after", 1, 40), ("new sequencer request 40 cycles after", 2, 40)
+      , ("binding violation bit 1500 cycles after", 3, 1500), ("SDRAM protocol violation (two ACTIVATE commands) 1500 cycles after", 4, 1500)] do
+    let r ← runOn img { nSteps := 2, prompt } (inject := some (2, delay, kind))
+    let det := !accepts es2 et2 w2 kv2 r
+    let seen := (kind == 0 && r.extraTok == 1) || (kind == 1 && r.extraTrace == 1) || (kind == 2 && r.extraReq == 1) || (kind == 3 && r.bindViol != 0) || (kind == 4 && !r.sdViols.isEmpty)
+    check s!"detected: {nm}   [extra tok/trace/req {r.extraTok}/{r.extraTrace}/{r.extraReq}, bindViol {r.bindViol}, sdram violations {r.sdViols.size}]" (det && seen)
+    if !(det && seen) then fails := fails + 1
+  -- 3c. run-request domain: refused before the first cycle
+  IO.println "\n-- run-request domain: refused before the first cycle --"
+  for (nm, o) in [("steps beyond the KV context", ({ nSteps := c.MAXPOS + 1, prompt, maxPos := c.MAXPOS, vocab := c.V } : Opts)), ("zero steps", { nSteps := 0, prompt, maxPos := c.MAXPOS, vocab := c.V })
+      , ("token outside the vocabulary", { nSteps := 2, prompt := #[1, c.V], maxPos := c.MAXPOS, vocab := c.V }), ("limits not set", { nSteps := 2, prompt })] do
+    let m ← Model.new defaultParams
+    let rf ← try (do let _ ← runGen deadDut m o; pure false) catch e => pure (toString e).startsWith "invalid run request"
+    check s!"refused: {nm}" (rf && o.checkBase.isSome)
+    if !(rf && o.checkBase.isSome) then fails := fails + 1
+  let okSteps : Opts := { nSteps := steps, prompt, maxPos := c.MAXPOS, vocab := c.V }
+  check s!"the {steps}-step request (beyond the old 16) is inside the KV context {c.MAXPOS}" okSteps.checkBase.isNone
+  if okSteps.checkBase.isSome then fails := fails + 1
   -- 4. context overflow is flagged and nothing is written outside the arrays
   IO.println "\n-- context longer than the KV arrays (MAXPOS = 48): flagged, not silently corrupting --"
   let nOv := c.MAXPOS + 1
-  let ov ← runOn img { nSteps := nOv, prompt, maxCycles := 9000000 }
+  -- this control deliberately asks for more steps than the KV arrays hold, so the request-domain check is bypassed by widening the limit by one
+  let ov ← runOn img { nSteps := nOv, prompt, maxCycles := 9000000, maxPos := c.MAXPOS + 1, vocab := c.V }
   let kvEnd := Sparkle.IP.BitNet.Placement.TableSmall.endBytes / 4
   check s!"{nOv} steps: sequencer KV status bit 0 set at position {c.MAXPOS} (status {ov.kvStat}), run completes, 0 SDRAM violations ({ov.sdViols.size})" (ov.kvStat &&& 1 == 1 && ov.done && ov.sdViols.isEmpty)
   if !(ov.kvStat &&& 1 == 1 && ov.done && ov.sdViols.isEmpty) then fails := fails + 1
