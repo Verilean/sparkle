@@ -5,7 +5,7 @@ Labels: **[sim]** = simulation / test result, **[synth]** = pinned yosys 0.55 (`
 
 ## 0. Summary
 * The pieces are on one branch: review fixes of #256, KV cache in the SDRAM (#259), the fit reduction, the UART model loader, the serial transport of `pc_host`.  All Lean tests and the whole-top RTL test pass [sim].
-* The board clock is **40.5 MHz** (rPLL 27 MHz x 3 / 2); SDRAM parameters re-derived (`clock.md`).  One token of the real configuration takes **856,221 / 863,646 cycles** (token 0 / 1) [sim] = **21.1 / 21.3 s** [arith].
+* The board clock is **40.5 MHz** (rPLL 27 MHz x 3 / 2); SDRAM parameters re-derived (`clock.md`).  One token of the real configuration takes **856,221 / 863,646 cycles** (token 0 / 1) [sim] = **21.1 / 21.3 ms** [arith].
 * The board top (real configuration, KV in the SDRAM, loader) **does not place and route** with the pinned nextpnr: LUT4 + ALU = 84 % of the device's 20,736 LUT slots (yosys count; 87 % in nextpnr's count), nextpnr's legaliser does not terminate (section 4).  The sequencer alone (`fit_top`) does close: 73 % (yosys) / 75 % (nextpnr), **Fmax 55.0 MHz after routing at a 40.5 MHz target** [pnr].
   So there is **no bitstream** and no `.fs` sha256.  The remaining gap is about 10 percentage points of LUT slots (section 4.3).
 * Not done: board run, bitstream, SDRAM part parameters from a datasheet, the loader as a requester of the KV arbiter (section 6).
@@ -112,4 +112,4 @@ python3 pc_host.py --port /dev/cu.usbserial-XXXX --timeout 900 --load model_pack
 python3 pc_host.py --port /dev/cu.usbserial-XXXX --timeout 900 --ids 5 17 33 --max-new 2         # link check with raw ids (a token takes ~21 s: use a long timeout)
 python3 pc_host.py --port /dev/cu.usbserial-XXXX --timeout 3600 --tok tokenizer.json --prompt "Once upon a time" --max-new 8
 ```
-Expected times [arith]: image load about 5-6 min line time; each generated token about 21 s (+ prompt tokens: every prompt id is one step); `--timeout` of `pc_host.py` is for the whole response.  Do not write the flash before the volatile run has worked (`board-bringup.md`).
+Expected times [arith]: image load about 5-6 min line time; each generated token about 21 ms (+ prompt tokens: every prompt id is one step); `--timeout` of `pc_host.py` is for the whole response.  Do not write the flash before the volatile run has worked (`board-bringup.md`).

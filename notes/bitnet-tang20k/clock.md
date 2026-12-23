@@ -45,5 +45,5 @@ observation window, they must be AUTO REFRESH only).
 ## 5. Time per generated token [sim cycles, arith division]
 `bitnet-generate-real --synth 1 2` (real configuration with the KV cache in the SDRAM, **seeded synthetic image of the real size, no model weights**, 2 steps, prompt of one id):
 token 0 **856,221** cycles, token 1 **863,646** cycles (init 8,136 cycles once; the second token reads one more KV position); 1,429,300 weight words for the two tokens; SDRAM violations 0, binding violations 0,
-max refresh gap 294 <= 315.  At 40.5 MHz [arith]: **21.14 s** (token 0) and **21.32 s** (token 1) per token, i.e. about 0.047 tokens/s; 16 generated tokens of a short prompt take roughly 6 min
+max refresh gap 294 <= 315.  At 40.5 MHz [arith]: **21.14 ms** (token 0) and **21.32 ms** (token 1) per token (856,221 / 863,646 cycles at 40.5 MHz), i.e. about 47 tokens/s; 16 generated tokens of a short prompt take well under a second
 (+ the UART transfer).  The token time is set by the SDRAM weight stream (715 k words per token at the bus rate of the controller), not by the arithmetic.  The cycle count does not depend on the weight values.
