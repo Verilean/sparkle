@@ -1,6 +1,6 @@
 # leanSPHINCS signer: unit plan (Issue sparkle-pqc-signer)
 
-Status: plan plus units 1 (WOTS sign), 2 (FORS sign) and 4 (WOTS encoding) implemented and JIT-tested.
+Status: plan plus units 1 (WOTS sign), 2 (FORS sign), 3 (digest) and 4 (WOTS encoding) implemented and JIT-tested.
 Base: PR #243 head bae6abae4 (keygen units 1 and 2).
 
 Labels used throughout: **measured** = a JIT or RTL simulation result in this tree; **estimate** =
@@ -42,7 +42,7 @@ those (keygen-report: 119,959 cycles per `wotsPk`, measured).
 |---|---|---|---|---|
 | 1 | `WotsSignHW` | secrets, chain each digit from step 0 to its length, 40 x 20 B in a scratch memory | first | implemented, JIT-tested |
 | 2 | `ForsSignHW` | per FORS tree: secrets squeezed in chunks of 256 into a buffer (one sponge, see section 7), leaf hash, treehash with a node stack (no full tree stored), auth path and opened secret written into the signature memory, root appended to the roots buffer; final roots hash | second | implemented, JIT-tested (section 7) |
-| 3 | `DigestHW` | message randomizer seed `o`, digest and index search, FORS indices, position split | third | not started |
+| 3 | `DigestHW` | message randomizer seed `o`, digest and index search, FORS indices, position split | third | implemented, JIT-tested (section 10) |
 | 4 | `WotsEncodeHW` | the counter search: keccak256 of 66 B per counter until the digit sum is T (this is `wotsCounter`; unit 1 takes counter and digits as loaded values) | fourth (built second, it is small) | implemented, JIT-tested (section 8) |
 | 5 | `LayerSignHW` | layers 0/1: for 32 leaves run `WotsHW` (existing) for the lower tree, Merkle with a stack, auth path; layer 2: unit 1 plus auth path from `KeygenHW` kept memory plus surrogates | fifth | not started |
 | 6 | `SigStreamHW` | the 6772 B signature buffer, commit before output (contract 5.2), byte stream out with ready/valid, clear | last | not started |
@@ -260,3 +260,31 @@ builds of units 1, 2 and 4 (the generators accept `--core narrow`, only generate
 Measured wall time of one run of each JIT test in this environment: `pqc-wots-encode-hw-jit-test` about
 8 minutes, `pqc-fors-sign-hw-jit-test` about 8 minutes (about 25 tree signatures, 9 in the cases and the
 rest in the controls), the `full` 17-tree run about 8.5 minutes. Most of it is the interpreted reference.
+
+## 10. Unit 3: digest and randomizer (implemented)
+
+- Files: generator `scripts/pqc/gen_digest_hw.py` -> `IP/PQC/DigestHW.lean`; test `Tests/PQC/DigestHWJIT.lean`,
+  target `pqc-digest-hw-jit-test` (ip-tests group `pqc`).
+- Function (the fixed profile, `sign` / `randomizer` / `digest` / `position`): `o = keccak256(prf || P ||
+  FRAME || m)` (112 B, first 20 B are R0), then for R = R0, R0 + 1, ... (mod 2^160) `d = keccak256(be 20 R ||
+  P || root || FRAME || m)` (120 B) until `index[29:10] < 2^b` (the top-tree leaf below 2^b). Outputs: R, the
+  number of tries, the 30-bit index, the first 22 digest bytes (the 17 ten-bit FORS indices), and the three
+  layer positions (layer 0: tree = index >> 5, leaf = index & 31; layer 1: tree = index >> 10, leaf =
+  (index >> 5) & 31; layer 2: leaf = index >> 10, 20 bits). The outputs read 0 unless `found`, so the value
+  derived from `prf` (o, the R counter) is not readable during the search; prf has no output.
+- `bIn` (5 bits, latched at start) is the profile's b; the product ties it to 10. The test varies it so that
+  the search is short. `attemptCap` is the test-only cap of contract 5.2.
+- **Measured (JIT, baseline core)**: the official vector (`P`, `prf`, `root`, message of
+  `Tests/PQC/LeanSphincsRef.lean`, b = 10): 877 tries (the randomizer of the official signature, R0 + 876),
+  **156,270 cycles**, R, index and the 17 indices equal the reference. Other runs: 1 try 342 cycles, 4 tries
+  876, 16 tries 3,012, 335 tries 59,794 (about 178 cycles per try, including the seed hash).
+- Measured vs estimate: section 2 counted about 1,025 permutations for the search, i.e. about 122 k cycles at
+  119.5 cycles per permutation (**estimate**); the measured 877-try run is 156 k cycles (1.28 times the
+  estimate for that count of tries, 1.40 times for 877 permutations). The search length is data dependent
+  (geometric, mean 1,024 at b = 10, **estimate**); the official vector's 877 is one sample.
+- Controls: acceptance predicate with 8 meta-controls (accepts the unmutated result; rejects wrong R, wrong
+  index, wrong FORS index, short index list, wrong try count, wrong position, found = false); negative
+  controls (one byte of m, P, root, prf changed: different output equal to the reference for the changed
+  input); cap path (cap = tries - 1 fails, cap = tries finds, a run after a failed run is correct, cap = 1);
+  read gating (outputs 0 mid-run, after a reset, right after a start); reset mid-run.
+- Test run time: about 6.5 minutes in this environment (the interpreted reference and 8 hardware runs).
