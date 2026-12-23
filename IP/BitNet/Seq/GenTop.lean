@@ -12,7 +12,8 @@ import IP.BitNet.SDRAM.Controller
   Inputs : startTok tokIn selfFeed seqReset dbgFault (sequencer), dqIn (SDRAM data pins, driven by the behavioural model).
   Output (LSB first): the sequencer bundle (195 bits, see `layerSeq`), then the `sdramTop` bundle (88 bits, see `Controller.lean`),
   then the binding bundle (81 bits, see `WeightBind.lean`).  Offsets: sequencer 0, SDRAM 195, binding 283.
-  The SDRAM is only read (reqWrite = 0); the image is placed in the model by the test bench.
+  `genTop`: the SDRAM is only read (reqWrite = 0); the image is placed in the model by the test bench.  `genTopL` adds a loader port (writes / reads
+  of the SDRAM through the controller's own request path, for the board link's LOAD / CHECKSUM / READBACK frames).
 -/
 
 namespace Sparkle.IP.BitNet.Seq
@@ -24,9 +25,16 @@ abbrev SeqOutT := Bool × (BitVec 24 × (Bool × (BitVec 24 × (BitVec 24 × (Bo
         (Bool × (BitVec 16 × (Bool × (BitVec 6 × (BitVec 4 × (BitVec 32 × Bool))))))))))))))))
 
 set_option linter.unusedVariables false in
-def genTop (cfg : SeqCfg) (p : SdramParams)
+/-- `genTop` with a LOADER port on the SDRAM controller (model loader of the board link): while `ldSel` is high the controller's request / write
+data / stream-ready inputs come from `ldReqV ldWrite ldAddr ldLen ldWData ldSReady` instead of the weight binding (which is idle then, the link
+only selects the loader while no generation is running).  The write data is consumed on the cycles where the controller's `wReady` output
+(bundle bit 195 + 37) is high, the cycle in which the first beat of a burst is accepted included. -/
+def genTopL (cfg : SeqCfg) (p : SdramParams)
     (startTok : Signal defaultDomain Bool) (tokIn : Signal defaultDomain (BitVec 16)) (selfFeed : Signal defaultDomain Bool)
     (seqReset : Signal defaultDomain Bool) (dbgFault : Signal defaultDomain (BitVec 3)) (dqIn : Signal defaultDomain (BitVec 32))
+    (ldSel : Signal defaultDomain Bool) (ldReqV : Signal defaultDomain Bool) (ldWrite : Signal defaultDomain Bool)
+    (ldAddr : Signal defaultDomain (BitVec 21)) (ldLen : Signal defaultDomain (BitVec 22)) (ldWData : Signal defaultDomain (BitVec 32))
+    (ldSReady : Signal defaultDomain Bool)
     : Signal defaultDomain (BitVec 81 × (BitVec 88 × SeqOutT)) :=
   let lp := Signal.loop (dom := defaultDomain) (α := SeqOutT × (BitVec 88 × BitVec 81)) fun self =>
     let seqO := Signal.fst self
@@ -54,8 +62,17 @@ def genTop (cfg : SeqCfg) (p : SdramParams)
     let sdValid : Signal defaultDomain Bool := (Signal.map (BitVec.extractLsb' 33 1 ·) sdO === (Signal.pure 1#1 : Signal defaultDomain (BitVec 1)))
     let sdData : Signal defaultDomain (BitVec 32) := Signal.map (BitVec.extractLsb' 1 32 ·) sdO
     let bnN := weightBind sqValid sqBase sqLen sqHdr sqHasHdr sqWReady sdReqReady sdValid sdData
-    let sdN := sdramTop p (kk 3 cACT) bReqV (Signal.pure false) bAddr bLen (Signal.pure false) (Signal.pure 0#32) bSReady dqIn (kk 1 0)
+    let sdN := sdramTop p (kk 3 cACT) (Signal.mux ldSel ldReqV bReqV) (Signal.mux ldSel ldWrite (Signal.pure false)) (Signal.mux ldSel ldAddr bAddr)
+      (Signal.mux ldSel ldLen bLen) (Signal.pure false) (Signal.mux ldSel ldWData (Signal.pure 0#32)) (Signal.mux ldSel ldSReady bSReady) dqIn (kk 1 0)
     bundle2 seqN (bundle2 sdN bnN)
   bundle2 (Signal.snd (Signal.snd lp)) (bundle2 (Signal.fst (Signal.snd lp)) (Signal.fst lp))
+
+/-- The generation top without a loader (the loader inputs tied off): the simulation tests' top. -/
+def genTop (cfg : SeqCfg) (p : SdramParams)
+    (startTok : Signal defaultDomain Bool) (tokIn : Signal defaultDomain (BitVec 16)) (selfFeed : Signal defaultDomain Bool)
+    (seqReset : Signal defaultDomain Bool) (dbgFault : Signal defaultDomain (BitVec 3)) (dqIn : Signal defaultDomain (BitVec 32))
+    : Signal defaultDomain (BitVec 81 × (BitVec 88 × SeqOutT)) :=
+  genTopL cfg p startTok tokIn selfFeed seqReset dbgFault dqIn (Signal.pure false) (Signal.pure false) (Signal.pure false)
+    (Signal.pure 0#21) (Signal.pure 0#22) (Signal.pure 0#32) (Signal.pure false)
 
 end Sparkle.IP.BitNet.Seq

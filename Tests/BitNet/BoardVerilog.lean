@@ -18,13 +18,17 @@ open Sparkle.IP.BitNet.SDRAM
 set_option maxRecDepth 200000
 
 def bitnetGenSmall (startTok : Signal defaultDomain Bool) (tokIn : Signal defaultDomain (BitVec 16)) (selfFeed : Signal defaultDomain Bool)
-    (seqReset : Signal defaultDomain Bool) (dbgFault : Signal defaultDomain (BitVec 3)) (dqIn : Signal defaultDomain (BitVec 32)) :=
-  genTop smallPlacedCfg defaultParams startTok tokIn selfFeed seqReset dbgFault dqIn
+    (seqReset : Signal defaultDomain Bool) (dbgFault : Signal defaultDomain (BitVec 3)) (dqIn : Signal defaultDomain (BitVec 32))
+    (ldSel ldReqV ldWrite : Signal defaultDomain Bool) (ldAddr : Signal defaultDomain (BitVec 21)) (ldLen : Signal defaultDomain (BitVec 22))
+    (ldWData : Signal defaultDomain (BitVec 32)) (ldSReady : Signal defaultDomain Bool) :=
+  genTopL smallPlacedCfg defaultParams startTok tokIn selfFeed seqReset dbgFault dqIn ldSel ldReqV ldWrite ldAddr ldLen ldWData ldSReady
 
 /-- The real configuration with 16 internal KV positions (the build the simulation evidence of `generate.md` used). -/
 def bitnetGenReal (startTok : Signal defaultDomain Bool) (tokIn : Signal defaultDomain (BitVec 16)) (selfFeed : Signal defaultDomain Bool)
-    (seqReset : Signal defaultDomain Bool) (dbgFault : Signal defaultDomain (BitVec 3)) (dqIn : Signal defaultDomain (BitVec 32)) :=
-  genTop (realCfg 16) defaultParams startTok tokIn selfFeed seqReset dbgFault dqIn
+    (seqReset : Signal defaultDomain Bool) (dbgFault : Signal defaultDomain (BitVec 3)) (dqIn : Signal defaultDomain (BitVec 32))
+    (ldSel ldReqV ldWrite : Signal defaultDomain Bool) (ldAddr : Signal defaultDomain (BitVec 21)) (ldLen : Signal defaultDomain (BitVec 22))
+    (ldWData : Signal defaultDomain (BitVec 32)) (ldSReady : Signal defaultDomain Bool) :=
+  genTopL (realCfg 16) defaultParams startTok tokIn selfFeed seqReset dbgFault dqIn ldSel ldReqV ldWrite ldAddr ldLen ldWData ldSReady
 
 
 /-- Weight binding + SDRAM controller + stream reader of `genTop` WITHOUT the sequencer: the sequencer's request/stream port is an input
