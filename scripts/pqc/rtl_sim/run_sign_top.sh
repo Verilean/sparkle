@@ -47,4 +47,5 @@ print(n)' "$REQ")}
 args=(+REQ="$REQ" +REQN=$REQN +RESP="$RESP" +NFRAMES=$NFR ${SIGN_MAXCYC:++MAXCYC=$SIGN_MAXCYC})
 [ -n "${SIGN_WARM:-}" ] && args+=(+KEPT="$SIGN_WARM")
 vvp -n "$SIGN_WORK/top.vvp" "${args[@]}" 2>&1 </dev/null | tee "$SIGN_WORK/sim.log" | grep --line-buffered -E "reset released|signer idle|WARM|request of|response|RESULT|ERROR|FAIL|frame state"
+cp "$RESP" "$SIGN_WORK/resp.hex" 2>/dev/null || true   # kept for inspection (the --sim caller deletes its own copy)
 grep -q "RESULT DONE" "$SIGN_WORK/sim.log"
