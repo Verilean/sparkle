@@ -2511,6 +2511,10 @@ lean_lib «BitNetGenerate» where
 lean_lib «Tests.BitNet.GenDriver» where
   roots := #[`Tests.BitNet.GenDriver]
 
+-- Verilog of the BitNet board top's Sparkle parts (writes fpga/tangNano20k/build/bitnet_*.v; not tracked)
+lean_lib «BitNetBoardVerilog» where
+  roots := #[`Tests.BitNet.BoardVerilog]
+
 lean_exe «bitnet-generate-test» where
   root := `Tests.BitNet.GenerateTest
   supportInterpreter := true
