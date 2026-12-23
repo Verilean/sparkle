@@ -417,8 +417,14 @@ Nothing here is a signer fit, speed, 100 ms or board claim; VERIFY-only place-an
     each. The first warm attempt failed in layer 2 only (bytes 6,392..6,571): the backdoor had not set the keygen's latched b,
     so the read-port address map of the kept memory was wrong for levels >= 1; a bench error, not a design change (the
     cold run sets b itself).
-  - verifier reference: see the verify line recorded below (`pqc-signer-ref verify`).
-  - **cold run** (keygen at b = 10 inside the same simulation, then the sign): see the end of this section.
+  - verifier reference (`verify pk m sig` on the captured 6,772 bytes, `pqc-signer-ref verify`): true.
+  - **cold run** (measured, same Verilog sha256, Icarus 12.0, stall pattern): the b = 10 keygen runs inside the same
+    simulation (75,309,892 cycles, public key output equals the reference), then the sign: commit at 11,804,281 cycles
+    after the sign start, last byte at 11,840,738, all 6,772 bytes equal the reference, 0 mismatches, `verify pk m sig`
+    true on the captured stream. Wall time 257 min 38 s (one simulation, about 87 M cycles). The kept memory dumped after
+    the keygen equals the reference image at every address the keygen wrote (41,212 bytes); the other addresses stay
+    undefined in the simulation and are zero padding in the reference file (never read by the sign). The phase cycles
+    equal the warm run. Logs are outside the source tree.
 - Measured vs estimate: the last whole-signer estimate (section 11) was about 12.3 M cycles (estimate); measured
   11.80 M at commit (0.96 of the estimate). The terms: digest 156,270 (estimate 0.16-0.18 M), FORS 6,535,950 (6.54 M),
   layers 0 and 1 2.61 M and 2.41 M (estimate 2.63 M each: the difference is the data-dependent encoding search, about
