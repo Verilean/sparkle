@@ -288,7 +288,7 @@ def main' (args : List String) : IO UInt32 := do
   -- 3b. drain period: real delayed extra outputs fed to the collector
   IO.println "\n-- drain period after the last token: delayed extra outputs injected into the collector's input (2 tokens each) --"
   let (es2, et2) := expectFor g 2
-  let w2 := 2 * wordsPerToken smallCfg
+  let w2 := 2 * wordsPerToken smallPlacedCfg   -- the placed configuration (with the RoPE row load), as the full run above
   let kv2 := kvExpected c 2
   let good2 ← runOn img { nSteps := 2, prompt }
   let b2 := accepts es2 et2 w2 kv2 good2 && good2.drained == 2000
