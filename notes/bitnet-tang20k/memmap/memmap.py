@@ -319,15 +319,18 @@ def main():
     ap.add_argument('model', nargs='?')
     ap.add_argument('--ctx', type=int, default=256); ap.add_argument('--kv', default='sdram'); ap.add_argument('--rope', default='sdram')
     ap.add_argument('--tsv', action='store_true')
+    ap.add_argument('--out', default=None, help='pack: also write the byte image to this path (keep it OUTSIDE the source tree)')
     ap.add_argument('--bsram-blocks', type=int, default=BSRAM_BLOCKS)
+    ap.add_argument('--cfg', default='real', choices=['real', 'small'], help='small = the seeded synthetic configuration of the layer sequencer test (d 80, 2 heads, 2 layers, ffn 160, vocab 64, ctx 16)')
+    ap.add_argument('--ns', default='Table', help='Lean namespace suffix of the emitted table (Sparkle.IP.BitNet.Placement.<ns>)')
     a = ap.parse_args()
-    m = Model(ctx=a.ctx)
+    m = Model(d=80, nh=2, layers=2, ffn=160, vocab=64, ctx=16) if a.cfg == 'small' else Model(ctx=a.ctx)
     rows, init_end, end = build(m, a.kv, a.rope); mems = bsram_mems(m, a.kv, a.rope)
     res = check(m, rows, mems, init_end, end, a.bsram_blocks)
     if a.cmd == 'table':
         print(table_text(m, rows, mems, init_end, end, res, 'tsv' if a.tsv else 'md'))
     elif a.cmd == 'lean':
-        import emit_lean; sys.stdout.write(emit_lean.emit(m, rows, mems, init_end, end, a.bsram_blocks, a.kv, a.rope))
+        import emit_lean; sys.stdout.write(emit_lean.emit(m, rows, mems, init_end, end, a.bsram_blocks, a.kv, a.rope, a.ns))
     elif a.cmd == 'summary':
         import report; report.summary(m, rows, mems, init_end, end, res, a)
     elif a.cmd == 'pack':
@@ -336,6 +339,7 @@ def main():
         W, H = parse(a.model); C = H['config']; assert (C['d'], C['n_head'], C['n_layer'], C['vocab']) == (m.d, m.nh, m.layers, m.vocab), C
         fx = FX(W, H, m.c); img = build_image(m, rows, init_end, fx); bad = read_back(m, rows, img, fx)
         print('image bytes', len(img), 'sha256', hashlib.sha256(img).hexdigest(), 'readback mismatches', bad, 'init_end', init_end, 'end(with KV)', end)
+        if a.out: open(a.out, 'wb').write(img)
         if bad: sys.exit(1)
 
 if __name__ == '__main__': main()

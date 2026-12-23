@@ -84,6 +84,10 @@ def main():
     txt = emit_lean.emit(full, fr, fm, fi, fe, mm.BSRAM_BLOCKS, 'sdram', 'sdram')
     path = os.path.join(HERE, '..', '..', '..', 'IP', 'BitNet', 'Placement', 'Table.lean')
     ok('committed IP/BitNet/Placement/Table.lean == generator output', open(path).read() == txt)
+    sm = mm.Model(d=80, nh=2, layers=2, ffn=160, vocab=64, ctx=16); sr, si, se = mm.build(sm); smm = mm.bsram_mems(sm)
+    stxt = emit_lean.emit(sm, sr, smm, si, se, mm.BSRAM_BLOCKS, 'sdram', 'sdram', 'TableSmall')
+    ok('committed IP/BitNet/Placement/TableSmall.lean == generator output (small sequencer configuration)',
+       open(os.path.join(HERE, '..', '..', '..', 'IP', 'BitNet', 'Placement', 'TableSmall.lean')).read() == stxt)
     print('SYNTH IMAGE sha256', hashlib.sha256(img).hexdigest(), 'bytes', len(img))
     print('ALL PASS' if not fails else f'{len(fails)} FAILED: {fails}')
     sys.exit(1 if fails else 0)

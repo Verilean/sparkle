@@ -3,7 +3,7 @@ import re
 
 def ident(name): return re.sub(r'[^A-Za-z0-9]+', '_', name).strip('_')
 
-def emit(m, rows, mems, init_end, end, bsram_avail, kv, rope):
+def emit(m, rows, mems, init_end, end, bsram_avail, kv, rope, ns='Table'):
     from memmap import SDRAM_BYTES, BURST_BYTES, ROW_BYTES, BSRAM_BITS
     sd = [r for r in rows if r.region == 'SDRAM']
     o = []
@@ -14,7 +14,7 @@ def emit(m, rows, mems, init_end, end, bsram_avail, kv, rope):
       '  Addresses and sizes are BYTE offsets in the 8 MiB SDRAM; words are 32-bit.  Hardware parameters (burst, row, BSRAM count) are\n'
       '  assumptions stated in notes/bitnet-tang20k/memmap.md.\n-/\n' % (m.d, m.nh, m.layers, m.ffn, m.vocab, m.ctx, kv, rope))
     w('import IP.BitNet.Placement.Check\n')
-    w('namespace Sparkle.IP.BitNet.Placement.Table\nopen Sparkle.IP.BitNet.Placement\n')
+    w('namespace Sparkle.IP.BitNet.Placement.' + ns + '\nopen Sparkle.IP.BitNet.Placement\n')
     w(f'def sdramBytes : Nat := {SDRAM_BYTES}\ndef burstBytes : Nat := {BURST_BYTES}\ndef rowBytes : Nat := {ROW_BYTES}\n'
       f'def bsramBlocksAvail : Nat := {bsram_avail}\ndef bsramBlockBits : Nat := {BSRAM_BITS}\n'
       f'def imageBytes : Nat := {init_end}   -- initialised part [0, imageBytes); KV region (if in SDRAM) follows\ndef endBytes : Nat := {end}\n'
@@ -48,5 +48,5 @@ def emit(m, rows, mems, init_end, end, bsram_avail, kv, rope):
         for nm in ('K', 'Ka', 'V', 'Va'):
             w(f'def kv_{nm}_addr : List Nat := [' + ', '.join(str(by[f'kv.{l}.{nm}'].addr) for l in range(m.layers)) + ']')
         const('kv_K_rowBytes', m.d); const('kv_Ka_rowBytes', 2 * m.nh)
-    w('\nend Sparkle.IP.BitNet.Placement.Table')
+    w('\nend Sparkle.IP.BitNet.Placement.' + ns)
     return '\n'.join(o) + '\n'
