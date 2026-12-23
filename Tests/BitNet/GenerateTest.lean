@@ -153,11 +153,10 @@ def refGapLimit : Nat := defaultParams.refMaxGap
     one per limit-length window) and at least one refresh fell between two read bursts; the trace equals fxref segment by segment
     (count, hash, layer outputs / logits / tokens in full); the tokens are the expected ones. -/
 def accepts (expSegs : Array Seg) (expToks : Array Nat) (expWords : Nat) (r : Run) : Bool :=
-  !r.timedOut && r.done && r.bindViol == 0 && r.sdViols.isEmpty && r.words == expWords
+  r.clean && r.words == expWords
   && r.maxRefGap ≤ refGapLimit && (r.cycles - r.initDone) ≤ (r.refAfterInit + 1) * refGapLimit && 1 ≤ r.refBetweenReads
   && r.segs == expSegs && r.toks == expToks
-  -- drain period after the last token: it ran, and nothing but the legitimate remaining transfers happened in it
-  && 1000 ≤ r.drained && r.extraTok == 0 && r.extraTrace == 0 && r.extraReq == 0
+  -- (`r.clean` includes the drain period after the last token: it ran, and nothing but the legitimate remaining transfers happened in it)
 
 /-- A top that must never be clocked (the run request has to be refused before the first cycle). -/
 def deadDut : GenDut := { step := fun _ _ _ _ _ _ => throw (IO.userError "clocked"), destroy := pure () }
@@ -214,12 +213,29 @@ def runOn (starve : Bool) (img : Array UInt32) (o0 : Opts) : IO Run := do
     on stdout; the generation runs through the SDRAM path on the synthetic configuration.  `bitnet-generate-test --serve [IMAGE_DIR]`. -/
 def serve (idir : String) : IO UInt32 := do
   let img := toU32 (← readWordsFile (idir ++ "/image.txt"))
-  serveOnce fun ids maxNew => do
-    let o : Opts := { nSteps := ids.size - 1 + maxNew, prompt := ids, maxPos := smallCfg.MAXPOS, vocab := smallCfg.V }
-    if let some e := o.check then return .error e
-    let r ← runOn false img o
-    if !(r.done && !r.timedOut && r.sdViols.isEmpty && r.bindViol == 0) then return .error "simulation did not complete cleanly"
-    return .ok (r.toks.extract (ids.size - 1) r.toks.size)
+  serveOnce fun ids maxNew =>
+    generateClean (runOn false img) { nSteps := ids.size - 1 + maxNew, prompt := ids, maxPos := smallCfg.MAXPOS, vocab := smallCfg.V }
+
+/-- Request frame (type 1) with the given maximum new tokens and prompt ids. -/
+def promptFrame (ids : Array Nat) (maxNew : Nat) : ByteArray :=
+  makeFrame 1 0 ((#[maxNew.toUInt8, (maxNew >>> 8).toUInt8] : Array UInt8) ++ ids.foldl (fun a v => a.push v.toUInt8 |>.push (v >>> 8).toUInt8) #[])
+
+/-- The serve path (`serveBytes` + `generateClean`, as `serve`) on a top with an optional injected extra output (kind as `injectDut`,
+    after the `nTok`-th token pulse): reply type (2 GENERATED / 0x7F ERROR / 0 none), reply payload, exit status. -/
+def serveInjected (img : Array UInt32) (ids : Array Nat) (maxNew : Nat) (inj : Option (Nat × Nat)) : IO (Nat × Array UInt8 × UInt32) := do
+  let run := fun (o : Opts) => do
+    let m ← Model.new defaultParams
+    loadImage m img
+    let d0 ← mkDut false
+    let d ← match inj with | some (kind, delay) => injectDut d0 o.nSteps delay kind | none => pure d0
+    let r ← runGen d m o
+    d.destroy
+    return r
+  let (b, code) ← serveBytes (promptFrame ids maxNew) fun ids maxNew =>
+    generateClean run { nSteps := ids.size - 1 + maxNew, prompt := ids, maxPos := smallCfg.MAXPOS, vocab := smallCfg.V }
+  match slipDecode b >>= (·[0]?) >>= parseFrame with
+  | some (t, _, pl) => return (t, pl, code)
+  | none => return (0, #[], code)
 
 def main' (args : List String) : IO UInt32 := do
   if args.headD "" == "--serve" then return (← serve ((args.drop 1).headD "Tests/BitNet/golden/layer_seq_sdram"))
@@ -345,6 +361,21 @@ def main' (args : List String) : IO UInt32 := do
     let seen := (kind == 0 && r.extraTok == 1) || (kind == 1 && r.extraTrace == 1) || (kind == 2 && r.extraReq == 1) || (kind == 3 && r.bindViol != 0) || (kind == 4 && !r.sdViols.isEmpty)
     check s!"detected: {nm}   [extra tok/trace/req {r.extraTok}/{r.extraTrace}/{r.extraReq}, bindViol {r.bindViol}, sdram violations {r.sdViols.size}]" (det && seen)
     if !(det && seen) then fails := fails + 1
+  -- 3b'. serve path: the same clean-run predicate; an extra output after the last token must give ERROR and a non-zero status
+  IO.println "\n-- serve path (serveBytes + generateClean, the code of --serve): clean run replies GENERATED, failing runs reply ERROR / exit 1 --"
+  let sIds := prompt.extract 0 1
+  let (ct, cpl, cc) ← serveInjected img sIds 2 none
+  check s!"serve, clean run: GENERATED (type {ct}), {cpl.size / 2} tokens, exit {cc}" (ct == 2 && cpl.size == 4 && cc == 0)
+  if !(ct == 2 && cpl.size == 4 && cc == 0) then fails := fails + 1
+  let sInjs : List (String × Nat × Nat) :=
+    [ ("extra token pulse after the last token", 0, 40), ("extra trace record after the last token", 1, 40)
+    , ("new sequencer request after the last token", 2, 40), ("binding violation bit", 3, 1500), ("SDRAM protocol violation", 4, 1500) ]
+  for (nm, kind, delay) in sInjs do
+    let (t, pl, code) ← serveInjected img sIds 2 (some (kind, delay))
+    let msg := String.fromUTF8! ⟨pl⟩
+    let okc := t == 0x7F && code == 1 && (msg.splitOn "did not complete cleanly").length > 1
+    check s!"serve, {nm}: ERROR (type {t}), exit {code}   [{msg.take 160}]" okc
+    if !okc then fails := fails + 1
   -- 3c. run-request domain: refused before the first cycle
   IO.println "\n-- run-request domain (refused before any cycle; the same check serves the CLI and --serve) --"
   let okO : Opts := { nSteps := 4, prompt := #[1, 2], maxPos := smallCfg.MAXPOS, vocab := smallCfg.V }

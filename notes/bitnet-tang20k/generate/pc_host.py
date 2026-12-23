@@ -241,6 +241,19 @@ def selftest():
     for bad in (struct.pack('<I', 4) + b'\x00' * 32, struct.pack('<I', 0) + b'\x00' * 28, struct.pack('<I', SDRAM_WORDS - 8) + b'\x00' * 64):
         try: loader_exchange(Board(), T_LOAD, 1, bad, T_LOADED); raise SystemExit('FAIL: bad LOAD accepted')
         except RuntimeError: pass
+    # failure replies: an ERROR frame is a failure whatever the driver's exit status, a non-zero exit is a failure, GENERATED is success
+    import os, tempfile
+    def run_exchange(frame, code):
+        with tempfile.TemporaryDirectory() as d:
+            fp = os.path.join(d, 'frame.bin'); open(fp, 'wb').write(frame)
+            cmd = [sys.executable, '-I', '-c', 'import sys; sys.stdout.buffer.write(open(sys.argv[1],"rb").read()); sys.exit(int(sys.argv[2]))', fp, str(code)]
+            return exchange(cmd, [5, 6], 2)
+    assert run_exchange(make_frame(T_GEN, 0, struct.pack('<2H', 7, 8)), 0) == [7, 8]
+    for fr, code, what in [(make_frame(T_ERR, 0, b'simulation did not complete cleanly'), 1, 'ERROR frame, exit 1'),
+                           (make_frame(T_ERR, 0, b'simulation did not complete cleanly'), 0, 'ERROR frame, exit 0'),
+                           (make_frame(T_GEN, 0, struct.pack('<2H', 7, 8)), 1, 'GENERATED frame, exit 1')]:
+        try: run_exchange(fr, code); raise SystemExit('FAIL: accepted ' + what)
+        except RuntimeError: pass
     print('pc_host selftest: ALL PASS')
 
 def main():
