@@ -84,7 +84,7 @@ def genTop (cfg : SeqCfg) (p : SdramParams)
     let rqA : Signal defaultDomain (BitVec 21) := Signal.mux kDrive (Signal.map (BitVec.extractLsb' 0 21 ·) kAddr) bAddr
     let rqL : Signal defaultDomain (BitVec 22) := Signal.mux kDrive (Signal.map (BitVec.extractLsb' 0 22 ·) kLen) bLen
     let rqS : Signal defaultDomain Bool := Signal.mux kOwns kRRdy bSReady
-    let sdN := sdramTop p (kk 3 cACT) rqV rqW rqA rqL kWV kWD rqS dqIn
+    let sdN := sdramTop p (kk 3 cACT) rqV rqW rqA rqL kWV kWD rqS dqIn (kk 1 0)
     bundle2 seqN (bundle2 sdN (bundle2 bnN kpN))
   bundle2 (Signal.fst (Signal.fst lp)) (bundle2 (Signal.snd (Signal.snd (Signal.snd lp))) (bundle2 (Signal.fst (Signal.snd (Signal.snd lp))) (bundle2 (Signal.fst (Signal.snd lp)) (Signal.snd (Signal.fst lp)))))
 

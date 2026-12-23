@@ -304,7 +304,7 @@ def main' (args : List String) : IO UInt32 := do
   for (nm, o) in [("steps beyond the KV context", ({ nSteps := c.MAXPOS + 1, prompt, maxPos := c.MAXPOS, vocab := c.V } : Opts)), ("zero steps", { nSteps := 0, prompt, maxPos := c.MAXPOS, vocab := c.V })
       , ("token outside the vocabulary", { nSteps := 2, prompt := #[1, c.V], maxPos := c.MAXPOS, vocab := c.V }), ("limits not set", { nSteps := 2, prompt })] do
     let m ← Model.new defaultParams
-    let rf ← try (do let _ ← runGen deadDut m o; pure false) catch e => pure (toString e).startsWith "invalid run request"
+    let rf ← try (do let _ ← runGen deadDut m o; pure false) catch e => pure ((toString e).startsWith "invalid run request")
     check s!"refused: {nm}" (rf && o.checkBase.isSome)
     if !(rf && o.checkBase.isSome) then fails := fails + 1
   let okSteps : Opts := { nSteps := steps, prompt, maxPos := c.MAXPOS, vocab := c.V }
