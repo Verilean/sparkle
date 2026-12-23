@@ -52,11 +52,12 @@ set_option linter.unusedVariables false in
 /-- Geometry (column 8 / bank 2 / row 11 bits, 32-bit data) is fixed in the types of this
 generator; timings, burst length, init counts and refresh come from `SdramParams`.
 `actCmd` is the command driven for ACTIVATE (`kk 3 cACT`); a NOP there is the broken-controller
-negative control. -/
+negative control. `legacyDone` selects the superseded completion condition (negative control only;
+a constant input of the generator, not a port). -/
 def sdramTop (p : SdramParams) (actCmd : Signal defaultDomain (BitVec 3))
     (reqValid : Signal defaultDomain Bool) (reqWriteIn : Signal defaultDomain Bool) (reqAddrIn : Signal defaultDomain (BitVec 21)) (reqLenIn : Signal defaultDomain (BitVec 22))
     (wValid : Signal defaultDomain Bool) (wData : Signal defaultDomain (BitVec 32)) (sReady : Signal defaultDomain Bool) (dqIn : Signal defaultDomain (BitVec 32))
-    : Signal defaultDomain (BitVec 88) :=
+    (legacyDone : Signal defaultDomain (BitVec 1)) : Signal defaultDomain (BitVec 88) :=
   circuit do
     let rSt ← Signal.reg (BitVec.ofNat 3 0)
     let rCtr ← Signal.reg (BitVec.ofNat 16 p.initWait)
@@ -241,7 +242,12 @@ def sdramTop (p : SdramParams) (actCmd : Signal defaultDomain (BitVec 3))
     rOcc <~ (Signal.mux wrEn (Signal.mux pop occ (occ + kk 6 1)) (Signal.mux pop (occ - kk 6 1) occ) : Signal defaultDomain (BitVec 6))
     rRsv <~ (Signal.mux (issueR === kk 1 1) (Signal.mux pop (rsv + kk 6 (p.burstLen - 1)) (rsv + kk 6 p.burstLen))
       (Signal.mux pop (rsv - kk 6 1) rsv) : Signal defaultDomain (BitVec 6))
-    let doneS := (run &&& (reqAct === kk 1 0) &&& isZ 6 rsv &&& isZ 6 occ : Signal defaultDomain Bool)
+    -- done: no request active, no READ issued last cycle whose reservation is not yet in `rsv`,
+    -- no reserved / buffered read word left, no write beats still to take (`wBeat`) or on the DQ pins (`dqOeR`)
+    let doneNew := (run &&& (reqAct === kk 1 0) &&& (issueR === kk 1 0) &&& isZ 6 rsv &&& isZ 6 occ
+      &&& isZ 4 wBeat &&& (dqOeR === kk 1 0) : Signal defaultDomain Bool)
+    let doneOld := (run &&& (reqAct === kk 1 0) &&& isZ 6 rsv &&& isZ 6 occ : Signal defaultDomain Bool)
+    let doneS := Signal.mux (legacyDone === kk 1 1) doneOld doneNew
     return (cmdR ++ (baR ++ (addrR ++ (dqOeR ++ (dqOutR ++
       (b1 reqReadyS ++ (b1 wTake ++ (rdVR ++ (rdLastR ++ (b1 run ++ (b1 sValid ++ (sData ++ b1 doneS))))))))))) : Signal defaultDomain (BitVec 88))
 
@@ -249,16 +255,23 @@ def sdramTop (p : SdramParams) (actCmd : Signal defaultDomain (BitVec 3))
 def sdramTopD (reqValid : Signal defaultDomain Bool) (reqWriteIn : Signal defaultDomain Bool) (reqAddrIn : Signal defaultDomain (BitVec 21))
     (reqLenIn : Signal defaultDomain (BitVec 22)) (wValid : Signal defaultDomain Bool) (wData : Signal defaultDomain (BitVec 32)) (sReady : Signal defaultDomain Bool)
     (dqIn : Signal defaultDomain (BitVec 32)) : Signal defaultDomain (BitVec 88) :=
-  sdramTop defaultParams (kk 3 cACT) reqValid reqWriteIn reqAddrIn reqLenIn wValid wData sReady dqIn
+  sdramTop defaultParams (kk 3 cACT) reqValid reqWriteIn reqAddrIn reqLenIn wValid wData sReady dqIn (kk 1 0)
 
 /-- Negative control: a controller that never issues ACTIVATE (marks the row open and reads). -/
 def sdramTopNoAct (reqValid : Signal defaultDomain Bool) (reqWriteIn : Signal defaultDomain Bool) (reqAddrIn : Signal defaultDomain (BitVec 21))
     (reqLenIn : Signal defaultDomain (BitVec 22)) (wValid : Signal defaultDomain Bool) (wData : Signal defaultDomain (BitVec 32)) (sReady : Signal defaultDomain Bool)
     (dqIn : Signal defaultDomain (BitVec 32)) : Signal defaultDomain (BitVec 88) :=
-  sdramTop defaultParams (kk 3 cNOP) reqValid reqWriteIn reqAddrIn reqLenIn wValid wData sReady dqIn
+  sdramTop defaultParams (kk 3 cNOP) reqValid reqWriteIn reqAddrIn reqLenIn wValid wData sReady dqIn (kk 1 0)
+
+/-- Negative control: the superseded `done` (request inactive, nothing reserved / buffered only). -/
+def sdramTopOldDone (reqValid : Signal defaultDomain Bool) (reqWriteIn : Signal defaultDomain Bool) (reqAddrIn : Signal defaultDomain (BitVec 21))
+    (reqLenIn : Signal defaultDomain (BitVec 22)) (wValid : Signal defaultDomain Bool) (wData : Signal defaultDomain (BitVec 32)) (sReady : Signal defaultDomain Bool)
+    (dqIn : Signal defaultDomain (BitVec 32)) : Signal defaultDomain (BitVec 88) :=
+  sdramTop defaultParams (kk 3 cACT) reqValid reqWriteIn reqAddrIn reqLenIn wValid wData sReady dqIn (kk 1 1)
 
 #synthesizeVerilog sdramTopD
 #sim sdramTopD
 #sim sdramTopNoAct
+#sim sdramTopOldDone
 
 end Sparkle.IP.BitNet.SDRAM

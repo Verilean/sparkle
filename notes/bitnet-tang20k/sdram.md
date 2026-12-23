@@ -2,10 +2,10 @@
 
 Tags: **(assumed)** = a value with no primary source; **(arith)** = arithmetic from assumed values;
 **(simulated)** = measured in the JIT simulation of the controller against the behavioural model
-(`sdram-test`).  Nothing here was run on a board.
+(`sdram-test`).  Timing values stay assumptions.  Nothing here was run on a board.
 
 Files: `IP/BitNet/SDRAM/{Params,Controller,Model}.lean`, tests `Tests/BitNet/Sdram{Bench,Test}.lean`,
-exe `sdram-test` (CI group `bitnet`).
+exe `sdram-test` (CI group `bitnet`).  Controller interface (ports, 88-bit output) is unchanged by the `done` fix; `sdramTop` gained one generator argument `legacyDone` (constant, negative control only), so callers of `sdramTop` pass `(kk 1 0)`.
 
 ## 1. Parameters (`SdramParams`, one structure)
 
@@ -91,8 +91,26 @@ All data is synthetic and seeded (LCG); nothing is read from disk.  All results 
 2. Write then read of seeded data across column, bank and row boundaries (start 248, top of memory,
    deep row, short region; plus odd sub-range reads): stream equals the written data, the model memory
    holds every written word, `rdLast` once per read.
-3. Back-pressure: consumer ready 1/3, seeded 50%, 1/16 of the cycles, and a 1500-cycle full stall: exact
-   data; during the stall no READ is issued after the buffer fills (0 bursts).
+3. Back-pressure: consumer ready 1/3, seeded 50%, 1/16 of the cycles, and a 1500-cycle full stall.  The
+   stall starts 40 cycles after the first READ command (found with a calibration run; the stalled run is
+   identical up to the stall).  Simulated evidence: first READ at cycle 24386, stall [24426, 25926); 5 READ
+   bursts before the stall began, 3 more after it began (last at +16 cycles, none in the remaining 1484);
+   35 words consumed before the stall, 64 words entered the buffer by its end, so occupancy 29 words and
+   free space 3 < one burst (8): the READ credit is exhausted; no word consumed in the stall; 2 REF
+   commands in the stall (refresh continues); READ issue resumes after release; all 4096 words match.
+   (The previous version started the stall about 2200 cycles in, while the 4096-word WRITE was still
+   running, so it did not exercise this; that was a test defect.)
+3b. `done` completion (checked on every cycle, not only at the end): `done` now also requires no READ
+   issued in the previous cycle (`issueR`, whose reservation is not yet in `rsv`), no write beat left
+   to take (`wBeat`) and no DQ beat on the pins (`dqOe` register).  Cases: 1-burst READ (also with a
+   consumer ready 1 of 5), 1-burst WRITE, 8-burst READ, 8-burst WRITE, WRITE then READ with a stalling
+   consumer: `done` is never high while accepted read words are not all consumed or write DQ beats not
+   all driven (0 early cycles), and the first `done` is one cycle after the last stream word / last DQ
+   beat.  Negative control: the superseded condition (a generator constant `legacyDone`, not a port,
+   `sdramTopOldDone`) is detected on the same stimulus: 1-burst READ 1 early cycle, 1-burst WRITE 7
+   early cycles, mixed case detected; an 8-burst READ masks the old glitch (earlier bursts keep `rsv`
+   non-zero) so detection is not required there (reported as a note).  The 24-cycle quiet period of the
+   bench hid the glitch before, which is why the bench now records `done` per cycle.
 4. Acceptance predicate `accept` = exact data, order and count, no violation, no timeout.  Meta-controls
    that must be rejected (all rejected): dropped word, duplicated word, swapped neighbours, extra word,
    missing last word, flipped bit, empty stream, timeout flag, injected violation, rotated order.
