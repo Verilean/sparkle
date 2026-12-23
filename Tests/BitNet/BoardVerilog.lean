@@ -42,7 +42,7 @@ def bitnetMemPath (sqValid : Signal defaultDomain Bool) (sqBase sqLen sqHdr : Si
     let sdValid : Signal defaultDomain Bool := (Signal.map (BitVec.extractLsb' 33 1 ·) sdO === (Signal.pure 1#1 : Signal defaultDomain (BitVec 1)))
     let sdData : Signal defaultDomain (BitVec 32) := Signal.map (BitVec.extractLsb' 1 32 ·) sdO
     let bnN := weightBind sqValid sqBase sqLen sqHdr sqHasHdr sqWReady sdReqReady sdValid sdData
-    let sdN := sdramTop defaultParams (kk 3 cACT) bReqV (Signal.pure false) bAddr bLen (Signal.pure false) (Signal.pure 0#32) bSReady dqIn
+    let sdN := sdramTop defaultParams (kk 3 cACT) bReqV (Signal.pure false) bAddr bLen (Signal.pure false) (Signal.pure 0#32) bSReady dqIn (kk 1 0)
     bundle2 sdN bnN
   bundle2 (Signal.snd lp) (Signal.fst lp)
 
