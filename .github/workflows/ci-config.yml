@@ -35,6 +35,6 @@ jobs:
     - name: Install numpy in a virtualenv (system Python is externally managed)
       run: |
         python3 -m venv "$RUNNER_TEMP/venv"
-        "$RUNNER_TEMP/venv/bin/pip" install numpy
+        "$RUNNER_TEMP/venv/bin/pip" install numpy==2.2.6
     - name: memmap generator, packer and committed table test
       run: '"$RUNNER_TEMP/venv/bin/python" -I notes/bitnet-tang20k/memmap/test_synth.py'
