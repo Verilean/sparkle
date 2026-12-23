@@ -156,31 +156,6 @@ def accepts (expSegs : Array Seg) (expToks : Array Nat) (expWords : Nat) (r : Ru
   -- drain period after the last token: it ran, and nothing but the legitimate remaining transfers happened in it
   && 1000 ≤ r.drained && r.extraTok == 0 && r.extraTrace == 0 && r.extraReq == 0
 
-/-- Collector-level injection: wraps a top so that, `delay` cycles after the `nTok`-th token pulse, one extra output appears
-    (kind 0 token pulse, 1 trace record, 2 new sequencer request, 3 binding violation bit, 4 SDRAM ACTIVATE commands that violate the protocol). -/
-def injectDut (dut : GenDut) (nTok delay kind : Nat) : IO GenDut := do
-  let cnt ← IO.mkRef 0
-  let since ← IO.mkRef (none : Option Nat)
-  return { step := fun st tk sf rs dbg dq => do
-             let out ← dut.step st tk sf rs dbg dq
-             match ← since.get with
-             | some d =>
-               since.set (some (d + 1))
-               let hit := d == delay || (kind == 4 && d == delay + 1)
-               if !hit then return out
-               return match kind with
-                 | 0 => out ||| (1 <<< 60) ||| (7 <<< 44)
-                 | 1 => out ||| (1 <<< 119)
-                 | 2 => out ||| (1 <<< 169)
-                 | 3 => out ||| (1 <<< (283 + 79))
-                 | _ => out - (fld out 280 3) * 2 ^ 280 + 3 * 2 ^ 280
-             | none =>
-               if fld out 60 1 == 1 then
-                 cnt.modify (· + 1)
-                 if (← cnt.get) == nTok then since.set (some 0)
-               return out
-         , destroy := dut.destroy }
-
 /-- A top that must never be clocked (the run request has to be refused before the first cycle). -/
 def deadDut : GenDut := { step := fun _ _ _ _ _ _ => throw (IO.userError "clocked"), destroy := pure () }
 

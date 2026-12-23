@@ -46,6 +46,10 @@ structure SdramParams where
   bankBits : Nat := 2
   rowBits : Nat := 11
   dataBits : Nat := 32
+  /-- Write data path: `false` = legacy (the source supplies `wData` in the cycles where `wReady` is high, and must not stall); `true` = a 16-word write
+      FIFO in front of the data pins: the source pushes with ready/valid (`wValid`, `wReady` = space), a WRITE burst is issued only when a whole burst
+      is already in the FIFO, so the source may stall at any time (back-pressure) and never causes a data underrun on the pins. -/
+  wFifo : Bool := false
   deriving Repr
 
 def defaultParams : SdramParams := {}

@@ -91,35 +91,19 @@ blocks.7.ffn_subln.weight	SDRAM	0x254520	5120	5120	32	160	L7 7	int32 LE
 blocks.7.down.weight	SDRAM	0x255920	102400	102400	32	3200	L7 8	2-bit codes
 final_norm.weight	SDRAM	0x26E920	1280	1280	32	40	after layers	int32 LE
 embed.weight	SDRAM	0x26EE20	327680	327680	32	10240	row at start, scan at end	2-bit codes (tied head); lookup reads one row, head scans all
-kv.0.K	SDRAM	0x2BEE20	81920	81920	32	2560	L0 attention	int8, head-major (head h = bytes 40h..40h+39); token-major, row 320 B
-kv.0.Ka	SDRAM	0x2D2E20	4096	4096	32	128	L0 attention	int16 LE absmax per head, 8 per token; token-major, row 16 B
-kv.0.V	SDRAM	0x2D3E20	81920	81920	32	2560	L0 attention	int8; token-major, row 320 B
-kv.0.Va	SDRAM	0x2E7E20	4096	4096	32	128	L0 attention	int16 LE absmax per head; token-major, row 16 B
-kv.1.K	SDRAM	0x2E8E20	81920	81920	32	2560	L1 attention	int8, head-major (head h = bytes 40h..40h+39); token-major, row 320 B
-kv.1.Ka	SDRAM	0x2FCE20	4096	4096	32	128	L1 attention	int16 LE absmax per head, 8 per token; token-major, row 16 B
-kv.1.V	SDRAM	0x2FDE20	81920	81920	32	2560	L1 attention	int8; token-major, row 320 B
-kv.1.Va	SDRAM	0x311E20	4096	4096	32	128	L1 attention	int16 LE absmax per head; token-major, row 16 B
-kv.2.K	SDRAM	0x312E20	81920	81920	32	2560	L2 attention	int8, head-major (head h = bytes 40h..40h+39); token-major, row 320 B
-kv.2.Ka	SDRAM	0x326E20	4096	4096	32	128	L2 attention	int16 LE absmax per head, 8 per token; token-major, row 16 B
-kv.2.V	SDRAM	0x327E20	81920	81920	32	2560	L2 attention	int8; token-major, row 320 B
-kv.2.Va	SDRAM	0x33BE20	4096	4096	32	128	L2 attention	int16 LE absmax per head; token-major, row 16 B
-kv.3.K	SDRAM	0x33CE20	81920	81920	32	2560	L3 attention	int8, head-major (head h = bytes 40h..40h+39); token-major, row 320 B
-kv.3.Ka	SDRAM	0x350E20	4096	4096	32	128	L3 attention	int16 LE absmax per head, 8 per token; token-major, row 16 B
-kv.3.V	SDRAM	0x351E20	81920	81920	32	2560	L3 attention	int8; token-major, row 320 B
-kv.3.Va	SDRAM	0x365E20	4096	4096	32	128	L3 attention	int16 LE absmax per head; token-major, row 16 B
-kv.4.K	SDRAM	0x366E20	81920	81920	32	2560	L4 attention	int8, head-major (head h = bytes 40h..40h+39); token-major, row 320 B
-kv.4.Ka	SDRAM	0x37AE20	4096	4096	32	128	L4 attention	int16 LE absmax per head, 8 per token; token-major, row 16 B
-kv.4.V	SDRAM	0x37BE20	81920	81920	32	2560	L4 attention	int8; token-major, row 320 B
-kv.4.Va	SDRAM	0x38FE20	4096	4096	32	128	L4 attention	int16 LE absmax per head; token-major, row 16 B
-kv.5.K	SDRAM	0x390E20	81920	81920	32	2560	L5 attention	int8, head-major (head h = bytes 40h..40h+39); token-major, row 320 B
-kv.5.Ka	SDRAM	0x3A4E20	4096	4096	32	128	L5 attention	int16 LE absmax per head, 8 per token; token-major, row 16 B
-kv.5.V	SDRAM	0x3A5E20	81920	81920	32	2560	L5 attention	int8; token-major, row 320 B
-kv.5.Va	SDRAM	0x3B9E20	4096	4096	32	128	L5 attention	int16 LE absmax per head; token-major, row 16 B
-kv.6.K	SDRAM	0x3BAE20	81920	81920	32	2560	L6 attention	int8, head-major (head h = bytes 40h..40h+39); token-major, row 320 B
-kv.6.Ka	SDRAM	0x3CEE20	4096	4096	32	128	L6 attention	int16 LE absmax per head, 8 per token; token-major, row 16 B
-kv.6.V	SDRAM	0x3CFE20	81920	81920	32	2560	L6 attention	int8; token-major, row 320 B
-kv.6.Va	SDRAM	0x3E3E20	4096	4096	32	128	L6 attention	int16 LE absmax per head; token-major, row 16 B
-kv.7.K	SDRAM	0x3E4E20	81920	81920	32	2560	L7 attention	int8, head-major (head h = bytes 40h..40h+39); token-major, row 320 B
-kv.7.Ka	SDRAM	0x3F8E20	4096	4096	32	128	L7 attention	int16 LE absmax per head, 8 per token; token-major, row 16 B
-kv.7.V	SDRAM	0x3F9E20	81920	81920	32	2560	L7 attention	int8; token-major, row 320 B
-kv.7.Va	SDRAM	0x40DE20	4096	4096	32	128	L7 attention	int16 LE absmax per head; token-major, row 16 B
+kv.0.K	SDRAM	0x2BEE20	131072	131072	32	4096	L0 attention	K: [head][pos] rows of 64 B = 40 int8 | u32 scale (int16 absmax, <2^15) | zero padding
+kv.0.V	SDRAM	0x2DEE20	131072	131072	32	4096	L0 attention	V: [head][pos] rows of 64 B = 40 int8 | u32 scale (int16 absmax, <2^15) | zero padding
+kv.1.K	SDRAM	0x2FEE20	131072	131072	32	4096	L1 attention	K: [head][pos] rows of 64 B = 40 int8 | u32 scale (int16 absmax, <2^15) | zero padding
+kv.1.V	SDRAM	0x31EE20	131072	131072	32	4096	L1 attention	V: [head][pos] rows of 64 B = 40 int8 | u32 scale (int16 absmax, <2^15) | zero padding
+kv.2.K	SDRAM	0x33EE20	131072	131072	32	4096	L2 attention	K: [head][pos] rows of 64 B = 40 int8 | u32 scale (int16 absmax, <2^15) | zero padding
+kv.2.V	SDRAM	0x35EE20	131072	131072	32	4096	L2 attention	V: [head][pos] rows of 64 B = 40 int8 | u32 scale (int16 absmax, <2^15) | zero padding
+kv.3.K	SDRAM	0x37EE20	131072	131072	32	4096	L3 attention	K: [head][pos] rows of 64 B = 40 int8 | u32 scale (int16 absmax, <2^15) | zero padding
+kv.3.V	SDRAM	0x39EE20	131072	131072	32	4096	L3 attention	V: [head][pos] rows of 64 B = 40 int8 | u32 scale (int16 absmax, <2^15) | zero padding
+kv.4.K	SDRAM	0x3BEE20	131072	131072	32	4096	L4 attention	K: [head][pos] rows of 64 B = 40 int8 | u32 scale (int16 absmax, <2^15) | zero padding
+kv.4.V	SDRAM	0x3DEE20	131072	131072	32	4096	L4 attention	V: [head][pos] rows of 64 B = 40 int8 | u32 scale (int16 absmax, <2^15) | zero padding
+kv.5.K	SDRAM	0x3FEE20	131072	131072	32	4096	L5 attention	K: [head][pos] rows of 64 B = 40 int8 | u32 scale (int16 absmax, <2^15) | zero padding
+kv.5.V	SDRAM	0x41EE20	131072	131072	32	4096	L5 attention	V: [head][pos] rows of 64 B = 40 int8 | u32 scale (int16 absmax, <2^15) | zero padding
+kv.6.K	SDRAM	0x43EE20	131072	131072	32	4096	L6 attention	K: [head][pos] rows of 64 B = 40 int8 | u32 scale (int16 absmax, <2^15) | zero padding
+kv.6.V	SDRAM	0x45EE20	131072	131072	32	4096	L6 attention	V: [head][pos] rows of 64 B = 40 int8 | u32 scale (int16 absmax, <2^15) | zero padding
+kv.7.K	SDRAM	0x47EE20	131072	131072	32	4096	L7 attention	K: [head][pos] rows of 64 B = 40 int8 | u32 scale (int16 absmax, <2^15) | zero padding
+kv.7.V	SDRAM	0x49EE20	131072	131072	32	4096	L7 attention	V: [head][pos] rows of 64 B = 40 int8 | u32 scale (int16 absmax, <2^15) | zero padding

@@ -27,7 +27,7 @@ def accLin (es : List Entry) (ms : List Mem := mems) : Bool := accepts sdramByte
 
 def find (n : String) : Option Entry := entries.find? (·.name == n)
 
-def expectedCount : Nat := 2 + nLayers * 11 + 2 + nLayers * 4   -- global.scales + rope, per layer 11 (scales, 4 norms, 6 ternary), final_norm + embed, KV 4 per layer
+def expectedCount : Nat := 2 + nLayers * 11 + 2 + nLayers * 2   -- global.scales + rope, per layer 11 (scales, 4 norms, 6 ternary), final_norm + embed, KV 2 per layer (K, V)
 
 def main : IO UInt32 := do
   let mut fails := 0
@@ -58,7 +58,7 @@ def main : IO UInt32 := do
   let overlap := e0.map fun e => if e.name == "blocks.2.k.weight" then { e with addr := e.addr - 32 } else e
   tally := tally ++ [← check "NEG overlap rejected (pairwise)" (!acc overlap)]
   tally := tally ++ [← check "NEG overlap rejected (linear)" (!accLin overlap)]
-  let over := e0.map fun e => if e.name == "kv.7.Va" then { e with addr := sdramBytes - 32 } else e
+  let over := e0.map fun e => if e.name == "kv.7.V" then { e with addr := sdramBytes - 32 } else e
   tally := tally ++ [← check "NEG beyond capacity rejected" (!acc over)]
   let mis := e0.map fun e => if e.name == "blocks.1.o.weight" then { e with addr := e.addr + 4 } else e
   tally := tally ++ [← check "NEG misaligned address rejected" (!acc mis)]

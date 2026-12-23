@@ -51,13 +51,11 @@ configuration (1.3 %) and 2 422 of 5 004 832 for 7 tokens of the real one (0.05 
 until acknowledged, so a request arriving while the previous tail is drained is simply taken later (not an error).  Cost: [sim] about 36 SDRAM requests
 per token (24 sequencer requests + 12 header reads) in the small configuration; request set-up is not overlapped with the previous stream.
 
-**KV cache: stays internal for now (decision).**  The sequencer keeps K/V and their absmax in its own memories (16-bit addressed: `L * MAXPOS * D < 65536`).
-Reason: the KV path needs a write port to the controller (the controller has one, untested with the sequencer), a read pattern per head and
-position (attention reads K prefix and V prefix per head, serial today), and the attention/softmax timing is built on one-cycle on-chip reads.  Moving it is a
-separate step with its own acceptance test.  **It must happen for any real context**: [est, memmap.md] BSRAM has room for about 6 tokens
-of KV (16 free blocks), the placement already reserves `kv.L.{K,Ka,V,Va}` in SDRAM (1.31 MiB at 256 positions), and the SDRAM traffic of the KV at 256 positions is
-1 376 256 bytes read + 5 632 written per token ([est], arithmetic from the table).  The real-configuration runs below use 16 positions of internal cache: that is a
-simulation convenience (the JIT has no block limit), **not a configuration that fits the device**.
+**KV cache: now through the SDRAM** (follow-up branch bitnet/kv-sdram; design, arbitration policy, layout and measurements in `kv-sdram.md`).  The text below this
+point describes the state of the generate branch where the KV cache was internal (16 positions in the real runs, not a configuration that fits the device).  With the SDRAM KV
+path (`kvExt`) the real model ran 40 positions bit-exact vs fxref [sim]: 858 k cycles per token at context 1, 1 153 k at context 40 (about +7.5 k per position, measured; the
+internal build had +5.4 k); KV traffic 8 192 B written per token and t x 8 192 B read, arithmetic [est] 2 097 152 B read at 256 positions (the 1 376 256 / 5 632 figures
+of the first memmap estimate used the old token-major layout).
 
 ## 2. Test (CI group `bitnet`): `lake exe bitnet-generate-test`  [sim]
 

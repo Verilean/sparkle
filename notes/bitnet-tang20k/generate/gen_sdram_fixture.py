@@ -19,7 +19,7 @@ def main():
         sys.argv = ['gen_golden.py', tmp]
         g = runpy.run_path(os.path.join(HERE, '..', 'layerseq', 'gen_golden.py'), run_name='gen_golden')
     fx = g['fx']
-    m = mm.Model(d=80, nh=2, layers=2, ffn=160, vocab=64, ctx=16)
+    m = mm.Model(d=80, nh=2, layers=2, ffn=160, vocab=64, ctx=48)
     rows, init_end, end = mm.build(m); mems = mm.bsram_mems(m)
     res = mm.check(m, rows, mems, init_end, end)
     assert all(x[1] for x in res), [x for x in res if not x[1]]

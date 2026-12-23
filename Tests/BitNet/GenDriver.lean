@@ -8,7 +8,9 @@ import IP.BitNet.SDRAM.Model
   CI test (`GenerateTest.lean`, seeded synthetic configuration) and the local real-configuration run (`GenerateReal.lean`).
 
   Packed output of the top (LSB first): sequencer bundle bits 0..194 (offsets as in `LayerSeqTest`), SDRAM controller bundle at 195
-  (88 bits, offsets as in `SdramBench`), weight-binding bundle at 283 (81 bits, `WeightBind.lean`).
+  (88 bits, offsets as in `SdramBench`), weight-binding bundle at 283 (82 bits, `WeightBind.lean`; status bits 79..80, idle bit 81), KV arbiter bundle at 365
+  (5 bits: ack 0, driveReq 1, owns 2, status 3..4, `KvPort.lean`) and the sequencer's KV port bundle at 370 (87 bits: status 0..2, wData 3..34, wValid 35, rReady 36,
+  len 37..60, addr 61..84, write 85, reqValid 86; `layerSeqKV`).
 -/
 
 open Sparkle.IP.BitNet.SDRAM
@@ -47,6 +49,8 @@ structure Opts where
   settle : Nat := 8
   /-- print a progress line per token -/
   verbose : Bool := false
+  /-- called when token `i` (0-based) has been produced, with the SDRAM model (test hook: corrupt memory) -/
+  afterToken : Nat → Model → IO Unit := fun _ _ => pure ()
   /-- KV positions of the build and vocabulary size: REQUIRED (0 = unset, rejected by `Opts.check`) -/
   maxPos : Nat := 0
   vocab : Nat := 0
@@ -94,6 +98,15 @@ structure Run where
   maxRefGap : Nat := 0
   requests : Nat := 0
   logitHash : Array Nat := #[]
+  /-- KV port: requests accepted (all / writes), words pushed to the write FIFO, words read, OR of the sequencer's and the arbiter's status bits -/
+  kvReqs : Nat := 0
+  kvWrReqs : Nat := 0
+  kvWrWords : Nat := 0
+  kvRdWords : Nat := 0
+  kvStat : Nat := 0
+  arbStat : Nat := 0
+  /-- the packed output word of the last simulated cycle (for stall diagnosis) -/
+  lastOut : Nat := 0
   /-- observed after the last token (drain period): extra token pulses, extra trace records, new requests -/
   extraTok : Nat := 0
   extraTrace : Nat := 0
@@ -154,6 +167,13 @@ def runGen (dut : GenDut) (m : Model) (o : Opts) : IO Run := do
     let bn := fld out 283 81
     r := { r with bindViol := r.bindViol ||| fld bn 79 2 }
     if fld bn 32 1 == 1 && fld out 120 1 == 1 then r := { r with words := r.words + 1 }
+    -- KV port (sequencer bundle at 370) and arbiter (at 365)
+    let arb := fld out 365 5
+    if fld arb 0 1 == 1 then
+      r := { r with kvReqs := r.kvReqs + 1, kvWrReqs := r.kvWrReqs + (if fld out 455 1 == 1 then 1 else 0) }
+    if fld out 405 1 == 1 && fld sd 37 1 == 1 then r := { r with kvWrWords := r.kvWrWords + 1 }
+    if fld out 406 1 == 1 && fld sd 33 1 == 1 && fld arb 2 1 == 1 then r := { r with kvRdWords := r.kvRdWords + 1 }
+    r := { r with kvStat := r.kvStat ||| fld out 370 3, arbStat := r.arbStat ||| fld arb 3 2 }
     let rq := fld out 169 1 == 1
     if rq && !prevReq then
       r := { r with requests := r.requests + 1 }
@@ -183,9 +203,11 @@ def runGen (dut : GenDut) (m : Model) (o : Opts) : IO Run := do
     if fld out 60 1 == 1 && draining then r := { r with extraTok := r.extraTok + 1 }
     else if fld out 60 1 == 1 then
       r := { r with toks := r.toks.push (fld out 44 16), tokCycles := r.tokCycles.push (t - startCyc) }
+      o.afterToken tokCount m
       tokCount := tokCount + 1
       running := false; stepIdx := stepIdx + 1; nextStart := t + 3
       if o.verbose then IO.println s!"    token {stepIdx - 1}: out {fld out 44 16}, {t - startCyc} cycles (at cycle {t})"
+    r := { r with lastOut := out }
     t := t + 1
   if let some s := cur then r := { r with segs := r.segs.push s }
   let st ← m.st.get
@@ -331,5 +353,30 @@ def serveOnce (generate : Array Nat → Nat → IO (Except String (Array Nat))) 
   match ← generate ids maxNew with
   | .error e => reply 0x7F seq e.toUTF8.toList.toArray; return 1
   | .ok g => reply 2 seq (g.foldl (fun a v => a.push v.toUInt8 |>.push (v >>> 8).toUInt8) #[]); return 0
+
+/-- Collector-level injection: wraps a top so that, `delay` cycles after the `nTok`-th token pulse, one extra output appears
+    (kind 0 token pulse, 1 trace record, 2 new sequencer request, 3 binding violation bit, 4 SDRAM ACTIVATE commands that violate the protocol). -/
+def injectDut (dut : GenDut) (nTok delay kind : Nat) : IO GenDut := do
+  let cnt ← IO.mkRef 0
+  let since ← IO.mkRef (none : Option Nat)
+  return { step := fun st tk sf rs dbg dq => do
+             let out ← dut.step st tk sf rs dbg dq
+             match ← since.get with
+             | some d =>
+               since.set (some (d + 1))
+               let hit := d == delay || (kind == 4 && d == delay + 1)
+               if !hit then return out
+               return match kind with
+                 | 0 => out ||| (1 <<< 60) ||| (7 <<< 44)
+                 | 1 => out ||| (1 <<< 119)
+                 | 2 => out ||| (1 <<< 169)
+                 | 3 => out ||| (1 <<< (283 + 79))
+                 | _ => out - (fld out 280 3) * 2 ^ 280 + 3 * 2 ^ 280
+             | none =>
+               if fld out 60 1 == 1 then
+                 cnt.modify (· + 1)
+                 if (← cnt.get) == nTok then since.set (some 0)
+               return out
+         , destroy := dut.destroy }
 
 end Tests.BitNet.Gen

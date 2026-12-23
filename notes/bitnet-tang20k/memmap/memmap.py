@@ -40,6 +40,8 @@ class Model:
         s.hd = d // nh; s.half = s.hd // 2; s.c = fcfg or rec_cfg()
         assert d % nh == 0 and s.hd % 2 == 0 and d % 16 == 0 and ffn % 16 == 0   # K % 16 == 0: TiledLinear packing (16 weights / word)
         assert ctx <= s.c.MAXPOS or fcfg is not None
+        assert s.hd % 4 == 0 and s.hd // 4 + 1 <= 16    # the KV row is HD int8 + one 32-bit scale word inside a 16-word row
+        s.kvrow = pad(s.hd + 4)                          # bytes of one KV row (64 for HD 40): burst aligned so an append is a plain burst write
 
 # ---------------------------------------------------------------- tensor list
 def ternary_shapes(m):
@@ -99,11 +101,14 @@ def build(m, kv='sdram', rope='sdram'):
     sd('embed.weight', 'ternary', m.vocab * m.d // 4, (m.vocab, m.d), '2-bit codes (tied head); lookup reads one row, head scans all', ['embed.weight'], 'row at start, scan at end', None)
     init_end = cur
     if kv == 'sdram':
+        # KV rows are written one per (layer, head, position) with a burst-granular SDRAM write (no byte mask): a row is KVROW bytes =
+        # the head's HD int8 values, then the 32-bit scale word (int16 absmax, zero extended), zero padding to a burst multiple.
+        # Array order inside a layer: [head][position][row], so one head's prefix 0..t-1 is ONE contiguous read of t * KVROW bytes.
         for l in range(m.layers):
-            for nm, w, fmt in (('K', m.d, 'int8, head-major (head h = bytes 40h..40h+39)'), ('Ka', 2 * m.nh, f'int16 LE absmax per head, {m.nh} per token'),
-                               ('V', m.d, 'int8'), ('Va', 2 * m.nh, 'int16 LE absmax per head')):
-                r = Row(name=f'kv.{l}.{nm}', kind='kv', region='SDRAM', addr=cur, payload=m.ctx * w, bytes=pad(m.ctx * w), align=BURST_BYTES, shape=(m.ctx, w),
-                        fmt=fmt + f'; token-major, row {w} B', covers=[], order=f'L{l} attention', layer=l, init=False, row_bytes=w)
+            for nm, fmt in (('K', 'K'), ('V', 'V')):
+                r = Row(name=f'kv.{l}.{nm}', kind='kv', region='SDRAM', addr=cur, payload=m.nh * m.ctx * m.kvrow, bytes=pad(m.nh * m.ctx * m.kvrow), align=BURST_BYTES,
+                        shape=(m.nh, m.ctx, m.kvrow), fmt=f'{fmt}: [head][pos] rows of {m.kvrow} B = {m.hd} int8 | u32 scale (int16 absmax, <2^15) | zero padding',
+                        covers=[], order=f'L{l} attention', layer=l, init=False, row_bytes=m.kvrow)
                 r['bursts'] = r.bytes // BURST_BYTES; rows.append(r); cur += r.bytes
     return rows, init_end, cur
 
@@ -116,15 +121,21 @@ def bsram_mems(m, kv='sdram', rope='sdram'):
     mem('xq', F, c.AB, 'arch', 'int8 BitLinear input buffer = TiledLinear actData port (K <= ffn)')
     mem('h', F, c.HW, 'arch', 'RMSNorm output (HW bits), up to ffn_subln length')
     for n in 'qkv': mem(n, D, c.QKW, 'arch', f'{n} projection output (QKW bits)')
-    mem('kq_new', D, c.KVB, 'arch', 'quantised new K (int8) staging for the KV write')
-    mem('vq_new', D, c.KVB, 'arch', 'quantised new V (int8) staging for the KV write')
+    mem('kq_new', D // 4, 32, 'arch', 'quantised new K (int8) staging for the KV write: 4 byte lanes x D/4 words (read as one 32-bit word)')
+    mem('vq_new', D // 4, 32, 'arch', 'quantised new V (int8) staging for the KV write: 4 byte lanes x D/4 words')
+    mem('kqa_new', m.nh, c.QKW, 'arch', 'absmax of the new K per head (15 bit), for the KV row scale word')
+    mem('vqa_new', m.nh, c.QKW, 'arch', 'absmax of the new V per head (15 bit)')
+    mem('kv_head_K', m.ctx * m.hd // 4, 32, 'arch', 'K prefix of the head being attended: int8 packed 4 per word, loaded from SDRAM before the head starts (the only KV copy on chip)')
+    mem('kv_head_V', m.ctx * m.hd // 4, 32, 'arch', 'V prefix of the head being attended (same)')
+    mem('kv_head_Ka', m.ctx, c.QKW, 'arch', 'K absmax per position of the head being attended (15 bit)')
+    mem('kv_head_Va', m.ctx, c.QKW, 'arch', 'V absmax per position of the head being attended (15 bit)')
+    mem('kv_write_fifo', 16, 32, 'arch', 'SDRAM controller write FIFO (two bursts)')
     mem('qq', D, c.QB, 'arch', 'quantised q (int8) for the score dot product')
     mem('attn_y', D, c.YW, 'arch', 'attention output (YW bits)')
     mem('ffn_act', F, c.U2W, 'arch', 'up output u, overwritten in place by relu^2 u2 (U2W >= UW)')
     mem('norm_w_stage', 2 * F, c.WF + 7, 'arch', 'ping-pong staging of the norm weight vector being used / prefetched (19 bit), 2 x ffn')
     mem('weight_fifo', 512, 32, 'arch', 'SDRAM stream reader FIFO (512 words = 64 bursts)')
     mem('rope_row', 2 * m.half, c.CB + 2, 'arch', 'cos/sin of the current position (loaded once per token)')
-    mem('kv_stream_k', 64, 8, 'arch', 'stage for streamed K/V bursts (small)')
     mem('rmsnorm_buf_attn_ffn_final', 2048, c.XW, 'unit', 'RmsNorm.lean internal buffer, declared 2048 x inW (inW 19), instance for attn/ffn/final (D=320)')
     mem('rmsnorm_buf_subln', 2048, c.YW, 'unit', 'RmsNorm.lean internal buffer, subln (inW 16)')
     mem('rmsnorm_buf_ffn_subln', 2048, c.U2W, 'unit', 'RmsNorm.lean internal buffer, ffn_subln (inW 19, D=1280)')
@@ -209,11 +220,13 @@ def per_token(m, rows, t):
     if 'rope' in by: R('rope', bursts_range(by['rope'].addr, by['rope'].row_bytes))
     kvb = 0
     for l in range(m.layers):
-        for nm, w in (('K', m.d), ('V', m.d), ('Ka', 2 * m.nh), ('Va', 2 * m.nh)):
+        for nm in ('K', 'V'):
             r = by.get(f'kv.{l}.{nm}')
             if r is None: continue
-            R('kv read', bursts_range(r.addr, t * w))                       # prefix 0..t-1
-            wr += bursts_range(r.addr + (t - 1) * w, w) * BURST_BYTES       # new row (worst case: whole touched bursts)
+            for h in range(m.nh):
+                base = r.addr + h * m.ctx * m.kvrow
+                R('kv read', bursts_range(base, t * m.kvrow))                        # prefix 0..t-1 of head h (one contiguous read)
+                wr += bursts_range(base + (t - 1) * m.kvrow, m.kvrow) * BURST_BYTES  # the new row (burst aligned: exactly kvrow bytes)
     return dict(read=rd, write=wr, parts=parts)
 
 # ---------------------------------------------------------------- image
@@ -290,7 +303,7 @@ def ctx_limits(m, kv_blocks_free, fixed_sdram_end):
     """Largest context from the KV budgets (arithmetic).  SDRAM: bytes per token over all layers, rows padded per array."""
     best_sd = 0
     for ctx in range(1, 4096):
-        need = sum(pad(ctx * w) for _ in range(m.layers) for w in (m.d, m.d, 2 * m.nh, 2 * m.nh))
+        need = m.layers * 2 * pad(m.nh * ctx * m.kvrow)
         if fixed_sdram_end + need <= SDRAM_BYTES: best_sd = ctx
         else: break
     # BSRAM: (a) one memory per array (4 per layer, each occupies whole blocks) and (b) ideal packing of all KV bits into free blocks (upper bound)
@@ -333,12 +346,12 @@ def main():
     ap.add_argument('--tsv', action='store_true')
     ap.add_argument('--out', default=None, help='pack: also write the byte image to this path (keep it OUTSIDE the source tree)')
     ap.add_argument('--bsram-blocks', type=positive, default=BSRAM_BLOCKS)
-    ap.add_argument('--cfg', default='real', choices=['real', 'small'], help='small = the seeded synthetic configuration of the layer sequencer test (d 80, 2 heads, 2 layers, ffn 160, vocab 64, ctx 16)')
+    ap.add_argument('--cfg', default='real', choices=['real', 'small'], help='small = the seeded synthetic configuration of the layer sequencer test (d 80, 2 heads, 2 layers, ffn 160, vocab 64, ctx 48)')
     ap.add_argument('--ns', default='Table', help='Lean namespace suffix of the emitted table (Sparkle.IP.BitNet.Placement.<ns>)')
     ap.add_argument('--inject-fault', choices=sorted(FAULTS), help='negative controls only: corrupt the placement before the checks')
     a = ap.parse_args()
     if a.cmd == 'pack' and not a.model: ap.error('pack needs MODEL_PACKED_BIN')
-    m = Model(d=80, nh=2, layers=2, ffn=160, vocab=64, ctx=16) if a.cfg == 'small' else Model(ctx=a.ctx)
+    m = Model(d=80, nh=2, layers=2, ffn=160, vocab=64, ctx=48) if a.cfg == 'small' else Model(ctx=a.ctx)
     rows, init_end, end = build(m, a.kv, a.rope); mems = bsram_mems(m, a.kv, a.rope)
     if a.inject_fault: FAULTS[a.inject_fault](rows)
     res = check(m, rows, mems, init_end, end, a.bsram_blocks)

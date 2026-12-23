@@ -34,6 +34,9 @@ structure Placed where
   ffnSubln : Nat
   down : Nat
   scales : Nat       -- 6 words: q k v o up down
+  kvK : Nat := 0     -- layer-0 K array (word address): [head][pos] rows of 16 words, see `memmap.py` (KV rows)
+  kvV : Nat := 0
+  kvStride : Nat := 0   -- words between the K arrays of consecutive layers
   deriving Repr
 
 structure SeqCfg where
@@ -47,9 +50,15 @@ structure SeqCfg where
   epsF : Nat       -- idem FFN-wide
   cs : Nat         -- score multiplier CS of fxref (round(2^34 / (127*127*sqrt(HD))))
   placed : Option Placed := none   -- some: request addresses from a placement table (see `Placed`)
+  kvExt : Bool := false            -- true: the KV cache lives in SDRAM (rows through the KV port, `Placed.kvK/kvV`), head buffers on chip; false: sequencer-internal KV memories
   deriving Repr
 
 def SeqCfg.HD (c : SeqCfg) : Nat := c.D / c.NH
+/-- Words of one KV row in SDRAM (HD/4 data words, one scale word, zero padding; two bursts). -/
+def kvRowWords : Nat := 16
+def SeqCfg.kvK (c : SeqCfg) : Nat := match c.placed with | some p => p.kvK | none => 0
+def SeqCfg.kvV (c : SeqCfg) : Nat := match c.placed with | some p => p.kvV | none => 0
+def SeqCfg.kvStrideL (c : SeqCfg) : Nat := match c.placed with | some p => p.kvStride | none => 0
 def mat (n k : Nat) : Nat := 1 + n * k / 16
 
 /-- Layout of one layer (offsets in words from the layer start). -/
