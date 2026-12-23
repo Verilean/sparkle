@@ -17,7 +17,7 @@ def rowBytes : Nat := 1024
 def bsramBlocksAvail : Nat := 46
 def bsramBlockBits : Nat := 18432
 def imageBytes : Nat := 2879008   -- initialised part [0, imageBytes); KV region (if in SDRAM) follows
-def endBytes : Nat := 4255264
+def endBytes : Nat := 4976160
 def dModel : Nat := 320
 def nHeads : Nat := 8
 def nLayers : Nat := 8
@@ -119,38 +119,22 @@ def entries : List Entry := [
   { name := "blocks.7.down.weight", addr := 2447648, bytes := 102400, payload := 102400 },
   { name := "final_norm.weight", addr := 2550048, bytes := 1280, payload := 1280 },
   { name := "embed.weight", addr := 2551328, bytes := 327680, payload := 327680 },
-  { name := "kv.0.K", addr := 2879008, bytes := 81920, payload := 81920 },
-  { name := "kv.0.Ka", addr := 2960928, bytes := 4096, payload := 4096 },
-  { name := "kv.0.V", addr := 2965024, bytes := 81920, payload := 81920 },
-  { name := "kv.0.Va", addr := 3046944, bytes := 4096, payload := 4096 },
-  { name := "kv.1.K", addr := 3051040, bytes := 81920, payload := 81920 },
-  { name := "kv.1.Ka", addr := 3132960, bytes := 4096, payload := 4096 },
-  { name := "kv.1.V", addr := 3137056, bytes := 81920, payload := 81920 },
-  { name := "kv.1.Va", addr := 3218976, bytes := 4096, payload := 4096 },
-  { name := "kv.2.K", addr := 3223072, bytes := 81920, payload := 81920 },
-  { name := "kv.2.Ka", addr := 3304992, bytes := 4096, payload := 4096 },
-  { name := "kv.2.V", addr := 3309088, bytes := 81920, payload := 81920 },
-  { name := "kv.2.Va", addr := 3391008, bytes := 4096, payload := 4096 },
-  { name := "kv.3.K", addr := 3395104, bytes := 81920, payload := 81920 },
-  { name := "kv.3.Ka", addr := 3477024, bytes := 4096, payload := 4096 },
-  { name := "kv.3.V", addr := 3481120, bytes := 81920, payload := 81920 },
-  { name := "kv.3.Va", addr := 3563040, bytes := 4096, payload := 4096 },
-  { name := "kv.4.K", addr := 3567136, bytes := 81920, payload := 81920 },
-  { name := "kv.4.Ka", addr := 3649056, bytes := 4096, payload := 4096 },
-  { name := "kv.4.V", addr := 3653152, bytes := 81920, payload := 81920 },
-  { name := "kv.4.Va", addr := 3735072, bytes := 4096, payload := 4096 },
-  { name := "kv.5.K", addr := 3739168, bytes := 81920, payload := 81920 },
-  { name := "kv.5.Ka", addr := 3821088, bytes := 4096, payload := 4096 },
-  { name := "kv.5.V", addr := 3825184, bytes := 81920, payload := 81920 },
-  { name := "kv.5.Va", addr := 3907104, bytes := 4096, payload := 4096 },
-  { name := "kv.6.K", addr := 3911200, bytes := 81920, payload := 81920 },
-  { name := "kv.6.Ka", addr := 3993120, bytes := 4096, payload := 4096 },
-  { name := "kv.6.V", addr := 3997216, bytes := 81920, payload := 81920 },
-  { name := "kv.6.Va", addr := 4079136, bytes := 4096, payload := 4096 },
-  { name := "kv.7.K", addr := 4083232, bytes := 81920, payload := 81920 },
-  { name := "kv.7.Ka", addr := 4165152, bytes := 4096, payload := 4096 },
-  { name := "kv.7.V", addr := 4169248, bytes := 81920, payload := 81920 },
-  { name := "kv.7.Va", addr := 4251168, bytes := 4096, payload := 4096 }
+  { name := "kv.0.K", addr := 2879008, bytes := 131072, payload := 131072 },
+  { name := "kv.0.V", addr := 3010080, bytes := 131072, payload := 131072 },
+  { name := "kv.1.K", addr := 3141152, bytes := 131072, payload := 131072 },
+  { name := "kv.1.V", addr := 3272224, bytes := 131072, payload := 131072 },
+  { name := "kv.2.K", addr := 3403296, bytes := 131072, payload := 131072 },
+  { name := "kv.2.V", addr := 3534368, bytes := 131072, payload := 131072 },
+  { name := "kv.3.K", addr := 3665440, bytes := 131072, payload := 131072 },
+  { name := "kv.3.V", addr := 3796512, bytes := 131072, payload := 131072 },
+  { name := "kv.4.K", addr := 3927584, bytes := 131072, payload := 131072 },
+  { name := "kv.4.V", addr := 4058656, bytes := 131072, payload := 131072 },
+  { name := "kv.5.K", addr := 4189728, bytes := 131072, payload := 131072 },
+  { name := "kv.5.V", addr := 4320800, bytes := 131072, payload := 131072 },
+  { name := "kv.6.K", addr := 4451872, bytes := 131072, payload := 131072 },
+  { name := "kv.6.V", addr := 4582944, bytes := 131072, payload := 131072 },
+  { name := "kv.7.K", addr := 4714016, bytes := 131072, payload := 131072 },
+  { name := "kv.7.V", addr := 4845088, bytes := 131072, payload := 131072 }
 ]
 
 /-- BSRAM / small memories: depth, width (bits), BSRAM blocks needed (0 = distributed RAM). -/
@@ -161,15 +145,21 @@ def mems : List Mem := [
   { name := "q", depth := 320, width := 15, blocks := 1 },
   { name := "k", depth := 320, width := 15, blocks := 1 },
   { name := "v", depth := 320, width := 15, blocks := 1 },
-  { name := "kq_new", depth := 320, width := 8, blocks := 1 },
-  { name := "vq_new", depth := 320, width := 8, blocks := 1 },
+  { name := "kq_new", depth := 80, width := 32, blocks := 1 },
+  { name := "vq_new", depth := 80, width := 32, blocks := 1 },
+  { name := "kqa_new", depth := 8, width := 15, blocks := 0 },
+  { name := "vqa_new", depth := 8, width := 15, blocks := 0 },
+  { name := "kv_head_K", depth := 2560, width := 32, blocks := 5 },
+  { name := "kv_head_V", depth := 2560, width := 32, blocks := 5 },
+  { name := "kv_head_Ka", depth := 256, width := 15, blocks := 1 },
+  { name := "kv_head_Va", depth := 256, width := 15, blocks := 1 },
+  { name := "kv_write_fifo", depth := 16, width := 32, blocks := 0 },
   { name := "qq", depth := 320, width := 8, blocks := 1 },
   { name := "attn_y", depth := 320, width := 16, blocks := 1 },
   { name := "ffn_act", depth := 1280, width := 19, blocks := 3 },
   { name := "norm_w_stage", depth := 2560, width := 19, blocks := 5 },
   { name := "weight_fifo", depth := 512, width := 32, blocks := 1 },
   { name := "rope_row", depth := 40, width := 14, blocks := 0 },
-  { name := "kv_stream_k", depth := 64, width := 8, blocks := 0 },
   { name := "rmsnorm_buf_attn_ffn_final", depth := 2048, width := 19, blocks := 3 },
   { name := "rmsnorm_buf_subln", depth := 2048, width := 16, blocks := 2 },
   { name := "rmsnorm_buf_ffn_subln", depth := 2048, width := 19, blocks := 3 },
@@ -206,11 +196,10 @@ def layer_v_words : Nat := 6400
 def layer_o_words : Nat := 6400
 def layer_up_words : Nat := 25600
 def layer_down_words : Nat := 25600
-def kv_K_addr : List Nat := [2879008, 3051040, 3223072, 3395104, 3567136, 3739168, 3911200, 4083232]
-def kv_Ka_addr : List Nat := [2960928, 3132960, 3304992, 3477024, 3649056, 3821088, 3993120, 4165152]
-def kv_V_addr : List Nat := [2965024, 3137056, 3309088, 3481120, 3653152, 3825184, 3997216, 4169248]
-def kv_Va_addr : List Nat := [3046944, 3218976, 3391008, 3563040, 3735072, 3907104, 4079136, 4251168]
-def kv_K_rowBytes : Nat := 320
-def kv_Ka_rowBytes : Nat := 16
+def kv_K_addr : List Nat := [2879008, 3141152, 3403296, 3665440, 3927584, 4189728, 4451872, 4714016]
+def kv_V_addr : List Nat := [3010080, 3272224, 3534368, 3796512, 4058656, 4320800, 4582944, 4845088]
+def kv_rowBytes : Nat := 64
+def kv_ctx : Nat := 256
+def kv_heads : Nat := 8
 
 end Sparkle.IP.BitNet.Placement.Table

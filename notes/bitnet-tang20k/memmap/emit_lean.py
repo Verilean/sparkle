@@ -45,8 +45,8 @@ def emit(m, rows, mems, init_end, end, bsram_avail, kv, rope, ns='Table'):
     for nm in ('q', 'k', 'v', 'o', 'up', 'down'):
         r = by[f'blocks.0.{nm}.weight']; const(f'layer_{nm}_words', r.payload // 4)
     if kv == 'sdram':
-        for nm in ('K', 'Ka', 'V', 'Va'):
+        for nm in ('K', 'V'):
             w(f'def kv_{nm}_addr : List Nat := [' + ', '.join(str(by[f'kv.{l}.{nm}'].addr) for l in range(m.layers)) + ']')
-        const('kv_K_rowBytes', m.d); const('kv_Ka_rowBytes', 2 * m.nh)
+        const('kv_rowBytes', m.kvrow); const('kv_ctx', m.ctx); const('kv_heads', m.nh)
     w('\nend Sparkle.IP.BitNet.Placement.' + ns)
     return '\n'.join(o) + '\n'
