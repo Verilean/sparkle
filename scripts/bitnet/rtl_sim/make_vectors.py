@@ -56,7 +56,7 @@ cases.append(("odd payload length", slip(raw_frame(1, 5, struct.pack('<HHH', 3, 
 cases.append(("max_new 0", prompt(P, 1, 6)[:0] + slip(raw_frame(1, 6, struct.pack('<HHHH', 0, 5, 17, 33))), err_resp(6, E1)))
 cases.append(("id 64 outside the vocabulary", slip(raw_frame(1, 7, struct.pack('<HHHH', 2, 5, 64, 33))), err_resp(7, E2)))
 cases.append((f"3 ids + max_new {MAXP - 1} = {MAXP + 1} positions > {MAXP}", prompt(P, MAXP - 1, 8), err_resp(8, E3)))
-cases.append(("17 ids (more than the id buffer)", slip(raw_frame(1, 10, struct.pack('<H', 1) + b''.join(struct.pack('<H', i) for i in range(17)))), err_resp(10, E3)))
+cases.append((f"{MAXP + 1} ids (more than the id buffer of {MAXP})", slip(raw_frame(1, 10, struct.pack('<H', 1) + b''.join(struct.pack('<H', i) for i in range(MAXP + 1)))), err_resp(10, E3)))
 cases.append(("length field larger than the bytes sent", slip(raw_frame(1, 11, struct.pack('<HHHH', 2, 5, 17, 33), n=40)), err_resp(11, E0)))
 cases.append(("malformed escape (DB 41)", bytes([0xC0, 1, 12, 0xDB, 0x41, 4, 0, 0, 0, 0xC0]), err_resp(12, E0)))
 cases.append(("END END (empty frame) is skipped, then a good request", bytes([0xC0, 0xC0]) + prompt(P, 2, 13), gen_resp(13, GEN[:2])))

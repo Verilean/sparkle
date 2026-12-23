@@ -28,6 +28,7 @@ module bitnet_link #(
     output reg ld_sel, output reg ld_req_v, output reg ld_write, output [20:0] ld_addr, output [21:0] ld_len, output [31:0] ld_wdata, output ld_wvalid, output reg ld_sready,
     input ld_req_ready, input ld_wtake, input ld_svalid, input [31:0] ld_sdata, input ld_done
 );
+    localparam IW = $clog2(MAXPOS);    // index width of the id / generated-token memories (all MAXPOS entries are used)
     localparam [31:0] CRC_RESIDUE = 32'hDEBB20E3;   // CRC register after a message followed by its own CRC (little-endian)
     function [31:0] crc32w(input [31:0] c, input [31:0] w);   // CRC-32 register update with a little-endian 32-bit word
         begin crc32w = crc8(crc8(crc8(crc8(c, w[7:0]), w[15:8]), w[23:16]), w[31:24]); end
@@ -45,7 +46,7 @@ module bitnet_link #(
     reg [15:0] nids;
     reg working;                                 // a request is being served: RX ignored
     // loader frames: address, word count, 32-word buffer in four byte lanes (LOAD data in, READBACK data out)
-    reg [31:0] laddr, lnw; reg [7:0] lane0 [0:31], lane1 [0:31], lane2 [0:31], lane3 [0:31];
+    reg [31:0] laddr, lnw; 
     wire is_ld = (ctype == 8'h10), is_ck = (ctype == 8'h12), is_rb = (ctype == 8'h14);
     reg [2:0] lst;  localparam L_IDLE = 0, L_REQ = 1, L_WR = 2, L_RD = 3, L_FIN = 4;   // loader sequence
     reg [1:0] ltype;                             // 0 LOAD, 1 CHECK, 2 READBACK (the request being served)
@@ -91,16 +92,14 @@ module bitnet_link #(
         default: mchar = m3[8*(42 - gi[5:0]) +: 8];
     endcase
     wire [15:0] tk_idx = gi >> 1;
-    wire [15:0] tk_word = gtok[tk_idx[3:0]];
+    wire [15:0] tk_word = gtok[tk_idx[IW-1:0]];
     wire tk_have = (tk_idx < wrp);
     // loader response payload byte for index gi (see the frame table at the top)
     wire [15:0] gq = gi - 16'd4;
     reg [7:0] lbyte;
     always @* begin
         if (gi < 16'd4) lbyte = laddr[{gi[1:0], 3'b000} +: 8];
-        else if (ltype == 2'd2) case (gq[1:0])
-            2'd0: lbyte = lane0[gq[6:2]]; 2'd1: lbyte = lane1[gq[6:2]]; 2'd2: lbyte = lane2[gq[6:2]]; default: lbyte = lane3[gq[6:2]];
-        endcase
+        else if (ltype == 2'd2) lbyte = lane_rd[{gq[1:0], 3'b000} +: 8];
         else if (gi < 16'd8) lbyte = lnw[{gi[1:0], 3'b000} +: 8];
         else lbyte = ~lcrc >> {gi[1:0], 3'b000};
     end
@@ -112,8 +111,24 @@ module bitnet_link #(
     wire ld_range_ok = (laddr[31:21] == 11'd0) & (is_ld | (lnw[31:22] == 10'd0)) & (lend <= 32'h200000);
     assign ld_addr = laddr[20:0];
     assign ld_len = lnw[21:0];
-    wire [4:0] widx = lcnt[4:0];
-    assign ld_wdata = {lane3[widx], lane2[widx], lane1[widx], lane0[widx]};
+    // the 32-word frame buffer: 16 RAM16SDP4 (asynchronous read, synchronous write) instead of 1,024 flip-flops with 32:1 read multiplexers
+    // (integration.md section 4: the flip-flop version cost about 2,900 LUT4 and kept the board top from fitting).  One write port (LOAD data byte from the
+    // UART, or the word read back from the SDRAM) and one read port (the word of the burst being written, or the word of the READBACK response).
+    wire lane_rx_we = dvalid & in_payload & (ctype != 8'h01) & ~(p < 16'd4) & is_ld & (q < 16'd128);
+    wire lane_sd_we = (lst == L_RD) & ld_svalid & (ltype != 2'd1);
+    wire [4:0] lane_wa = lane_sd_we ? lcnt[4:0] : q[6:2];
+    wire [31:0] lane_wd = lane_sd_we ? ld_sdata : {4{dbyte}};
+    wire [3:0] lane_bsel = lane_sd_we ? 4'b1111 : (4'b0001 << q[1:0]);
+    wire [4:0] lane_ra = (lst == L_WR) ? lcnt[4:0] : gq[6:2];
+    wire [31:0] lane_rd;
+    genvar gl;
+    generate for (gl = 0; gl < 8; gl = gl + 1) begin : lanecell
+        wire [3:0] d0, d1;
+        RAM16SDP4 m0 (.DO(d0), .DI(lane_wd[4*gl +: 4]), .WAD(lane_wa[3:0]), .WRE((lane_rx_we | lane_sd_we) & lane_bsel[gl/2] & ~lane_wa[4]), .CLK(clk), .RAD(lane_ra[3:0]));
+        RAM16SDP4 m1 (.DO(d1), .DI(lane_wd[4*gl +: 4]), .WAD(lane_wa[3:0]), .WRE((lane_rx_we | lane_sd_we) & lane_bsel[gl/2] & lane_wa[4]), .CLK(clk), .RAD(lane_ra[3:0]));
+        assign lane_rd[4*gl +: 4] = lane_ra[4] ? d1 : d0;
+    end endgenerate
+    assign ld_wdata = lane_rd;
     // write data valid: only for the words of the burst sequence (the controller's write FIFO takes a word on valid & ready; legacy mode takes it on ready)
     assign ld_wvalid = (lst == L_WR) & ld_write & (lcnt < lnw[22:0]);
     wire ld_take = ld_wvalid & ld_wtake;       // ld_wtake = the controller's wReady
@@ -159,14 +174,11 @@ module bitnet_link #(
                         else if (!p[0]) lo <= dbyte;
                         else begin
                             if (idval >= VOCAB) idbad <= 1;
-                            if (ipos < MAXPOS) ids[ipos[3:0]] <= idval; else over <= 1;
+                            if (ipos < MAXPOS) ids[ipos[IW-1:0]] <= idval; else over <= 1;
                         end
                     end else if (p < 16'd4) laddr[{p[1:0], 3'b000} +: 8] <= dbyte;
-                    else if (is_ld) begin
-                        if (q < 16'd128) case (q[1:0])
-                            2'd0: lane0[q[6:2]] <= dbyte; 2'd1: lane1[q[6:2]] <= dbyte; 2'd2: lane2[q[6:2]] <= dbyte; default: lane3[q[6:2]] <= dbyte;
-                        endcase
-                    end else if ((is_ck | is_rb) & (p < 16'd8)) lnw[{p[1:0], 3'b000} +: 8] <= dbyte;
+                    else if (is_ld) begin end   // (a LOAD data byte goes to the frame buffer, `lane_rx_we`)
+                    else if ((is_ck | is_rb) & (p < 16'd8)) lnw[{p[1:0], 3'b000} +: 8] <= dbyte;
                 end
             end
             if (is_end) begin
@@ -248,7 +260,7 @@ module bitnet_link #(
                     if (ld_svalid) begin
                         lcnt <= lcnt + 23'd1;
                         if (ltype == 2'd1) lcrc <= crc32w(lcrc, ld_sdata);
-                        else begin lane0[lcnt[4:0]] <= ld_sdata[7:0]; lane1[lcnt[4:0]] <= ld_sdata[15:8]; lane2[lcnt[4:0]] <= ld_sdata[23:16]; lane3[lcnt[4:0]] <= ld_sdata[31:24]; end
+                        // (a READBACK word goes to the frame buffer, `lane_sd_we`)
                     end
                     if ((lcnt == lnw[22:0]) & ld_done) lst <= L_FIN;
                 end
@@ -261,11 +273,11 @@ module bitnet_link #(
                             if (gap == 4'd8) begin cst <= C_START; gap <= 0; end else gap <= gap + 1;
                         end
                 C_START: begin
-                    seq_start <= 1; seq_tok <= (step < nids) ? ids[step[3:0]] : 16'd0; seq_self <= (step >= nids);
+                    seq_start <= 1; seq_tok <= (step < nids) ? ids[step[IW-1:0]] : 16'd0; seq_self <= (step >= nids);
                     cst <= C_RUN;
                 end
                 C_RUN: if (seq_done) begin
-                    if (step + 16'd1 >= nids) begin gtok[wrp[3:0]] <= seq_tokout; wrp <= wrp + 1; end
+                    if (step + 16'd1 >= nids) begin gtok[wrp[IW-1:0]] <= seq_tokout; wrp <= wrp + 1; end
                     step <= step + 1;
                     if (step + 16'd1 == nsteps) cst <= C_FIN; else begin cst <= C_GAP; gap <= 0; end
                 end
