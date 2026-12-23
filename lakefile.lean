@@ -2484,3 +2484,7 @@ lean_lib «Tests.Gaa.MethodsRules» where
 
 lean_lib «Tests.Gaa.RulesDoShareVed» where
   roots := #[`Tests.Gaa.RulesDoShareVed]
+
+lean_exe «layer-seq-test» where
+  root := `Tests.BitNet.LayerSeqTest
+  supportInterpreter := true
