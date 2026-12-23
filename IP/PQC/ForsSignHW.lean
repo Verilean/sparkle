@@ -30,7 +30,7 @@
                         a TEST/size parameter: the reference with fewer indices is forsSign on those)
     rdAddr              signature read address (0..3,739), used in idle; `rdData` follows one cycle later
   Outputs: busy, done (one cycle, the cycle after the last step), stage, pkLo/pkMid/pkHi (the FORS
-  public key, 20 B, valid after done), rdOk (a run has completed and no start/reset since), rdData (the
+  public key, 20 B, 0 unless rdOk: the work register is never visible, valid after done), rdOk (a run has completed and no start/reset since), rdData (the
   signature byte at rdAddr; 0 unless rdOk).
 
   Secrets: S, the secrets in secBuf and the sponge state are not visible on any output. The signature
@@ -242,9 +242,9 @@ def forsSignHW {dom : DomainConfig}
     return ({ busy := (~~~isIDLE : Signal dom Bool)
             , done := (doneR : Signal dom Bool)
             , stage := (stR : Signal dom (BitVec 6))
-            , pkLo := ((curR : Signal dom (BitVec 160)).map (fun v => BitVec.extractLsb' 0 64 v) : Signal dom (BitVec 64))
-            , pkMid := ((curR : Signal dom (BitVec 160)).map (fun v => BitVec.extractLsb' 64 64 v) : Signal dom (BitVec 64))
-            , pkHi := ((curR : Signal dom (BitVec 160)).map (fun v => BitVec.extractLsb' 128 32 v) : Signal dom (BitVec 32))
+            , pkLo := (Signal.mux (okR : Signal dom Bool) ((curR : Signal dom (BitVec 160)).map (fun v => BitVec.extractLsb' 0 64 v) : Signal dom (BitVec 64)) (Signal.pure 0#64 : Signal dom (BitVec 64)) : Signal dom (BitVec 64))
+            , pkMid := (Signal.mux (okR : Signal dom Bool) ((curR : Signal dom (BitVec 160)).map (fun v => BitVec.extractLsb' 64 64 v) : Signal dom (BitVec 64)) (Signal.pure 0#64 : Signal dom (BitVec 64)) : Signal dom (BitVec 64))
+            , pkHi := (Signal.mux (okR : Signal dom Bool) ((curR : Signal dom (BitVec 160)).map (fun v => BitVec.extractLsb' 128 32 v) : Signal dom (BitVec 32)) (Signal.pure 0#32 : Signal dom (BitVec 32)) : Signal dom (BitVec 32))
             , rdOk := (okR : Signal dom Bool)
             , rdData := (Signal.mux (okR : Signal dom Bool) sigByte (Signal.pure 0#8 : Signal dom (BitVec 8)) : Signal dom (BitVec 8)) } : ForsSignOut dom)
 
