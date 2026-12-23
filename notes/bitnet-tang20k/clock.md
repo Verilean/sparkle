@@ -47,3 +47,6 @@ observation window, they must be AUTO REFRESH only).
 token 0 **856,221** cycles, token 1 **863,646** cycles (init 8,136 cycles once; the second token reads one more KV position); 1,429,300 weight words for the two tokens; SDRAM violations 0, binding violations 0,
 max refresh gap 294 <= 315.  At 40.5 MHz [arith]: **21.14 ms** (token 0) and **21.32 ms** (token 1) per token (856,221 / 863,646 cycles at 40.5 MHz), i.e. about 47 tokens/s; 16 generated tokens of a short prompt take well under a second
 (+ the UART transfer).  The token time is set by the SDRAM weight stream (715 k words per token at the bus rate of the controller), not by the arithmetic.  The cycle count does not depend on the weight values.
+
+## 5. Per-token time with fewer lanes (second P&R round; not the committed design)
+The committed design has 16 lanes: 21.1 / 21.3 ms per token at 40.5 MHz (above).  With 8 lanes (commit `5f61f3b79`, reverted because the board top still does not place, `integration.md` 4.5) the real configuration with a seeded synthetic image takes 1,522,334 / 1,529,779 cycles per token [sim] = **37.6 / 37.8 ms at 40.5 MHz [arith]**.  4 and 2 lanes were only synthesised (cycles not simulated).  The 40.5 MHz clock itself is met by the sequencer alone (54.99 MHz [pnr], `integration.md` 4.2); the full board top has no Fmax because it is not placed.

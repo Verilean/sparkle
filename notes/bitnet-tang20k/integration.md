@@ -62,12 +62,48 @@ LUT4 + ALU = 18,082 of 20,736 LUT slots = **87 %** (nextpnr's counts), 17,506 = 
 ### 4.3 What would be needed
 About 1,500-2,500 LUT slots less than the board top has now (to get from 84 % to about 73-75 % of the slots); the link alone is 1,610 LUT4 + 517 ALU, so the sequencer would have to shrink by 1,000 or more even if the link were halved.
 The cone attribution (`scripts/bitnet/cone_attrib.py`) puts the largest parts in the accumulator (`acc` 2,348 cells), two anonymous temporaries (3,200) and the activation data path.  Candidates, **none tried** (each changes the generated data path and needs the cycle-exact golden tests re-run):
-(a) narrower 64-bit rounding / accumulate stages (blocked by the C backend's arithmetic shift for widths other than 8 / 16 / 32 / 64, `fit.md` 2.3); (b) 8 instead of 16 weight lanes (the weight stream is one word per cycle, so 8 lanes would make the arithmetic the bottleneck: about twice the cycles per token [estimate]);
-(c) LUT RAM for the K / V staging buffers (about 800 slots [estimate from the synthesis rows of `fit.md`], but `nextpnr` could not legalise `RAM16SDP4` in the 75 % design, `fit.md` 2.5); (d) pipelining the nonlinear units (a schedule change, excluded in this task).
+(a) narrower 64-bit rounding / accumulate stages (blocked by the C backend's arithmetic shift for widths other than 8 / 16 / 32 / 64, `fit.md` 2.3); (b) 8 instead of 16 weight lanes (**tried in 4.5**: 8 lanes saves about 740 slots and gives 37.6 ms per token [sim]; not enough);
+(c) LUT RAM for the K / V staging buffers (**tried in 4.5**: no gain in slots, `RAM16SDP4` still not legalised); (d) pipelining the nonlinear units (a schedule change, excluded in this task).
 Shrinking the link further (the 329-cell CRC-32 of the CHECK stream, the 32-bit address arithmetic) can give a few hundred slots at most.
 
 ### 4.4 Timing at the chosen clock
 The sequencer alone meets 40.5 MHz with +36 % margin [pnr]; the board top could not be routed, so there is **no Fmax of the board top**.  No timing constraint exists for the SDRAM pins or for the UART pins (as before).
+
+### 4.5 Attempts to get the board top placed (second round; all with the pinned nextpnr-himbaechel 0.9, `--freq 40.5`, each run limited to 3,600 s by `timeout`; wall times from the run logs)
+Result: **no placed and routed board top, no bitstream, no Fmax.**  Every attempt below failed or hit the limit.  Counts are yosys counts (`synth_fit.sh`, `-nolutram`, DSP flow) unless marked [pnr].
+Reproduction of the baseline: the generator netlist rebuilt on this head has the recorded sha256 `0d439153...` and the recorded counts (LUT4 11,960, ALU 5,546, FF 5,173, BSRAM 46, RAM16SDP4 16, MULT18X18 47) [synth].
+
+**Step 1, placer options, 16 lanes (design unchanged)**
+
+| run | options | wall | result |
+|---|---|---|---|
+| sa | `--placer sa --seed 1` | 3,600 s (limit) | stuck in "initial placement" at 15,500 / 23,556 cells, no progress |
+| sa2 | `--placer sa --seed 2 --starttemp 1` | 3,600 s (limit) | same |
+| heap-to0 | `--placer-heap-cell-placement-timeout 0` (no timeout) | 3,600 s (limit) | HeAP iteration 1, LUT4 type: legalised wirelength 640,857 against 310,653 after spreading (about 2x), then no output |
+| heap-to100 | `--placer-heap-cell-placement-timeout 100` | 3,600 s (limit) | identical log to heap-to0 |
+| heap-a03 | `--placer-heap-alpha 0.3 --placer-heap-beta 0.6` | 2,164 s | `ERROR: Unable to find legal placement for all cells, design is probably at utilisation limit` |
+The earlier round (integration.md 4.2) had already tried seeds 1-3, beta 0.5 / 0.7 / 0.98, `--no-tmdriv`, timing weight 0.
+
+**Step 2, fewer weight lanes** (commit `5f61f3b79`, reverted by `ebc43e4e5`; the arithmetic is unchanged: the engines take 8 of the 16 activation bank lanes per cycle, the bank read address is `2*row + half`, the registered half selects the bank group)
+Tests on that commit, all PASS: `layer-seq-test`, `bitnet-generate-test`, `bitnet-kv-test` (value goldens unchanged; only the printed in-memory cycle list of the small configuration would differ), `bitnet-generate-real --synth 1 2` (real configuration, seeded synthetic image: done, 0 SDRAM violations, 0 binding violations, weight words 1,429,300 = expected; **1,522,334 / 1,529,779 cycles per token [sim]**, was 856,221 / 863,646), whole-top RTL `run_top.sh` short (114 checks, 0 errors), controls (all detected), load (555 checks, 0 errors), full (11 checks, 0 errors).
+8 lanes: **37.6 ms per token at 40.5 MHz [arith from the simulated cycles]**.  Synthesis: LUT4 11,434 + ALU 5,329 = 16,763 slots (80.8 %), was 17,506 (84 %): the lanes were only about 740 slots.  A parametrised version (any lane count that divides 16, a constant `engLanes`) was used only to synthesise 4 and 2 lanes [synth only; its patch is not committed, the tests above were not run on it]: 4 lanes LUT4 10,911 + ALU 5,205 = 16,116 (77.7 %), 2 lanes 10,836 + 5,157 = 15,993 (77.1 %).  Cycles per token for 4 / 2 lanes were not simulated (the head and the matrix-vector ops are weight-stream bound at 16 lanes; at 4 lanes roughly 4x the arithmetic cycles of those ops [estimate]).
+Placement attempts of these netlists (`--seed 1`, defaults unless stated):
+
+| design | run | wall | result |
+|---|---|---|---|
+| 8 lanes | heap default | stopped at about 50 min (below the limit, killed by me) | HeAP iteration 1, LUT4 type, legalised wirelength 635,610 against 315,517 spread, no progress (as at 16 lanes) |
+| 4 lanes | heap default | 83 s | **iteration 1 completes** (LUT4 and DFF types), then `Unable to find legal placement for cell 'u_link.lanecell[7].m1' of type 'RAM16SDP4'` after 61,322,276 attempts |
+| 2 lanes | heap default | 83 s | the same error, same cell |
+| 4 / 2 lanes | heap `--placer-heap-cell-placement-timeout 0` | 3,600 s (limit) | stuck after the DFF type of iteration 1 (a retry of the same RAM16SDP4 cell) |
+| 4 / 2 lanes | `--placer sa` | 3,600 s (limit) | stuck in initial placement at 16,000 / 22,083 and 17,500 / 21,943 cells |
+
+**Step 3, LUT RAM and the link**
+* LUT RAM for the sequencer's small memories (synthesis without `-nolutram`, 8 lanes): LUT4 10,499, FF 3,793 (was 5,142), BSRAM 35, RAM16SDP4 196 [synth].  nextpnr counts a RAM16SDP4 as 4 LUT4 (LUT4 11,283 [pnr], 784 = 196 x 4 more than yosys): the slot count does **not** go down (17,101 against 17,322 [pnr, 8 lanes, `-nolutram`]).  Placement: `Unable to find legal placement for cell 'u_gen._tmp_s_36261.0.8' of type 'RAM16SDP4'` after 73 s, the failure of `fit.md` 2.5 at the smaller design.
+* Findings on the legaliser (4 lanes): the RAM16SDP4 cells of the host link's 32-word frame buffer (16 cells, explicit in `bitnet_link.v`) are what stops it: with only 4 of them (experiment, link not functional) the same error appears on the last one (79 s).  With **no** RAM16SDP4 in the link (experiment, link not functional, 4 lanes, slots 15,997 = 77.1 %) HeAP gets through DFF legalisation and fails in iteration 2 at an ALU carry chain (`Unable to find legal placement for cell ...ALU...HEAD_ALULC`, 414 s); the same at 2 lanes (397 s, 15,867 slots = 76.5 %).  So two limits were seen: the RAM16SDP4 legalisation (needs the frame buffer changed) and the ALU chain legalisation (needs fewer / shorter carry chains), both at about 77 % of the slots by yosys counts.  A cell location constraint (`INS_LOC`) did not move a RAM16SDP4 in a one-cell test (the pinned nextpnr ignored it, 0 cells placed from constraints); no other way to pre-place them was found.
+* The link reductions of 4.3 (CRC-32 network, 32-bit address arithmetic) were **not** done: even with all RAM cells removed the design fails at 77 %, so a few hundred slots would not decide it.
+* `-nowidelut` removed: LUT4 13,038 (worse), `-noabc9`: 13,388 + 6,093 (worse), `-nodffe`: 14,277 (worse) [synth, 8 lanes]; abc9 and `-nowidelut` of `synth_fit.sh` stay.
+
+**What would be needed (estimates)**: the ALU carry-chain count (about 5,200 ALU cells = 25 % of the slots: the 64-bit rounding / accumulate stages of two engines, the 32-bit address arithmetic, counters) has to come down together with the frame buffer without RAM16SDP4 (e.g. 8 instead of 32 words, in flip-flops: about +400 slots [estimate]); I did not find a combination of the allowed measures that reaches the 73 % that is known to place.  Next candidates (not tried): one shared 64-bit round / clamp stage for the tiled and the head engine (a sequencing change), a smaller loader frame (protocol change, `pc_host.py`), a different place-and-route tool version.
 
 ## 5. Tests
 All on the integrated head (the Lean tests ran at the merge commit `0bebf598b`; only `Tests/BitNet/SdramTest.lean` changed afterwards and was re-run).
@@ -97,7 +133,7 @@ What the tests do not show: the real model (no weights are in the repository; th
 * Pipelining of the nonlinear units (Fmax stays 55 MHz for the sequencer).
 * Generation from the real model on this branch (the golden comparison of `generate.md` was made on the earlier head).
 
-## 7. Mac procedure (prepared; **nothing of it has been run, and there is no bitstream yet**)
+## 7. Mac procedure (prepared; **nothing of it has been run, and there is no bitstream: the board top did not place, section 4.5**)
 The pieces that exist: the sources, `scripts/bitnet/pnr_top.sh`, `pc_host.py` (serial transport, `--load`, `--selftest`).  Once a placed design exists:
 ```sh
 # on the build machine (pinned tools, outside the source tree).  GEN = the Verilog written by `lake env lean Tests/BitNet/BoardVerilog.lean` into fpga/tangNano20k/build (copy it out; a cached `lake build BitNetBoardVerilog` does not rewrite the files):
