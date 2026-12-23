@@ -2539,6 +2539,11 @@ lean_exe «pqc-digest-hw-jit-test» where
   root := `Tests.Drivers.PqcDigestHWJITMain
   supportInterpreter := true
 
+-- leanSPHINCS: one hypertree layer (IP.PQC.HtLayerHW: WOTS encoding -> WOTS sign -> auth path -> root, the keygen kept memory for layer 2) against `signLayer` (JIT).
+lean_exe «pqc-ht-layer-hw-jit-test» where
+  root := `Tests.Drivers.PqcHtLayerHWJITMain
+  supportInterpreter := true
+
 -- leanSPHINCS: the FORS signing unit (IP.PQC.ForsSignHW: secret leaves, treehash, auth paths, FORS public key) against `forsSign` (JIT).
 lean_exe «pqc-fors-sign-hw-jit-test» where
   root := `Tests.Drivers.PqcForsSignHWJITMain

@@ -1,6 +1,6 @@
 # leanSPHINCS signer: unit plan (Issue sparkle-pqc-signer)
 
-Status: plan plus units 1 (WOTS sign), 2 (FORS sign), 3 (digest) and 4 (WOTS encoding) implemented and JIT-tested.
+Status: plan plus units 1 (WOTS sign), 2 (FORS sign), 3 (digest), 4 (WOTS encoding) and 5 (hypertree layer, as a wired composition) implemented and JIT-tested.
 Base: PR #243 head bae6abae4 (keygen units 1 and 2).
 
 Labels used throughout: **measured** = a JIT or RTL simulation result in this tree; **estimate** =
@@ -44,7 +44,7 @@ those (keygen-report: 119,959 cycles per `wotsPk`, measured).
 | 2 | `ForsSignHW` | per FORS tree: secrets squeezed in chunks of 256 into a buffer (one sponge, see section 7), leaf hash, treehash with a node stack (no full tree stored), auth path and opened secret written into the signature memory, root appended to the roots buffer; final roots hash | second | implemented, JIT-tested (section 7) |
 | 3 | `DigestHW` | message randomizer seed `o`, digest and index search, FORS indices, position split | third | implemented, JIT-tested (section 10) |
 | 4 | `WotsEncodeHW` | the counter search: keccak256 of 66 B per counter until the digit sum is T (this is `wotsCounter`; unit 1 takes counter and digits as loaded values) | fourth (built second, it is small) | implemented, JIT-tested (section 8) |
-| 5 | `LayerSignHW` | layers 0/1: for 32 leaves run `WotsHW` (existing) for the lower tree, Merkle with a stack, auth path; layer 2: unit 1 plus auth path from `KeygenHW` kept memory plus surrogates | fifth | not started |
+| 5 | `HtLayerHW` | layers 0/1: encoding (unit 4) -> WOTS sign (unit 1) -> 2^h `WotsHW` leaves, node stack, auth path, root; layer 2: encoding and sign, then auth path and surrogates read from the `KeygenHW` kept memory | fifth | implemented as a wiring of the existing units, JIT-tested (section 11) |
 | 6 | `SigStreamHW` | the 6772 B signature buffer, commit before output (contract 5.2), byte stream out with ready/valid, clear | last | not started |
 
 Why this order: unit 1 is the smallest and proves the digit-bounded chain reuse; FORS (unit 2) is about
@@ -184,8 +184,8 @@ Full-signer JIT is long; the whole signature is compared in the RTL bench (Icaru
 
 ## 6. Not done
 
-Digest, layers, stream and frame units; the wiring of encoding output into the WOTS sign unit (both are separate units with loaded interfaces; the layer unit joins them); any RTL (Icarus) bench of units 1, 2 and 4; the narrow
-builds of units 1, 2 and 4 (the generators accept `--core narrow`, only generated, not built); signer fit, timing, speed, the 100 ms target, board operation; the memory sweep.
+The stream and frame unit (unit 6) and a whole-signature sequencer (digest -> FORS -> three layers, with R and the FORS part joined into the 6,772 bytes) and its comparison with `sign` and the verifier reference; one shared sponge for the units (the layer unit has four); any RTL (Icarus) bench of units 1 to 5; the narrow
+builds of units 1 to 4 (the generators accept `--core narrow`, only generated, not built; the layer unit has no narrow variant); signer fit, timing, speed, the 100 ms target, board operation; the memory sweep.
 
 ## 7. Unit 2: FORS sign (implemented)
 
@@ -260,6 +260,7 @@ builds of units 1, 2 and 4 (the generators accept `--core narrow`, only generate
 Measured wall time of one run of each JIT test in this environment: `pqc-wots-encode-hw-jit-test` about
 8 minutes, `pqc-fors-sign-hw-jit-test` about 8 minutes (about 25 tree signatures, 9 in the cases and the
 rest in the controls), the `full` 17-tree run about 8.5 minutes. Most of it is the interpreted reference.
+`pqc-digest-hw-jit-test` about 6.5 minutes, `pqc-ht-layer-hw-jit-test` about 6.7 minutes (default) and about 6.5 minutes (`full`).
 
 ## 10. Unit 3: digest and randomizer (implemented)
 
@@ -288,3 +289,53 @@ rest in the controls), the `full` 17-tree run about 8.5 minutes. Most of it is t
   input); cap path (cap = tries - 1 fails, cap = tries finds, a run after a failed run is correct, cap = 1);
   read gating (outputs 0 mid-run, after a reset, right after a start); reset mid-run.
 - Test run time: about 6.5 minutes in this environment (the interpreted reference and 8 hardware runs).
+
+## 11. Unit 5: hypertree layer (implemented as a wiring of units 4, 1 and WotsHW)
+
+- Files: generator `scripts/pqc/gen_ht_layer_hw.py` -> `IP/PQC/HtLayerHW.lean`; test
+  `Tests/PQC/HtLayerHWJIT.lean`, target `pqc-ht-layer-hw-jit-test` (ip-tests group `pqc`); argument `full`
+  runs the profile height 5 for layers 0 and 1 against `signLayer`.
+- Wiring: `WotsEncodeHW` (counter search on P || M) -> `WotsSignHW` (digits and counter streamed in by the
+  layer FSM, 24 bytes; then the 4 + 800 bytes copied into the layer signature memory) -> layers 0/1: for each
+  leaf of the lower tree `WotsHW` gives the WOTS public key, a stack treehash (5 x 20 B node stack in
+  registers) combines it with the layer's own node-hash sponge, the node `(z, (leaf >> z) xor 1)` is written to
+  the signature memory, the root is the next M. Layer 2: the path (levels 0..b-1) and the 20 - b surrogates
+  are read through the keygen read port (`kRdLevel/kRdIdx/kRdByte` out, `kRdData` in, 4 cycles per byte), then
+  the kept root (entry 14).
+- Reused from keygen (warm): the kept nodes, the surrogates and the root of layer 2 come from the keygen
+  unit's kept memory, not recomputed. Layers 0 and 1 are not in the keygen memory (they depend on the message
+  tree index) and are computed per signature (cold as to any cache; there is none). A cold sign adds keygen
+  (75,309,890 cycles at b = 10, measured in RTL, keygen-report) once per key.
+- Sponge count: this composition has four sponges (one in each of the three units plus the layer's node
+  hash), i.e. four Keccak-f cores, not the single shared sponge of section 2. It is a simulation-level
+  composition: sharing one sponge between the units is a later step, and no area or fit is claimed.
+- Layer 2 test: the layer unit and `KeygenHW` (b = 2, run first) are two JIT instances stepped in lock step,
+  the layer's `kRd*` outputs wired to the keygen read port and its read data back to the layer; the reference is
+  `signLayer` on `keygen S 2`. Layers 0 and 1 use P of that key and S of the test seed.
+- **Measured (JIT, baseline core)**: layer 0 (tree 3, leaf 1) and layer 1 (tree 5, leaf 2) with a reduced tree
+  height h = 2 (a port, the reference is the same code with that height): 355,885 and 355,300 cycles (encoding
+  counters 127 and 122), 844 signature bytes and root equal. Layer 2 at b = 2 (leaf 3, counter 28): 52,065
+  cycles, 1,204 bytes (4 + 800 + 2 path + 8 surrogate nodes) and the kept root equal `signLayer`; the keygen
+  that fills the kept memory took 297,433 cycles. **Profile height, `full` run, compared with `signLayer`**:
+  layer 0 (tree 0, leaf 0, counter 148) **2,416,626 cycles**, layer 1 (tree 5, leaf 31, counter 28)
+  **2,402,586 cycles**, 904 bytes and root equal.
+- Measured vs estimate: the arithmetic of section 2 was 32 x 614 permutations for the leaves plus the sign
+  chains; with the measured unit costs it is 32 x 73,371 + 46,097 + 117 (c + 1) = 2,411,402 for counter 148, and
+  the layer run is 2,416,626, so the control, copy, node-hash and path overhead outside the units is about 5.2 k
+  cycles (0.2 %, arithmetic difference, not a breakdown). The leaf WOTS keys are 97 % of a layer.
+- Estimate (arithmetic, not run): at the profile a layer 0/1 costs about 2.35 M (leaves) + 46 k (sign) +
+  about 0.23 M (encoding, about 2,000 attempts expected) + 5 k = about 2.63 M cycles, layer 2 about 0.28 M
+  (46 k sign + 0.23 M encoding + 2 k reads). With the measured FORS (6.54 M) and digest (about 0.16-0.18 M) the
+  whole signer is about 0.18 + 6.54 + 2 x 2.63 + 0.28 = about 12.3 M cycles (estimate, as the last plan
+  figure of 12.2-13.0 M); no whole-signature run exists yet, and this is not a speed or 100 ms claim.
+- Controls: acceptance predicate with 9 meta-controls on the layer-2 signature (accepts; rejects first,
+  middle, last byte flipped, short, long, two path nodes swapped, wrong root, rdOk = false); negative controls
+  (another message, one bit of S, another leaf at layer 0, another leaf at layer 2: the output differs and
+  equals the reference of the changed input); encoding cap (cap = counter: `fail`, no rdOk, no signature byte
+  readable, zero root; cap = counter + 1 finds); read gating (rdOk low and rdData/root 0 mid-run, after a reset,
+  right after a start); reset mid-run then a clean run.
+- Test run time: default about 6.7 minutes (7 layer runs of 0.2-0.36 M cycles, keygen b = 2, the controls);
+  the `full` run (two h = 5 layers) about 6.5 minutes in this environment.
+- Secret handling: S is inside the sub-units only (no output); the layer signature memory and the root are
+  read only through `rdOk`, which a reset and a start clear; the sub-units' own secret memories have no read
+  path from the layer. The reset sweep of the memories is still unit 6.
