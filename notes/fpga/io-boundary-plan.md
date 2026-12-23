@@ -175,3 +175,9 @@ No change to the Sparkle compiler or DRC; DRC010 stays as it is.
 - **Scope of this change: the matvec board top only.** The signer top (`sign_z_uart_top`), its SPEC
   and the hook in the signer's build are moved to Issue sparkle-io-boundary-signer.
 
+
+- **C5 whole-design scan (added with the PQC tops, notes/pqc/io-boundary-top.md).** Independent of the
+  names in SPEC: every flip-flop is on the SPEC clock and edge, and every top input pin (other than the PLL
+  clock input) and the PLL `LOCK` output feeds only a two-flip-flop synchroniser. It catches an input that the
+  SPEC does not list. It does not look at the flip-flops' set/reset pins (see the PQC note: the frame layer
+  uses the registered core reset on asynchronous clear pins).

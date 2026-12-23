@@ -29,11 +29,13 @@ Not achieved and not claimed here:
 Limits of the current candidate before any board run (tracked in Issue sparkle-io-boundary-pqc, a gate before
 flashing):
 
-- The wrapper does not use the PLL LOCK output.
-- `rst_core = por | ~rst` takes the external button without a synchroniser and fans it out as the synchronous
-  reset of every block.
-- Only the UART RX line has a two-stage synchroniser.
-- The I/O boundary check has not been run on this top.
+- **Updated on branch pqc/io-boundary-top (notes/pqc/io-boundary-top.md):** the wrapper now synchronises the
+  button and PLL LOCK (two flip-flops each) into one registered reset, the RX has a start-bit mid-point
+  re-check, and the I/O boundary check passes on both synthesised netlists (structure only). The fit and
+  timing numbers in this report are from **before** that change; a post-route estimate for the changed
+  narrow top is in the new note. The earlier wording of this list ("wrapper does not use LOCK", "button
+  without a synchroniser", "no I/O boundary check") describes the committed #242 tops and is history.
+- Still open: no board run; real glitch immunity, I/O pin timing and metastability are not measured.
 
 Routing success says nothing about the reset, clock or I/O boundary.
 

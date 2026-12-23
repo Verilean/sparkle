@@ -5,7 +5,7 @@
 //   UART  : 115200 8-N-1, bitDiv = 116; RX pin 70, TX pin 69 (BL616 bridge)
 //   reset : synchronous, PLL LOCK + button on pin 88 (low = reset) + power-on counter (notes/pqc/io-boundary-top.md)
 //   leds  : active low; led[0] busy, led[3:1] frame phase
-module pqc_top(
+module pqc_top #(parameter [15:0] BITDIV = 16'd116) (   // BITDIV: 13.5 MHz / 115200 - 1; a test bench may override it
     input  clk, input rst,
     input  uart_rx_line,
     output uart_tx,
@@ -43,7 +43,7 @@ module pqc_top(
     // UART RX -> frame layer -> UART TX (the same hand-over as matvec: txReady is registered, so
     // after a byte is handed to the TX the next cycle hands over none).
     wire [7:0] rx_byte; wire rx_valid;
-    pqcUartRxTop u_rx(.clk(clk_div), .rst(rst_core), ._gen_rxLine(rxsync[1]), ._gen_bitDiv(16'd116),
+    pqcUartRxTop u_rx(.clk(clk_div), .rst(rst_core), ._gen_rxLine(rxsync[1]), ._gen_bitDiv(BITDIV),
                       .rxByte(rx_byte), .rxValid(rx_valid));
     reg tx_ready_r = 1'b1, just_sent = 1'b0;
     wire out_ready = tx_ready_r & ~just_sent;
@@ -54,7 +54,7 @@ module pqc_top(
     wire tx_valid = out_valid & out_ready;
     wire tx_ready;
     pqcUartTxTop u_tx(.clk(clk_div), .rst(rst_core), ._gen_txByte(out_data), ._gen_txValid(tx_valid),
-                      ._gen_bitDiv(16'd116), .txLine(uart_tx), .txReady(tx_ready));
+                      ._gen_bitDiv(BITDIV), .txLine(uart_tx), .txReady(tx_ready));
     always @(posedge clk_div) begin
         if (rst_core) begin tx_ready_r <= 1'b1; just_sent <= 1'b0; end
         else begin tx_ready_r <= tx_ready; just_sent <= tx_valid; end
