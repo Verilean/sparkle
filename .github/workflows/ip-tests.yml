@@ -207,7 +207,7 @@ jobs:
 
           - group: bitnet
             exes: >-
-              bitnet-soc-test ffn-golden-test golden-compare-test
+              bitnet-soc-test ffn-golden-test golden-compare-test tiled-linear-test bitnet-nonlinear-test layer-seq-test
 
           - group: drone-litex
             exes: >-

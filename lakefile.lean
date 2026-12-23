@@ -1679,6 +1679,14 @@ lean_exe «golden-compare-test» where
   root := `Tests.Synthesis.GoldenCompare
   supportInterpreter := true
 
+lean_exe «tiled-linear-test» where
+  root := `Tests.BitNet.TiledLinearTest
+  supportInterpreter := true
+
+lean_exe «bitnet-nonlinear-test» where
+  root := `Tests.BitNet.NonlinearTest
+  supportInterpreter := true
+
 lean_exe «ffn-golden-test» where
   root := `Tests.Synthesis.FFNGolden
   supportInterpreter := true
@@ -2476,3 +2484,7 @@ lean_lib «Tests.Gaa.MethodsRules» where
 
 lean_lib «Tests.Gaa.RulesDoShareVed» where
   roots := #[`Tests.Gaa.RulesDoShareVed]
+
+lean_exe «layer-seq-test» where
+  root := `Tests.BitNet.LayerSeqTest
+  supportInterpreter := true
