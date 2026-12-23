@@ -2583,3 +2583,13 @@ lean_exe «pqc-wots-hw-narrow-jit-test» where
 lean_exe «pqc-keygen-hw-narrow-jit-test» where
   root := `Tests.Drivers.PqcKeygenHWNarrowJITMain
   supportInterpreter := true
+
+-- leanSPHINCS: reference dump / verifier tool for the whole-signature RTL bench (Tests.PQC.SignerRef).
+lean_exe «pqc-signer-ref» where
+  root := `Tests.Drivers.PqcSignerRefMain
+  supportInterpreter := true
+
+-- leanSPHINCS: the whole-signature top (IP.PQC.SignerTopHW: keygen, digest, FORS, three layers, stream) against `sign` at reduced parameters (JIT).
+lean_exe «pqc-signer-top-hw-jit-test» where
+  root := `Tests.Drivers.PqcSignerTopHWJITMain
+  supportInterpreter := true
