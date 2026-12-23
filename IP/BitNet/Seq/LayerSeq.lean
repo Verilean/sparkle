@@ -169,13 +169,13 @@ declare_signal_state SeqState
   | wReadyO : Bool := false
   | rmsReadyO : Bool := false
 
-/-- The layer sequencer.  Output bundle (MSB first): reqValid(1) reqBase(24) reqLen(24) wReady(1) trV(1) trLayer(4) trTag(6)
+/-- The layer sequencer.  Output bundle (MSB first): reqHasHdr(1) reqHdr(24) reqValid(1) reqBase(24) reqLen(24) wReady(1) trV(1) trLayer(4) trTag(6)
     trIdx(16) trVal(32) tokV(1) tokOut(16) busy(1) pc(6) layer(4) cycles(32) rmsReady(1). -/
 def layerSeq (cfg : SeqCfg)
     (startTok : Signal dom Bool) (tokIn : Signal dom (BitVec 16)) (selfFeed : Signal dom Bool) (seqReset : Signal dom Bool)
     (reqAck : Signal dom Bool) (wValid : Signal dom Bool) (wData : Signal dom (BitVec 32)) (dbgFault : Signal dom (BitVec 3))
-    : Signal dom (Bool × (BitVec 24 × (BitVec 24 × (Bool × (Bool × (BitVec 4 × (BitVec 6 × (BitVec 16 × (BitVec 32 ×
-        (Bool × (BitVec 16 × (Bool × (BitVec 6 × (BitVec 4 × (BitVec 32 × Bool))))))))))))))) :=
+    : Signal dom (Bool × (BitVec 24 × (Bool × (BitVec 24 × (BitVec 24 × (Bool × (Bool × (BitVec 4 × (BitVec 6 × (BitVec 16 × (BitVec 32 ×
+        (Bool × (BitVec 16 × (Bool × (BitVec 6 × (BitVec 4 × (BitVec 32 × Bool))))))))))))))))) :=
   let ops := mkOps cfg
   let st := Signal.loop (dom := dom) (α := SeqState) fun self =>
     let pc := SeqState.pc self
@@ -408,7 +408,7 @@ def layerSeq (cfg : SeqCfg)
                 (Signal.mux (doneP &&& (~~~isLastPc))
                   (Signal.mux isLastLpc (Signal.mux layerLast ((K 6 firstFinalPc : Signal dom (BitVec 6))) ((K 6 firstLayerPc : Signal dom (BitVec 6)))) (pc + (K 6 1 : Signal dom (BitVec 6)))) pc)
     let layer' := Signal.mux startAcc ((K 4 0 : Signal dom (BitVec 4))) (Signal.mux (doneP &&& isLastLpc) (layer + (K 4 1 : Signal dom (BitVec 4))) layer)
-    let lwb' := Signal.mux startAcc ((K 24 0 : Signal dom (BitVec 24))) (Signal.mux (doneP &&& isLastLpc) (lwb + (K 24 cfg.layerWords : Signal dom (BitVec 24))) lwb)
+    let lwb' := Signal.mux startAcc ((K 24 0 : Signal dom (BitVec 24))) (Signal.mux (doneP &&& isLastLpc) (lwb + (K 24 cfg.stride : Signal dom (BitVec 24))) lwb)
     let busy' := Signal.mux startAcc tt (Signal.mux tokEnd ff busy)
     let go' := startAcc ||| advance
     let pos' := Signal.mux seqReset ((K 8 0 : Signal dom (BitVec 8))) (Signal.mux tokEnd (pos + (K 8 1 : Signal dom (BitVec 8))) pos)
@@ -422,7 +422,7 @@ def layerSeq (cfg : SeqCfg)
     let goWl : Signal dom Bool := go &&& isWl
     let embOff : Signal dom (BitVec 24) := zx 24 tokReg * (K 24 (cfg.D / 16) : Signal dom (BitVec 24))
     let reqBaseV : Signal dom (BitVec 24) :=
-      opBase + Signal.mux opRel (lwb + (K 24 cfg.layerBase : Signal dom (BitVec 24))) ((K 24 0 : Signal dom (BitVec 24))) + Signal.mux (isK kEMB) embOff ((K 24 0 : Signal dom (BitVec 24)))
+      opBase + Signal.mux opRel (lwb + (K 24 cfg.relBase : Signal dom (BitVec 24))) ((K 24 0 : Signal dom (BitVec 24))) + Signal.mux (isK kEMB) embOff ((K 24 0 : Signal dom (BitVec 24)))
     let dataPhase : Signal dom Bool := wlSt === (K 2 2 : Signal dom (BitVec 2))
     let ackNow : Signal dom Bool := (wlSt === (K 2 1 : Signal dom (BitVec 2))) &&& reqAck
     let wlBase' := Signal.mux goWl reqBaseV wlBase
@@ -845,7 +845,12 @@ def layerSeq (cfg : SeqCfg)
       (trVal := Signal.register 0#32 trVal')
       (wReadyO := wReadyO')
       (rmsReadyO := rmsReadyO')
-  bundle2 (SeqState.wlSt st === (K 2 1 : Signal dom (BitVec 2)))
+  -- placement-table mode: the header word of an MV is the scale-record word `reqHdr` (valid with `reqHasHdr` while `reqValid`); the
+  -- request itself (`reqBase`, `reqLen`) still counts that header word in `reqLen`, and the stream still delivers it first
+  let opHasHdrO : Signal dom Bool := (lutList 1 (SeqState.pc st) 0 (ops.map (·.hasHdr))) === (K 1 1 : Signal dom (BitVec 1))
+  let reqHdrO : Signal dom (BitVec 24) := lutList 24 (SeqState.pc st) 0 (ops.map (·.hdr)) + SeqState.lwb st
+  bundle2 opHasHdrO (bundle2 reqHdrO
+  (bundle2 (SeqState.wlSt st === (K 2 1 : Signal dom (BitVec 2)))
    (bundle2 (SeqState.wlBase st)
     (bundle2 (SeqState.wlLen st)
      (bundle2 (SeqState.wReadyO st)
@@ -859,6 +864,6 @@ def layerSeq (cfg : SeqCfg)
              (bundle2 (SeqState.busy st)
               (bundle2 (SeqState.pc st)
                (bundle2 (SeqState.layer st)
-                (bundle2 (SeqState.cyc st) (SeqState.rmsReadyO st)))))))))))))))
+                (bundle2 (SeqState.cyc st) (SeqState.rmsReadyO st)))))))))))))))))
 
 end Sparkle.IP.BitNet.Seq

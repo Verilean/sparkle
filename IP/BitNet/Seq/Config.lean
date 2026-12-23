@@ -14,6 +14,28 @@
 
 namespace Sparkle.IP.BitNet.Seq
 
+/-- Word addresses taken from a generated placement table (`IP/BitNet/Placement/Table*.lean`; byte address / 4).  In this mode the
+    sequencer's request addresses come from the table and not from the contiguous layout below: the ternary tensors have NO header
+    word in the stream (the scale record `M | k<<16` of tensor i of a layer is word `scales + i` of the layer's scale record), the
+    layer stride is the table's stride.  Layer-0 addresses; layer `l` adds `l * stride`. -/
+structure Placed where
+  gScales : Nat      -- [EMBS, HEADM]
+  finalNorm : Nat
+  embed : Nat
+  stride : Nat
+  attnNorm : Nat
+  q : Nat
+  k : Nat
+  v : Nat
+  subln : Nat
+  o : Nat
+  ffnNorm : Nat
+  up : Nat
+  ffnSubln : Nat
+  down : Nat
+  scales : Nat       -- 6 words: q k v o up down
+  deriving Repr
+
 structure SeqCfg where
   D : Nat          -- model width
   NH : Nat         -- heads
@@ -24,6 +46,7 @@ structure SeqCfg where
   epsD : Nat       -- RMSNorm eps for D-wide vectors (round(1e-6*D*2^24))
   epsF : Nat       -- idem FFN-wide
   cs : Nat         -- score multiplier CS of fxref (round(2^34 / (127*127*sqrt(HD))))
+  placed : Option Placed := none   -- some: request addresses from a placement table (see `Placed`)
   deriving Repr
 
 def SeqCfg.HD (c : SeqCfg) : Nat := c.D / c.NH
@@ -47,6 +70,27 @@ def SeqCfg.finalNorm (c : SeqCfg) : Nat := c.gBase + 2
 def SeqCfg.embBase (c : SeqCfg) : Nat := c.finalNorm + c.D
 def SeqCfg.layerBase (c : SeqCfg) : Nat := c.embBase + c.V * c.D / 16
 def SeqCfg.totalWords (c : SeqCfg) : Nat := c.layerBase + c.L * c.layerWords
+
+/-- Address of a tensor: the placement table's when present, else the contiguous layout's. -/
+def SeqCfg.pl (c : SeqCfg) (f : Placed → Nat) (d : Nat) : Nat := match c.placed with | some p => f p | none => d
+def SeqCfg.stride (c : SeqCfg) : Nat := c.pl (·.stride) c.layerWords
+/-- Constant added to every layer-relative address (the layout's layer base; 0 for a table, whose addresses are absolute). -/
+def SeqCfg.relBase (c : SeqCfg) : Nat := c.pl (fun _ => 0) c.layerBase
+def SeqCfg.aGlobal (c : SeqCfg) : Nat := c.pl (·.gScales) c.gBase
+def SeqCfg.aFinalNorm (c : SeqCfg) : Nat := c.pl (·.finalNorm) c.finalNorm
+def SeqCfg.aEmb (c : SeqCfg) : Nat := c.pl (·.embed) c.embBase
+def SeqCfg.aAttnNorm (c : SeqCfg) : Nat := c.pl (·.attnNorm) c.offAttnNorm
+def SeqCfg.aQ (c : SeqCfg) : Nat := c.pl (·.q) c.offQ
+def SeqCfg.aK (c : SeqCfg) : Nat := c.pl (·.k) c.offK
+def SeqCfg.aV (c : SeqCfg) : Nat := c.pl (·.v) c.offV
+def SeqCfg.aSubln (c : SeqCfg) : Nat := c.pl (·.subln) c.offSubln
+def SeqCfg.aO (c : SeqCfg) : Nat := c.pl (·.o) c.offO
+def SeqCfg.aFfnNorm (c : SeqCfg) : Nat := c.pl (·.ffnNorm) c.offFfnNorm
+def SeqCfg.aUp (c : SeqCfg) : Nat := c.pl (·.up) c.offUp
+def SeqCfg.aFfnSubln (c : SeqCfg) : Nat := c.pl (·.ffnSubln) c.offFfnSubln
+def SeqCfg.aDown (c : SeqCfg) : Nat := c.pl (·.down) c.offDown
+/-- Scale-record word of tensor `i` (0 q, 1 k, 2 v, 3 o, 4 up, 5 down) of layer 0; only meaningful with a table. -/
+def SeqCfg.aScale (c : SeqCfg) (i : Nat) : Nat := c.pl (fun p => p.scales + i) 0
 
 /-- The small synthetic configuration of the test (must equal `meta.txt` of the golden data; the test checks every field). -/
 def smallCfg : SeqCfg :=
@@ -101,40 +145,42 @@ structure Op where
   n : Nat := 0          -- RMS / QUANTX: vector length
   eps : Nat := 0        -- RMS (or MV feeding an RMS): eps
   tag : Nat := 0        -- trace tag of the op's outputs
+  hasHdr : Nat := 0     -- MV: 1 = the header word comes from `hdr` (a placement table's scale record), not from the stream start
+  hdr : Nat := 0        -- MV with hasHdr: layer-relative word address of the scale word (added with the layer offset)
   arg : Nat := 0        -- RMS: bit0 source Y, bit1 output to the activation banks; MV: 0 BUF 1 RESID(attn) 2 RESID(ffn) 3 RELU; ROPE/QH: Q K V
 
 /-- The op program of one token (indices are the `pc`). -/
 def mkOps (c : SeqCfg) : List Op :=
   let D := c.D; let F := c.FFN; let kD := D / 16; let kF := F / 16
-  [ { kind := kGLOB, base := c.gBase, len := 2 }                                                                    -- 0
-  , { kind := kEMB, base := c.embBase, len := kD }                                                                  -- 1
-  , { kind := kNORMW, base := c.offAttnNorm, rel := 1, len := D }                                                   -- 2
+  [ { kind := kGLOB, base := c.aGlobal, len := 2 }                                                                    -- 0
+  , { kind := kEMB, base := c.aEmb, len := kD }                                                                  -- 1
+  , { kind := kNORMW, base := c.aAttnNorm, rel := 1, len := D }                                                   -- 2
   , { kind := kRMS, n := D, eps := c.epsD, tag := tHA }                                                             -- 3
   , { kind := kQUANTX, n := D, tag := tXA }                                                                         -- 4
-  , { kind := kMV, base := c.offQ, rel := 1, len := mat D D, nM1 := D - 1, kwM1 := kD - 1, totalW := D * kD, hiB := 16383, tag := tQ, arg := 0 }   -- 5
+  , { kind := kMV, base := c.aQ, rel := 1, hasHdr := c.placed.isSome.toNat, hdr := c.aScale 0, len := mat D D, nM1 := D - 1, kwM1 := kD - 1, totalW := D * kD, hiB := 16383, tag := tQ, arg := 0 }   -- 5
   , { kind := kROPE, tag := tQR, arg := 0 }                                                                         -- 6
   , { kind := kQH, tag := tQA, arg := 0 }                                                                           -- 7
-  , { kind := kMV, base := c.offK, rel := 1, len := mat D D, nM1 := D - 1, kwM1 := kD - 1, totalW := D * kD, hiB := 16383, tag := tK, arg := 0 }   -- 8
+  , { kind := kMV, base := c.aK, rel := 1, hasHdr := c.placed.isSome.toNat, hdr := c.aScale 1, len := mat D D, nM1 := D - 1, kwM1 := kD - 1, totalW := D * kD, hiB := 16383, tag := tK, arg := 0 }   -- 8
   , { kind := kROPE, tag := tKR, arg := 1 }                                                                         -- 9
   , { kind := kQH, tag := tKA, arg := 1 }                                                                           -- 10
-  , { kind := kMV, base := c.offV, rel := 1, len := mat D D, nM1 := D - 1, kwM1 := kD - 1, totalW := D * kD, hiB := 16383, tag := tV, arg := 0 }   -- 11
+  , { kind := kMV, base := c.aV, rel := 1, hasHdr := c.placed.isSome.toNat, hdr := c.aScale 2, len := mat D D, nM1 := D - 1, kwM1 := kD - 1, totalW := D * kD, hiB := 16383, tag := tV, arg := 0 }   -- 11
   , { kind := kQH, tag := tVA, arg := 2 }                                                                           -- 12
   , { kind := kATTN }                                                                                               -- 13
-  , { kind := kNORMW, base := c.offSubln, rel := 1, len := D }                                                      -- 14
+  , { kind := kNORMW, base := c.aSubln, rel := 1, len := D }                                                      -- 14
   , { kind := kRMS, n := D, eps := c.epsD, tag := tHS, arg := 1 }                                                   -- 15
   , { kind := kQUANTX, n := D, tag := tXA }                                                                         -- 16
-  , { kind := kMV, base := c.offO, rel := 1, len := mat D D, nM1 := D - 1, kwM1 := kD - 1, totalW := D * kD, hiB := 262143, tag := tXO, arg := 1 }  -- 17
-  , { kind := kNORMW, base := c.offFfnNorm, rel := 1, len := D }                                                    -- 18
+  , { kind := kMV, base := c.aO, rel := 1, hasHdr := c.placed.isSome.toNat, hdr := c.aScale 3, len := mat D D, nM1 := D - 1, kwM1 := kD - 1, totalW := D * kD, hiB := 262143, tag := tXO, arg := 1 }  -- 17
+  , { kind := kNORMW, base := c.aFfnNorm, rel := 1, len := D }                                                    -- 18
   , { kind := kRMS, n := D, eps := c.epsD, tag := tHF }                                                             -- 19
   , { kind := kQUANTX, n := D, tag := tXA }                                                                         -- 20
-  , { kind := kNORMW, base := c.offFfnSubln, rel := 1, len := F }                                                   -- 21
-  , { kind := kMV, base := c.offUp, rel := 1, len := mat F D, nM1 := F - 1, kwM1 := kD - 1, totalW := F * kD, hiB := 65535, eps := c.epsF, tag := tU2, arg := 3 }  -- 22
+  , { kind := kNORMW, base := c.aFfnSubln, rel := 1, len := F }                                                   -- 21
+  , { kind := kMV, base := c.aUp, rel := 1, hasHdr := c.placed.isSome.toNat, hdr := c.aScale 4, len := mat F D, nM1 := F - 1, kwM1 := kD - 1, totalW := F * kD, hiB := 65535, eps := c.epsF, tag := tU2, arg := 3 }  -- 22
   , { kind := kRMSWAIT, tag := tHG }                                                                                -- 23
   , { kind := kQUANTX, n := F, tag := tXA }                                                                         -- 24
-  , { kind := kMV, base := c.offDown, rel := 1, len := mat D F, nM1 := D - 1, kwM1 := kF - 1, totalW := D * kF, hiB := 262143, tag := tXD, arg := 2 }  -- 25
-  , { kind := kNORMW, base := c.finalNorm, len := D }                                                               -- 26
+  , { kind := kMV, base := c.aDown, rel := 1, hasHdr := c.placed.isSome.toNat, hdr := c.aScale 5, len := mat D F, nM1 := D - 1, kwM1 := kF - 1, totalW := D * kF, hiB := 262143, tag := tXD, arg := 2 }  -- 25
+  , { kind := kNORMW, base := c.aFinalNorm, len := D }                                                               -- 26
   , { kind := kRMS, n := D, eps := c.epsD, tag := tHN, arg := 2 }                                                   -- 27
-  , { kind := kHEAD, base := c.embBase, len := c.V * kD, nM1 := c.V - 1, kwM1 := kD - 1, totalW := c.V * kD, hiB := 262143, tag := tLG } ]  -- 28
+  , { kind := kHEAD, base := c.aEmb, len := c.V * kD, nM1 := c.V - 1, kwM1 := kD - 1, totalW := c.V * kD, hiB := 262143, tag := tLG } ]  -- 28
 
 def firstLayerPc : Nat := 2
 def lastLayerPc : Nat := 25

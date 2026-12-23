@@ -2503,3 +2503,19 @@ lean_lib «Tests.BitNet.SdramTest» where
 lean_exe «sdram-test» where
   root := `Tests.Drivers.SdramTestMain
   supportInterpreter := true
+
+-- BitNet generation through the SDRAM path (layer sequencer + weight binding + SDRAM controller, simulation only)
+lean_lib «BitNetGenerate» where
+  roots := #[`IP.BitNet.Seq.Placed, `IP.BitNet.Seq.WeightBind, `IP.BitNet.Seq.GenTop]
+
+lean_lib «Tests.BitNet.GenDriver» where
+  roots := #[`Tests.BitNet.GenDriver]
+
+lean_exe «bitnet-generate-test» where
+  root := `Tests.BitNet.GenerateTest
+  supportInterpreter := true
+
+-- local evidence only (needs the real model image and an fxref reference; not in CI)
+lean_exe «bitnet-generate-real» where
+  root := `Tests.BitNet.GenerateReal
+  supportInterpreter := true
