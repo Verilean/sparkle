@@ -1,6 +1,6 @@
 # Sparkle Tutorial
 
-A 20-file beginner course (chapters 0 to 14, with sub-chapters 1b, 7b, 7c, 8b and 8c) on writing, synthesising, and proving
+A 23-file beginner course (chapters 0 to 15, with sub-chapters 1b, 3b, 7b, 7c, 8b, 8c and 9b) on writing, synthesising, and proving
 hardware in Sparkle.
 
 ## Layout
@@ -8,7 +8,7 @@ hardware in Sparkle.
 ```
 docs/tutorial/
 ├── md/                           ← MASTER (.md, edit here)
-│   └── Ch??_*.md                 ← 20 chapter files
+│   └── Ch??_*.md                 ← 23 chapter files
 ├── Notebooks/                    ← lake_lib srcDir
 │   ├── Gen/                      ← gitignored, regenerated from md/
 │   │   ├── Ch??_*.lean           ← lake build target
@@ -35,6 +35,7 @@ automatically.
 | 1b | Your First Sparkle Project | [`md/Ch01b_YourFirstProject.md`](md/Ch01b_YourFirstProject.md) |
 | 2 | Combinational Circuits | [`md/Ch02_Combinational.md`](md/Ch02_Combinational.md) |
 | 3 | Sequential Circuits | [`md/Ch03_Sequential.md`](md/Ch03_Sequential.md) |
+| 3b | From C-like Source to a Circuit (experimental, `c_like_def`) | [`md/Ch03b_CLike.md`](md/Ch03b_CLike.md) |
 | 4 | Modules and Composition | [`md/Ch04_Modules.md`](md/Ch04_Modules.md) |
 | 5 | Verilog Generation | [`md/Ch05_Verilog.md`](md/Ch05_Verilog.md) |
 | 6 | Proofs: LTL Invariants | [`md/Ch06_LTL.md`](md/Ch06_LTL.md) |
@@ -51,8 +52,9 @@ automatically.
 | 12 | Control, Estimation, and the Engineering of Precision | [`md/Ch12_ControlPrecision.md`](md/Ch12_ControlPrecision.md) |
 | 13 | GPU Simulation: Monte-Carlo Sweeps and Systolic Arrays | [`md/Ch13_GpuSimulation.md`](md/Ch13_GpuSimulation.md) |
 | 14 | Market Making on Silicon: a Quoting Engine with a Proved Position Bound | [`md/Ch14_HftMarketMaking.md`](md/Ch14_HftMarketMaking.md) |
+| 15 | Rules with Guards (GAA, experimental) | [`md/Ch15_Gaa.md`](md/Ch15_Gaa.md) |
 
-`Notebooks.lean` imports every chapter, 0 to 14, so `lake build
+`Notebooks.lean` imports every chapter, 0 to 15, so `lake build
 TutorialNotebooks` type-checks the Lean cells that `xlean-convert`
 puts into each generated chapter file. The tests a chapter mentions
 (for example `lake exe hft-quote-test` and `lake exe cuda-sim-test`)
@@ -98,7 +100,7 @@ export PATH="/tmp/xeus-lean/.lake/build/bin:$PATH"
 bash docs/tutorial/build-from-md.sh
 
 # 3. Typecheck the code cells of every chapter (Notebooks.lean imports
-#    chapters 0 to 14).
+#    chapters 0 to 15).
 lake build TutorialNotebooks
 
 # 4. (optional) launch JupyterLab to actually run the cells.

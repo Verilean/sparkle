@@ -20,7 +20,7 @@ def pqcNarrowFrameTop (inValid : Signal defaultDomain Bool) (inData : Signal def
 
 def pqcNarrowUartRxTop (rxLine : Signal defaultDomain Bool) (bitDiv : Signal defaultDomain (BitVec 16)) :
     Sparkle.IP.Net.UART.RxOut defaultDomain :=
-  Sparkle.IP.Net.UART.uartRxHW rxLine bitDiv
+  Sparkle.IP.Net.UART.uartRxHWChk rxLine bitDiv
 
 def pqcNarrowUartTxTop (txByte : Signal defaultDomain (BitVec 8)) (txValid : Signal defaultDomain Bool)
     (bitDiv : Signal defaultDomain (BitVec 16)) : Sparkle.IP.Net.UART.TxOut defaultDomain :=

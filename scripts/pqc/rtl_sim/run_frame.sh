@@ -2,13 +2,23 @@
 # RTL simulation of the framed verifier (IP.PQC.VerifierFrame) on the official vectors.
 #   1. lake env lean Tests/PQC/VerifierFrameVerilog.lean          # writes /tmp/pqc_verifier_frame.sv
 #   2. scripts/pqc/rtl_sim/run_frame.sh [/tmp/pqc_verifier_frame.sv] # needs iverilog, vvp
+# Narrow Keccak core: lake env lean Tests/PQC/VerifierFrameNarrowVerilog.lean, then
+#   scripts/pqc/rtl_sim/run_frame.sh /tmp/pqc_verifier_frame_narrow.sv
+# The DUT module (verifierFrameRtl or verifierFrameNarrowRtl) is taken from the file; DUT=<name> overrides.
 # Expected value = status*256 + payload byte (status*256 + 255 when there is no payload).
 set -euo pipefail
 SV=${1:-/tmp/pqc_verifier_frame.sv}
 H=$(dirname "$0")
+if [ -z "${DUT:-}" ]; then
+  for m in verifierFrameRtl verifierFrameNarrowRtl; do
+    if grep -Eq "^module $m( |\(|$)" "$SV"; then if [ -n "${DUT:-}" ]; then DUT=ambiguous; else DUT=$m; fi; fi
+  done
+fi
+case "${DUT:-}" in ""|ambiguous) echo "run_frame.sh: cannot pick the DUT module in $SV; set DUT=<module>" >&2; exit 2 ;; esac
+echo "DUT: $DUT ($SV)"
 D=$(mktemp -d)
 python3 -I "$H/make_vectors.py" "$D"
-iverilog -g2012 -o "$D/tb.vvp" "$H/tb_frame.sv" "$SV"
+iverilog -g2012 -DFRAME_DUT="$DUT" -o "$D/tb.vvp" "$H/tb_frame.sv" "$SV"
 fail=0
 run() { full=$(vvp -n "$D/tb.vvp" "$@" 2>&1); r=$(echo "$full" | grep RESULT || true); echo "${r:-RESULT missing FAIL}"
   case "$r" in *PASS*) ;; *) fail=1 ;; esac
