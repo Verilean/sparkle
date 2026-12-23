@@ -5,6 +5,7 @@ usage (python3 -I; the tokenizer needs the `tokenizers` package, e.g. the pinned
   pc_host.py --tok tokenizer.json --prompt "Once upon a time" --max-new 8 --driver CMD [ARG ...]    talk to a simulation driver process
   pc_host.py --ids 5 17 33 --max-new 6 --driver CMD [ARG ...]                                        raw ids (no tokenizer needed)
   pc_host.py --ids 5 17 33 --max-new 6 --port /dev/cu.usbserial-XXXX [--baud 115200] [--timeout S]  talk to the board over its UART
+  pc_host.py --load IMAGE --port DEVICE                                                              load a model image into the board's SDRAM and verify it
   pc_host.py --encode-only ... / --selftest                                                          frame encode / self test (no driver)
 Transports: --driver (a simulation driver process: request frame on its stdin, response frame from its stdout) or --port (the board's
 serial line, raw 8N1 via termios, standard library only).  The bytes are the same on both.
@@ -14,12 +15,23 @@ Frame layer = the SLIP framing of IP/Net/SLIP.lean (END 0xC0 delimits frames, ES
   type 0x01 PROMPT    payload: max_new(2, LE) then token ids, 2 bytes each, LE
   type 0x02 GENERATED payload: token ids, 2 bytes each, LE (only the newly generated ids; greedy decoding on the FPGA side)
   type 0x7F ERROR     payload: ASCII text
+Model loader (SDRAM addresses are 32-bit WORD indices, little-endian words, 2^21 words in the SDRAM; frames are served one at a time, the response
+of one frame is awaited before the next is sent; the FPGA writes a LOAD only after its frame CRC has been checked):
+  type 0x10 LOAD      payload: addr(4) then n words (n = 8, 16, 24 or 32; addr a multiple of 8)        -> 0x11 LOADED   addr(4) n(4)
+  type 0x12 CHECK     payload: addr(4) n(4)  (n a multiple of 8, >= 8)                                  -> 0x13 CHECKSUM addr(4) n(4) crc(4)
+                      crc = IEEE CRC-32 (zlib.crc32) over the 4n bytes of the range, computed by the FPGA from what it reads back from the SDRAM
+  type 0x14 READBACK  payload: addr(4) n(4)  (n = 8, 16, 24 or 32)                                     -> 0x15 DATA     addr(4) then n words
+  error responses (0x7F) for a size / alignment / range violation.  `--load IMAGE`: IMAGE is a binary file of little-endian 32-bit words (or a .txt / .hex
+  file with one hex word per line); it is padded with zero words to a multiple of 8 words; the host sends it in LOAD frames of 32 words, asks for the
+  FPGA's CRC-32 of the whole range and compares length and checksum with its own, then reads back the first and the last block and compares them.
 The receiver rejects a frame with a bad length, a bad CRC or a malformed escape; the PC never resends silently.
 """
 import sys, os, time, zlib, struct, subprocess, argparse
 
 END, ESC, ESC_END, ESC_ESC = 0xC0, 0xDB, 0xDC, 0xDD
 T_PROMPT, T_GEN, T_ERR = 0x01, 0x02, 0x7F
+T_LOAD, T_LOADED, T_CHECK, T_CHECKSUM, T_READBACK, T_DATA = 0x10, 0x11, 0x12, 0x13, 0x14, 0x15
+SDRAM_WORDS = 1 << 21
 
 def slip_encode(b):
     out = bytearray([END])
@@ -66,6 +78,55 @@ def ids_of(payload):
     if len(payload) % 2: raise ValueError('odd id payload')
     return list(struct.unpack('<%dH' % (len(payload) // 2), payload))
 
+def load_payload(addr, words):
+    return struct.pack('<I', addr) + b''.join(struct.pack('<I', w) for w in words)
+
+def words_crc(words):
+    return zlib.crc32(b''.join(struct.pack('<I', w) for w in words)) & 0xFFFFFFFF
+
+def read_image(path):
+    """Image words (list of ints), padded with zero words to a multiple of 8."""
+    if path.endswith(('.txt', '.hex')):
+        w = [int(x, 16) for x in open(path).read().split()]
+    else:
+        b = open(path, 'rb').read()
+        if len(b) % 4: raise ValueError('binary image length %d is not a multiple of 4' % len(b))
+        w = list(struct.unpack('<%dI' % (len(b) // 4), b))
+    if not w: raise ValueError('empty image')
+    w += [0] * (-len(w) % 8)
+    if len(w) > SDRAM_WORDS: raise ValueError('image of %d words does not fit the SDRAM (%d words)' % (len(w), SDRAM_WORDS))
+    return w
+
+def loader_exchange(xfer, ftype, seq, payload, want):
+    """One loader request through `xfer(request_bytes) -> response_bytes`; returns the payload of the expected response type."""
+    frames, rest = slip_decode(xfer(make_frame(ftype, seq, payload)))
+    if rest or len(frames) != 1: raise ValueError('expected exactly one complete response frame, got %d (+%d stray bytes)' % (len(frames), len(rest)))
+    t, rseq, pl = parse_frame(frames[0])
+    if rseq != seq & 255: raise ValueError('sequence mismatch')
+    if t == T_ERR: raise RuntimeError('board error: ' + pl.decode('ascii', 'replace'))
+    if t != want: raise ValueError('unexpected frame type 0x%02x (wanted 0x%02x)' % (t, want))
+    return pl
+
+def load_image(xfer, words, block=32, log=lambda *a: None):
+    """Send `words` to SDRAM address 0, then verify length and checksum (FPGA side) and read back the first and last block.  Raises on any mismatch."""
+    n, seq = len(words), 0
+    for a in range(0, n, block):
+        k = min(block, n - a)
+        pl = loader_exchange(xfer, T_LOAD, seq, load_payload(a, words[a:a + k]), T_LOADED); seq += 1
+        if struct.unpack('<II', pl) != (a, k): raise ValueError('LOADED acknowledges %s, sent (%d, %d)' % (struct.unpack('<II', pl), a, k))
+        if (a // block) % 64 == 0: log('loaded %d / %d words' % (a + k, n))
+    pl = loader_exchange(xfer, T_CHECK, seq, struct.pack('<II', 0, n), T_CHECKSUM); seq += 1
+    ra, rn, crc = struct.unpack('<III', pl)
+    mine = words_crc(words)
+    if rn != n: raise ValueError('length mismatch: the board checked %d words, the image has %d' % (rn, n))
+    if crc != mine: raise ValueError('checksum mismatch: board 0x%08x, image 0x%08x' % (crc, mine))
+    for a in (0, max(0, n - 32) // 8 * 8):
+        k = min(32, n - a)
+        pl = loader_exchange(xfer, T_READBACK, seq, struct.pack('<II', a, k), T_DATA); seq += 1
+        got = list(struct.unpack('<%dI' % ((len(pl) - 4) // 4), pl[4:]))
+        if struct.unpack('<I', pl[:4])[0] != a or got != words[a:a + k]: raise ValueError('readback mismatch at word %d' % a)
+    return mine
+
 BAUDS = {9600: 'B9600', 19200: 'B19200', 38400: 'B38400', 57600: 'B57600', 115200: 'B115200', 230400: 'B230400'}
 
 def serial_open(port, baud):
@@ -94,6 +155,20 @@ def serial_transfer(port, baud, req, timeout):
                 if body and buf.count(END) >= 2 and buf.rstrip(bytes([END])) != buf: return bytes(buf)
         raise TimeoutError('no complete response frame within %.1f s (%d bytes received)' % (timeout, len(buf)))
     finally: os.close(fd)
+
+def serial_xfer(port, baud, timeout):
+    """Return xfer(request) -> response bytes over one open serial line (kept open for the whole load)."""
+    fd = serial_open(port, baud)
+    def xfer(req):
+        os.write(fd, req)
+        buf, t0 = bytearray(), time.monotonic()
+        while time.monotonic() - t0 < timeout:
+            chunk = os.read(fd, 4096)
+            if chunk:
+                buf += chunk
+                if buf.count(END) >= 2 and len(buf.strip(bytes([END]))) > 0 and buf[-1] == END: return bytes(buf)
+        raise TimeoutError('no complete response frame within %.1f s (%d bytes received)' % (timeout, len(buf)))
+    return xfer, fd
 
 def exchange(cmd, ids, max_new, seq=0, port=None, baud=115200, timeout=60.0):
     req = prompt_frame(ids, max_new, seq)
@@ -134,6 +209,38 @@ def selftest():
     try: slip_decode(bytes([ESC])); raise SystemExit('FAIL: lone escape accepted')
     except ValueError: pass
     fr, rest = slip_decode(f + bytes([ESC, ESC_END, END])); assert len(fr) == 2 and rest == b''   # a complete escape pair is still fine
+    # ---- loader: a software model of the board's loader (same frame rules as fpga/tangNano20k/bitnet_link.v) and the host flow against it ----
+    class Board:
+        def __init__(self, corrupt=None, drop=None): self.mem, self.corrupt, self.drop, self.nload = {}, corrupt, drop, 0
+        def __call__(self, req):
+            frames, _ = slip_decode(req); t, sq, pl = parse_frame(frames[0])
+            def err(txt): return make_frame(T_ERR, sq, txt.encode())
+            if t == T_LOAD:
+                n = (len(pl) - 4) // 4; a = struct.unpack('<I', pl[:4])[0]
+                if len(pl) < 36 or len(pl) > 132 or n % 8 or a % 8: return err('bad loader frame (size or alignment)')
+                if a + n > SDRAM_WORDS: return err('loader range outside the SDRAM')
+                self.nload += 1
+                if self.drop is not None and self.nload - 1 == self.drop: return make_frame(T_LOADED, sq, struct.pack('<II', a, n))   # acknowledges, writes nothing
+                d = bytearray(pl[4:])
+                if self.corrupt is not None and self.nload - 1 == self.corrupt: d[1] ^= 0x10
+                for i in range(n): self.mem[a + i] = struct.unpack('<I', bytes(d[4 * i:4 * i + 4]))[0]
+                return make_frame(T_LOADED, sq, struct.pack('<II', a, n))
+            a, n = struct.unpack('<II', pl)
+            if t == T_CHECK:
+                if n == 0 or n % 8 or a % 8: return err('bad loader frame (size or alignment)')
+                if a + n > SDRAM_WORDS: return err('loader range outside the SDRAM')
+                return make_frame(T_CHECKSUM, sq, struct.pack('<III', a, n, words_crc([self.mem.get(a + i, 0) for i in range(n)])))
+            if t == T_READBACK:
+                return make_frame(T_DATA, sq, struct.pack('<I', a) + b''.join(struct.pack('<I', self.mem.get(a + i, 0)) for i in range(n)))
+            return err('bad PROMPT frame')
+    img = [rnd.randrange(1 << 32) for _ in range(203)]; img = img + [0] * (-len(img) % 8)
+    b = Board(); crc = load_image(b, img); assert crc == words_crc(img) and [b.mem[i] for i in range(len(img))] == img
+    for kw, what in (({'corrupt': 3}, 'a corrupted word in a LOAD frame'), ({'drop': 2}, 'a LOAD frame acknowledged but not written')):
+        try: load_image(Board(**kw), img); raise SystemExit('FAIL: %s not detected' % what)
+        except ValueError as e: assert 'checksum mismatch' in str(e), e
+    for bad in (struct.pack('<I', 4) + b'\x00' * 32, struct.pack('<I', 0) + b'\x00' * 28, struct.pack('<I', SDRAM_WORDS - 8) + b'\x00' * 64):
+        try: loader_exchange(Board(), T_LOAD, 1, bad, T_LOADED); raise SystemExit('FAIL: bad LOAD accepted')
+        except RuntimeError: pass
     print('pc_host selftest: ALL PASS')
 
 def main():
@@ -143,9 +250,18 @@ def main():
     ap.add_argument('--driver', nargs=argparse.REMAINDER); ap.add_argument('--selftest', action='store_true')
     ap.add_argument('--port', help='serial device of the board UART (e.g. /dev/cu.usbserial-XXXX on macOS)')
     ap.add_argument('--baud', type=int, default=115200, choices=sorted(BAUDS)); ap.add_argument('--timeout', type=float, default=60.0)
+    ap.add_argument('--load', metavar='IMAGE', help='load a model image into the board SDRAM over --port and verify length and checksum')
     ap.add_argument('--encode-only', action='store_true', help='write the request frame to stdout and exit')
     a = ap.parse_args()
     if a.selftest: return selftest()
+    if a.load:
+        if not a.port: ap.error('--load needs --port DEVICE')
+        words = read_image(a.load)
+        xfer, fd = serial_xfer(a.port, a.baud, a.timeout)
+        try: crc = load_image(xfer, words, log=lambda m: print(m, file=sys.stderr))
+        finally: os.close(fd)
+        print('loaded %d words (%d bytes), board CRC-32 0x%08x equals the image CRC-32; first and last block read back equal' % (len(words), 4 * len(words), crc))
+        return
     tk = None
     if a.ids is not None: ids = a.ids
     else:

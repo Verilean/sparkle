@@ -19,7 +19,10 @@ module tb_top;
     parameter BD = 15;            // UART bit period = BD + 1 clock cycles (bitDiv)
     parameter DBNP = 400;         // debounce count of the bench build (the board value is 10 ms of clock)
     parameter LKNP = 255;
-    parameter FULL = 0;           // 1: only the first and fourth case (board bit period); 2: only the first case, no reset sections (controls)
+    parameter FULL = 0;           // 1: only the first and fourth case (board bit period); 2: only the first case, no reset sections (controls);
+                                  // 3: the whole image loaded over the UART into an EMPTY SDRAM, checksum, readback, generation (cases_load.svh);
+                                  // 4: 64 words loaded over the UART, checksum, readback (`LCFILE, controls: corrupted / incomplete load must be detected)
+    parameter PRELOAD = 1;        // 1: the SDRAM model starts with the image ($readmemh); 0: filled with a constant pattern (the loader must write it)
     parameter TRCD_M = 3;         // tRCD of the SDRAM model (3 = as assumed for the controller; 4 is a control that must be flagged)
     reg clk = 0, rst = 0, uart_rx_line = 1, clk_run = 1, lock_drv = 0;
     always #5 clk = ~clk;
@@ -32,7 +35,11 @@ module tb_top;
         .O_sdram_addr(O_sdram_addr), .O_sdram_ba(O_sdram_ba), .IO_sdram_dq(IO_sdram_dq));
     sdram_model #(.TRCD(TRCD_M)) mdl(.clk(O_sdram_clk), .cke(O_sdram_cke), .cs_n(O_sdram_cs_n), .ras_n(O_sdram_ras_n), .cas_n(O_sdram_cas_n),
         .we_n(O_sdram_wen_n), .dqm(O_sdram_dqm), .addr(O_sdram_addr), .ba(O_sdram_ba), .dq(IO_sdram_dq));
-    initial $readmemh(`IMAGE, mdl.mem, 0, 8191);   // the synthetic image is 7944 words
+    integer mi;
+    initial begin
+        if (PRELOAD) $readmemh(`IMAGE, mdl.mem, 0, 8191);   // the synthetic image is 7944 words
+        else for (mi = 0; mi < (1 << 21); mi = mi + 1) mdl.mem[mi] = 32'hA5A5A5A5;
+    end
 
     integer errors = 0, checks = 0;
     task check(input cond, input string what); begin checks = checks + 1; if (!cond) begin errors = errors + 1; $display("FAIL: %0s (t=%0t)", what, $time); end end endtask
@@ -108,14 +115,18 @@ module tb_top;
         // ---- protocol cases ----
         if (FULL == 2) begin
 `include "case_r1.svh"
+        end else if (FULL == 3) begin
+`include "cases_load.svh"
+        end else if (FULL == 4) begin
+`include `LCFILE
         end else if (FULL) begin
 `include "cases_full.svh"
         end else begin
 `include "cases.svh"
         end
         check(mdl.viol == 0, "SDRAM model: zero violations after the protocol cases");
-        $display("INFO  SDRAM after the protocol cases: ACT %0d PRE %0d REF %0d RD bursts %0d, MRS %0d, largest refresh gap %0d (limit 780), violations %0d",
-                 mdl.nact, mdl.npre, mdl.nref, mdl.nrd, mdl.nmrs, mdl.maxgap, mdl.viol);
+        $display("INFO  SDRAM after the protocol cases: WR bursts %0d, ACT %0d PRE %0d REF %0d RD bursts %0d, MRS %0d, largest refresh gap %0d (limit 780), violations %0d",
+                 mdl.nwr, mdl.nact, mdl.npre, mdl.nref, mdl.nrd, mdl.nmrs, mdl.maxgap, mdl.viol);
         if (FULL == 0) begin
         // ---- R1: key pressed in the middle of a generation; core reset at once; re-init of the SDRAM controller; next request correct ----
         rxn = 0; $readmemh(`REQ0, vec);
