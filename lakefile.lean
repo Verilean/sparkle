@@ -2515,6 +2515,9 @@ lean_lib «Tests.BitNet.GenDriver» where
 lean_lib «BitNetBoardVerilog» where
   roots := #[`Tests.BitNet.BoardVerilog]
 
+lean_lib «BitNetUnitVerilog» where
+  roots := #[`Tests.BitNet.UnitVerilog]
+
 lean_exe «bitnet-generate-test» where
   root := `Tests.BitNet.GenerateTest
   supportInterpreter := true

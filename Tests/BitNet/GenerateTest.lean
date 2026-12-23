@@ -23,6 +23,9 @@ import Tests.BitNet.GenDriver
 import Sparkle.Core.JIT
 import Sparkle.Core.SimTyped
 
+-- the sequencer's design is compiled by `#sim` at this depth (the op program and the let chain of `layerSeqKV` are long)
+set_option maxRecDepth 100000
+
 open Sparkle.Core.Domain
 open Sparkle.Core.Signal
 open Sparkle.Core.JIT
@@ -84,7 +87,7 @@ def loadGolden (dir : String) : IO Golden := do
   let segs ← loadTrace (dir ++ "/trace.txt")
   pure { mt, words := ws, segs }
 
-def wordsPerToken (c : SeqCfg) : Nat := 2 + c.D / 16 + c.L * c.layerWords + c.D + c.V * c.D / 16
+def wordsPerToken (c : SeqCfg) : Nat := 2 + c.D / 16 + c.L * c.layerWords + c.D + c.V * c.D / 16 + (if c.ropeExt then c.ropeRowWords else 0)   -- the RoPE row of the position (`kROPELD`)
 
 -- ---------------------------------------------------------------------------------------------
 -- placement checks (the sequencer's addresses are the table's; the image decodes to the sequencer's golden word stream)
@@ -234,7 +237,7 @@ def main' (args : List String) : IO UInt32 := do
   let prompt := (g.get "PROMPT").toArray
   let steps := g.one "STEPS"
   let (expSegs, expToks) := expectFor g steps
-  let expW := steps * wordsPerToken smallCfg
+  let expW := steps * wordsPerToken smallPlacedCfg
   IO.println s!"  golden: {expSegs.size} trace segments, {steps} steps, prompt {prompt}, expected tokens {expToks}"
   -- 1. full run
   IO.println "\n-- full run through the SDRAM path: prompt + generation --"
@@ -250,7 +253,7 @@ def main' (args : List String) : IO UInt32 := do
   if gen != g.get "GENERATED" then fails := fails + 1
   check s!"zero SDRAM protocol violations (model checks tRCD tRP tRC tRAS tWR tMRD tRFC readTrunc rowClosed rowOpen refreshMissed ...): {base.sdViols.size}" base.sdViols.isEmpty
   if !base.sdViols.isEmpty then fails := fails + 1
-  check s!"weight words consumed {base.words} = {steps} x {wordsPerToken smallCfg}" (base.words == expW)
+  check s!"weight words consumed {base.words} = {steps} x {wordsPerToken smallPlacedCfg}" (base.words == expW)
   check s!"refresh: {base.refAfterInit} after power-up in {base.cycles - base.initDone} cycles, largest gap {base.maxRefGap} <= {refGapLimit}, {base.refBetweenReads} of them between two read bursts" (base.maxRefGap ≤ refGapLimit && 1 ≤ base.refBetweenReads)
   if !(base.maxRefGap ≤ refGapLimit && 1 ≤ base.refBetweenReads) then fails := fails + 1
   -- 2. meta-controls
@@ -286,7 +289,7 @@ def main' (args : List String) : IO UInt32 := do
   -- 3. negative controls
   IO.println "\n-- hardware / image negative controls (2 tokens each; each must be detected) --"
   let (es2, et2) := expectFor g 2
-  let w2 := 2 * wordsPerToken smallCfg
+  let w2 := 2 * wordsPerToken smallPlacedCfg
   let good2 ← runOn false img { nSteps := 2, prompt }
   check "baseline 2 tokens accepted" (accepts es2 et2 w2 good2)
   if !accepts es2 et2 w2 good2 then fails := fails + 1

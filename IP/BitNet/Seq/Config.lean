@@ -37,6 +37,8 @@ structure Placed where
   kvK : Nat := 0     -- layer-0 K array (word address): [head][pos] rows of 16 words, see `memmap.py` (KV rows)
   kvV : Nat := 0
   kvStride : Nat := 0   -- words between the K arrays of consecutive layers
+  rope : Nat := 0       -- RoPE rows (word address of position 0): per position cos[HD/2], sin[HD/2] int16 LE, `ropeRowW` words
+  ropeRowW : Nat := 20  -- words per RoPE row
   deriving Repr
 
 structure SeqCfg where
@@ -50,6 +52,7 @@ structure SeqCfg where
   epsF : Nat       -- idem FFN-wide
   cs : Nat         -- score multiplier CS of fxref (round(2^34 / (127*127*sqrt(HD))))
   placed : Option Placed := none   -- some: request addresses from a placement table (see `Placed`)
+  ropeExt : Bool := false          -- true (needs `placed`): the RoPE cos/sin of the current position are loaded once per token from the SDRAM row (op `kROPELD`) into two small RAMs instead of the 5,120-entry internal ROM
   kvExt : Bool := false            -- true: the KV cache lives in SDRAM (rows through the KV port, `Placed.kvK/kvV`), head buffers on chip; false: sequencer-internal KV memories
   deriving Repr
 
@@ -113,6 +116,14 @@ def SeqCfg.aUp (c : SeqCfg) : Nat := c.pl (·.up) c.offUp
 def SeqCfg.aFfnSubln (c : SeqCfg) : Nat := c.pl (·.ffnSubln) c.offFfnSubln
 def SeqCfg.aDown (c : SeqCfg) : Nat := c.pl (·.down) c.offDown
 /-- Scale-record word of tensor `i` (0 q, 1 k, 2 v, 3 o, 4 up, 5 down) of layer 0; only meaningful with a table. -/
+def SeqCfg.aRope (c : SeqCfg) : Nat := c.pl (·.rope) 0
+def SeqCfg.ropeRowWords (c : SeqCfg) : Nat := c.pl (·.ropeRowW) 20
+/-- Op-program shift: one extra op (after the embedding) in `ropeExt` mode. -/
+def SeqCfg.opSh (c : SeqCfg) : Nat := if c.ropeExt then 1 else 0
+def SeqCfg.pcFirstLayer (c : SeqCfg) : Nat := 2 + c.opSh
+def SeqCfg.pcLastLayer (c : SeqCfg) : Nat := 25 + c.opSh
+def SeqCfg.pcFirstFinal (c : SeqCfg) : Nat := 26 + c.opSh
+def SeqCfg.pcLast (c : SeqCfg) : Nat := 28 + c.opSh
 def SeqCfg.aScale (c : SeqCfg) (i : Nat) : Nat := c.pl (fun p => p.scales + i) 0
 
 /-- The small synthetic configuration of the test (must equal `meta.txt` of the golden data; the test checks every field). -/
@@ -131,6 +142,7 @@ def kQH : Nat := 7
 def kATTN : Nat := 8
 def kRMSWAIT : Nat := 9
 def kHEAD : Nat := 10
+def kROPELD : Nat := 11   -- RoPE row of the current position: words -> cos / sin RAMs (`cfg.ropeExt`)
 
 /-- Trace tags (shared with `notes/bitnet-tang20k/layerseq/gen_golden.py`). -/
 def tEMB : Nat := 1
@@ -177,7 +189,8 @@ def mkOps (c : SeqCfg) : List Op :=
   let D := c.D; let F := c.FFN; let kD := D / 16; let kF := F / 16
   [ { kind := kGLOB, base := c.aGlobal, len := 2 }                                                                    -- 0
   , { kind := kEMB, base := c.aEmb, len := kD }                                                                  -- 1
-  , { kind := kNORMW, base := c.aAttnNorm, rel := 1, len := D }                                                   -- 2
+  ] ++ (if c.ropeExt then [{ kind := kROPELD, base := c.aRope, len := c.ropeRowWords }] else []) ++  -- (ropeExt: pc 2)
+  [ { kind := kNORMW, base := c.aAttnNorm, rel := 1, len := D }                                                   -- 2
   , { kind := kRMS, n := D, eps := c.epsD, tag := tHA }                                                             -- 3
   , { kind := kQUANTX, n := D, tag := tXA }                                                                         -- 4
   , { kind := kMV, base := c.aQ, rel := 1, hasHdr := c.placed.isSome.toNat, hdr := c.aScale 0, len := mat D D, nM1 := D - 1, kwM1 := kD - 1, totalW := D * kD, hiB := 16383, tag := tQ, arg := 0 }   -- 5

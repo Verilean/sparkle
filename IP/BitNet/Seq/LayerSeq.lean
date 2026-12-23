@@ -477,15 +477,15 @@ def layerSeqKV (cfg : SeqCfg)
     -- ---------------------------------------------------------------------------------------------
     -- master: token start, op advance, layer loop
     -- ---------------------------------------------------------------------------------------------
-    let isLastLpc : Signal dom Bool := pc === (K 6 lastLayerPc : Signal dom (BitVec 6))
-    let isLastPc : Signal dom Bool := pc === (K 6 lastPc : Signal dom (BitVec 6))
+    let isLastLpc : Signal dom Bool := pc === (K 6 cfg.pcLastLayer : Signal dom (BitVec 6))
+    let isLastPc : Signal dom Bool := pc === (K 6 cfg.pcLast : Signal dom (BitVec 6))
     let layerLast : Signal dom Bool := (layer + (K 4 1 : Signal dom (BitVec 4))) === (K 4 cfg.L : Signal dom (BitVec 4))
     let startAcc : Signal dom Bool := startTok &&& (~~~busy)
     let advance : Signal dom Bool := doneP &&& (~~~isLastPc)
     let tokEnd : Signal dom Bool := doneP &&& isLastPc
     let pc' := Signal.mux startAcc ((K 6 0 : Signal dom (BitVec 6)))
                 (Signal.mux (doneP &&& (~~~isLastPc))
-                  (Signal.mux isLastLpc (Signal.mux layerLast ((K 6 firstFinalPc : Signal dom (BitVec 6))) ((K 6 firstLayerPc : Signal dom (BitVec 6)))) (pc + (K 6 1 : Signal dom (BitVec 6)))) pc)
+                  (Signal.mux isLastLpc (Signal.mux layerLast ((K 6 cfg.pcFirstFinal : Signal dom (BitVec 6))) ((K 6 cfg.pcFirstLayer : Signal dom (BitVec 6)))) (pc + (K 6 1 : Signal dom (BitVec 6)))) pc)
     let layer' := Signal.mux startAcc ((K 4 0 : Signal dom (BitVec 4))) (Signal.mux (doneP &&& isLastLpc) (layer + (K 4 1 : Signal dom (BitVec 4))) layer)
     let lwb' := Signal.mux startAcc ((K 24 0 : Signal dom (BitVec 24))) (Signal.mux (doneP &&& isLastLpc) (lwb + (K 24 cfg.stride : Signal dom (BitVec 24))) lwb)
     let busy' := Signal.mux startAcc tt (Signal.mux tokEnd ff busy)
@@ -497,11 +497,12 @@ def layerSeqKV (cfg : SeqCfg)
     -- ---------------------------------------------------------------------------------------------
     -- weight port: request, header, routing of the word stream
     -- ---------------------------------------------------------------------------------------------
-    let isWl : Signal dom Bool := isK kGLOB ||| isK kEMB ||| isK kNORMW ||| isMV ||| isK kHEAD
+    let isWl : Signal dom Bool := isK kGLOB ||| isK kEMB ||| isK kNORMW ||| isMV ||| isK kHEAD ||| isK kROPELD
     let goWl : Signal dom Bool := go &&& isWl
     let embOff : Signal dom (BitVec 24) := zx 24 tokReg * (K 24 (cfg.D / 16) : Signal dom (BitVec 24))
+    let ropeOff : Signal dom (BitVec 24) := zx 24 pos * (K 24 cfg.ropeRowWords : Signal dom (BitVec 24))
     let reqBaseV : Signal dom (BitVec 24) :=
-      opBase + Signal.mux opRel (lwb + (K 24 cfg.relBase : Signal dom (BitVec 24))) ((K 24 0 : Signal dom (BitVec 24))) + Signal.mux (isK kEMB) embOff ((K 24 0 : Signal dom (BitVec 24)))
+      opBase + Signal.mux opRel (lwb + (K 24 cfg.relBase : Signal dom (BitVec 24))) ((K 24 0 : Signal dom (BitVec 24))) + Signal.mux (isK kEMB) embOff ((K 24 0 : Signal dom (BitVec 24))) + Signal.mux (isK kROPELD) ropeOff ((K 24 0 : Signal dom (BitVec 24)))
     let dataPhase : Signal dom Bool := wlSt === (K 2 2 : Signal dom (BitVec 2))
     let ackNow : Signal dom Bool := (wlSt === (K 2 1 : Signal dom (BitVec 2))) &&& reqAck
     let wlBase' := Signal.mux goWl reqBaseV wlBase
@@ -510,6 +511,11 @@ def layerSeqKV (cfg : SeqCfg)
     let nwReady : Signal dom Bool := dataPhase &&& isK kNORMW &&& Signal.ult wlCnt wlLen
     let nwAcc : Signal dom Bool := nwReady &&& wValid
     let nwLast : Signal dom Bool := nwAcc &&& ((wlCnt + (K 24 1 : Signal dom (BitVec 24))) === wlLen)
+    -- ROPELD (`cfg.ropeExt`): the 20 words of the RoPE row of position `pos` -> cos RAM (words 0..half/2-1), sin RAM (the rest)
+    let rdReady : Signal dom Bool := dataPhase &&& isK kROPELD &&& Signal.ult wlCnt wlLen
+    let rdAcc : Signal dom Bool := rdReady &&& wValid
+    let rdLast : Signal dom Bool := rdAcc &&& ((wlCnt + (K 24 1 : Signal dom (BitVec 24))) === wlLen)
+    let rdIsCos : Signal dom Bool := Signal.ult wlCnt (K 24 (half / 2) : Signal dom (BitVec 24))
     -- GLOB: EMBS, head header
     let gReady : Signal dom Bool := dataPhase &&& isK kGLOB &&& Signal.ult wlCnt wlLen
     let gAcc : Signal dom Bool := gReady &&& wValid
@@ -565,7 +571,7 @@ def layerSeqKV (cfg : SeqCfg)
     let hData := linData hd
     let headReady := linReady hd
     let wReadyC : Signal dom Bool :=
-      nwReady ||| gReady ||| eReady ||| (dataPhase &&& isMV &&& (hdrPend ||| tlReady)) ||| (dataPhase &&& isK kHEAD &&& headReady)
+      nwReady ||| gReady ||| eReady ||| (dataPhase &&& isMV &&& (hdrPend ||| tlReady)) ||| (dataPhase &&& isK kHEAD &&& headReady) ||| rdReady
     -- MV destinations
     let destBuf := isMV &&& argIs 0
     let destResA := isMV &&& argIs 1
@@ -704,7 +710,16 @@ def layerSeqKV (cfg : SeqCfg)
     -- ---------------------------------------------------------------------------------------------
     let goRope : Signal dom Bool := go &&& isK kROPE
     let rs : Nat → Signal dom Bool := fun n => rpSt === (K 3 n : Signal dom (BitVec 3))
-    let ru := ropeUnit (rs 3) (sl 0 8 pos) (sl 0 5 rpJ) ra1 (sl 0 15 bufRd)
+    -- cos / sin: internal ROM (default) or the two RAMs loaded from the SDRAM row (`cfg.ropeExt`); both give the value of pair `rpJ` one cycle after
+    let ropeExtC : Signal dom Bool := Signal.pure cfg.ropeExt
+    let ropeRdA : Signal dom (BitVec 4) := sl 1 4 rpJ
+    let cosWd : Signal dom (BitVec 32) := Signal.memory (addrWidth := 4) (dataWidth := 32) (sl 0 4 wlCnt) wData (rdAcc &&& rdIsCos) ropeRdA
+    let sinWd : Signal dom (BitVec 32) := Signal.memory (addrWidth := 4) (dataWidth := 32) (sl 0 4 (wlCnt - (K 24 (half / 2) : Signal dom (BitVec 24)))) wData (rdAcc &&& (~~~rdIsCos)) ropeRdA
+    let ropeLn : Signal dom Bool := Signal.register false ((sl 0 1 rpJ) === (K 1 1 : Signal dom (BitVec 1)))
+    let ropeHalf : Signal dom (BitVec 32) → Signal dom (BitVec 14) := fun w => sl 0 14 (Signal.mux ropeLn (sl 16 16 w) (sl 0 16 w))
+    let ropeCo : Signal dom (BitVec 14) := Signal.mux ropeExtC (ropeHalf cosWd) (ropeRomCos (sl 0 8 pos) (sl 0 5 rpJ))
+    let ropeSn : Signal dom (BitVec 14) := Signal.mux ropeExtC (ropeHalf sinWd) (ropeRomSin (sl 0 8 pos) (sl 0 5 rpJ))
+    let ru := ropeCore (rs 3) ra1 (sl 0 15 bufRd) ropeCo ropeSn
     let ropeOv : Signal dom Bool := Signal.fst ru
     let ropeO1 : Signal dom (BitVec 15) := Signal.fst (Signal.snd ru)
     let ropeO2 : Signal dom (BitVec 15) := Signal.snd (Signal.snd ru)
@@ -899,10 +914,10 @@ def layerSeqKV (cfg : SeqCfg)
     -- completion events
     -- ---------------------------------------------------------------------------------------------
     let mvDone : Signal dom Bool := (tlLastRow &&& destBuf) ||| resFin ||| rlLast
-    let wlFin : Signal dom Bool := nwLast ||| gLast ||| embFin ||| mvDone ||| hLast
+    let wlFin : Signal dom Bool := nwLast ||| gLast ||| embFin ||| mvDone ||| hLast ||| rdLast
     let doneP' := wlFin ||| rmsFinEv ||| quantFinEv ||| ropeFinEv ||| attnFinEv
     let wlSt' := Signal.mux goWl ((K 2 1 : Signal dom (BitVec 2))) (Signal.mux ackNow ((K 2 2 : Signal dom (BitVec 2))) (Signal.mux wlFin ((K 2 0 : Signal dom (BitVec 2))) wlSt))
-    let wlCnt' := Signal.mux goWl ((K 24 0 : Signal dom (BitVec 24))) (Signal.mux (nwAcc ||| gAcc ||| eAcc) (wlCnt + (K 24 1 : Signal dom (BitVec 24))) wlCnt)
+    let wlCnt' := Signal.mux goWl ((K 24 0 : Signal dom (BitVec 24))) (Signal.mux (nwAcc ||| gAcc ||| eAcc ||| rdAcc) (wlCnt + (K 24 1 : Signal dom (BitVec 24))) wlCnt)
     -- ---------------------------------------------------------------------------------------------
     -- trace tap (one record per cycle; event sources are mutually exclusive in time)
     -- ---------------------------------------------------------------------------------------------

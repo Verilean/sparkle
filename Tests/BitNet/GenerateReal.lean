@@ -17,6 +17,9 @@ import Tests.BitNet.GenDriver
 import Sparkle.Core.JIT
 import Sparkle.Core.SimTyped
 
+-- the sequencer's design is compiled by `#sim` at this depth (the op program and the let chain of `layerSeqKV` are long)
+set_option maxRecDepth 100000
+
 open Sparkle.Core.Domain
 open Sparkle.Core.Signal
 open Sparkle.Core.JIT
@@ -91,7 +94,7 @@ def main' (args : List String) : IO UInt32 := do
   IO.println s!"=== real configuration through the SDRAM path (JIT): image {img.size} words, prompt {prompt}, {steps} steps, KV positions {realMaxPos} ==="
   let r ← runOn img { nSteps := steps, prompt, keepTags := [23, 25, 26], verbose := true, maxCycles := 100000000 }
   let c := realKvCfg
-  let wordsPerTok := 2 + c.D / 16 + c.L * c.layerWords + c.D + c.V * c.D / 16
+  let wordsPerTok := 2 + c.D / 16 + c.L * c.layerWords + c.D + c.V * c.D / 16 + (if c.ropeExt then c.ropeRowWords else 0)
   IO.println s!"done={r.done} timedOut={r.timedOut} cycles={r.cycles} initDone={r.initDone}"
   IO.println s!"tokens {r.toks} (expected {expToks}); cycles per token {r.tokCycles}"
   IO.println s!"segments {r.segs.size}/{expSegs.size}; equal: {r.segs == expSegs}; first mismatch index: {(List.range (max r.segs.size expSegs.size)).find? (fun i => r.segs[i]? != expSegs[i]?)}"

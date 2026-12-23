@@ -27,11 +27,16 @@ def bitnetGenReal (startTok : Signal defaultDomain Bool) (tokIn : Signal default
   genTop (realCfg 16) defaultParams startTok tokIn selfFeed seqReset dbgFault dqIn
 
 
+/-- The real configuration with the KV cache in the SDRAM (`realKvCfg`, 256 positions, write FIFO in the controller): the design the board runs. -/
+def bitnetGenRealKv (startTok : Signal defaultDomain Bool) (tokIn : Signal defaultDomain (BitVec 16)) (selfFeed : Signal defaultDomain Bool)
+    (seqReset : Signal defaultDomain Bool) (dbgFault : Signal defaultDomain (BitVec 3)) (dqIn : Signal defaultDomain (BitVec 32)) :=
+  genTop realKvCfg { defaultParams with wFifo := true } startTok tokIn selfFeed seqReset dbgFault dqIn
+
 /-- Weight binding + SDRAM controller + stream reader of `genTop` WITHOUT the sequencer: the sequencer's request/stream port is an input
-    (for a place-and-route estimate of the memory path alone, `fpga/tangNano20k/bitnet_mem_top.v`).  Output: (sdram bundle 88, binding bundle 81). -/
+    (for a place-and-route estimate of the memory path alone, `fpga/tangNano20k/bitnet_mem_top.v`).  Output: (sdram bundle 88, binding bundle 82). -/
 def bitnetMemPath (sqValid : Signal defaultDomain Bool) (sqBase sqLen sqHdr : Signal defaultDomain (BitVec 24)) (sqHasHdr sqWReady : Signal defaultDomain Bool)
-    (dqIn : Signal defaultDomain (BitVec 32)) : Signal defaultDomain (BitVec 81 × BitVec 88) :=
-  let lp := Signal.loop (dom := defaultDomain) (α := BitVec 88 × BitVec 81) fun self =>
+    (dqIn : Signal defaultDomain (BitVec 32)) : Signal defaultDomain (BitVec 82 × BitVec 88) :=
+  let lp := Signal.loop (dom := defaultDomain) (α := BitVec 88 × BitVec 82) fun self =>
     let sdO := Signal.fst self
     let bnO := Signal.snd self
     let bSReady : Signal defaultDomain Bool := (Signal.map (BitVec.extractLsb' 34 1 ·) bnO === (Signal.pure 1#1 : Signal defaultDomain (BitVec 1)))
@@ -56,6 +61,7 @@ def bitnetUartTx (txByte : Signal defaultDomain (BitVec 8)) (txValid : Signal de
 
 #writeVerilogDesign bitnetGenSmall "fpga/tangNano20k/build/bitnet_gen_small.v"
 #writeVerilogDesign bitnetGenReal "fpga/tangNano20k/build/bitnet_gen_real.v"
+#writeVerilogDesign bitnetGenRealKv "fpga/tangNano20k/build/bitnet_gen_realkv.v"
 #writeVerilogDesign bitnetUartRx "fpga/tangNano20k/build/bitnet_uart_rx.v"
 #writeVerilogDesign bitnetUartTx "fpga/tangNano20k/build/bitnet_uart_tx.v"
 #writeVerilogDesign bitnetMemPath "fpga/tangNano20k/build/bitnet_mem_path.v"

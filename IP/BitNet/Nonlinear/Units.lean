@@ -111,6 +111,38 @@ def reluSqUnit (inV : Signal dom Bool) (u : Signal dom (BitVec 17)) (shDelta : N
   let c19 : Signal dom (BitVec 19) := Signal.map (BitVec.extractLsb' 0 19 ·) c
   bundle2 (Signal.register false inV) (Signal.register 0#19 c19)
 
+/-- RoPE cos from the internal ROM (mux tree), registered: value of ROM[t*20 + j] one cycle later. -/
+def ropeRomCos (t : Signal dom (BitVec 8)) (j : Signal dom (BitVec 5)) : Signal dom (BitVec 14) :=
+  let t16 : Signal dom (BitVec 16) := zx 16 t
+  let addr : Signal dom (BitVec 16) := t16 * (Signal.pure 20#16 : Signal dom (BitVec 16)) + zx 16 j
+  let cosF : Nat → Nat := fun i => (Tables.cosPack >>> (Tables.ropeBits * i)) % (2 ^ Tables.ropeBits)
+  Signal.register 0#14 (romTree 14 cosF Tables.ropeEntries addr 13 0)
+
+/-- RoPE sin, as `ropeRomCos`. -/
+def ropeRomSin (t : Signal dom (BitVec 8)) (j : Signal dom (BitVec 5)) : Signal dom (BitVec 14) :=
+  let t16 : Signal dom (BitVec 16) := zx 16 t
+  let addr : Signal dom (BitVec 16) := t16 * (Signal.pure 20#16 : Signal dom (BitVec 16)) + zx 16 j
+  let sinF : Nat → Nat := fun i => (Tables.sinPack >>> (Tables.ropeBits * i)) % (2 ^ Tables.ropeBits)
+  Signal.register 0#14 (romTree 14 sinF Tables.ropeEntries addr 13 0)
+
+/-- RoPE rotation core: `co1` / `sn1` are the (already registered) cos / sin of the pair, valid with the registered `a1` / `a2`.
+    Two register stages from `inV` / `a1` / `a2`: latency 2.  Shared by `ropeUnit` (internal ROM) and the sequencer's RAM-row mode. -/
+def ropeCore (inV : Signal dom Bool) (a1 : Signal dom (BitVec 15)) (a2 : Signal dom (BitVec 15))
+    (co1 sn1 : Signal dom (BitVec 14)) (shDelta : Nat := 0)
+    : Signal dom (Bool × (BitVec 15 × BitVec 15)) :=
+  let v1 := Signal.register false inV
+  let a11 := Signal.register 0#15 a1
+  let a21 := Signal.register 0#15 a2
+  let c64s : Signal dom (BitVec 64) := sx 64 co1
+  let s64s : Signal dom (BitVec 64) := sx 64 sn1
+  let x1 : Signal dom (BitVec 64) := sx 64 a11
+  let x2 : Signal dom (BitVec 64) := sx 64 a21
+  let o1 : Signal dom (BitVec 64) := clamp64 15 (rshr64 (x1 * c64s - x2 * s64s) (c64 (12 + shDelta) : Signal dom (BitVec 64)))
+  let o2 : Signal dom (BitVec 64) := clamp64 15 (rshr64 (x2 * c64s + x1 * s64s) (c64 (12 + shDelta) : Signal dom (BitVec 64)))
+  bundle2 (Signal.register false v1)
+    (bundle2 (Signal.register 0#15 (Signal.map (BitVec.extractLsb' 0 15 ·) o1))
+             (Signal.register 0#15 (Signal.map (BitVec.extractLsb' 0 15 ·) o2)))
+
 /-- RoPE pair rotation.  Inputs: position t (8 bit, < 256), pair index j (5 bit, < 20), a1 = a[j], a2 = a[j+20] (15 bit signed).
     cos/sin = ROM[t*20 + j] (14 bit signed, CB = 12).  Outputs (valid, o1, o2), 15 bit signed:
     o1 = clamp15(rshr(a1*cos - a2*sin, 12)), o2 = clamp15(rshr(a2*cos + a1*sin, 12)).  Two register stages: latency 2. -/
