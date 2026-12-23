@@ -1,7 +1,7 @@
 // Place-and-route ESTIMATE top of the MEMORY PATH alone: weight binding + SDRAM controller + stream reader (Sparkle `bitnetMemPath`, Tests/BitNet/BoardVerilog.lean)
 // with a request generator in place of the sequencer, the same PLL / reset circuit as bitnet_top.v and the SDRAM pins.  The whole bitnet_top does not fit the
 // device (notes/bitnet-tang20k/board-top.md); this is the part that does, to get a place-and-route Fmax estimate of the SDRAM controller path.  Not a function of the
-// product: the request generator only keeps the logic alive (a rolling checksum of the streamed words drives the LEDs).  SDRAM pins: TODO, see bitnet_top.v.
+// product: the request generator only keeps the logic alive (a rolling checksum of the streamed words drives the LEDs).  SDRAM pins: see bitnet_top.v.
 module bitnet_mem_top #(
     parameter [19:0] DBN = 20'd990000, parameter [7:0] LKN = 8'd255,
     parameter integer PLL_IDIV = 2, parameter integer PLL_FBDIV = 10, parameter integer PLL_ODIV = 8

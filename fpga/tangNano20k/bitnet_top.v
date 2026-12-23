@@ -5,8 +5,9 @@
 //   UART  : 115200 8-N-1, bitDiv = CLK_HZ/115200 - 1; RX pin 70, TX pin 69 (BL616 bridge, as the PQC tops), `uartRxHWChk` receiver
 //   reset : async assert from the key on pin 88 (low = reset), release synchronous after debounce + stable PLL LOCK; same circuit as
 //           fpga/tangNano20k/pqc_top.v (notes/pqc/io-boundary-top.md), counters widened for the faster clock
-//   SDRAM : the embedded SDRAM ports of the device; PIN NAMES / LOCATIONS ARE NOT CONSTRAINED (TODO, no vendor constraint file in the
-//           repository), the clock phase of O_sdram_clk is a TODO (here the same net as the controller clock)
+//   SDRAM : the embedded SDRAM ports of the device (port names of the pinned apycula chip database, bound to die-internal IOB sites by name by the
+//           pinned nextpnr: no IO_LOC lines, board-top.md 2.3); NOT confirmed: I/O standard, the clock phase of O_sdram_clk (here the same net as
+//           the controller clock), the SDRAM part's timing
 `ifdef BITNET_REAL
 `define GENTOP bitnetGenReal
 `else
@@ -24,7 +25,7 @@ module bitnet_top #(
     input  uart_rx_line,
     output uart_tx,
     output [5:0] led,
-    // embedded SDRAM (names of the vendor's convention; TODO: pin / port constraints)
+    // embedded SDRAM (names of the pinned apycula chip database; board-top.md 2.3)
     output O_sdram_clk, output O_sdram_cke, output O_sdram_cs_n, output O_sdram_cas_n, output O_sdram_ras_n, output O_sdram_wen_n,
     output [3:0] O_sdram_dqm, output [10:0] O_sdram_addr, output [1:0] O_sdram_ba, inout [31:0] IO_sdram_dq
 );
@@ -111,7 +112,7 @@ module bitnet_top #(
     assign O_sdram_cs_n = 1'b0;
     assign O_sdram_cke = 1'b1;
     assign O_sdram_dqm = 4'b0000;                    // data mask unused (sdram.md)
-    assign O_sdram_clk = clk_div;                    // TODO: phase / delay of the SDRAM clock is a device decision, not made here
+    assign O_sdram_clk = clk_div;                    // TODO: phase / delay of the SDRAM clock is a device decision, not made here (board-top.md 2.3)
     assign IO_sdram_dq = gt[266] ? gt[265:234] : 32'bz;
 
     assign led = ~{err_seen[0] | err_seen[1] | err_seen[2] | (|gt[362:361]), init_done, lk_phase[1:0], lk_busy, lock_s[1]};   // LOCK only through its synchroniser
