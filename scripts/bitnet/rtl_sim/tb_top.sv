@@ -32,7 +32,7 @@ module tb_top;
         .O_sdram_addr(O_sdram_addr), .O_sdram_ba(O_sdram_ba), .IO_sdram_dq(IO_sdram_dq));
     sdram_model #(.TRCD(TRCD_M)) mdl(.clk(O_sdram_clk), .cke(O_sdram_cke), .cs_n(O_sdram_cs_n), .ras_n(O_sdram_ras_n), .cas_n(O_sdram_cas_n),
         .we_n(O_sdram_wen_n), .dqm(O_sdram_dqm), .addr(O_sdram_addr), .ba(O_sdram_ba), .dq(IO_sdram_dq));
-    initial $readmemh(`IMAGE, mdl.mem, 0, 8191);   // the synthetic image is 7944 words
+    initial $readmemh(`IMAGE, mdl.mem, 0, 16383);   // the synthetic image (RoPE rows included) is 8584 words
 
     integer errors = 0, checks = 0;
     task check(input cond, input string what); begin checks = checks + 1; if (!cond) begin errors = errors + 1; $display("FAIL: %0s (t=%0t)", what, $time); end end endtask
