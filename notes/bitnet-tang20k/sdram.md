@@ -121,9 +121,9 @@ All data is synthetic and seeded (LCG); nothing is read from disk.  All results 
 | feasibility estimate: 64 MHz, 50% | 128 MB/s | estimate (arith) |
 
 The simulated efficiency (95%) is higher than the estimate's 60% because a linear stream pays only
-PRE+ACT per 256-word row (about 6-7 cycles in 256) and one refresh sequence per 700 cycles; it excludes
-everything the board adds (pin delays, real clock, IO timing).  The loss is 4.6%: about 2.3%
-row changes and about 2.3% refresh.  Bandwidth scales with the clock, which is itself an assumption: at
+PRE+ACT per 256-word row (about 6-7 cycles per 256-word row, arith) and one refresh sequence per 700 cycles; it excludes
+everything the board adds (pin delays, real clock, IO timing).  The loss is 4.6% (12,063 of 262,144 cycles);
+the split between row changes and refresh was not measured separately.  Bandwidth scales with the clock, which is itself an assumption: at
 the pessimistic 64 MHz the same simulated efficiency would give about 244 MB/s (arith).
 
 ## 5. Not covered
