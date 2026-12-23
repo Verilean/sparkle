@@ -20,8 +20,12 @@ import IP.BitNet.SDRAM.Controller
       them are popped from the stream reader and dropped.  The placement table pads every tensor to a 32-byte burst, so the widened
       read never leaves the tensor's allocation; the widening is what makes an embedding row (kD words at `tok * kD`, not aligned)
       and the 2-word global record readable.
-  Sticky status bits: bit 0 = a request of length zero (undefined), bit 1 = an address or span that does not fit the 21-bit word
-  address / 22-bit length of the controller.  (A request that arrives while the previous read's dropped tail words are still being
+  Sticky status bits: bit 0 = a request of length zero (undefined; also a header tensor of length 1, whose body would be empty, and a
+  header tensor of length 0), bit 1 = a read whose BL-aligned span does not lie entirely within the 2^21-word address space of the
+  controller (start and rounded end are computed in 26 bits, so neither the 24-bit request fields nor the rounding can wrap; checked for
+  the header read and the body read separately).  An invalid request is NOT suppressed: it is still driven to the controller with
+  truncated address / length fields and streamed, but the sticky status makes the whole run invalid, so no consumer may use its data
+  (the generation drivers reject a run with non-zero status).  (A request that arrives while the previous read's dropped tail words are still being
   popped is NOT an error: the sequencer holds its request until acknowledged, and the binding takes it when it is idle again.)
 
   Output (MSB first): status(2) sdLen(22) sdAddr(21) sdReqValid(1) sdReady(1) ack(1) wValid(1) wData(32) = 81 bits.
@@ -77,10 +81,18 @@ def weightBind
     -- phase setup: wanted words [a, a+n); widened to the BL-aligned span
     let selA := Signal.mux isIdle (Signal.mux sqHasHdr sqHdr sqBase) baseR
     let selN := Signal.mux isIdle (Signal.mux sqHasHdr (kk 24 1) sqLen) (lenR - kk 24 1)
-    let sum := ((selA &&& kk 24 7) + selN : Signal defaultDomain (BitVec 24))
-    let span24 := ((sum + kk 24 7) &&& kk 24 16777208 : Signal defaultDomain (BitVec 24))
+    -- the range check is done in 26 bits (no wrap): start of the BL-aligned span + its rounded length must lie within the 2^21-word
+    -- address space, for every read (header read and body read alike)
+    let a3 := (kk 23 0 ++ sl 0 3 selA : Signal defaultDomain (BitVec 26))
+    let n26 := (kk 2 0 ++ selN : Signal defaultDomain (BitVec 26))
+    let span26 := ((a3 + n26 + kk 26 7) &&& kk 26 67108856 : Signal defaultDomain (BitVec 26))
+    let start26 := (kk 2 0 ++ (selA &&& kk 24 16777208) : Signal defaultDomain (BitVec 26))
+    let end26 := (start26 + span26 : Signal defaultDomain (BitVec 26))
+    let endHi := (sl 21 5 end26 : Signal defaultDomain (BitVec 5))
+    let endLo := (sl 0 21 end26 : Signal defaultDomain (BitVec 21))
+    -- end > 2^21  (end = 2^21 exactly is the last legal span)
+    let ovf := (~~~(isZ 5 endHi) &&& ~~~((endHi === kk 5 1) &&& isZ 21 endLo) : Signal defaultDomain Bool)
     let addrN := (sl 0 21 (selA &&& kk 24 16777208) : Signal defaultDomain (BitVec 21))
-    let ovf := (~~~(isZ 3 (sl 21 3 selA)) ||| ~~~(isZ 2 (sl 22 2 span24)) : Signal defaultDomain Bool)
     -- state
     let stN := Signal.mux isIdle (Signal.mux sqValid (kk 2 1) (kk 2 0))
       (Signal.mux isAck (kk 2 2)
@@ -91,11 +103,11 @@ def weightBind
     rBase <~ (Signal.mux idleGo sqBase baseR : Signal defaultDomain (BitVec 24))
     rLen <~ (Signal.mux idleGo sqLen lenR : Signal defaultDomain (BitVec 24))
     rAddr <~ (Signal.mux load addrN addrR : Signal defaultDomain (BitVec 21))
-    rSpan <~ (Signal.mux load (sl 0 22 span24) spanR : Signal defaultDomain (BitVec 22))
+    rSpan <~ (Signal.mux load (sl 0 22 span26) spanR : Signal defaultDomain (BitVec 22))
     rSkip <~ (Signal.mux load (sl 0 3 selA) (Signal.mux (pop &&& skipPh) (skipL - kk 3 1) skipL) : Signal defaultDomain (BitVec 3))
     rFwd <~ (Signal.mux load selN (Signal.mux (pop &&& fwdPh) (fwdL - kk 24 1) fwdL) : Signal defaultDomain (BitVec 24))
-    rLeft <~ (Signal.mux load (sl 0 22 span24) (Signal.mux pop (leftL - kk 22 1) leftL) : Signal defaultDomain (BitVec 22))
-    let zeroLen := (load &&& isZ 24 selN : Signal defaultDomain Bool)
+    rLeft <~ (Signal.mux load (sl 0 22 span26) (Signal.mux pop (leftL - kk 22 1) leftL) : Signal defaultDomain (BitVec 22))
+    let zeroLen := ((load &&& isZ 24 selN) ||| (idleGo &&& isZ 24 sqLen) : Signal defaultDomain Bool)
     rViol <~ (viol ||| (kk 1 0 ++ b1 zeroLen) ||| (b1 (load &&& ovf) ++ kk 1 0) : Signal defaultDomain (BitVec 2))
     return (viol ++ (spanR ++ (addrR ++ (b1 isReq ++ (b1 sdReady ++ (b1 isAck ++ (b1 wValid ++ sdData))))))
       : Signal defaultDomain (BitVec 81))
