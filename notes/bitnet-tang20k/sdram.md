@@ -1,5 +1,7 @@
 # Tang Nano 20K embedded SDRAM controller and weight stream reader (simulation only)
 
+> **Update (integration)**: the table below is the assumed 100 MHz profile (`params100MHz`); the board uses the 40.5 MHz profile (`defaultParams` / `boardParams`, same assumed nanoseconds), see `clock.md`.
+
 Tags: **(assumed)** = a value with no primary source; **(arith)** = arithmetic from assumed values;
 **(simulated)** = measured in the JIT simulation of the controller against the behavioural model
 (`sdram-test`).  Timing values stay assumptions.  Nothing here was run on a board.

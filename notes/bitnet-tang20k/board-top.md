@@ -1,5 +1,7 @@
 # BitNet board top: synthesis / fit, UART + SLIP + reset top, I/O boundary checks, whole-top RTL test
 
+> **Superseded values (integration, `integration.md` / `clock.md`)**: the board clock is now 40.5 MHz (rPLL IDIV 1 / FBDIV 2 / ODIV 16), `BITDIV` 351, `DBN` 405,000, SDRAM cycle counts of the 40.5 MHz profile; the 99 MHz / 100 MHz figures below are those of the earlier head.  The whole board top does not place and route yet (`integration.md` section 4).
+
 Issue sparkle-bitnet-generate, branch `bitnet/top` (on `bitnet/generate`, PR #256).  Read with `generate.md`, `sdram.md`, `memmap.md`, `feasibility.md`;
 the reset / UART design and the checker come from `notes/pqc/io-boundary-top.md` (PR #255; **the review of its checker, PR #239, is not complete: the checker is used here as a tool under test, not as a passed gate**).
 
