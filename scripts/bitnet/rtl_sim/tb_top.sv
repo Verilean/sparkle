@@ -23,7 +23,7 @@ module tb_top;
                                   // 3: the whole image loaded over the UART into an EMPTY SDRAM, checksum, readback, generation (cases_load.svh);
                                   // 4: 64 words loaded over the UART, checksum, readback (`LCFILE, controls: corrupted / incomplete load must be detected)
     parameter PRELOAD = 1;        // 1: the SDRAM model starts with the image ($readmemh); 0: filled with a constant pattern (the loader must write it)
-    parameter TRCD_M = 3;         // tRCD of the SDRAM model (3 = as assumed for the controller; 4 is a control that must be flagged)
+    parameter TRCD_M = 2;         // tRCD of the SDRAM model (2 = as assumed for the controller at 40.5 MHz; 3 is a control that must be flagged)
     parameter MAXP = 48;          // KV positions of the generated top under test (48 small KV build, 16 internal-KV build)
     reg clk = 0, rst = 0, uart_rx_line = 1, clk_run = 1, lock_drv = 0;
     always #5 clk = ~clk;
