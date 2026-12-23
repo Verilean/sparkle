@@ -2,12 +2,12 @@
 # Synthesis of a generated BitNet Verilog file for the Tang Nano 20K with the pinned yosys (run inside the flake shell of fpga/tangNano20k/nix).
 # usage: synth_fit.sh IN.v TOP OUTPREFIX [nodsp|dsp]      writes OUTPREFIX.log / OUTPREFIX.json, prints one line of resource counts
 #   nodsp: plain `synth_gowin -nowidelut` (the flow of board-top.md; the pinned yosys 0.55 infers no DSP block)
-#   dsp  : multipliers wider than 3 bit in both operands are decomposed to 18x18 by yosys' mul2dsp and mapped to the MULT18X18 primitive
+#   dsp  : multipliers with both operands of at least 8 bit are decomposed to 18x18 by yosys' mul2dsp and mapped to the MULT18X18 primitive
 #          (scripts/bitnet/gowin_dsp_map.v); products below that size and the leftovers stay soft logic ($__soft_mul -> $mul).
 set -euo pipefail
 IN=$1; TOP=$2; OUT=$3; MODE=${4:-dsp}; R=$(cd "$(dirname "$0")" && pwd)
 if [ "$MODE" = dsp ]; then
-  yosys -q -l "$OUT.log" -p "read_verilog -sv $IN; synth_gowin -nowidelut -top $TOP -run begin:coarse; proc; wreduce; opt_expr; opt_clean; techmap -map +/mul2dsp.v -D DSP_A_MAXWIDTH=18 -D DSP_B_MAXWIDTH=18 -D DSP_A_MINWIDTH=4 -D DSP_B_MINWIDTH=4 -D DSP_NAME=\$__MUL18X18; techmap -map $R/gowin_dsp_map.v; chtype -set \$mul t:\$__soft_mul; opt_clean; synth_gowin -nowidelut -top $TOP -run coarse: -json $OUT.json; stat" >/dev/null 2>&1
+  yosys -q -l "$OUT.log" -p "read_verilog -sv $IN; synth_gowin -nowidelut -top $TOP -run begin:coarse; proc; wreduce; opt_expr; opt_clean; techmap -map +/mul2dsp.v -D DSP_A_MAXWIDTH=18 -D DSP_B_MAXWIDTH=18 -D DSP_A_MINWIDTH=8 -D DSP_B_MINWIDTH=8 -D DSP_NAME=\$__MUL18X18; techmap -map $R/gowin_dsp_map.v; chtype -set \$mul t:\$__soft_mul; opt_clean; synth_gowin -nowidelut ${SYNTH_OPTS:-} -top $TOP -run coarse: -json $OUT.json; stat" >/dev/null 2>&1
 else
   yosys -q -l "$OUT.log" -p "read_verilog -sv $IN; synth_gowin -nowidelut -top $TOP -json $OUT.json; stat" >/dev/null 2>&1
 fi

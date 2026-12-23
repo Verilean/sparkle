@@ -561,6 +561,9 @@ def layerSeqKV (cfg : SeqCfg)
     -- ---------------------------------------------------------------------------------------------
     -- engines with the activation banks: tiledLinear (int8 xq) and headLinear (18-bit h) share 16 banks x 18 bit
     -- ---------------------------------------------------------------------------------------------
+    let xqOdd : Signal dom Bool := xqE &&& ((sl 0 1 xqB) === (K 1 1 : Signal dom (BitVec 1)))
+    let xqEven : Signal dom Bool := xqE &&& ((sl 0 1 xqB) === (K 1 0 : Signal dom (BitVec 1)))
+    let xqHold : Signal dom (BitVec 18) := Signal.loop (dom := dom) (α := BitVec 18) fun h => Signal.register 0#18 (Signal.mux xqEven xqD h)
     let banksLoop := Signal.loop (dom := dom) (α := BitVec 288 × (LinOut × LinOut)) fun bself =>
       let bd := Signal.fst bself
       let act128 : Signal dom (BitVec 128) :=
@@ -568,8 +571,12 @@ def layerSeqKV (cfg : SeqCfg)
       let tl := tiledLinear 16 mvStart tlWValid wData act128 aX mReg kReg opNM1 opKwM1 opTotalW opHiB
       let hd := headLinear 16 18 hdStart headWValid wData bd headM headK opNM1 opKwM1 opTotalW opHiB
       let ra : Signal dom (BitVec 16) := Signal.mux (isK kHEAD) (linAddr hd) (linAddr tl)
-      let banks : List (Signal dom (BitVec 18)) := (List.range 16).map fun i =>
-        Signal.memory (addrWidth := cfg.awBank) (dataWidth := 18) (sl 0 cfg.awBank xqA) xqD (xqE &&& (xqB === (K 4 i : Signal dom (BitVec 4)))) (sl 0 cfg.awBank ra)
+      -- 8 memories of 36 bit, each holding the two lanes 2j (bits 0..17) and 2j+1 (bits 18..35): the elements of a vector are written in
+      -- index order, so the even lane is held for one write and stored together with its odd neighbour (8 block RAMs instead of 16)
+      let bankW : List (Signal dom (BitVec 36)) := (List.range 8).map fun j =>
+        Signal.memory (addrWidth := cfg.awBank) (dataWidth := 36) (sl 0 cfg.awBank xqA) (catAt 36 18 0 [xqHold, xqD])
+          (xqOdd &&& ((sl 1 3 xqB) === (K 3 j : Signal dom (BitVec 3)))) (sl 0 cfg.awBank ra)
+      let banks : List (Signal dom (BitVec 18)) := bankW.flatMap fun w => [sl 0 18 w, sl 18 18 w]
       bundle2 (catAt 288 18 0 banks) (bundle2 tl hd)
     let tl := Signal.fst (Signal.snd banksLoop)
     let hd := Signal.snd (Signal.snd banksLoop)
