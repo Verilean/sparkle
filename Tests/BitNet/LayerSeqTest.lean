@@ -130,6 +130,7 @@ structure Run where
   timedOut : Bool
   words : Nat
   steps : Nat
+  extra : Nat          -- token / trace / weight-request events observed after the last token (drain phase)
 
 def fld (n lo w : Nat) : Nat := (n >>> lo) % 2 ^ w
 
@@ -142,6 +143,12 @@ structure Opts where
   remap : Nat → Nat := id
   memOk : Nat → Bool := fun _ => true
   maxCycles : Nat := 400000
+  /-- cycles observed after the last token without a new start pulse; any token, trace or request event is a failure -/
+  drain : Nat := 200
+  /-- collector control: 0 none, else force an extra event onto the observed output bus in drain cycle `injectAt`
+      (1 token valid, 2 trace valid, 3 weight request valid) -/
+  inject : Nat := 0
+  injectAt : Nat := 5
 
 /-- Numerical / protocol domain of a run, checked on plain `Nat` values before anything is converted to a `BitVec`
     (a conversion would silently truncate). -/
@@ -188,11 +195,15 @@ def runSeq (words : Array Nat) (o : Opts) : IO Run := do
   let mut prevPc := 0
   let mut t := 0
   let mut timedOut := false
-  while stepIdx < o.nSteps do
-    if t > o.maxCycles then
+  let mut drainLeft := 0
+  let mut drainIdx := 0
+  let mut extra := 0
+  while stepIdx < o.nSteps || drainLeft > 0 do
+    let draining := stepIdx ≥ o.nSteps
+    if !draining && t > o.maxCycles then
       timedOut := true
       break
-    let startNow := !running && t ≥ nextStart
+    let startNow := !running && t ≥ nextStart && !draining
     let streaming := remain > 0
     let wv := streaming && o.memOk t
     let wd := if streaming then words.getD (o.remap ptr) 0 else 0
@@ -204,7 +215,16 @@ def runSeq (words : Array Nat) (o : Opts) : IO Run := do
         _gen_wData := BitVec.ofNat 32 wd, _gen_dbgFault := BitVec.ofNat 3 o.fault }
     Sparkle.Core.Sim.Sim.step sim inp
     let r ← Sparkle.Core.Sim.Sim.read sim
-    let n := r.out.toNat
+    let mut n := r.out.toNat
+    if draining then
+      -- drain phase: no start pulse; the collector must see no further token, trace segment or weight request
+      if o.inject != 0 && drainIdx == o.injectAt then
+        n := n ||| (1 <<< (if o.inject == 1 then 60 else if o.inject == 2 then 119 else 169))
+      if fld n 60 1 == 1 then extra := extra + 1
+      if fld n 119 1 == 1 then extra := extra + 1
+      if fld n 169 1 == 1 then extra := extra + 1
+      drainLeft := drainLeft - 1; drainIdx := drainIdx + 1; t := t + 1
+      continue
     -- weight port handshake (outputs of this cycle are functions of registers)
     if wv && fld n 120 1 == 1 then
       ptr := ptr + 1; remain := remain - 1; served := served + 1
@@ -242,9 +262,10 @@ def runSeq (words : Array Nat) (o : Opts) : IO Run := do
       tokCycles := tokCycles.push (t - startCyc)
       ops := ops.push curOps
       running := false; stepIdx := stepIdx + 1; nextStart := t + 3
+      if stepIdx == o.nSteps then drainLeft := o.drain
     t := t + 1
   if let some s := cur then segs := segs.push s
-  pure { segs, toks, tokCycles, ops, violations := viol, done := stepIdx == o.nSteps, timedOut, words := served, steps := t }
+  pure { segs, toks, tokCycles, ops, violations := viol, done := stepIdx == o.nSteps, timedOut, words := served, steps := t, extra }
 
 -- ---------------------------------------------------------------------------------------------
 -- the acceptance predicate
@@ -255,7 +276,7 @@ def runSeq (words : Array Nat) (o : Opts) : IO Run := do
     (count, hash, and the values of the layer outputs / logits / tokens), the generated tokens are exactly the expected ones and
     exactly the expected number of weight words was consumed (every request fully streamed, nothing extra). -/
 def accepts (expSegs : Array Seg) (expToks : Array Nat) (expWords : Nat) (r : Run) : Bool :=
-  !r.timedOut && r.done && r.violations == 0 && r.words == expWords && r.segs == expSegs && r.toks == expToks
+  !r.timedOut && r.done && r.violations == 0 && r.extra == 0 && r.words == expWords && r.segs == expSegs && r.toks == expToks
 
 def firstMismatch (exp got : Array Seg) : String :=
   let n := max exp.size got.size
@@ -274,14 +295,20 @@ def main' (args : List String) : IO UInt32 := do
   let dir := args.headD "Tests/BitNet/golden/layer_seq"
   IO.println s!"=== BitNet layer sequencer: JIT simulation (golden dir: {dir}) ==="
   let g ← loadGolden dir
-  let mut fails := 0
+  let failRef ← IO.mkRef 0
+  -- every check is counted here; nothing is printed without being aggregated
   let check := fun (name : String) (ok : Bool) => do
     IO.println s!"  {if ok then "PASS" else "FAIL"}: {name}"
+    if !ok then failRef.modify (· + 1)
+  -- meta-control: LAYERSEQ_INVERT=short|golden|both flips the expectation of the two domain checks; the test must then exit non-zero
+  let inv := (← IO.getEnv "LAYERSEQ_INVERT").getD ""
+  let invShort := inv == "short" || inv == "both"
+  let invGolden := inv == "golden" || inv == "both"
+  if inv != "" then IO.println s!"  (meta-control active: LAYERSEQ_INVERT={inv}; this run is expected to FAIL)"
   -- 0. compiled constants vs golden
   let errs := cfgErrors g smallCfg
   check s!"compiled configuration / layout / tags equal the golden meta ({errs.length} differences)" errs.isEmpty
   for e in errs do IO.println s!"      {e}"
-  if !errs.isEmpty then fails := fails + 1
   let prompt := (g.get "PROMPT").toArray
   let steps := g.one "STEPS"
   let (expSegs, expToks) := expectFor g steps
@@ -293,12 +320,10 @@ def main' (args : List String) : IO UInt32 := do
   let ok := accepts expSegs expToks expW base
   check s!"all {steps} tokens: trace of every layer, logits and tokens equal fxref (segments {base.segs.size}/{expSegs.size})" ok
   if !ok then
-    fails := fails + 1
     IO.println s!"      first mismatch: {firstMismatch expSegs base.segs}; tokens {base.toks}; done={base.done} timedOut={base.timedOut} violations={base.violations}"
   let gen := base.toks.toList.drop (prompt.size - 1)
   IO.println s!"  generated tokens: {gen} (expected {(g.get "GENERATED")})"
   check "generated token sequence equals the fxref greedy sequence" (gen == g.get "GENERATED")
-  if gen != g.get "GENERATED" then fails := fails + 1
   check s!"weight words served = {base.words} = {steps} x {wordsPerToken smallCfg} (every request streamed completely)" (base.words == expW)
   -- 2. waits on the weight port
   IO.println "\n-- weight port with waits (pseudo-random 50% duty), 3 tokens --"
@@ -307,7 +332,7 @@ def main' (args : List String) : IO UInt32 := do
   let slow ← runSeq g.words { nSteps := 3, prompt, memOk := memRand, maxCycles := 800000 }
   let okS := accepts es3 et3 (3 * wordsPerToken smallCfg) slow
   check s!"3 tokens with a 50% duty weight stream equal fxref ({slow.tokCycles} cycles per token)" okS
-  if !okS then fails := fails + 1; IO.println s!"      {firstMismatch es3 slow.segs}"
+  if !okS then IO.println s!"      {firstMismatch es3 slow.segs}"
   -- 2b. out-of-domain configurations are rejected before any BitVec conversion
   IO.println "\n-- domain validation --"
   let badOpts : List (String × Opts) :=
@@ -317,9 +342,10 @@ def main' (args : List String) : IO UInt32 := do
   for (nm, op) in badOpts do
     let rejected := !(domainErrors smallCfg g.words op).isEmpty
     check s!"out-of-domain run rejected: {nm}" rejected
-    if !rejected then fails := fails + 1
-  check "short weight image rejected" (!(domainErrors smallCfg (g.words.extract 0 100) { nSteps := 1, prompt }).isEmpty)
-  check "the golden configuration is in the domain" (domainErrors smallCfg g.words { nSteps := steps, prompt }).isEmpty
+  let shortRej := !(domainErrors smallCfg (g.words.extract 0 100) { nSteps := 1, prompt }).isEmpty
+  check "short weight image rejected" (if invShort then !shortRej else shortRej)
+  let goldIn := (domainErrors smallCfg g.words { nSteps := steps, prompt }).isEmpty
+  check "the golden configuration is in the domain" (if invGolden then !goldIn else goldIn)
   -- 3. meta-controls of the predicate
   IO.println "\n-- acceptance predicate: meta-controls --"
   let mut ctl : List (String × Run) := []
@@ -334,6 +360,7 @@ def main' (args : List String) : IO UInt32 := do
   ctl := ctl ++ [("wrong token value", { base with toks := base.toks.set! 3 (base.toks[3]! + 1) })]
   ctl := ctl ++ [("missing token", { base with toks := base.toks.pop })]
   ctl := ctl ++ [("extra token", { base with toks := base.toks.push 0 })]
+  ctl := ctl ++ [("extra event after the last token (record)", { base with extra := 1 })]
   ctl := ctl ++ [("missing segment", { base with segs := seg0.eraseIdx! 10 })]
   ctl := ctl ++ [("extra (duplicated) segment", { base with segs := seg0.insertIdx! 10 seg0[10]! })]
   ctl := ctl ++ [("reordered segments", { base with segs := (seg0.set! 3 seg0[4]!).set! 4 seg0[3]! })]
@@ -346,14 +373,12 @@ def main' (args : List String) : IO UInt32 := do
   for (nm, r) in ctl do
     let rej := !accepts expSegs expToks expW r
     check s!"meta-control rejected: {nm}" rej
-    if !rej then fails := fails + 1
   check "good record accepted" (accepts expSegs expToks expW base)
   -- 4. hardware negative controls
   IO.println "\n-- hardware negative controls (2 tokens each; each must be detected) --"
   let (es2, et2) := expectFor g 2
   let good2 ← runSeq g.words { nSteps := 2, prompt }
   check "baseline 2 tokens accepted" (accepts es2 et2 (2 * wordsPerToken smallCfg) good2)
-  if !accepts es2 et2 (2 * wordsPerToken smallCfg) good2 then fails := fails + 1
   let layerWords := smallCfg.layerWords
   let lbase := smallCfg.layerBase
   let negs : List (String × Opts) :=
@@ -367,7 +392,12 @@ def main' (args : List String) : IO UInt32 := do
     let r ← runSeq g.words op
     let det := !accepts es2 et2 (2 * wordsPerToken smallCfg) r
     check s!"detected: {nm}   [{firstMismatch es2 r.segs}]" det
-    if !det then fails := fails + 1
+  -- 4b. drain-phase collector controls: an extra event is forced onto the observed bus after the last token
+  IO.println "\n-- drain phase: collector controls (event injected after the last token must be detected by the collector) --"
+  check s!"baseline drain: no event in {200} cycles after the last token (extra={good2.extra})" (good2.extra == 0)
+  for (nm, k) in [("extra token output", 1), ("extra trace segment", 2), ("extra weight request", 3)] do
+    let r ← runSeq g.words { nSteps := 2, prompt, inject := k }
+    check s!"collector detected: {nm} after the last token (extra={r.extra}, accepted={accepts es2 et2 (2 * wordsPerToken smallCfg) r})" (r.extra ≥ 1 && !accepts es2 et2 (2 * wordsPerToken smallCfg) r)
   -- 5. cycles
   IO.println "\n-- cycles (simulated, weights at one word per cycle) --"
   IO.println s!"  cycles per token (start pulse to token valid): {base.tokCycles}"
@@ -376,6 +406,7 @@ def main' (args : List String) : IO UInt32 := do
     let tot := base.tokCycles[ti]!
     IO.println s!"  token {ti} (context {ti + 1} positions), total {tot} cycles; op entry cycles (pc, cycle):"
     IO.println s!"    {o.toList}"
+  let fails ← failRef.get
   IO.println s!"\nlayer-seq-test: {if fails == 0 then "ALL PASS" else s!"{fails} FAILURES"}"
   pure (if fails == 0 then 0 else 1)
 

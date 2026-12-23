@@ -27,7 +27,7 @@ open Sparkle.IP.BitNet.SignalHelpers
 
 variable {dom : DomainConfig}
 
-/-- One lane: ternary code × int8 activation → 20-bit signed contribution. -/
+/-- One lane: ternary code × AW-bit signed activation → 32-bit signed contribution. -/
 def headLane (AW : Nat) (code : Signal dom (BitVec 2)) (act : Signal dom (BitVec AW))
     : Signal dom (BitVec 32) :=
   let a32 : Signal dom (BitVec 32) := Signal.map (BitVec.signExtend 32 ·) act
