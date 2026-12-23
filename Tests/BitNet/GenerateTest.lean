@@ -370,18 +370,20 @@ def main' (args : List String) : IO UInt32 := do
   -- 3c. run-request domain: refused before the first cycle
   IO.println "\n-- run-request domain (refused before any cycle; the same check serves the CLI and --serve) --"
   let okO : Opts := { nSteps := 4, prompt := #[1, 2], maxPos := smallCfg.MAXPOS, vocab := smallCfg.V }
-  check "valid request passes the check" (okO.check.isNone)
+  check "valid request passes both checks" (okO.check.isNone && okO.checkBase.isNone)
   if okO.check.isSome then fails := fails + 1
   let doms : List (String × Opts) :=
     [ ("zero steps", { okO with nSteps := 0 }), ("steps beyond the KV positions", { okO with nSteps := smallCfg.MAXPOS + 1 })
-    , ("empty prompt", { okO with prompt := #[] }), ("prompt longer than the steps", { okO with nSteps := 1, prompt := #[1, 2] })
-    , ("prompt longer than the steps (5 > 4, no generated token)", { okO with prompt := #[1, 2, 3, 4, 5] })
+    , ("empty prompt", { okO with prompt := #[] }), ("prompt beyond the KV positions", { okO with prompt := Array.replicate (smallCfg.MAXPOS + 1) 1, nSteps := smallCfg.MAXPOS })
     , ("token equal to the vocabulary size", { okO with prompt := #[1, smallCfg.V] }), ("token beyond 16 bits", { okO with prompt := #[1, 65536 + 3] })
     , ("limits not set", { okO with maxPos := 0 }) ]
   for (nm, o) in doms do
     let rf ← refused o
-    check s!"refused: {nm}   [{o.check.getD "NOT REJECTED"}]" (rf && o.check.isSome)
-    if !(rf && o.check.isSome) then fails := fails + 1
+    check s!"refused: {nm}   [{o.checkBase.getD "NOT REJECTED"}]" (rf && o.checkBase.isSome && o.check.isSome)
+    if !(rf && o.checkBase.isSome && o.check.isSome) then fails := fails + 1
+  let noGen : Opts := { okO with nSteps := 1, prompt := #[1, 2] }
+  check s!"generating request (serve) refused when the prompt leaves no generated token (maxNew 0)   [{noGen.check.getD "NOT REJECTED"}]" (noGen.check.isSome && noGen.checkBase.isNone)
+  if !(noGen.check.isSome && noGen.checkBase.isNone) then fails := fails + 1
   -- 4. cycles and SDRAM statistics
   IO.println "\n-- cycles and SDRAM statistics (simulated) --"
   let inMem : List Nat := [13449, 13785, 14121, 14457, 14793, 15129, 15465, 15801]

@@ -91,7 +91,7 @@ def main' (args : List String) : IO UInt32 := do
   -- the common entry check (same as --serve and the tests) BEFORE anything is run or compared; a golden that does not hold `steps`
   -- tokens / trace segments cannot be compared either
   let chk : Opts := { nSteps := steps, prompt, maxPos := realMaxPos, vocab := realVocab }
-  if let some e := chk.check then
+  if let some e := chk.checkBase then
     IO.println s!"bitnet-generate-real: REJECTED: {e}"
     return 2
   if expToks.size != steps || expSegs.isEmpty then

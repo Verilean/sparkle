@@ -53,18 +53,24 @@ structure Opts where
   /-- idle cycles observed after the last token (no new start): the legitimate remaining transfers finish, anything else is recorded -/
   drain : Nat := 2000
 
-/-- The one entry check of every run (CLI, serve, tests): valid step count (1 .. KV positions), non-empty prompt that fits in the steps,
-    every token inside the vocabulary (and the 16-bit token port).  Checked BEFORE any value is truncated to the hardware widths. -/
-def Opts.check (o : Opts) : Option String :=
+/-- The one entry check of every run (CLI, serve, tests): valid step count (1 .. KV positions), non-empty prompt of at most the KV
+    positions (a test may run fewer steps than the prompt is long and compare the prefix), every token inside the vocabulary (and the 16-bit token port).  Checked BEFORE any value is truncated to the hardware widths. -/
+def Opts.checkBase (o : Opts) : Option String :=
   if o.maxPos == 0 || o.vocab == 0 then some "limits (KV positions, vocabulary) not set"
   else if o.vocab > 65536 then some s!"vocabulary {o.vocab} does not fit the 16-bit token port"
   else if o.nSteps == 0 then some "zero steps"
   else if o.nSteps > o.maxPos then some s!"{o.nSteps} steps exceed the {o.maxPos} KV positions"
   else if o.prompt.isEmpty then some "empty prompt"
-  else if o.prompt.size > o.nSteps then some s!"prompt of {o.prompt.size} tokens does not fit in {o.nSteps} steps (no generated token)"
+  else if o.prompt.size > o.maxPos then some s!"prompt of {o.prompt.size} tokens exceeds the {o.maxPos} KV positions"
   else match o.prompt.find? (· ≥ o.vocab) with
     | some t => some s!"prompt token {t} outside the vocabulary ({o.vocab})"
     | none => none
+
+/-- Check for a request that must GENERATE (serve): additionally the prompt has to fit in the steps with at least one generated token. -/
+def Opts.check (o : Opts) : Option String :=
+  match o.checkBase with
+  | some e => some e
+  | none => if o.prompt.size > o.nSteps then some s!"prompt of {o.prompt.size} tokens leaves no generated token in {o.nSteps} steps" else none
 
 structure Run where
   segs : Array Seg := #[]
@@ -113,7 +119,7 @@ def refStats (cmds : Array (Nat × Nat)) : Nat × Nat × Nat := Id.run do
   return (n, between, gap)
 
 def runGen (dut : GenDut) (m : Model) (o : Opts) : IO Run := do
-  if let some e := o.check then throw (IO.userError s!"invalid run request: {e}")
+  if let some e := o.checkBase then throw (IO.userError s!"invalid run request: {e}")
   let mut r : Run := {}
   let mut cur : Option Seg := none
   let mut running := false
