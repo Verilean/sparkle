@@ -35,7 +35,7 @@
       "release_stages": 2,
       "capture_stages": 2,
       "dbn_bus": "dcnt",
-      "dbn_target": 990000,
+      "dbn_target": 405000,
       "lock_bus": "lcnt",
       "lock_target": 255
     }

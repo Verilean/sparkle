@@ -12,7 +12,7 @@ GEN=$(realpath "${1:?GEN dir}"); OUT=$(realpath -m "${2:?OUT dir}"); MODE=${3:-s
 mkdir -p "$OUT/vec"
 IMG="$ROOT/Tests/BitNet/golden/layer_seq_sdram/image.txt"
 python3 -I "$HERE/make_vectors.py" "$ROOT/notes/bitnet-tang20k/generate/pc_host.py" "$OUT/vec" "$IMG" 48
-if [ "$MODE" = full ]; then BD=859; FULL=1; PRE=1; elif [ "$MODE" = load ]; then BD=7; FULL=3; PRE=0; else BD=15; FULL=0; PRE=1; fi
+if [ "$MODE" = full ]; then BD=351; FULL=1; PRE=1; elif [ "$MODE" = load ]; then BD=7; FULL=3; PRE=0; else BD=15; FULL=0; PRE=1; fi
 build() {  # $1 name, $2 FULL, $3 image, $4 extra iverilog args
   iverilog -g2012 -DBITNET_SMALLKV -Ptb_top.MAXP=48 -o "$OUT/sim_$1.vvp" -I "$OUT/vec" -DIMAGE="\"$3\"" -DLCFILE="\"$OUT/vec/cases_lc_ok.svh\"" -Ptb_top.BD=$BD -Ptb_top.FULL=$2 $4 \
     "$HERE/tb_top.sv" "$HERE/sdram_model.v" "$ROOT/fpga/tangNano20k/bitnet_top.v" "$ROOT/fpga/tangNano20k/bitnet_link.v" "$HERE/gowin_ram_sim.v" \
