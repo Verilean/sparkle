@@ -17,9 +17,48 @@ Verilator is not in the pinned flake; the whole-top test uses Icarus (as `script
 | Does the sequencer + binding + SDRAM controller fit as generated? | **No** [synth, pnr]: 46.4 k LUT4 (224 % of 20,736) and 1,377 BSRAM primitives (30 x the 46 available); nextpnr stops at the first BSRAM it cannot place |
 | After sizing the sequencer's memories to the data they hold (not to 2^16 words) | BSRAM 74 (KV cache internal, 16 positions) or 32 (KV cache out of the device); **LUT4 still 37.9 k / 37.7 k (183 %)** [synth, an experiment on the generated Verilog, not functionally re-verified] |
 | Largest contributors to the logic | RoPE cos/sin tables written as multiplexer chains (about 30 %), then the multiply-accumulate / normalisation / softmax datapaths with 64-bit operands [est, cone attribution] |
-| UART + SLIP + CRC + reset/LOCK top | written (`fpga/tangNano20k/bitnet_top.v`, `bitnet_link.v`), whole-top RTL test **68 checks, 0 errors**, small synthetic configuration, tokens bit-exact with the PC protocol [sim] |
+| UART + SLIP + CRC + reset/LOCK top | written (`fpga/tangNano20k/bitnet_top.v`, `bitnet_link.v`), whole-top RTL test (before the merge **68 checks, 0 errors**; unchanged after it, section 0; with the loader and domain cases added **114 checks, 0 errors, 1,773,223 cycles**, SDRAM model 0 violations), small synthetic configuration, tokens bit-exact with the PC protocol [sim] |
+| Model loader over the UART (added) | LOAD / CHECK / READBACK frames, `pc_host.py --load IMAGE`; the synthetic image is loaded into an EMPTY SDRAM model through the UART, FPGA checksum = host CRC-32, readback equal, tokens = fxref, **515 checks, 0 errors** [sim, section 3.1]; a corrupted or missing frame is detected by the checksum (controls) |
+| SDRAM pins (added) | the 55 port names are those of the pinned chip database and are bound to fixed IOB sites by the pinned nextpnr (section 2.3); I/O standard, clock phase and the part's timing are NOT confirmed |
 | I/O boundary checks on the synthesised top | C1, C2, C5, C6 PASS on the full netlist; 9 negative controls fail as required [struct]; two blind spots of the checker found (section 4) |
-| P&R / Fmax | the whole top does not fit, so **no place-and-route result exists for it**; the memory path (binding + SDRAM controller + stream reader) alone routes at 232 MHz [pnr]; the sequencer's longest path has 34 LUT levels [struct], which makes 100 MHz not plausible without pipelining [est] |
+| P&R / Fmax | the whole top does not fit, so **no place-and-route result exists for it**; the memory path (binding + SDRAM controller + stream reader) alone routes at 232 MHz before and 203 MHz after the merge with bitnet/generate [pnr]; the sequencer's longest path has 34 LUT levels [struct], which makes 100 MHz not plausible without pipelining [est] |
+
+## 0. After the merge with `bitnet/generate` (re-verification and additions, 2026-12-23)
+
+Branch `bitnet/top` at `35efea807` = PR #258 head `a244a410` merged with `bitnet/generate` `e3759f64` (PR #256 review fixes, the SDRAM controller's new done condition with the `legacyDone` generator argument, the GenDriver drain / run-domain checks).  Tools as above (pinned flake, `nix develop --fallback`
+was needed because the cache lookups of this host failed; the store paths are the pinned ones: yosys 0.55, nextpnr 0.9, Icarus 12.0, apycula 0.28).  Labels as in the header.  **No board was touched; nothing was flashed or packed.**
+
+**What the merge broke (one thing).** `Tests/BitNet/BoardVerilog.lean` `bitnetMemPath` called `sdramTop` with the old argument list; the Lean build stopped at its `#writeVerilogDesign` (`Cannot instantiate sorryAx`) after `genTop`, UART RX / TX had been written.
+Fix (commit `507a47198`): pass `(kk 1 0)` as `legacyDone`, as `GenTop.lean` does.  Nothing else needed a change; the PROMPT-side checks of `bitnet_link.v` already equal the GenDriver run-domain (section 3.2).
+
+| check (merged state, `507a47198`) | before the merge | after the merge |
+|---|---|---|
+| Verilog regeneration `lake build BitNetBoardVerilog` | ok | ok after the fix above (`genTop` small / real, UART RX / TX, memory path written) |
+| whole-top RTL, `short` [sim] | 68 checks, 0 errors, 1,229,326 cycles | **68 checks, 0 errors, 1,229,326 cycles** (same; c00 145,364 cycles; SDRAM model 0 violations, largest refresh gap 711) |
+| `full` (board bit period) [sim] | 11 checks, 0 errors, 688,415 cycles | **11 checks, 0 errors, 688,415 cycles** |
+| `controls` (inverted weight words, corrupted expected response, tRCD 4 model) [sim] | all detected | **all detected** (the baseline passes, each control ends with FAIL) |
+| I/O boundary C1 C2 C5 C6 on the re-synthesised full netlist [struct] | PASS | **PASS** (netlist sha256 `89bd5fbf94074a2d7ead24825311ec51498f0bfa7437afed3498d68015e2b771`); negative controls: the 9 controls on the stand-in sequencer all fail the listed rule, `bitnet controls: ALL PASS` |
+| `bitnet-generate-test` (Lean, `genTop`) after the `genTopL` change | -- | ALL PASS |
+
+Netlist identity (sha256 of the generated Verilog files, merged state): `bitnet_gen_small.v` `ae93c1f2b7d5b810834fe749537b4d61b4107ce0f167a5d6f7dca34826cbb43d`, `bitnet_gen_real.v` `2d17d496a8f30bbee6e1149f3adf688855796d452cbb33b60e22fc6cf257d96f`, `bitnet_uart_rx.v` `88a7fd06...8c02`, `bitnet_uart_tx.v` `ca110128...55ec`;
+`bitnet_mem_path.v` `2fd40463afb9ee11...638e` (written by the later build with the loader port: `bitnetMemPath` is unchanged by it, so this is the merged-state file; the first, failing build never wrote it); `bitnet_top.v` `605ba330...7b66`, `bitnet_link.v` `7327eb01...6587` (unchanged by the merge).
+
+**Synthesis numbers moved slightly** [synth, `synth_gowin -nowidelut`, same flow as 1.1; the order of magnitude is unchanged, the design still does not fit]:
+
+| design | LUT4 (before -> after) | ALU | flip-flops | BSRAM prim. | RAM16SDP4 |
+|---|---|---|---|---|---|
+| `genTop` small | 46,460 -> **46,436** | 4,276 -> 4,313 | 3,117 -> 3,117 | 1,377 -> 1,377 | 16 |
+| `genTop` real (16 KV positions) | 46,438 -> **46,364** | 4,283 -> 4,308 | 3,115 -> 3,115 | 1,377 | 16 |
+| `bitnet_top` (small + link + UART + reset + PLL) | 48,457 -> **48,349** | 4,661 -> 4,667 | 3,411 -> 3,411 | 1,377 | 24 |
+| memory path alone `bitnet_mem_top` [pnr, `--freq 99`] | 457 -> **472** (2 %) | 358 -> 358 | 413 -> 413 | 0 | 16 |
+
+Memory-path timing [pnr]: **Max frequency 202.88 MHz post-route (194.97 MHz after placement), PASS at 99 MHz** (was 231.96 MHz; the new done condition adds logic; one run, default seed, setup paths only, I/O unconstrained).  The SDRAM controller is still not the limit.
+
+**Added after the merge (this section only lists; details in 2.2, 2.3, 3.1, 3.2):**
+* UART model loader in the board link: LOAD / CHECK (FPGA-side CRC-32) / READBACK frames, written through the controller's own write path (`genTopL` loader port), `pc_host.py --load IMAGE`; whole-top test: the image is loaded over the UART into an empty SDRAM model, checksum / readback match, tokens equal fxref; a corrupted load is detected by the checksum.
+* SDRAM port names and fixed IOB sites from the pinned toolchain; the list of what is still unconfirmed (2.3).
+* Cost of the loader [synth]: `bitnet_link` alone 841 -> 4,569 LUT4 and 303 -> 1,462 flip-flops (the 32-word frame buffer is 1,024 flip-flops with their read multiplexers); `bitnet_top` 48,349 -> 52,201 LUT4 and 3,411 -> 4,614 flip-flops (BSRAM unchanged at 1,377).  That is **[est] mostly avoidable**: a one-burst (8-word) buffer would cut the buffer to a quarter
+  (frame 32 data bytes instead of 128: about 44 % instead of 11 % framing overhead on the wire), or the buffer can be written as a single-write-port memory so that it maps to RAM16SDP4 / BSRAM.  Not done here (the whole top does not fit the device in either case).
 
 ## 1. Synthesis and fit
 
@@ -144,10 +183,32 @@ A LOAD frame is buffered (32 words in four byte lanes) and written **only after 
 `genTopL` (`IP/BitNet/Seq/GenTop.lean`) adds a loader port: while `ldSel` is high the controller's request, write-data and stream-ready inputs come from the link instead of the weight binding (idle then); the read stream behaviour of the binding is unchanged (`genTop` = `genTopL` with the port tied off).
 The link drives `wData` from its 32-word buffer indexed by the number of beats already taken.  **Merge note:** PR #259 changes the same controller instantiation in `GenTop.lean`; the conflict is mechanical (one more request source at the controller input), the loader port should become a third requester of that arbiter.
 
-### 2.3 SDRAM pins
+### 2.3 SDRAM pins  (rewritten after the merge; the earlier text said the names were "from memory")
 
-`O_sdram_clk/cke/cs_n/cas_n/ras_n/wen_n`, `O_sdram_dqm[3:0]`, `O_sdram_addr[10:0]`, `O_sdram_ba[1:0]`, `IO_sdram_dq[31:0]` are declared in the vendor's naming convention **from memory, not from a file of this repository**.  **TODO: no constraint file, schematic or datasheet
-for the embedded SDRAM is in the repository, so the ports are NOT constrained in `bitnet.cst`**; the nextpnr run above placed the I/O without them (33 IOB) -- its placement of those ports is meaningless.  Also TODO: the phase / delay of `O_sdram_clk` (here the controller clock), registering of the command pins in I/O cells, the capture of `IO_sdram_dq`, the 3.3 V / 1.8 V bank question.  Yosys maps `IO_sdram_dq` to 32 `IOBUF`.
+**Source (offline, in the pinned toolchain):** the chip database of the pinned apycula 0.28 (`GW2A-18C.pickle`, the database the pinned nextpnr-himbaechel 0.9 uses for `GW2AR-LV18QN88C8/I7`) contains exactly the 55 port names of the embedded SDRAM
+(`O_sdram_clk`, `O_sdram_cke`, `O_sdram_cs_n`, `O_sdram_cas_n`, `O_sdram_ras_n`, `O_sdram_wen_n`, `O_sdram_dqm[0..3]`, `O_sdram_addr[0..10]`, `O_sdram_ba[0..1]`, `IO_sdram_dq[0..31]`; `strings` of the decompressed file; the same list is
+`SDRAM_PARAMS["GW2A-18C"]` in `chipdb_builder.py` of apycula 0.32, which is also in the nix store but is not the pinned one).  These names are the ones used in `bitnet_top.v`, so the top's port list matches the database (it was written from memory before).
+The die-internal pads are not package pins, so there are **no pin numbers to give and no `IO_LOC` lines are needed**: the pinned nextpnr binds each named port to a fixed IOB site.  Experiment [pnr, small test design with all 55 ports, no constraint for them, clock and one input constrained]:
+the sites below were produced, and are **identical for two placer seeds** (default and `--seed 12345`), so they come from the database, not from the placer:
+
+| port | IOB sites (X, Y, A or B) |
+|---|---|
+| `IO_sdram_dq[0..15]` | X55Y8 A,B (0,1); X0Y10 B,A (2,3); X0Y8 B,A (4,5); X0Y7 B (6); X55Y43 B,A (7,8); X0Y7 A (9); X55Y17 B,A (10,11); X55Y16 B (12); X55Y15 B,A (13,14); X55Y16 A (15) |
+| `IO_sdram_dq[16..31]` | X0Y17 B (16); X0Y19 A (17); X0Y29 A,B (18,19); X0Y2 B (20); X0Y34 A,B (21,22); X0Y38 A,B (23,24); X55Y2 A,B (25,26); X55Y3 B (27); X55Y4 A (28); X55Y5 A (29); X55Y4 B (30); X0Y2 A (31) |
+| `O_sdram_addr[0..10]` | X0Y14 A,B (0,1); X0Y16 A (2); X0Y15 A (3); X0Y16 B (4); X0Y15 B (5); X55Y14 A (6); X55Y13 B (7); X55Y11 B (8); X55Y12 B (9); X55Y13 A (10) |
+| `O_sdram_ba[0,1]` | X55Y11 A; X55Y12 A |
+| `O_sdram_clk`, `cke`, `cs_n`, `cas_n`, `ras_n`, `wen_n` | X55Y10 B; X0Y12 A; X0Y13 B; X0Y13 A; X0Y12 B; X0Y11 B |
+| `O_sdram_dqm[0..3]` | X55Y14 B; X0Y17 A; X55Y10 A; X0Y11 A |
+
+How apycula got the sites: `find_sdram_pins.py` of the package traces them from the fuzzed routing (it is a derived result of that project, not a vendor table).  **Not verified on a board; the pad-to-SDRAM-die wiring inside the package is taken on trust.**
+The whole-top and memory-path nextpnr runs therefore place the SDRAM ports at these sites (the earlier remark that their placement was "meaningless" is withdrawn); `bitnet.cst` / `bitnet_mem.cst` keep no lines for them on purpose (comment updated).
+
+**What must still be confirmed before any bitstream goes to the board (no offline source in the repository or the pinned toolchain):**
+1. The I/O standard and bank voltage of the SDRAM pads (apycula 0.32 lists `LVCMOS33` for them; the pinned 0.28 has no such field; the Gowin documentation was not available offline).
+2. The SDRAM part: density / organisation (the 2^21 x 32 bit = 64 Mbit and the row 11 / bank 2 / column 8 split of the controller are **[assumed]**, from the port widths and `sdram.md`), CAS latency, tRCD / tRP / tRAS / tRC / tRFC / tWR / tMRD, refresh interval, power-up wait: all `SdramParams` values are **[assumed]**.
+3. The phase of `O_sdram_clk` relative to the controller clock (`bitnet_top.v` drives it with the controller clock; the rPLL has phase-shifted outputs, none is used) and the capture of `IO_sdram_dq` (no timing constraint exists; the I/O boundary checker does not see the DQ path, section 4).
+4. Whether `O_sdram_dqm` low means "write enabled" for this part, and that `cke`/`cs_n` tied high/low are right (as in `sdram.md`, from the controller design, not from a datasheet).
+5. A clock the sequencer can actually reach (section 5): the SDRAM parameters were derived for 100 MHz.
 
 ## 3. Whole-top RTL test  [sim]
 
@@ -174,6 +235,36 @@ Controls (`run_top.sh ... controls`, each must fail and does, baseline passes): 
 The real configuration was **not** simulated through the board top (the RTL simulation of the 46 k-LUT design runs at about 8 k cycles/s; a real token is 850 k cycles; the per-token evidence of the real model is `generate.md` section 3, from the Lean JIT).
 The Sparkle DRC reports `DRC001 combinational loop` for `genTop` and `bitnetMemPath` (through `Signal.loop` of the binding and the controller); yosys `check` reports 0 problems on the flattened netlists and the simulations run, so it is treated as a false positive of the Sparkle check, **not proven**.
 
+### 3.1 Model loader over the UART  [sim]  (added after the merge)
+
+`run_top.sh GEN OUT load`: the SDRAM model starts **without** the image (every word 0xA5A5A5A5, no `$readmemh`); the bench sends the 7,944-word synthetic image (`Tests/BitNet/golden/layer_seq_sdram/image.txt`) in 249 LOAD frames (248 x 32 words + one of 8 words) through the real UART RX, link, `genTopL`
+and SDRAM controller into the model; then CHECK of the whole range, three READBACKs, then the prompt [5,17,33] with max_new 6.  The expected bytes are built with the functions of `pc_host.py` (`load_payload`, `words_crc` = `zlib.crc32` over the little-endian bytes, `make_frame`).
+Bit period 8 cycles (`BD` 7; the receiver and transmitter are the generated ones).
+
+| item | result |
+|---|---|
+| 249 LOAD frames, each answered by LOADED (address, count) | pass |
+| CHECKSUM of words 0..7943 (7,944 words): length and CRC-32 equal the host's `zlib.crc32` of the image bytes; 11,886 cycles from the request's first byte to the end of the response | pass |
+| READBACK words 0..31, 4000..4031, 7936..7943 equal the image | pass |
+| generation from the image loaded over the UART: GENERATED [38,58,59,16,59,35] = the fxref tokens, response frame byte-equal to `pc_host.make_frame` | pass |
+| SDRAM model | 993 WRITE bursts (= 7,944 / 8), 0 violations (timing of the new `tWR` / `writeTrunc` / `wrToRd` / `writeOverlap` checks of the model included), largest refresh gap 712 (limit 780) |
+| totals | **515 checks, 0 errors, 3,464,922 cycles** (about 13 min of Icarus time) |
+
+Loader controls (`run_top.sh GEN OUT controls`, 64 words loaded into the empty model through the same path; each must make the bench FAIL, the unmodified run must pass):
+(a) the unmodified 64-word load passes (loader baseline: 2 LOADs, CHECKSUM, READBACK, a LOAD with a **wrong frame CRC and different data** answered with the frame error and then a CHECKSUM that is unchanged = nothing was written);
+(b) **one data byte flipped before the frame CRC was computed** (a valid frame carrying wrong data, as a corrupted source image or host bug would produce): the FPGA's CHECKSUM differs from the host's and the READBACK differs -- detected;
+(c) one LOAD frame never sent (the host believes it was loaded): CHECKSUM and READBACK differ -- detected.  A byte corrupted *on the wire* is already caught by the frame CRC (answered with `bad frame (length or CRC)`, nothing written).
+`pc_host.py --selftest` runs the same host flow (`load_image`) against a software model of the board (bit-exact frame rules) with a corrupted word and with a frame acknowledged but not written: both are reported as `checksum mismatch`.
+
+Short-suite loader cases (preloaded image, so every read can be compared; the LOAD rewrites words 0..31 with the same data): CHECKSUM of 64 words, READBACK of 32 words and of the last 8 words of the image, CHECKSUM with sequence byte 0xC0 (END escaped in the response), and the rejections
+(7 words, address 4, 40 words, address 2^21 - 8 + 16 words, CHECK of 0 / 12 words, of 2^21 - 8 + 16 words and of 0xFFFFFFF8 words (32-bit wrap), READBACK of 40 words, CHECK with a 9-byte payload, LOAD with a bad frame CRC): all with the expected error text, each followed by a correct request.  The SDRAM model counts **4 WRITE bursts** in the whole short run = the one accepted 32-word LOAD; every rejected frame (size, alignment, range, bad CRC with different data) wrote nothing.
+
+### 3.2 Run-request domain (item 4)  [sim]
+
+`Tests/BitNet/GenDriver.lean` `Opts.check` (steps 1..KV positions, non-empty prompt of at most the KV positions, ids inside the vocabulary, the prompt leaves a generated token) against `bitnet_link.v`: a PROMPT frame carries `max_new` and the ids, so steps = ids - 1 + max_new; zero steps and "prompt leaves no generated token" cannot be expressed
+(max_new >= 1 is required, 0 is rejected: case c08), steps beyond the KV positions are rejected (c10, c11), an empty prompt is rejected (`len < 4`), prompt longer than the KV positions (c11, id buffer), ids outside the vocabulary (c09).  One gap was **examined, not found**: the comparison `ids - 1 + max_new > MAXPOS` is evaluated in 32 bits
+(the parameter MAXPOS makes the context 32-bit), so `max_new` = 65535 / 65534 with 3 ids does not wrap; new cases c17 / c18 (and c19 empty prompt, c20 a good request afterwards) pin this.  No change to `bitnet_link.v` was needed for item 4; `pc_host.py` is unchanged for it.
+
 ## 4. I/O boundary checks on the synthesised netlist  [struct]
 
 Netlist checked: wrapper `bitnet_top.v` sha256 `605ba330...7b66`, `bitnet_link.v` `7327eb01...6587`, yosys JSON `f7384823...c61e` (generated Verilog of the small configuration, Lean build of this branch).  `scripts/fpga/io_boundary.py` (PR #255, unchanged) with `fpga/tangNano20k/io/bitnet_top.spec.json` on `synth_gowin -nowidelut -top bitnet_top -json` of the full top (small configuration):
@@ -192,6 +283,9 @@ synchronous press, no LOCK count, no debounce count, no capture term, one releas
 and has no synchroniser by design, so its check is a timing constraint, which does not exist yet; (b) the SDRAM command / address outputs are not covered by C2 (only the listed pins); in this netlist they are combinational functions of controller registers,
 not registered in I/O cells.  Recovery / removal of the asynchronous-preset pins is not checked (as in PR #255); here `rst_core` drives only synchronous resets and the four preset flops, so the problem of PR #255 (thousands of async-clear pins) does not arise.
 
+**After the merge, on the loader netlist** (`genTopL` small + the loader link + wrapper, final tree): C1, C2, C5, C6 PASS, netlist sha256 `9f3118bf18776a3368f988ff56aa852e0ae89af7bfd4a066503755369782ea68`, wrapper `11cb4e13...4e44`, link `05e3c29c...4236`; negative controls: @@IOF@@.
+The loader adds no input pin and no clock: the checker's findings (a), (b) above are unchanged; the loader does not touch the reset or LOCK paths.
+
 ## 5. Place and route / Fmax
 
 * Whole top: does not fit (section 1), no routed result, **no Fmax**.
@@ -203,9 +297,11 @@ not registered in I/O cells.  Recovery / removal of the asynchronous-preset pins
 ## 6. Not done
 
 * The design does not fit; no P&R of the whole top, no timing of it, no bitstream.
-* K/V cache through the SDRAM (sibling job), sizing of the memories, RoPE into block RAM, DSP use: proposals only.
-* SDRAM pin constraints, clock phase, I/O timing: TODO (no vendor file in the repository).  SDRAM parameters are all assumed (`sdram.md`).
-* SDRAM image loader (UART -> SDRAM write path): not built.
+* K/V cache through the SDRAM (PR #259, `bitnet/kv-sdram`; its write FIFO / arbiter is not on this branch, the loader port of `genTopL` is a minimal stand-in and will need to become a requester of that arbiter), sizing of the memories, RoPE into block RAM, DSP use: proposals only.
+* The loader buffer is 32 words in flip-flops (about 3.7 k LUT4, section 0); a smaller or RAM-mapped buffer is a proposal, not done.
+* SDRAM: I/O standard / bank voltage, clock phase and I/O timing, the part's timing (all `SdramParams` are assumed): unconfirmed, list in 2.3.  No timing constraint exists.
+* The loader was simulated with the small synthetic image (7,944 words) and the zero-delay Icarus model with assumed SDRAM timing; the real model's image (megabytes; at 115200 baud about 11.5 KB/s [est]) was not loaded; no board, no serial hardware: `pc_host.py --load` over `--port` was only exercised against its software model of the board.
+* No resend / flow control on the link; a LOAD is acknowledged only after the controller has taken it, the host must wait for the answer of each frame.
 * Real configuration through the board top in RTL; Verilator; board.
 * Per-unit synthesis (the contributor table is a cone attribution).
 * **Board writes need the user's confirmation of the target and the programming action first.**
