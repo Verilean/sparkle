@@ -17,7 +17,7 @@ open Sparkle.Core.Signal
 
 @[hardware_module] def pqcNarrowUartRx {dom : DomainConfig}
     (rxLine : Signal dom Bool) (bitDiv : Signal dom (BitVec 16)) : Sparkle.IP.Net.UART.RxOut dom :=
-  Sparkle.IP.Net.UART.uartRxHW rxLine bitDiv
+  Sparkle.IP.Net.UART.uartRxHWChk rxLine bitDiv
 
 @[hardware_module] def pqcNarrowUartTx {dom : DomainConfig}
     (txByte : Signal dom (BitVec 8)) (txValid : Signal dom Bool)

@@ -3,7 +3,7 @@
 // are wired here; this wrapper also adds the clock, reset and pins (same as matvec_top.v).
 //   clock : rPLL 27 MHz -> 13.5 MHz
 //   UART  : 115200 8-N-1, bitDiv = 116; RX pin 70, TX pin 69 (BL616 bridge)
-//   reset : power-on counter, or the button on pin 88 (low = reset)
+//   reset : synchronous, PLL LOCK + button on pin 88 (low = reset) + power-on counter (notes/pqc/io-boundary-top.md)
 //   leds  : active low; led[0] busy, led[3:1] frame phase
 module pqc_top(
     input  clk, input rst,
@@ -28,7 +28,18 @@ module pqc_top(
     reg [1:0] rxsync = 2'b11;
     always @(posedge clk_div) rxsync <= {rxsync[0], uart_rx_line};
 
-    wire rst_core = por | ~rst;
+    // Reset (notes/pqc/io-boundary-top.md, template of notes/fpga/io-boundary-plan.md C4), fully synchronous:
+    // the PLL LOCK and the button (pin 88, active low) each pass two flip-flops on clk_div, and one register
+    // combines them with the power-on counter. The core is in reset while LOCK is low (it is re-asserted
+    // three clk_div edges after LOCK falls, if clk_div is still running), while the button is pressed, and
+    // during the power-on count. Release is synchronous, on a clk_div edge, after LOCK has been seen high.
+    // All three registers start asserted (lock_s = 0, rst_core = 1).
+    reg [1:0] lock_s = 2'b00;
+    always @(posedge clk_div) lock_s <= {lock_s[0], lock};
+    reg [1:0] btn_s = 2'b11;
+    always @(posedge clk_div) btn_s <= {btn_s[0], rst};
+    reg rst_core = 1'b1;
+    always @(posedge clk_div) rst_core <= ~lock_s[1] | por | ~btn_s[1];
     // UART RX -> frame layer -> UART TX (the same hand-over as matvec: txReady is registered, so
     // after a byte is handed to the TX the next cycle hands over none).
     wire [7:0] rx_byte; wire rx_valid;

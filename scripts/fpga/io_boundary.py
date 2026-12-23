@@ -8,6 +8,9 @@ Rules (each PASS / FAIL / UNKNOWN / ERROR; only PASS passes):
   C2 registered output  OBUF input is a DFF Q on the SPEC clock
   C3 reset source       the reset net's combinational cone reads only SPEC-clock DFF Qs and constants
   C4 reset template     rst = DFF(D = ~Q2 | POR | btnSync), Q2 = DFF(Q1), Q1 = DFF(LOCK), CE high
+  C5 whole-design scan  every flip-flop is on the SPEC clock and edge; every top input pin other than the
+                        PLL clock input, and the PLL LOCK output, feeds only a two-flip-flop synchroniser
+                        (so an input that the SPEC does not list cannot reach the logic unsynchronised)
 
 This is a structure check of the named pins and nets only. It is not a CDC, metastability, glitch
 or timing analysis.
@@ -329,6 +332,43 @@ def check_c4(nl, spec, clk_bit, edge):
     return "PASS", "rst = DFF(~LOCK_s2 | POR | button), LOCK through 2 plain flip-flops"
 
 
+def check_c5(nl, clk_bit, edge):
+    """Whole-design scan, independent of the names in SPEC: one clock domain, and no asynchronous
+    input (top input pin, PLL LOCK) that is not behind a two-flip-flop synchroniser."""
+    bad = [c["type"] for c in nl.m["cells"].values()
+           if c["type"] in FF_TYPES and not ff_clock_ok(c, clk_bit, edge)]
+    if bad:
+        return "FAIL", f"{len(bad)} flip-flops are not on the SPEC clock/edge (first: {bad[0]})"
+    n_in = 0
+    for name, p in nl.m["ports"].items():
+        if p["direction"] != "input":
+            continue
+        for b in p["bits"]:
+            n_in += 1
+            for _, pin, c in nl.loads.get(b, []):
+                if c is None or c["type"] not in KNOWN:
+                    return "UNKNOWN", f"input {name}: reaches {c['type'] if c else 'a port'}"
+                if c["type"] == "rPLL" and pin == "CLKIN":
+                    continue                     # the PLL clock input, with or without an IBUF
+                if c["type"] != "IBUF":
+                    return "FAIL", f"input {name}: reaches {c['type']} without an input buffer"
+                ob = c["connections"]["O"][0]
+                sole(nl, ob, c, "O")
+                ls = nl.loads.get(ob, [])
+                if ls and all(x[2] is not None and x[2]["type"] == "rPLL" and x[1] == "CLKIN" for x in ls):
+                    continue                     # the PLL clock input
+                if not synced(nl, ob, clk_bit, edge):
+                    return "FAIL", f"input {name}: not behind a two-flip-flop synchroniser on the SPEC clock"
+    n_pll = 0
+    for c in nl.m["cells"].values():
+        if c["type"] == "rPLL":
+            n_pll += 1
+            lock = c["connections"]["LOCK"][0]
+            if nl.loads.get(lock) and not synced(nl, lock, clk_bit, edge):
+                return "FAIL", "PLL LOCK: not behind a two-flip-flop synchroniser on the SPEC clock"
+    return "PASS", f"all flip-flops on the SPEC clock; {n_in} input bits and {n_pll} PLL LOCK output each clock or behind two stages"
+
+
 def run(netlist_path, spec_path):
     spec = json.load(open(spec_path))
     results = []
@@ -367,6 +407,8 @@ def run(netlist_path, spec_path):
                 st, msg = check_c3(nl, r["reset_net"], clk, edge)
             elif rid == "C4":
                 st, msg = check_c4(nl, r, clk, edge)
+            elif rid == "C5":
+                st, msg = check_c5(nl, clk, edge)
             else:
                 st, msg = "ERROR", f"unknown rule {rid}"
         except (LookupError, KeyError) as e:

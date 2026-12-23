@@ -99,7 +99,8 @@ SPEC = {"top": "top", "clock": {"net": "clk_div", "edge": "pos"},
                   "C2": {"level": "required", "pins": ["uart_tx"]},
                   "C3": {"level": "required", "reset_net": "core_rst"},
                   "C4": {"level": "required", "reset_net": "core_rst", "pll_type": "rPLL",
-                         "por_net": "por", "button_sync_net": "btn_sync"}}}
+                         "por_net": "por", "button_sync_net": "btn_sync"},
+                  "C5": {"level": "required"}}}
 
 
 def run(b, spec=SPEC):
@@ -267,6 +268,25 @@ def lock_two_drivers(b):
     extra_driver(b, pll["connections"]["LOCK"][0])
 
 
+def unlisted_input(b):          # an input pin that SPEC does not list goes straight into a LUT
+    x = b.port("extra_in", "input")
+    b.lut([b.ibuf(x), b.nets["por"]["bits"][0]], "0110")
+
+
+def unlisted_input_one_stage(b):  # ... or through one flip-flop only
+    x = b.port("extra_in", "input")
+    q = b.ff(b.ibuf(x), b.nets["clk_div"]["bits"][0])
+    b.lut([q, b.nets["por"]["bits"][0]], "0110")
+
+
+def lock_raw_to_logic(b):       # LOCK also read directly by a LUT (the reset path still has its stages)
+    b.lut([b.nets["lock"]["bits"][0], b.nets["por"]["bits"][0]], "0110")
+
+
+def ff_other_clock_elsewhere(b):  # a flip-flop on the raw input clock, not in any listed path
+    b.ff(b.nets["por"]["bits"][0], b.ports["clk"]["bits"][0])
+
+
 def unknown_cell(b):
     ob = find(b, lambda c: c["type"] == "OBUF")
     src = find(b, lambda c: c["connections"].get("Q") == ob["connections"]["I"])
@@ -274,7 +294,7 @@ def unknown_cell(b):
 
 
 CASES = [
-    ("all rules pass on the template", base(), {"C1": "PASS", "C2": "PASS", "C3": "PASS", "C4": "PASS"}),
+    ("all rules pass on the template", base(), {"C1": "PASS", "C2": "PASS", "C3": "PASS", "C4": "PASS", "C5": "PASS"}),
     ("C1 one stage only", mutate(one_stage), {"C1": "FAIL"}),
     ("C1 stage 2 on another clock", mutate(other_clock), {"C1": "FAIL"}),
     ("C1 negative-edge stage, SPEC posedge", mutate(negedge), {"C1": "FAIL"}),
@@ -291,6 +311,10 @@ CASES = [
     ("C4 reset flip-flop with an enable", mutate(reset_ff_with_enable), {"C4": "FAIL"}),
     ("C4 POR folded into a synchronous SET (same function)", mutate(reset_ff_sync_set), {"C4": "PASS"}),
     ("C4 reset flip-flop with an asynchronous preset", mutate(reset_ff_async_preset), {"C4": "FAIL"}),
+    ("C5 unlisted input pin straight into a LUT", mutate(unlisted_input), {"C5": "FAIL"}),
+    ("C5 unlisted input pin through one flip-flop", mutate(unlisted_input_one_stage), {"C5": "FAIL"}),
+    ("C5 LOCK read directly by logic", mutate(lock_raw_to_logic), {"C5": "FAIL"}),
+    ("C5 flip-flop on another clock outside the listed paths", mutate(ff_other_clock_elsewhere), {"C5": "FAIL"}),
     ("unknown cell on a path -> UNKNOWN", mutate(unknown_cell), {"C2": "UNKNOWN"}),
     ("two drivers on the OBUF input (LUT + DFF, DFF last) -> ERROR", mutate(obuf_two_drivers), {"C2": "ERROR"}),
     ("two drivers on the RX IBUF output -> ERROR", mutate(rx_ibuf_two_drivers), {"C1": "ERROR"}),
