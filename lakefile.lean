@@ -1679,6 +1679,18 @@ lean_exe «golden-compare-test» where
   root := `Tests.Synthesis.GoldenCompare
   supportInterpreter := true
 
+lean_exe «tiled-linear-test» where
+  root := `Tests.BitNet.TiledLinearTest
+  supportInterpreter := true
+
+lean_exe «bitnet-nonlinear-test» where
+  root := `Tests.BitNet.NonlinearTest
+  supportInterpreter := true
+
+lean_exe «bitnet-memmap-test» where
+  root := `Tests.BitNet.MemMapTest
+  supportInterpreter := true
+
 lean_exe «ffn-golden-test» where
   root := `Tests.Synthesis.FFNGolden
   supportInterpreter := true
@@ -2476,3 +2488,38 @@ lean_lib «Tests.Gaa.MethodsRules» where
 
 lean_lib «Tests.Gaa.RulesDoShareVed» where
   roots := #[`Tests.Gaa.RulesDoShareVed]
+
+lean_exe «layer-seq-test» where
+  root := `Tests.BitNet.LayerSeqTest
+  supportInterpreter := true
+
+-- Tang Nano 20K embedded SDRAM controller + stream reader (simulation only)
+lean_lib «BitNetSdram» where
+  roots := #[`IP.BitNet.SDRAM.Params, `IP.BitNet.SDRAM.Controller, `IP.BitNet.SDRAM.Model]
+
+lean_lib «Tests.BitNet.SdramTest» where
+  roots := #[`Tests.BitNet.SdramBench, `Tests.BitNet.SdramTest]
+
+lean_exe «sdram-test» where
+  root := `Tests.Drivers.SdramTestMain
+  supportInterpreter := true
+
+-- BitNet generation through the SDRAM path (layer sequencer + weight binding + SDRAM controller, simulation only)
+lean_lib «BitNetGenerate» where
+  roots := #[`IP.BitNet.Seq.Placed, `IP.BitNet.Seq.WeightBind, `IP.BitNet.Seq.GenTop]
+
+lean_lib «Tests.BitNet.GenDriver» where
+  roots := #[`Tests.BitNet.GenDriver]
+
+lean_exe «bitnet-generate-test» where
+  root := `Tests.BitNet.GenerateTest
+  supportInterpreter := true
+
+lean_exe «bitnet-weightbind-test» where
+  root := `Tests.BitNet.WeightBindTest
+  supportInterpreter := true
+
+-- local evidence only (needs the real model image and an fxref reference; not in CI)
+lean_exe «bitnet-generate-real» where
+  root := `Tests.BitNet.GenerateReal
+  supportInterpreter := true
