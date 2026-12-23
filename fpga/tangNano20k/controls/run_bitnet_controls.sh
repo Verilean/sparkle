@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # I/O boundary checker on the BitNet board top, with negative controls (notes/bitnet-tang20k/board-top.md).  Pinned tools:
 #   nix develop path:fpga/tangNano20k/nix -c fpga/tangNano20k/controls/run_bitnet_controls.sh GEN OUT
-# GEN = directory with the Sparkle-generated bitnet_gen_small.v, bitnet_uart_rx.v, bitnet_uart_tx.v (Tests/BitNet/BoardVerilog.lean), OUT = scratch directory
-# outside the source tree.  Part A: the real top (small synthetic configuration) as committed.  Part B: negative controls on a STAND-IN for the generated
+# GEN = directory with the Sparkle-generated bitnet_gen_realkv.v, bitnet_uart_rx.v, bitnet_uart_tx.v (Tests/BitNet/BoardVerilog.lean), OUT = scratch directory
+# outside the source tree.  Part A: the real top (board configuration (real model, KV cache in the SDRAM)) as committed.  Part B: negative controls on a STAND-IN for the generated
 # sequencer (scripts/bitnet/gen_stub.v: same ports, registers only) because every control changes the wrapper only and the full netlist takes minutes.
 # Flow: read_verilog, synth_gowin -nowidelut -top bitnet_top -json (as the PQC flow of pqc_narrow_build.sh).
 set -euo pipefail
@@ -12,7 +12,7 @@ CHK=../../../scripts/fpga/io_boundary.py; STUB=../../../scripts/bitnet/gen_stub.
 SRC=../bitnet_top.v; LINK=../bitnet_link.v; SPEC=../io/bitnet_top.spec.json
 FAILED=0
 synth() {  # $1 wrapper, $2 json, $3 full|stub
-  local g="$GEN/bitnet_gen_small.v"; [ "$3" = stub ] && g="$STUB"
+  local g="$GEN/bitnet_gen_realkv.v"; [ "$3" = stub ] && g="$STUB"
   yosys -q -p "read_verilog -sv $g $GEN/bitnet_uart_rx.v $GEN/bitnet_uart_tx.v; read_verilog -sv $LINK; read_verilog -sv $1; \
                synth_gowin -nowidelut -top bitnet_top -json $2" > "$2.log" 2>&1
 }
@@ -21,9 +21,9 @@ expect() {  # $1 label, $2 json, $3 spec, $4 rule, $5 expected status
   got=$( { python3 -I $CHK "$2" "$3" || true; } | grep "^$4 " | head -1 | sed -E 's/^[^ ]+ \[[a-z]+\] ([A-Z]+):.*/\1/')
   if [ "$got" = "$5" ]; then echo "  ok   $1: $4 $got"; else echo "  FAIL $1: $4 ${got:-none} (expected $5)"; FAILED=1; fi
 }
-echo "== bitnet_top (full netlist, small synthetic configuration)"
+echo "== bitnet_top (full netlist, board configuration (real model, KV cache in the SDRAM))"
 echo "  wrapper sha256 $(sha256sum "$SRC" | cut -d' ' -f1)  link sha256 $(sha256sum "$LINK" | cut -d' ' -f1)"
-echo "  generated: $(cat $GEN/bitnet_gen_small.v $GEN/bitnet_uart_rx.v $GEN/bitnet_uart_tx.v | sha256sum | cut -d' ' -f1)"
+echo "  generated: $(cat $GEN/bitnet_gen_realkv.v $GEN/bitnet_uart_rx.v $GEN/bitnet_uart_tx.v | sha256sum | cut -d' ' -f1)"
 synth "$SRC" "$OUT/bitnet_top.json" full
 echo "  netlist sha256 $(sha256sum "$OUT/bitnet_top.json" | cut -d' ' -f1)"
 python3 -I $CHK "$OUT/bitnet_top.json" "$SPEC" || true

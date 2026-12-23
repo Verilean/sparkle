@@ -1,30 +1,36 @@
 // Tang Nano 20K board top of the BitNet generation path (notes/bitnet-tang20k/board-top.md): clock, reset, UART, host link, the
 // Sparkle-generated sequencer + weight binding + SDRAM controller (`genTop`, Tests/BitNet/BoardVerilog.lean) and the SDRAM pins.
-// ESTIMATE / DRAFT: the real configuration does not fit the device (see the note); nothing here was run on a board.
-//   clock : rPLL 27 MHz -> CLK_HZ (parameters below; the SDRAM parameters of `genTop` assume 100 MHz, notes/bitnet-tang20k/sdram.md)
+// Nothing here was run on a board (notes/bitnet-tang20k/integration.md).
+//   clock : rPLL 27 MHz -> CLK_HZ (parameters below)
 //   UART  : 115200 8-N-1, bitDiv = CLK_HZ/115200 - 1; RX pin 70, TX pin 69 (BL616 bridge, as the PQC tops), `uartRxHWChk` receiver
 //   reset : async assert from the key on pin 88 (low = reset), release synchronous after debounce + stable PLL LOCK; same circuit as
 //           fpga/tangNano20k/pqc_top.v (notes/pqc/io-boundary-top.md), counters widened for the faster clock
-//   SDRAM : the embedded SDRAM ports of the device; PIN NAMES / LOCATIONS ARE NOT CONSTRAINED (TODO, no vendor constraint file in the
-//           repository), the clock phase of O_sdram_clk is a TODO (here the same net as the controller clock)
+//   SDRAM : the embedded SDRAM ports of the device (port names of the pinned apycula chip database, bound to die-internal IOB sites by name by the
+//           pinned nextpnr: no IO_LOC lines, board-top.md 2.3); NOT confirmed: I/O standard, the clock phase of O_sdram_clk (here the same net as
+//           the controller clock), the SDRAM part's timing
+// generator top (Tests/BitNet/BoardVerilog.lean): the default is the BOARD configuration, the real model with the KV cache in the SDRAM
 `ifdef BITNET_REAL
-`define GENTOP bitnetGenReal
+`define GENTOP bitnetGenReal          // real configuration, 16 internal KV positions (superseded; legacy SDRAM controller)
+`elsif BITNET_SMALL
+`define GENTOP bitnetGenSmall         // small synthetic configuration, internal KV cache (legacy SDRAM controller)
+`elsif BITNET_SMALLKV
+`define GENTOP bitnetGenSmallKv       // small synthetic configuration with the KV cache in the SDRAM (whole-top RTL test)
 `else
-`define GENTOP bitnetGenSmall
+`define GENTOP bitnetGenRealKv        // real configuration, 256 KV positions in the SDRAM, write FIFO (the board)
 `endif
 module bitnet_top #(
     parameter [15:0] BITDIV = 16'd859,       // CLK_HZ / 115200 - 1 at 99 MHz (859.4)
     parameter [19:0] DBN = 20'd990000,       // button-released count before release: 10 ms at 99 MHz (assumed bounce bound, not measured)
     parameter [7:0]  LKN = 8'd255,           // LOCK-high count before release
-    parameter MAXPOS = 16,                   // KV positions of the sequencer build
-    parameter [15:0] VOCAB = 16'd64,         // vocabulary (64 small synthetic, 4096 real)
+    parameter MAXPOS = 256,                  // KV positions of the sequencer build (256 board, 48 small KV, 16 internal-KV builds)
+    parameter [15:0] VOCAB = 16'd4096,       // vocabulary (64 small synthetic, 4096 real)
     parameter integer PLL_IDIV = 2, parameter integer PLL_FBDIV = 10, parameter integer PLL_ODIV = 8   // 27 * 11 / 3 = 99 MHz, VCO 792 MHz
 ) (
     input  clk, input rst,
     input  uart_rx_line,
     output uart_tx,
     output [5:0] led,
-    // embedded SDRAM (names of the vendor's convention; TODO: pin / port constraints)
+    // embedded SDRAM (names of the pinned apycula chip database; board-top.md 2.3)
     output O_sdram_clk, output O_sdram_cke, output O_sdram_cs_n, output O_sdram_cas_n, output O_sdram_ras_n, output O_sdram_wen_n,
     output [3:0] O_sdram_dqm, output [10:0] O_sdram_addr, output [1:0] O_sdram_ba, inout [31:0] IO_sdram_dq
 );
@@ -78,13 +84,17 @@ module bitnet_top #(
         else begin tx_ready_r <= tx_ready; just_sent <= lk_tx_valid; end
     end
 
+    // loader port of the SDRAM controller (link -> genTopL); controller outputs: done 195, sData 196..227, sValid 228, wReady 232, reqReady 233
+    wire ld_sel, ld_req_v, ld_write, ld_sready; wire [20:0] ld_addr; wire [21:0] ld_len; wire [31:0] ld_wdata; wire ld_wvalid;
     wire seq_start, seq_reset, seq_self, seq_done, init_done; wire [15:0] seq_tok, seq_tokout;
     wire lk_busy; wire [2:0] lk_phase; wire [3:0] err_seen;
     bitnet_link #(.MAXPOS(MAXPOS), .VOCAB(VOCAB)) u_link(.clk(clk_div), .rst(rst_core),
         .rx_valid(rx_valid), .rx_byte(rx_byte), .tx_can(tx_can), .tx_valid(lk_tx_valid), .tx_byte(lk_tx_byte),
         .seq_start(seq_start), .seq_reset(seq_reset), .seq_tok(seq_tok), .seq_self(seq_self),
         .seq_done(seq_done), .seq_tokout(seq_tokout), .seq_init_done(init_done),
-        .busy(lk_busy), .phase(lk_phase), .err_seen(err_seen));
+        .busy(lk_busy), .phase(lk_phase), .err_seen(err_seen),
+        .ld_sel(ld_sel), .ld_req_v(ld_req_v), .ld_write(ld_write), .ld_addr(ld_addr), .ld_len(ld_len), .ld_wdata(ld_wdata), .ld_wvalid(ld_wvalid), .ld_sready(ld_sready),
+        .ld_req_ready(gt[233]), .ld_wtake(gt[232]), .ld_svalid(gt[228]), .ld_sdata(gt[227:196]), .ld_done(gt[195]));
 
     // ---- sequencer + binding + SDRAM controller (Sparkle) ----
     // out bits (LSB first): sequencer 0..194 (token 44..59, done 60), SDRAM 195..282 (cmd 280..282 {RAS#,CAS#,WE#}, ba 278..279,
@@ -92,7 +102,9 @@ module bitnet_top #(
     wire [456:0] gt;
     wire [31:0] dq_in = IO_sdram_dq;
     `GENTOP u_gen(.clk(clk_div), .rst(rst_core), ._gen_startTok(seq_start), ._gen_tokIn(seq_tok), ._gen_selfFeed(seq_self),
-                  ._gen_seqReset(seq_reset), ._gen_dbgFault(3'b000), ._gen_dqIn(dq_in), .out(gt));
+                  ._gen_seqReset(seq_reset), ._gen_dbgFault(3'b000), ._gen_dqIn(dq_in),
+                  ._gen_ldSel(ld_sel), ._gen_ldReqV(ld_req_v), ._gen_ldWrite(ld_write), ._gen_ldAddr(ld_addr), ._gen_ldLen(ld_len),
+                  ._gen_ldWValid(ld_wvalid), ._gen_ldWData(ld_wdata), ._gen_ldSReady(ld_sready), .out(gt));
     assign seq_done = gt[60];
     assign seq_tokout = gt[59:44];
     assign init_done = gt[229];
@@ -105,7 +117,7 @@ module bitnet_top #(
     assign O_sdram_cs_n = 1'b0;
     assign O_sdram_cke = 1'b1;
     assign O_sdram_dqm = 4'b0000;                    // data mask unused (sdram.md)
-    assign O_sdram_clk = clk_div;                    // TODO: phase / delay of the SDRAM clock is a device decision, not made here
+    assign O_sdram_clk = clk_div;                    // TODO: phase / delay of the SDRAM clock is a device decision, not made here (board-top.md 2.3)
     assign IO_sdram_dq = gt[266] ? gt[265:234] : 32'bz;
 
     assign led = ~{err_seen[0] | err_seen[1] | err_seen[2] | (|gt[363:362]), init_done, lk_phase[1:0], lk_busy, lock_s[1]};   // LOCK only through its synchroniser

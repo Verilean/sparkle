@@ -28,9 +28,17 @@ abbrev SeqOutT := Bool × (BitVec 24 × (Bool × (BitVec 24 × (BitVec 24 × (Bo
         (Bool × (BitVec 16 × (Bool × (BitVec 6 × (BitVec 4 × (BitVec 32 × Bool))))))))))))))))
 
 set_option linter.unusedVariables false in
-def genTop (cfg : SeqCfg) (p : SdramParams)
+/-- `genTop` with a LOADER port on the SDRAM controller (model loader of the board link, LOAD / CHECK / READBACK frames): while `ldSel` is high the
+controller's request / write data / stream-ready inputs come from `ldReqV ldWrite ldAddr ldLen ldWValid ldWData ldSReady` instead of the weight binding
+and the KV port (both are idle then: the link selects the loader only while no generation is running).  In `wFifo` mode the loader pushes a word
+into the write FIFO on `ldWValid && wReady` (the link gates `ldWValid` to the words of the burst sequence); in the legacy mode the word is taken on
+`wReady`.  The controller's `wReady` output is bundle bit 195 + 37. -/
+def genTopL (cfg : SeqCfg) (p : SdramParams)
     (startTok : Signal defaultDomain Bool) (tokIn : Signal defaultDomain (BitVec 16)) (selfFeed : Signal defaultDomain Bool)
     (seqReset : Signal defaultDomain Bool) (dbgFault : Signal defaultDomain (BitVec 3)) (dqIn : Signal defaultDomain (BitVec 32))
+    (ldSel : Signal defaultDomain Bool) (ldReqV : Signal defaultDomain Bool) (ldWrite : Signal defaultDomain Bool)
+    (ldAddr : Signal defaultDomain (BitVec 21)) (ldLen : Signal defaultDomain (BitVec 22)) (ldWValid : Signal defaultDomain Bool)
+    (ldWData : Signal defaultDomain (BitVec 32)) (ldSReady : Signal defaultDomain Bool)
     : Signal defaultDomain (BitVec 87 × (BitVec 5 × (BitVec 82 × (BitVec 88 × SeqOutT)))) :=
   let lp := Signal.loop (dom := defaultDomain) (α := (BitVec 87 × SeqOutT) × (BitVec 88 × (BitVec 82 × BitVec 5))) fun self =>
     let seqAll := Signal.fst self
@@ -84,8 +92,17 @@ def genTop (cfg : SeqCfg) (p : SdramParams)
     let rqA : Signal defaultDomain (BitVec 21) := Signal.mux kDrive (Signal.map (BitVec.extractLsb' 0 21 ·) kAddr) bAddr
     let rqL : Signal defaultDomain (BitVec 22) := Signal.mux kDrive (Signal.map (BitVec.extractLsb' 0 22 ·) kLen) bLen
     let rqS : Signal defaultDomain Bool := Signal.mux kOwns kRRdy bSReady
-    let sdN := sdramTop p (kk 3 cACT) rqV rqW rqA rqL kWV kWD rqS dqIn (kk 1 0)
+    let sdN := sdramTop p (kk 3 cACT) (Signal.mux ldSel ldReqV rqV) (Signal.mux ldSel ldWrite rqW) (Signal.mux ldSel ldAddr rqA)
+      (Signal.mux ldSel ldLen rqL) (Signal.mux ldSel ldWValid kWV) (Signal.mux ldSel ldWData kWD) (Signal.mux ldSel ldSReady rqS) dqIn (kk 1 0)
     bundle2 seqN (bundle2 sdN (bundle2 bnN kpN))
   bundle2 (Signal.fst (Signal.fst lp)) (bundle2 (Signal.snd (Signal.snd (Signal.snd lp))) (bundle2 (Signal.fst (Signal.snd (Signal.snd lp))) (bundle2 (Signal.fst (Signal.snd lp)) (Signal.snd (Signal.fst lp)))))
+
+/-- The generation top without a loader (the loader inputs tied off): the simulation tests' top. -/
+def genTop (cfg : SeqCfg) (p : SdramParams)
+    (startTok : Signal defaultDomain Bool) (tokIn : Signal defaultDomain (BitVec 16)) (selfFeed : Signal defaultDomain Bool)
+    (seqReset : Signal defaultDomain Bool) (dbgFault : Signal defaultDomain (BitVec 3)) (dqIn : Signal defaultDomain (BitVec 32))
+    : Signal defaultDomain (BitVec 87 × (BitVec 5 × (BitVec 82 × (BitVec 88 × SeqOutT)))) :=
+  genTopL cfg p startTok tokIn selfFeed seqReset dbgFault dqIn (Signal.pure false) (Signal.pure false) (Signal.pure false)
+    (Signal.pure 0#21) (Signal.pure 0#22) (Signal.pure false) (Signal.pure 0#32) (Signal.pure false)
 
 end Sparkle.IP.BitNet.Seq
