@@ -100,7 +100,7 @@ What the tests do not show: the real model (no weights are in the repository; th
 ## 7. Mac procedure (prepared; **nothing of it has been run, and there is no bitstream yet**)
 The pieces that exist: the sources, `scripts/bitnet/pnr_top.sh`, `pc_host.py` (serial transport, `--load`, `--selftest`).  Once a placed design exists:
 ```sh
-# on the build machine (pinned tools, outside the source tree), after `lake build BitNetBoardVerilog` produced the Verilog files in GEN:
+# on the build machine (pinned tools, outside the source tree).  GEN = the Verilog written by `lake env lean Tests/BitNet/BoardVerilog.lean` into fpga/tangNano20k/build (copy it out; a cached `lake build BitNetBoardVerilog` does not rewrite the files):
 nix develop path:fpga/tangNano20k/nix -c scripts/bitnet/pnr_top.sh GEN SCRATCH/pnr 40.5      # prints utilisation, Fmax and the sha256 of SCRATCH/pnr/bitnet.fs
 # on the Mac (board connected by USB-C, nothing else on its pins):
 brew install openfpgaloader
