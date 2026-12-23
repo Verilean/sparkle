@@ -120,17 +120,77 @@ def testBackpressure (ok : IO.Ref Bool) : IO Unit := do
     let (r, m) ← runFresh mkDutGood p reqs rdy 400000
     check ok (accept r d) s!"{name}: exact data / order / count, no violation, no timeout ({r.cycles} cycles)"
     let _ := m
-  -- a long full stall: the FIFO fills, the controller stops issuing READ, nothing is lost
-  let stallLo := p.initWait + 2200
+  -- a long full stall, started relative to the first READ command: the buffer fills, READ issue stops,
+  -- refresh continues, nothing is lost. A calibration run (consumer always ready) finds the first READ.
+  let (r0, _) ← runFresh mkDutGood p reqs always 400000
+  let c0 := r0.rdCmdCyc[0]!
+  let stallLo := c0 + 40
   let stallHi := stallLo + 1500
   let stall : Nat → Bool := fun t => !(t ≥ stallLo && t < stallHi)
   let (r, m) ← runFresh mkDutGood p reqs stall 400000
   check ok (accept r d) s!"1500-cycle stall: exact data ({r.cycles} cycles)"
-  let rdsIn := (r.rdCmdCyc.filter fun c => c ≥ stallLo + 80 && c < stallHi).size
-  check ok (rdsIn == 0) s!"no READ issued in the last 1420 stalled cycles (buffer full): {rdsIn}"
-  let rdsAll := r.rdCmdCyc.filter fun c => c ≥ stallLo && c < stallHi
-  check ok (rdsAll.size ≤ 4) s!"at most 4 bursts (32 words) issued after the stall began: {rdsAll.size}"
-  let _ := m
+  check ok (r.rdCmdCyc[0]! == c0) s!"stall run is identical to the calibration run up to the stall (first READ at cycle {c0}, stall [{stallLo}, {stallHi}))"
+  let rdBefore := r.rdCmdCyc.filter (· < stallLo)
+  check ok (rdBefore.size ≥ 2) s!"READs happened before the stall began: {rdBefore.size} bursts in the 40 cycles after the first READ"
+  let consumedBefore := (r.wordCyc.filter (· < stallLo)).size
+  let consumedIn := (r.wordCyc.filter fun c => c ≥ stallLo && c < stallHi).size
+  check ok (consumedIn == 0) s!"no word consumed during the stall ({consumedIn})"
+  let rdIn := r.rdCmdCyc.filter fun c => c ≥ stallLo && c < stallHi
+  let wordsIn := (r.rdValidCyc.filter (· < stallHi)).size
+  -- full-buffer evidence: words that entered the buffer by the end of the stall = consumed + 32 (capacity)
+  IO.println s!"    evidence: consumed before stall {consumedBefore}; words entered buffer by stall end {wordsIn}; READ bursts issued in the stall {rdIn.size}; last READ at cycle {rdIn.back?.getD 0}"
+  let occFull := wordsIn - consumedBefore
+  check ok (occFull ≤ 32 && occFull + p.burstLen > 32) s!"buffer full at the stall end: occupancy {occFull} words (= {wordsIn} in - {consumedBefore} consumed), free {32 - occFull} < one burst ({p.burstLen}): READ credit exhausted"
+  check ok ((r.rdCmdCyc.filter (· < stallHi)).size * p.burstLen == wordsIn) s!"every READ issued by the stall end has delivered its data (nothing in flight, so the buffer content equals the reservation)"
+  check ok (rdIn.size ≤ 4) s!"at most 4 bursts issued after the stall began: {rdIn.size}"
+  let lastRd := rdIn.back?.getD stallLo
+  check ok (lastRd < stallLo + 100) s!"READ issue stopped early in the stall (last READ at +{lastRd - stallLo}, none in the remaining {stallHi - lastRd} cycles)"
+  let refIn := ((← m.cmds).filter fun (c, k) => k == 1 && c ≥ stallLo && c < stallHi).size
+  check ok (refIn ≥ 1500 / 700) s!"refresh continued during the stall: {refIn} REF commands (>= {1500 / 700})"
+  let after := r.rdCmdCyc.filter (· ≥ stallHi)
+  check ok (after.size > 0 && after[0]! ≥ stallHi) s!"READ issue resumed after release (first at cycle {after[0]!})"
+
+/-! ### (3b) `done` is never high before the work is finished (checked on every cycle) -/
+
+def testDone (ok : IO.Ref Bool) : IO Unit := do
+  IO.println "(3b) done: no early completion on any cycle (read word consumed / last DQ beat driven)"
+  let p := defaultParams
+  let d8 := genWords 5 8
+  let d64 := genWords 6 64
+  let cases : Array (String × Array Req × (Nat → Bool) × Bool × Bool) := #[
+    ("1-burst READ", #[{ write := false, addr := 0, len := 8 }], always, true, false),
+    ("1-burst READ, consumer ready 1 of 5", #[{ write := false, addr := 0, len := 8 }], (fun t => t % 5 == 0), true, false),
+    ("1-burst WRITE", #[{ write := true, addr := 0, len := 8, data := d8 }], always, false, true),
+    ("8-burst READ", #[{ write := false, addr := 256, len := 64 }], always, true, false),
+    ("8-burst WRITE", #[{ write := true, addr := 256, len := 64, data := d64 }], always, false, true),
+    ("WRITE 64 then READ 64 back", #[{ write := true, addr := 512, len := 64, data := d64 }, { write := false, addr := 512, len := 64 }], (fun t => t % 3 == 0), true, true)]
+  for (name, reqs, rdy, hasRd, hasWr) in cases do
+    let (r, m) ← runFresh mkDutGood p reqs rdy 60000
+    check ok (!r.timeout && r.viols.isEmpty) s!"{name}: completes, no violation ({← m.summary})"
+    check ok r.earlyDone.isEmpty s!"{name}: done never high with work outstanding ({r.earlyDone.size} early cycles)"
+    if hasRd then check ok (r.firstDoneAfter > r.lastWordCyc) s!"{name}: first done (cycle {r.firstDoneAfter}) after the last stream word (cycle {r.lastWordCyc})"
+    if hasWr then check ok (r.firstDoneAfter > r.lastBeatCyc) s!"{name}: first done (cycle {r.firstDoneAfter}) after the last DQ beat (cycle {r.lastBeatCyc})"
+    -- negative control: the superseded done condition must be caught on the same stimulus
+    let m2 ← Model.new p
+    let old ← mkDutOldDone
+    let ro ← run old m2 reqs rdy 60000
+    old.destroy
+    -- (a multi-burst READ masks the old glitch: earlier bursts keep `rsv` non-zero; not a required detection)
+    if name == "8-burst READ" then
+      IO.println s!"    note: {name}: old done early cycles {ro.earlyDone.size} (glitch masked by earlier bursts, not required)"
+    else
+      check ok (!ro.earlyDone.isEmpty) s!"{name}: control with the old done condition detected ({ro.earlyDone.size} early cycles, first at {ro.earlyDone[0]?.getD 0})"
+  -- the control is meaningful for each of the 1-burst cases specifically
+  let m3 ← Model.new p
+  let old ← mkDutOldDone
+  let r1 ← run old m3 #[{ write := false, addr := 0, len := 8 }] always 60000
+  old.destroy
+  check ok (r1.earlyDone.size ≥ 1 && r1.earlyDone[0]! < r1.lastWordCyc) s!"old done, 1-burst READ: high at cycle {r1.earlyDone[0]?.getD 0}, before the last word (cycle {r1.lastWordCyc})"
+  let m4 ← Model.new p
+  let old2 ← mkDutOldDone
+  let r2 ← run old2 m4 #[{ write := true, addr := 0, len := 8, data := d8 }] always 60000
+  old2.destroy
+  check ok (r2.earlyDone.size ≥ 1 && r2.earlyDone[0]! < r2.lastBeatCyc) s!"old done, 1-burst WRITE: high at cycle {r2.earlyDone[0]?.getD 0}, before the last DQ beat (cycle {r2.lastBeatCyc})"
 
 /-! ### (4) acceptance predicate and its meta-controls -/
 
@@ -432,6 +492,7 @@ def main : IO UInt32 := do
   testInit ok
   testRoundTrip ok
   testBackpressure ok
+  testDone ok
   testAcceptance ok
   testCrafted ok
   testControls ok

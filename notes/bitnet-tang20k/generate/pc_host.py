@@ -43,6 +43,7 @@ def slip_decode(buf):
             if cur: frames.append(bytes(cur))
             cur = bytearray()
         else: cur.append(x)
+    if esc: raise ValueError('dangling SLIP escape at end of input')
     return frames, bytes(cur)
 
 def make_frame(ftype, seq, payload):
@@ -94,6 +95,11 @@ def selftest():
     except ValueError: pass
     try: parse_frame(slip_decode(f[:-3] + bytes([END]))[0][0]); raise SystemExit('FAIL: truncated frame accepted')
     except ValueError: pass
+    try: slip_decode(f + bytes([ESC])); raise SystemExit('FAIL: dangling escape after a good frame accepted')
+    except ValueError: pass
+    try: slip_decode(bytes([ESC])); raise SystemExit('FAIL: lone escape accepted')
+    except ValueError: pass
+    fr, rest = slip_decode(f + bytes([ESC, ESC_END, END])); assert len(fr) == 2 and rest == b''   # a complete escape pair is still fine
     print('pc_host selftest: ALL PASS')
 
 def main():
