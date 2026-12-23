@@ -100,6 +100,19 @@ def selftest():
     try: slip_decode(bytes([ESC])); raise SystemExit('FAIL: lone escape accepted')
     except ValueError: pass
     fr, rest = slip_decode(f + bytes([ESC, ESC_END, END])); assert len(fr) == 2 and rest == b''   # a complete escape pair is still fine
+    # failure replies: an ERROR frame is a failure whatever the driver's exit status, a non-zero exit is a failure, GENERATED is success
+    import os, tempfile
+    def run_exchange(frame, code):
+        with tempfile.TemporaryDirectory() as d:
+            fp = os.path.join(d, 'frame.bin'); open(fp, 'wb').write(frame)
+            cmd = [sys.executable, '-I', '-c', 'import sys; sys.stdout.buffer.write(open(sys.argv[1],"rb").read()); sys.exit(int(sys.argv[2]))', fp, str(code)]
+            return exchange(cmd, [5, 6], 2)
+    assert run_exchange(make_frame(T_GEN, 0, struct.pack('<2H', 7, 8)), 0) == [7, 8]
+    for fr, code, what in [(make_frame(T_ERR, 0, b'simulation did not complete cleanly'), 1, 'ERROR frame, exit 1'),
+                           (make_frame(T_ERR, 0, b'simulation did not complete cleanly'), 0, 'ERROR frame, exit 0'),
+                           (make_frame(T_GEN, 0, struct.pack('<2H', 7, 8)), 1, 'GENERATED frame, exit 1')]:
+        try: run_exchange(fr, code); raise SystemExit('FAIL: accepted ' + what)
+        except RuntimeError: pass
     print('pc_host selftest: ALL PASS')
 
 def main():

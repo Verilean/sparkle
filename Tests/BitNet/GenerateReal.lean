@@ -64,12 +64,8 @@ def i64le (v : Int) : List UInt8 :=
 
 def serve (imgPath : String) : IO UInt32 := do
   let img ← readImage imgPath
-  serveOnce fun ids maxNew => do
-    let o : Opts := { nSteps := ids.size - 1 + maxNew, prompt := ids, maxCycles := 100000000, maxPos := realMaxPos, vocab := realVocab }
-    if let some e := o.check then return .error e
-    let r ← runOn img o
-    if !(r.done && !r.timedOut && r.sdViols.isEmpty && r.bindViol == 0) then return .error "simulation did not complete cleanly"
-    return .ok (r.toks.extract (ids.size - 1) r.toks.size)
+  serveOnce fun ids maxNew =>
+    generateClean (runOn img) { nSteps := ids.size - 1 + maxNew, prompt := ids, maxCycles := 100000000, maxPos := realMaxPos, vocab := realVocab }
 
 def main' (args : List String) : IO UInt32 := do
   if args.headD "" == "--serve" then return (← serve ((args.drop 1).headD ""))
@@ -115,7 +111,7 @@ def main' (args : List String) : IO UInt32 := do
         for (_, v) in s.full do bytes := bytes ++ ⟨(i64le v).toArray⟩
     IO.FS.writeBinFile path bytes
     IO.println s!"logits dumped (int64 LE) to {path}"
-  let ok := 0 < steps && 0 < r.words && r.extraTok == 0 && r.extraTrace == 0 && r.extraReq == 0 && r.done && !r.timedOut && r.sdViols.isEmpty && r.bindViol == 0 && r.segs == expSegs && r.toks == expToks && r.words == steps * wordsPerTok
+  let ok := 0 < steps && 0 < r.words && r.clean && r.segs == expSegs && r.toks == expToks && r.words == steps * wordsPerTok
   IO.println s!"bitnet-generate-real: {if ok then "ALL MATCH" else "MISMATCH"}"
   pure (if ok then 0 else 1)
 

@@ -100,6 +100,20 @@ structure Run where
   extraReq : Nat := 0
   drained : Nat := 0
 
+/-- Smallest drain period (idle cycles after the last token) that counts as "drain observed". -/
+def minDrain : Nat := 1000
+
+/-- THE clean-run predicate (tests' acceptance, `--serve` of both drivers): the run finished all steps without timeout, no SDRAM
+    or binding violation, nothing after the last token (no extra token / trace record / request), and the drain period was observed.
+    (The request domain is checked before the run by `Opts.check` / `Opts.checkBase`.) -/
+def Run.clean (r : Run) : Bool :=
+  r.done && !r.timedOut && r.sdViols.isEmpty && r.bindViol == 0
+  && r.extraTok == 0 && r.extraTrace == 0 && r.extraReq == 0 && minDrain ≤ r.drained
+
+/-- Failure text of a run that is not clean (lists every failure counter). -/
+def Run.unclean (r : Run) : String :=
+  s!"simulation did not complete cleanly: done={r.done} timedOut={r.timedOut} sdram violations={r.sdViols.size} binding violations={r.bindViol} extra tokens/trace/requests after the last token={r.extraTok}/{r.extraTrace}/{r.extraReq} drain cycles={r.drained}"
+
 def refStats (cmds : Array (Nat × Nat)) : Nat × Nat × Nat := Id.run do
   -- (refreshes after the mode register set, those between reads, largest gap between consecutive refreshes)
   let mrs := (cmds.findIdx? (·.2 == 0)).getD cmds.size
@@ -317,19 +331,38 @@ partial def readAllStdin : IO ByteArray := do
     if b.isEmpty then return acc else go (acc ++ b)
   go ByteArray.empty
 
-/-- Serve one host request (PROMPT frame on stdin) with `generate prompt maxNew` and write the GENERATED (or ERROR) frame to stdout. -/
-def serveOnce (generate : Array Nat → Nat → IO (Except String (Array Nat))) : IO UInt32 := do
-  let inp ← readAllStdin
-  let out ← IO.getStdout
-  let reply := fun (t : Nat) (seq : Nat) (p : Array UInt8) => do out.write (makeFrame t seq p); out.flush
-  let some frames := slipDecode inp | reply 0x7F 0 "bad SLIP escape".toUTF8.toList.toArray; return 1
-  if frames.size != 1 then reply 0x7F 0 "expected one frame".toUTF8.toList.toArray; return 1
-  let some (t, seq, pl) := parseFrame frames[0]! | reply 0x7F 0 "bad frame (length or CRC)".toUTF8.toList.toArray; return 1
-  if t != 1 || pl.size < 4 || pl.size % 2 != 0 then reply 0x7F seq "bad PROMPT frame".toUTF8.toList.toArray; return 1
+/-- The one generating request of both serve paths: domain check (`Opts.check`), run, clean-run predicate (`Run.clean`); the newly
+    generated tokens, or the error text. -/
+def generateClean (run : Opts → IO Run) (o : Opts) : IO (Except String (Array Nat)) := do
+  if let some e := o.check then return .error e
+  let r ← run o
+  if !r.clean then return .error r.unclean
+  return .ok (r.toks.extract (o.prompt.size - 1) r.toks.size)
+
+/-- Serve one host request (raw bytes) with `generate prompt maxNew`: the reply bytes (GENERATED or ERROR frame) and the exit status
+    (0 only for GENERATED). -/
+def serveBytes (inp : ByteArray) (generate : Array Nat → Nat → IO (Except String (Array Nat))) : IO (ByteArray × UInt32) := do
+  let rep : IO.Ref ByteArray ← IO.mkRef ByteArray.empty
+  let reply := fun (t : Nat) (seq : Nat) (p : Array UInt8) => rep.modify (· ++ makeFrame t seq p)
+  let err := fun (seq : Nat) (e : String) => do reply 0x7F seq e.toUTF8.toList.toArray; return ((← rep.get), (1 : UInt32))
+  let some frames := slipDecode inp | err 0 "bad SLIP escape"
+  if frames.size != 1 then return (← err 0 "expected one frame")
+  let some (t, seq, pl) := parseFrame frames[0]! | err 0 "bad frame (length or CRC)"
+  if t != 1 || pl.size < 4 || pl.size % 2 != 0 then return (← err seq "bad PROMPT frame")
   let maxNew := pl[0]!.toNat + 256 * pl[1]!.toNat
   let ids := (List.range ((pl.size - 2) / 2)).toArray.map fun i => pl[2 + 2 * i]!.toNat + 256 * pl[3 + 2 * i]!.toNat
   match ← generate ids maxNew with
-  | .error e => reply 0x7F seq e.toUTF8.toList.toArray; return 1
-  | .ok g => reply 2 seq (g.foldl (fun a v => a.push v.toUInt8 |>.push (v >>> 8).toUInt8) #[]); return 0
+  | .error e => err seq e
+  | .ok g =>
+    reply 2 seq (g.foldl (fun a v => a.push v.toUInt8 |>.push (v >>> 8).toUInt8) #[])
+    return ((← rep.get), (0 : UInt32))
+
+/-- Serve one host request (PROMPT frame on stdin), write the reply frame to stdout. -/
+def serveOnce (generate : Array Nat → Nat → IO (Except String (Array Nat))) : IO UInt32 := do
+  let inp ← readAllStdin
+  let (b, code) ← serveBytes inp generate
+  let out ← IO.getStdout
+  out.write b; out.flush
+  return code
 
 end Tests.BitNet.Gen
