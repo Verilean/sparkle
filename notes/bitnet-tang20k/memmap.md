@@ -24,7 +24,7 @@ TiledLinear format (`tiled-linear.md`), table sizes are those of `nonlinear.md`.
 
 ## Layout (real config: d 320, 8 heads, 8 layers, ffn 1280, vocab 4096, ctx 256)
 SDRAM, in read order of one token (so the weight stream is one forward sweep): `global.scales` (EMBS, head dequant), `rope`
-(256 rows x 80 B padded to 96 B: 20 cos + 20 sin int16), then per layer `scales` (6 x u32 `M | k<<16`), attn_norm, q, k, v, subln, o,
+(256 rows, storage stride 80 B = 20 cos + 20 sin int16, already a multiple of the 16 B row alignment, so 20,480 B in total; one row read touches 3 bursts = 96 B transferred, because an 80 B row at a 16 B-aligned offset always spans three 32 B bursts), then per layer `scales` (6 x u32 `M | k<<16`), attn_norm, q, k, v, subln, o,
 ffn_norm, up, ffn_subln, down; then final_norm and `embed.weight` (lookup of one row at the start, full scan as the head at the end);
 then the KV region (runtime state, not in the image). Ternary tensors: 2 bit codes, 16 per 32-bit word, row n at word n*K/16 (K in {320, 1280});
 padding bytes are 0x55 (code 01 = 0) and never consumed (the stream length is exactly N*K/16 words). Norm weights: int32 per element (fxref
@@ -56,9 +56,9 @@ Total **30 of 46 blocks**: architectural buffers 20 (x_res 1, xq 1, h 2, q/k/v 3
 buffers declared inside the existing units 10 (three RmsNorm instances 2048 x inW = 3+2+3, softmax S/E 1+1). Full list in `memmap.py summary`.
 Logits are not stored (running argmax). The unit-internal buffers duplicate payload held elsewhere; 30 is an upper-bound style count, aliasing is not exploited.
 **KV cache does not fit BSRAM beyond a few tokens**: 16 free blocks give at most 6 tokens by ideal bit packing (43,008 bit per token over 8 layers),
-0 with one memory per array. KV with ctx 256 in BSRAM would need 702 blocks (per-array model; generator `--kv bsram` FAILs the budget check, as it should). So the
+0 with one memory per array. KV with ctx 256 in BSRAM would need 702 blocks (per-array model; generator `--kv bsram` FAILs the budget check, as it should; since the review fixes the CLI then refuses to write any table/Lean/pack output, exits non-zero, and `summary` prints the failure and exits non-zero). So the
 brief's "KV cache in BSRAM" is **not** achievable here; the KV cache lives in SDRAM (1.31 MiB at ctx 256), BSRAM holds only per-token working buffers.
-RoPE as BSRAM ROM would cost 10 more blocks (`--rope bsram`, 40/46 total); placed in SDRAM it is 96 B read per token. The existing `ropeUnit` has an internal
+RoPE as BSRAM ROM would cost 10 more blocks (`--rope bsram`, 40/46 total); placed in SDRAM it is 80 B stored per row, 96 B transferred (3 bursts) per token. The existing `ropeUnit` has an internal
 mux ROM, so using the SDRAM rows needs an interface change (not done).
 
 ## Per-token SDRAM traffic and time (est.: arithmetic on the table, burst-rounded; bandwidth only, no compute, no refresh/row-miss model beyond the assumed %)

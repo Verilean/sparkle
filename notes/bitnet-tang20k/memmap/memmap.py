@@ -313,23 +313,45 @@ def table_text(m, rows, mems, init_end, end, res, fmt='md'):
     for r in rows: line(r.name, r.region, f'0x{r.addr:06X}', r.bytes, r.payload, r.align, r.bursts, r.order, r.fmt)
     return '\n'.join(o)
 
+FAULTS = {   # negative-control fault injection (test only): corrupt the placement after build, before the checks
+    'overlap': lambda rr: next(r for r in rr if r.name == 'blocks.1.k.weight').__setitem__('addr', next(r for r in rr if r.name == 'blocks.1.k.weight')['addr'] - 32),
+    'misalign': lambda rr: next(r for r in rr if r.name == 'blocks.1.k.weight').__setitem__('addr', next(r for r in rr if r.name == 'blocks.1.k.weight')['addr'] + 4),
+    'missing': lambda rr: rr.remove(next(r for r in rr if r.name == 'blocks.0.v.weight')),
+}
+
+def positive(s):
+    v = int(s)
+    if v < 1: raise argparse.ArgumentTypeError(f'must be a positive integer, got {v}')
+    return v
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('cmd', choices=['table', 'lean', 'pack', 'summary'])
     ap.add_argument('model', nargs='?')
-    ap.add_argument('--ctx', type=int, default=256); ap.add_argument('--kv', default='sdram'); ap.add_argument('--rope', default='sdram')
+    ap.add_argument('--ctx', type=positive, default=256)
+    ap.add_argument('--kv', choices=['sdram', 'bsram'], default='sdram'); ap.add_argument('--rope', choices=['sdram', 'bsram'], default='sdram')
     ap.add_argument('--tsv', action='store_true')
-    ap.add_argument('--bsram-blocks', type=int, default=BSRAM_BLOCKS)
+    ap.add_argument('--bsram-blocks', type=positive, default=BSRAM_BLOCKS)
+    ap.add_argument('--inject-fault', choices=sorted(FAULTS), help='negative controls only: corrupt the placement before the checks')
     a = ap.parse_args()
+    if a.cmd == 'pack' and not a.model: ap.error('pack needs MODEL_PACKED_BIN')
     m = Model(ctx=a.ctx)
     rows, init_end, end = build(m, a.kv, a.rope); mems = bsram_mems(m, a.kv, a.rope)
+    if a.inject_fault: FAULTS[a.inject_fault](rows)
     res = check(m, rows, mems, init_end, end, a.bsram_blocks)
+    failed = [x for x in res if not x[1]]
+    if a.cmd == 'summary':
+        import report; report.summary(m, rows, mems, init_end, end, res, a)
+        if failed: print(f'\nFAILED {len(failed)} check(s): ' + '; '.join(f'{n} ({d})' for n, _, d in failed), file=sys.stderr); sys.exit(1)
+        return
+    if failed:   # refuse to write any artifact from a placement that fails a mechanical check
+        print(f'memmap: refusing to produce output, {len(failed)} check(s) failed:', file=sys.stderr)
+        for n, _, d in failed: print(f'  FAIL: {n}' + (f' ({d})' if d else ''), file=sys.stderr)
+        sys.exit(1)
     if a.cmd == 'table':
         print(table_text(m, rows, mems, init_end, end, res, 'tsv' if a.tsv else 'md'))
     elif a.cmd == 'lean':
         import emit_lean; sys.stdout.write(emit_lean.emit(m, rows, mems, init_end, end, a.bsram_blocks, a.kv, a.rope))
-    elif a.cmd == 'summary':
-        import report; report.summary(m, rows, mems, init_end, end, res, a)
     elif a.cmd == 'pack':
         from fref import parse
         from fxref import FX
