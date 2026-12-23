@@ -82,7 +82,7 @@ Real shape: D=320, NH=8, FFN=1280, V=4096, L=8.
 
 ## Not covered
 
-- SDRAM stream reader and placement-table binding (the port is abstract; the test memory model is ideal).
+- SDRAM stream reader and placement-table binding (the port is abstract; the test memory model is ideal). **Now done in `generate.md`** (weight binding, table addresses, SDRAM path; the real configuration was simulated there: 850 483 cycles for the first token).
 - Synthesis, timing closure, resource use; board execution.
 - KV cache and BSRAM capacity at the real configuration (cache memories here are 16-bit-addressed; the real KV cache needs
   L x 2 x MAXPOS x D bytes, which does not fit the on-chip RAM at long context); the 16-bit address limit and the 256-position RoPE

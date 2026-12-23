@@ -87,5 +87,6 @@ in practice; SDRAM capacity is not the constraint**. BSRAM: see above (6 tokens 
 * `kjob lake exe bitnet-memmap-test`: ALL PASS, 23 checks (5 `decide` theorems compile; runtime acceptance, size arithmetic, 11 negative/meta controls). **Simulated/run, not hardware.**
 
 ## Not done
-Stream reader / sequencer integration; SDRAM controller timing; BSRAM synthesis (counts are a block model); verification of the 46-block figure, burst and row size
+(Stream reader / sequencer integration is done in `generate.md`; the generator also emits `IP/BitNet/Placement/TableSmall.lean` for the synthetic small configuration: `memmap.py lean --cfg small --ns TableSmall`, `memmap.py pack ... --out PATH` writes the byte image outside the tree.)
+Stream reader / sequencer integration (see above); SDRAM controller timing; BSRAM synthesis (counts are a block model); verification of the 46-block figure, burst and row size
 against a datasheet; sharing of RmsNorm buffers; KV write-back scheduling; interface change of `ropeUnit`; image for any config other than the two above.
