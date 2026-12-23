@@ -166,3 +166,17 @@ nextpnr 0.9, apycula 0.28, openFPGALoader 1.0.0 and Icarus 12.0.)
   is section 7.
 - No usage counter (contract 5.3), no sweep of unit-internal or kept memories, no timing/side-channel claim. Test key only.
 - Speed numbers above are cycle counts from simulation; 13.5 MHz seconds are arithmetic, not a measurement.
+
+## 7. Cold whole-top run (measured)
+
+Same bench and Verilog, **no backdoor**: the first frame (KEYGEN, len 0) runs the real keygen of the built-in seed inside the
+simulation, then the SIGN frame follows in the same simulation (`sign_demo.py --sim ... --expect-pk <reference key>`). Result:
+the public key read out over the frame **equals the reference key** `4b634383...48c4e48` (the key of the independent Python
+keygen, `--expect-pk`); the KEYGEN response is complete at cycle 75,461,015 (keygen about 75.3 M cycles as in
+`keygen-report.md`, plus the 43 response bytes at 170 cycles); the SIGN response (6,772 signature bytes) is complete at
+cycle 88,446,027; **the signature equals the warm run's and the official vector's (same sha256 `ba6a3600...ca5d`, 6,772
+bytes)**; the pure-Python verifier **ACCEPTs** it against the device's own key read-out. 0 TX framing errors; busy low 8,033
+cycles after the last byte. Wall time 16,382 s (4 h 33 min) in one simulation. Not run: a second, different message (each run
+costs 36 min warm; the changed-message case is covered at the signer level by `signer-plan.md` section 12).
+At 13.5 MHz (arithmetic, not a measurement; no frequency, fit or timing result exists): keygen about 5.6 s, one signature about
+0.87 s of compute plus about 0.6 s of serial at 115200 (6,775 bytes x 10 bits).
