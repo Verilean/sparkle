@@ -83,7 +83,9 @@ cases.append(("CHECKSUM beyond the SDRAM (2^21 - 8, 16 words)", lreq(pc.T_CHECK,
 cases.append(("CHECKSUM with a word count that wraps 32 bit (0xFFFFFFF8)", lreq(pc.T_CHECK, 8, 0xFFFFFFF8, 27), err_resp(27, E5)))
 cases.append(("READBACK of 40 words", lreq(pc.T_READBACK, 0, 40, 28), err_resp(28, E4)))
 cases.append(("CHECKSUM frame with a payload of 9 bytes", pc.make_frame(pc.T_CHECK, 29, struct.pack('<II', 0, 8) + b'\x00'), err_resp(29, E4)))
-cases.append(("LOAD with a bad frame CRC is rejected (not written)", slip(raw_frame(pc.T_LOAD, 30, pc.load_payload(0, words(0, 8)), crc=(zlib.crc32(struct.pack('<BBH', pc.T_LOAD, 30, 36) + pc.load_payload(0, words(0, 8))) & 0xFFFFFFFF) ^ 1)), err_resp(30, E0)))
+INV = [w ^ 0xFFFFFFFF for w in words(0, 8)]       # DIFFERENT data (inverted words), frame CRC wrong: must be rejected and must not reach the SDRAM
+cases.append(("LOAD of inverted words 0..7 with a bad frame CRC is rejected", slip(raw_frame(pc.T_LOAD, 30, pc.load_payload(0, INV), crc=(zlib.crc32(struct.pack('<BBH', pc.T_LOAD, 30, 36) + pc.load_payload(0, INV)) & 0xFFFFFFFF) ^ 1)), err_resp(30, E0)))
+cases.append(("CHECKSUM of words 0..7 afterwards is still the image's (the rejected frame wrote nothing)", lreq(pc.T_CHECK, 0, 8, 44), ck_resp(0, 8, 44)))
 cases.append(("CHECKSUM of words 7936..7943", lreq(pc.T_CHECK, 7936, 8, 31), ck_resp(7936, 8, 31)))
 cases.append(("generation after the loader cases", prompt(P, 6, 32), gen_resp(32, GEN)))
 
@@ -128,6 +130,10 @@ def small(variant):
         items.append((f"LOAD words {a}..{a + 31}", ld_frame(a, 32, 200 + a, flip), ld_resp(a, 32, 200 + a)))
     items.append(("CHECKSUM of words 0..63", lreq(pc.T_CHECK, 0, 64, 210), ck_resp(0, 64, 210)))
     items.append(("READBACK words 32..63", lreq(pc.T_READBACK, 32, 32, 211), rb_resp(32, 32, 211)))
+    if variant == "ok":   # a LOAD with a wrong frame CRC and different data is rejected and writes nothing
+        bad = pc.load_payload(0, [w ^ 0xFFFFFFFF for w in words(0, 8)])
+        items.append(("LOAD of inverted words 0..7 with a bad frame CRC", slip(raw_frame(pc.T_LOAD, 212, bad, crc=(zlib.crc32(struct.pack('<BBH', pc.T_LOAD, 212, 36) + bad) & 0xFFFFFFFF) ^ 1)), err_resp(212, E0)))
+        items.append(("CHECKSUM of words 0..63 again: unchanged", lreq(pc.T_CHECK, 0, 64, 213), ck_resp(0, 64, 213)))
     return items
 for v in ("ok", "flip", "drop"):
     open(f"{out}/cases_lc_{v}.svh", "w").write("\n".join(case_lines(small(v), "S" + v[0])) + "\n")

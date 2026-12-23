@@ -126,7 +126,23 @@ The bench measures the interruption (21,038 cycles with the bench's debounce cou
 
 115200 8N1 at BITDIV 859 (99 MHz).  `END type seq len16 payload crc32 END`, escapes DB DC / DB DD, CRC-32 over type..payload (the receiver checks the residue 0xDEBB20E3).  PROMPT (type 1): max_new, then ids; GENERATED (type 2) is built while the tokens
 are produced (length 2 x max_new known up front, a 16-entry id buffer decouples the 14 k-cycle token from the UART); ERROR (type 7F) with the texts of the simulation driver.  Requests: ids < VOCAB, ids - 1 + max_new <= MAXPOS (16), max_new >= 1;
-bytes that arrive while a request is served are dropped (the host waits for the response).  A new request restarts the sequencer position (`seqReset`).  **Not covered: no loader of the SDRAM image** (the link has no write path; the simulation preloads the image into the model; the controller has a write port, the binding only reads), no resend, no flow control.
+bytes that arrive while a request is served are dropped (the host waits for the response).  A new request restarts the sequencer position (`seqReset`).  No resend, no flow control.
+The run-request domain is the one of `Tests/BitNet/GenDriver.lean` `Opts.check` (zero steps, steps / prompt beyond the KV positions, empty prompt, id outside the vocabulary, a prompt that leaves no generated token) -- see section 3.2.
+
+**Model loader (added after the merge, section 3.1).** Frames of the same layer (all addresses and counts are 32-bit WORDS, the SDRAM has 2^21 of them, words are little-endian):
+
+| type | name | payload | response |
+|---|---|---|---|
+| 0x10 | LOAD | addr(4), n words, n = 8, 16, 24 or 32, addr a multiple of 8, addr + n <= 2^21 | 0x11 LOADED: addr(4), n(4) |
+| 0x12 | CHECK | addr(4), n(4); n a multiple of 8, n >= 8 (up to the whole SDRAM) | 0x13 CHECKSUM: addr(4), n(4), crc(4) |
+| 0x14 | READBACK | addr(4), n(4); n = 8, 16, 24 or 32 | 0x15 DATA: addr(4), n words |
+
+`crc` is the IEEE CRC-32 (`zlib.crc32`) of the 4 n bytes of the range, computed **by the FPGA from what the SDRAM controller reads back** (a 32-bit-per-cycle update of the same CRC the frame layer uses), so a word that did not reach the SDRAM, or reached it wrong, changes it.
+A LOAD frame is buffered (32 words in four byte lanes) and written **only after its frame CRC has been checked**; the response is sent after the controller has taken all beats and is done (`done` = no request, no beats on the pins).  Size / alignment violations answer
+`bad loader frame (size or alignment)`, range violations `loader range outside the SDRAM` (error type 0x7F); a bad frame CRC answers `bad frame (length or CRC)` and writes nothing.  A loader frame is only served while no generation runs (the link serves one request at a time).
+**Write path:** `bitnet/kv-sdram` (PR #259, the write FIFO) is not on this branch.  The controller already has a write port (`reqWrite`, `wValid`, `wData`: the data of beat 0 is consumed in the cycle the WRITE is decided, the following beats in the cycles in which its `wReady` output is high) which `genTop` tied off;
+`genTopL` (`IP/BitNet/Seq/GenTop.lean`) adds a loader port: while `ldSel` is high the controller's request, write-data and stream-ready inputs come from the link instead of the weight binding (idle then); the read stream behaviour of the binding is unchanged (`genTop` = `genTopL` with the port tied off).
+The link drives `wData` from its 32-word buffer indexed by the number of beats already taken.  **Merge note:** PR #259 changes the same controller instantiation in `GenTop.lean`; the conflict is mechanical (one more request source at the controller input), the loader port should become a third requester of that arbiter.
 
 ### 2.3 SDRAM pins
 
