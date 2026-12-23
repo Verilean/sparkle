@@ -20,7 +20,7 @@ KI=$(grep -o '_tmp_inst_[A-Za-z0-9_]*_[0-9]*' "$GEN/${P}_frame.v" | grep -E 'wKe
 KP="-DKPROBE=$KI.$KR"
 iverilog -g2012 -DTOP="$TOP" $KP -o "$D/short.vvp" "$H/tb_top.sv" "$W/$TOP.v" "$GEN/${P}_frame.v" "$RX" "$GEN/${P}_uart_tx.v"
 fail=0
-run() { out=$(vvp -n "$@" 2>&1); echo "$out" | grep -E "^(ok|FAIL|RESULT|accept|reject|reset released|S[0-9]+ (last|glitch|clock|note)|M[12] )" ; case "$out" in *"RESULT PASS"*) ;; *) fail=1 ;; esac; }
+run() { out=$(vvp -n "$@" 2>&1); echo "$out" | grep -E "^(ok|FAIL|RESULT|accept|reject|reset released|S[0-9]+ (last|glitch|clock|note|LOCK)|M[12] )" ; case "$out" in *"RESULT PASS"*) ;; *) fail=1 ;; esac; }
 echo "== $TOP: reset, LOCK, error frames, glitches (BD=116)"; run "$D/short.vvp"
 # controls: the bench must FAIL on a top that ignores LOCK and on one that uses the raw button (the old wrapper)
 ctl() {  # $1 label, $2 sed script

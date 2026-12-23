@@ -162,9 +162,12 @@ module tb;
     idle(2 * P); send_unknown; expect_unknown("S2 after reset mid-frame the next frame parses from the start");
     // ---- S3: LOCK drops during a frame
     clear_resp; send_hdr(8'h01, 6852); for (n = 0; n < 50; n = n + 1) send_byte(8'h5A);
-    @(negedge clk); lock_in = 0; lockrise = wcyc; repeat (12) @(posedge clk);
-    $display("LOCK fell; rst_core high after %0d cycles at most", 12);
-    check(dut.rst_core === 1'b1 && tx === 1'b1 && dut.u_frame.phase === 3'd0, "S3 LOCK low mid-frame: core reset within 12 cycles, frame dropped");
+    @(negedge clk); lock_in = 0; lockrise = wcyc; ni = 0;
+    while (dut.rst_core !== 1'b1 && ni < 50) begin @(posedge clk); ni = ni + 1; end
+    $display("S3 LOCK fell; rst_core high after %0d clk_div edges", ni);
+    check(ni >= 1 && ni <= 8, "S3 LOCK low mid-frame: rst_core asserted within 8 clk_div edges");
+    repeat (12) @(posedge clk);
+    check(dut.rst_core === 1'b1 && tx === 1'b1 && dut.u_frame.phase === 3'd0, "S3 core reset, frame dropped, TX idle");
     send_unknown; idle(8 * P);
     check(nresp == 0, "S3 a frame sent while LOCK is low again is not processed");
     @(negedge clk); lock_in = 1; lockrise = wcyc; wait_rel(lkn + 50);
