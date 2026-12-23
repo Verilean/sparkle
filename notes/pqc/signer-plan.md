@@ -1,6 +1,7 @@
 # leanSPHINCS signer: unit plan (Issue sparkle-pqc-signer)
 
-Status: plan plus unit 1 (WOTS sign) implemented. Base: PR #243 head bae6abae4 (keygen units 1 and 2).
+Status: plan plus units 1 (WOTS sign), 2 (FORS sign) and 4 (WOTS encoding) implemented and JIT-tested.
+Base: PR #243 head bae6abae4 (keygen units 1 and 2).
 
 Labels used throughout: **measured** = a JIT or RTL simulation result in this tree; **estimate** =
 arithmetic from measured unit costs or from the spec, not run. Nothing here is a fit, speed, board or
@@ -40,9 +41,9 @@ those (keygen-report: 119,959 cycles per `wotsPk`, measured).
 | # | unit | does | order | status |
 |---|---|---|---|---|
 | 1 | `WotsSignHW` | secrets, chain each digit from step 0 to its length, 40 x 20 B in a scratch memory | first | implemented, JIT-tested |
-| 2 | `ForsSignHW` | per FORS tree: SHAKE secrets streamed, leaf hash, treehash with a node stack (no full tree stored), auth path and opened secret written into the signature buffer, root appended to the roots buffer; final roots hash | second | not started |
+| 2 | `ForsSignHW` | per FORS tree: secrets squeezed in chunks of 256 into a buffer (one sponge, see section 7), leaf hash, treehash with a node stack (no full tree stored), auth path and opened secret written into the signature memory, root appended to the roots buffer; final roots hash | second | implemented, JIT-tested (section 7) |
 | 3 | `DigestHW` | message randomizer seed `o`, digest and index search, FORS indices, position split | third | not started |
-| 4 | `WotsEncodeHW` | the counter search: keccak256 of 66 B per counter until the digit sum is T (this is `wotsCounter`; unit 1 takes counter and digits as loaded values) | fourth | not started |
+| 4 | `WotsEncodeHW` | the counter search: keccak256 of 66 B per counter until the digit sum is T (this is `wotsCounter`; unit 1 takes counter and digits as loaded values) | fourth (built second, it is small) | implemented, JIT-tested (section 8) |
 | 5 | `LayerSignHW` | layers 0/1: for 32 leaves run `WotsHW` (existing) for the lower tree, Merkle with a stack, auth path; layer 2: unit 1 plus auth path from `KeygenHW` kept memory plus surrogates | fifth | not started |
 | 6 | `SigStreamHW` | the 6772 B signature buffer, commit before output (contract 5.2), byte stream out with ready/valid, clear | last | not started |
 
@@ -183,5 +184,79 @@ Full-signer JIT is long; the whole signature is compared in the RTL bench (Icaru
 
 ## 6. Not done
 
-FORS, digest, encoding, layers, stream and frame units; any RTL (Icarus) bench of unit 1; the narrow
-build of unit 1; signer fit, timing, speed, the 100 ms target, board operation; the memory sweep.
+Digest, layers, stream and frame units; the wiring of encoding output into the WOTS sign unit (both are separate units with loaded interfaces; the layer unit joins them); any RTL (Icarus) bench of units 1, 2 and 4; the narrow
+builds of units 1, 2 and 4 (the generators accept `--core narrow`, only generated, not built); signer fit, timing, speed, the 100 ms target, board operation; the memory sweep.
+
+## 7. Unit 2: FORS sign (implemented)
+
+- Files: generator `scripts/pqc/gen_fors_sign_hw.py` -> `IP/PQC/ForsSignHW.lean`; test
+  `Tests/PQC/ForsSignHWJIT.lean`, target `pqc-fors-sign-hw-jit-test` (ip-tests group `pqc`, next to the
+  WOTS tests). Argument `full` runs only the 17-tree case.
+- Correction to the plan of section 2: "SHAKE secrets streamed" is not possible with ONE sponge, because the
+  SHAKE stream of a tree (20,480 B) cannot stay open while the leaf hashes use the same permutation. The unit
+  therefore squeezes the secrets of a chunk of CH leaves into a buffer, and a later chunk squeezes the stream
+  again from its start, discarding the earlier bytes (generator parameter `--chunk`, default CH = 256). The
+  alternatives were a 20,480 B buffer for the whole tree (**estimate** 9 BSRAM, with the 33 for the kept memory
+  and the rest above the 46 of Tang20K) or a second sponge. Cost of the chunking: 38 + 75 + 113 + 151 = 377
+  squeeze permutations per tree instead of 151 (**estimate**, arithmetic), about +226 permutations per tree.
+- Datapath (all per tree c with selected leaf s): secrets chunk -> secBuf; leaf j: if j = s the secret is
+  copied to the signature; leaf hash; node events with a stack (one waiting left node per level, 10 x 20 B);
+  a node (z, i) with i = (s >> z) xor 1 is written to the signature path; the root (z = 10) goes to the
+  roots buffer; after the last tree the roots hash gives the FORS public key (20 B). No full tree is stored.
+- Inputs: P || S (52 B, as WotsHW); 17 indices shifted in (always 17, only the first nT are used); tree (64
+  bits), leaf (32 bits), nT (1..17, a size parameter: with fewer trees the reference is `forsSign` on the
+  shorter index list), read address. Outputs: the public key, `rdOk` and the gated read port for the
+  nT x 220 signature bytes (tree c at 220 c: opened secret, then the path nodes of level 0..9).
+- Memory (**estimate**, not a fit): secBuf 5,120 B used (8,192 declared, 1 write 1 read port, read 1 cycle) = 4
+  BSRAM; wk (stack 200 B at 20 z, roots at 256 + 20 c up to 596 B; 1,024 declared) = 1; sig (3,740 B used,
+  4,096 declared) = 2 (it is the FORS part of the 6,772 B signature buffer of unit 6, so only the 5 of secBuf
+  and wk are new). Revised total with section 2: 33 (kept) + 1 (WOTS scratch) + 5 + 3 (signature buffer) =
+  about 42 of 46 BSRAM (the plan said about 38), leaving about 4. With CH = 1,024 the secret buffer would be
+  15 BSRAM and does not fit this budget.
+- **Measured (JIT, baseline core)**: 2 trees 769,013 cycles, 3 trees 1,153,472 cycles, i.e. 384,459 cycles per
+  tree plus about 95 (two points, arithmetic fit). Full 17 trees (`full` argument, indices 0, ..., 1023, tree 0,
+  leaf 0): **6,535,950 cycles**, 3,740 signature bytes and the public key equal `forsSign`.
+- Measured vs estimate: section 2 estimated FORS as 2,567 + 34,799 + 3 = 37,369 permutations, i.e. about
+  4.47 M cycles at 119.5 cycles per permutation (**estimate**). Measured 6.54 M, 1.46 times. Arithmetic
+  explanation, not a measured breakdown: the chunking adds 226 x 17 = 3,842 squeeze permutations and the
+  discard of the earlier bytes costs one cycle per byte; each tree-hash step has a few control cycles and the
+  push/path writes (20 cycles each) around its sponge call, so a hash step is about 150 cycles instead of 119.5.
+  The estimate of the whole signer moves from about 9.4-10.2 M cycles to about 11.5-12.3 M (estimate:
+  +2.07 M), i.e. about 0.85-0.9 s at 13.5 MHz. This is an estimate, and not a speed or 100 ms claim.
+- Tests (all vs the reference `forsSign`, test seed only, public key and every signature byte compared):
+  [0, 1023], [1023, 0] (index 0 and the maximum in both tree positions), [255, 256, 511] (chunk borders) at
+  tree 5, leaf 3, [700, 700] at tree 2^40 + 9, leaf 1023, and the 17-tree case. Acceptance predicate with 8
+  meta-controls (accepts the original; rejects first/middle/last byte flipped, two path nodes swapped, short,
+  long, wrong public key). Negative controls: index 1000 -> 1001, index 3 -> 2, one bit of S, another leaf,
+  another tree (output differs and equals the reference for the changed input). Read gating: rdOk low and
+  rdData 0 in mid-run, after a reset mid-run, right after a start.
+- Secret handling (section 5): S, the secrets in secBuf and the sponge state have no output; secBuf has no
+  read port to outside; the signature memory is read only through `rdOk`. The reset sweep is not done (unit 6).
+
+## 8. Unit 4: WOTS encoding (implemented)
+
+- Files: generator `scripts/pqc/gen_wots_encode_hw.py` -> `IP/PQC/WotsEncodeHW.lean`; test
+  `Tests/PQC/WotsEncodeHWJIT.lean`, target `pqc-wots-encode-hw-jit-test`.
+- Function: for c = 0, 1, ...: keccak256(P || adrs(layer, tree, ENCODING, leaf) || M || be 4 c) (66 B in, the
+  first 20 output bytes squeezed); digits are the 40 nibbles of those bytes; stop at the first digit sum T.
+  The sum is accumulated from the output bytes as they stream. Outputs: counter and the 20 digit bytes in
+  the order of unit 1's `loadDigEn` stream, `found`, and `fail` when the (test-only) `attemptCap` is reached.
+- **Measured (JIT)**: 117 cycles per attempt (a counter c costs 117 (c + 1) cycles: counter 31 -> 3,746,
+  189 -> 22,232, 197 -> 23,168, 626 -> 73,361, 818 -> 95,825). Counter and all 40 digits equal `wotsCounter`
+  for the cases above and for changed message byte and changed P byte (counters 2,218 and 664 in those runs).
+- Controls: predicate with meta-controls (rejects found = false, wrong counter, one digit changed, two digits
+  swapped with the same sum, short list), cap path (cap = counter -> `fail` and not found; cap = counter + 1
+  -> found; a run after a failed run is correct; cap 1), reset mid-run.
+- Estimate (arithmetic, not measured): the digit sum of 40 uniform nibbles has mean 300 and sd about 29.2, so
+  P(sum = 375) is about 5e-4 (normal approximation) and about 2,000 attempts are expected, about 233 k cycles
+  per layer and about 0.7 M cycles for the three layers. Section 2 counted the three searches as "data
+  dependent"; this adds about 0.7 M cycles to the signer estimate (about 12.2-13.0 M cycles in total, estimate).
+  The search is open-ended; the counters in the committed test (31..818; 1,286 and 4,651 in development runs) show the spread.
+- Not wired to unit 1 yet: the layer unit (unit 5) passes the counter and digit bytes from unit 4 to the
+  `loadDigEn` stream of unit 1.
+
+## 9. Test run times (simulation host time, not hardware cycles)
+
+Measured wall time of one run of each JIT test in this environment: `pqc-wots-encode-hw-jit-test` about
+8 minutes, `pqc-fors-sign-hw-jit-test` about 8 minutes (about 25 tree signatures, 9 in the cases and the
+rest in the controls), the `full` 17-tree run about 8.5 minutes. Most of it is the interpreted reference.
