@@ -2506,13 +2506,23 @@ lean_exe «sdram-test» where
 
 -- BitNet generation through the SDRAM path (layer sequencer + weight binding + SDRAM controller, simulation only)
 lean_lib «BitNetGenerate» where
-  roots := #[`IP.BitNet.Seq.Placed, `IP.BitNet.Seq.WeightBind, `IP.BitNet.Seq.GenTop]
+  roots := #[`IP.BitNet.Seq.Placed, `IP.BitNet.Seq.WeightBind, `IP.BitNet.Seq.KvPort, `IP.BitNet.Seq.GenTop]
 
 lean_lib «Tests.BitNet.GenDriver» where
   roots := #[`Tests.BitNet.GenDriver]
 
 lean_exe «bitnet-generate-test» where
   root := `Tests.BitNet.GenerateTest
+  supportInterpreter := true
+
+-- KV cache through the SDRAM (sequencer KV port, arbiter, controller write FIFO): CI test with a context beyond the old internal limit
+lean_exe «bitnet-kv-test» where
+  root := `Tests.BitNet.KvTest
+  supportInterpreter := true
+
+-- controller write stream (write FIFO, back-pressure) against the violation-flagging model
+lean_exe «bitnet-sdram-write-test» where
+  root := `Tests.BitNet.SdramWriteTest
   supportInterpreter := true
 
 -- local evidence only (needs the real model image and an fxref reference; not in CI)

@@ -92,6 +92,9 @@ def sdramTop (p : SdramParams) (actCmd : Signal defaultDomain (BitVec 3))
     let rRdPtr ← Signal.reg (BitVec.ofNat 5 0)
     let rOcc ← Signal.reg (BitVec.ofNat 6 0)
     let rRsv ← Signal.reg (BitVec.ofNat 6 0)
+    let rWfWr ← Signal.reg (BitVec.ofNat 4 0)
+    let rWfRd ← Signal.reg (BitVec.ofNat 4 0)
+    let rWfOcc ← Signal.reg (BitVec.ofNat 5 0)
     let st := (rSt : Signal defaultDomain (BitVec 3))
     let ctr := (rCtr : Signal defaultDomain (BitVec 16))
     let initRef := (rInitRef : Signal defaultDomain (BitVec 5))
@@ -126,6 +129,9 @@ def sdramTop (p : SdramParams) (actCmd : Signal defaultDomain (BitVec 3))
     let rdPtr := (rRdPtr : Signal defaultDomain (BitVec 5))
     let occ := (rOcc : Signal defaultDomain (BitVec 6))
     let rsv := (rRsv : Signal defaultDomain (BitVec 6))
+    let wfWr := (rWfWr : Signal defaultDomain (BitVec 4))
+    let wfRd := (rWfRd : Signal defaultDomain (BitVec 4))
+    let wfOcc := (rWfOcc : Signal defaultDomain (BitVec 5))
     -- decoded request address: {row(11), bank(2), col(8)}
     let colX := sl 0 8 reqAddr
     let bankX := sl 8 2 reqAddr
@@ -157,7 +163,10 @@ def sdramTop (p : SdramParams) (actCmd : Signal defaultDomain (BitVec 3))
     -- credit: a read burst may be issued only if the stream buffer can take it
     let rdAllow := Signal.ult rsv (kk 6 (32 - p.burstLen + 1))
     let aRd := (rwReady &&& ~~~isWr &&& rdAllow : Signal defaultDomain Bool)
-    let aWr := (rwReady &&& isWr &&& wrOk : Signal defaultDomain Bool)
+    -- write FIFO mode: a WRITE burst needs a whole burst of data in the FIFO already (so the source can stall at will)
+    let fifoM := (Signal.pure p.wFifo : Signal defaultDomain Bool)
+    let wfHave := (Signal.mux fifoM (Signal.ule (kk 5 p.burstLen) wfOcc) (Signal.pure true) : Signal defaultDomain Bool)
+    let aWr := (rwReady &&& isWr &&& wrOk &&& wfHave : Signal defaultDomain Bool)
     let aPre2 := (reqGo &&& openB &&& ~~~hit &&& preOk &&& anyOk : Signal defaultDomain Bool)
     let aAct := (reqGo &&& ~~~openB &&& actOk &&& anyOk : Signal defaultDomain Bool)
     let aRw := (aRd ||| aWr : Signal defaultDomain Bool)
@@ -215,7 +224,16 @@ def sdramTop (p : SdramParams) (actCmd : Signal defaultDomain (BitVec 3))
     rCmd <~ cmdN
     rBa <~ baN
     rAddr <~ addrN
-    rDqOut <~ (Signal.mux wTake wData (kk 32 0) : Signal defaultDomain (BitVec 32))
+    let wfSpace := (Signal.ult wfOcc (kk 5 16) : Signal defaultDomain Bool)
+    let wfPush := (Signal.mux fifoM (wValid &&& wfSpace) (Signal.pure false) : Signal defaultDomain Bool)
+    let wfData := (Signal.memoryComboRead wfWr wData wfPush wfRd : Signal defaultDomain (BitVec 32))
+    let wSrc := (Signal.mux fifoM wfData wData : Signal defaultDomain (BitVec 32))
+    rWfWr <~ (Signal.mux wfPush (wfWr + kk 4 1) wfWr : Signal defaultDomain (BitVec 4))
+    rWfRd <~ (Signal.mux (fifoM &&& wTake) (wfRd + kk 4 1) wfRd : Signal defaultDomain (BitVec 4))
+    rWfOcc <~ (Signal.mux fifoM
+      (Signal.mux wfPush (Signal.mux wTake wfOcc (wfOcc + kk 5 1)) (Signal.mux wTake (wfOcc - kk 5 1) wfOcc)) wfOcc : Signal defaultDomain (BitVec 5))
+    let wRdyOut := (Signal.mux fifoM wfSpace wTake : Signal defaultDomain Bool)
+    rDqOut <~ (Signal.mux wTake wSrc (kk 32 0) : Signal defaultDomain (BitVec 32))
     rDqOe <~ b1 wTake
     -- read data path: pulse delay line, sample at bit CL
     let sB := (sl p.cl 1 rdPipe === kk 1 1 : Signal defaultDomain Bool)
@@ -241,15 +259,22 @@ def sdramTop (p : SdramParams) (actCmd : Signal defaultDomain (BitVec 3))
     rOcc <~ (Signal.mux wrEn (Signal.mux pop occ (occ + kk 6 1)) (Signal.mux pop (occ - kk 6 1) occ) : Signal defaultDomain (BitVec 6))
     rRsv <~ (Signal.mux (issueR === kk 1 1) (Signal.mux pop (rsv + kk 6 (p.burstLen - 1)) (rsv + kk 6 p.burstLen))
       (Signal.mux pop (rsv - kk 6 1) rsv) : Signal defaultDomain (BitVec 6))
-    let doneS := (run &&& (reqAct === kk 1 0) &&& isZ 6 rsv &&& isZ 6 occ : Signal defaultDomain Bool)
+    -- `done`: no request pending, no read burst in flight (`issueR` is the registered READ issue: `rsv` only counts it one cycle later), no write burst on the pins
+    let doneS := (run &&& (reqAct === kk 1 0) &&& (issueR === kk 1 0) &&& isZ 4 wBeat &&& isZ 6 rsv &&& isZ 6 occ : Signal defaultDomain Bool)
     return (cmdR ++ (baR ++ (addrR ++ (dqOeR ++ (dqOutR ++
-      (b1 reqReadyS ++ (b1 wTake ++ (rdVR ++ (rdLastR ++ (b1 run ++ (b1 sValid ++ (sData ++ b1 doneS))))))))))) : Signal defaultDomain (BitVec 88))
+      (b1 reqReadyS ++ (b1 wRdyOut ++ (rdVR ++ (rdLastR ++ (b1 run ++ (b1 sValid ++ (sData ++ b1 doneS))))))))))) : Signal defaultDomain (BitVec 88))
 
 /-- The default instance (monomorphic, for synthesis and the JIT). -/
 def sdramTopD (reqValid : Signal defaultDomain Bool) (reqWriteIn : Signal defaultDomain Bool) (reqAddrIn : Signal defaultDomain (BitVec 21))
     (reqLenIn : Signal defaultDomain (BitVec 22)) (wValid : Signal defaultDomain Bool) (wData : Signal defaultDomain (BitVec 32)) (sReady : Signal defaultDomain Bool)
     (dqIn : Signal defaultDomain (BitVec 32)) : Signal defaultDomain (BitVec 88) :=
   sdramTop defaultParams (kk 3 cACT) reqValid reqWriteIn reqAddrIn reqLenIn wValid wData sReady dqIn
+
+/-- Write-FIFO instance (source pushes with ready/valid, back-pressure; see `SdramParams.wFifo`). -/
+def sdramTopW (reqValid : Signal defaultDomain Bool) (reqWriteIn : Signal defaultDomain Bool) (reqAddrIn : Signal defaultDomain (BitVec 21))
+    (reqLenIn : Signal defaultDomain (BitVec 22)) (wValid : Signal defaultDomain Bool) (wData : Signal defaultDomain (BitVec 32)) (sReady : Signal defaultDomain Bool)
+    (dqIn : Signal defaultDomain (BitVec 32)) : Signal defaultDomain (BitVec 88) :=
+  sdramTop { defaultParams with wFifo := true } (kk 3 cACT) reqValid reqWriteIn reqAddrIn reqLenIn wValid wData sReady dqIn
 
 /-- Negative control: a controller that never issues ACTIVATE (marks the row open and reads). -/
 def sdramTopNoAct (reqValid : Signal defaultDomain Bool) (reqWriteIn : Signal defaultDomain Bool) (reqAddrIn : Signal defaultDomain (BitVec 21))
@@ -259,6 +284,7 @@ def sdramTopNoAct (reqValid : Signal defaultDomain Bool) (reqWriteIn : Signal de
 
 #synthesizeVerilog sdramTopD
 #sim sdramTopD
+#sim sdramTopW
 #sim sdramTopNoAct
 
 end Sparkle.IP.BitNet.SDRAM
