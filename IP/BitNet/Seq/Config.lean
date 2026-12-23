@@ -61,6 +61,20 @@ def SeqCfg.kvV (c : SeqCfg) : Nat := match c.placed with | some p => p.kvV | non
 def SeqCfg.kvStrideL (c : SeqCfg) : Nat := match c.placed with | some p => p.kvStride | none => 0
 def mat (n k : Nat) : Nat := 1 + n * k / 16
 
+/-- Address width of a memory of `n` words (ceil log2, at least 1): memories are sized to the data they hold, not to 2^16 words. -/
+def awOf (n : Nat) : Nat := Nat.log2 (max n 2 - 1) + 1
+/-- Depths of the sequencer's memories (words) for a configuration. -/
+def SeqCfg.dDF (c : SeqCfg) : Nat := max c.D c.FFN
+def SeqCfg.awDF (c : SeqCfg) : Nat := awOf c.dDF               -- BUF, RMSNorm weights
+def SeqCfg.awD (c : SeqCfg) : Nat := awOf c.D                  -- X, Y, q
+def SeqCfg.awBank (c : SeqCfg) : Nat := awOf (c.dDF / 16)      -- one of the 16 activation banks
+def SeqCfg.awNH (c : SeqCfg) : Nat := awOf c.NH                -- q scale
+def SeqCfg.awKV (c : SeqCfg) : Nat := awOf (c.L * c.MAXPOS * c.D)   -- internal K / V cache (unused with kvExt)
+def SeqCfg.awHB (c : SeqCfg) : Nat := awOf (c.MAXPOS * (c.D / c.NH / 4))   -- head buffer (one head, K or V, 4 int8 per word)
+def SeqCfg.awMP (c : SeqCfg) : Nat := awOf c.MAXPOS                         -- head buffer scales
+def SeqCfg.awSt (c : SeqCfg) : Nat := awOf (c.NH * (c.D / c.NH / 4))        -- staging of the new K / V (all heads, 4 int8 per word)
+def SeqCfg.awKS (c : SeqCfg) : Nat := awOf (c.L * c.MAXPOS * c.NH)  -- internal K / V scales
+
 /-- Layout of one layer (offsets in words from the layer start). -/
 def SeqCfg.offAttnNorm (_ : SeqCfg) : Nat := 0
 def SeqCfg.offQ (c : SeqCfg) : Nat := c.offAttnNorm + c.D

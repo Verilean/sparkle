@@ -552,7 +552,7 @@ def layerSeqKV (cfg : SeqCfg)
       let hd := headLinear 16 18 hdStart headWValid wData bd headM headK opNM1 opKwM1 opTotalW opHiB
       let ra : Signal dom (BitVec 16) := Signal.mux (isK kHEAD) (linAddr hd) (linAddr tl)
       let banks : List (Signal dom (BitVec 18)) := (List.range 16).map fun i =>
-        Signal.memory (addrWidth := 16) (dataWidth := 18) xqA xqD (xqE &&& (xqB === (K 4 i : Signal dom (BitVec 4)))) ra
+        Signal.memory (addrWidth := cfg.awBank) (dataWidth := 18) (sl 0 cfg.awBank xqA) xqD (xqE &&& (xqB === (K 4 i : Signal dom (BitVec 4)))) (sl 0 cfg.awBank ra)
       bundle2 (catAt 288 18 0 banks) (bundle2 tl hd)
     let tl := Signal.fst (Signal.snd banksLoop)
     let hd := Signal.snd (Signal.snd banksLoop)
@@ -585,8 +585,8 @@ def layerSeqKV (cfg : SeqCfg)
     -- X (residual), Y (attention output) memories; RMSNorm source feed
     -- ---------------------------------------------------------------------------------------------
     let xrA : Signal dom (BitVec 16) := Signal.mux resV tlRow rfI
-    let xRd : Signal dom (BitVec 19) := Signal.memory (addrWidth := 16) (dataWidth := 19) xwA xwD xwE xrA
-    let yRd : Signal dom (BitVec 16) := Signal.memory (addrWidth := 16) (dataWidth := 16) ywA ywD ywE rfI
+    let xRd : Signal dom (BitVec 19) := Signal.memory (addrWidth := cfg.awD) (dataWidth := 19) (sl 0 cfg.awD xwA) xwD xwE (sl 0 cfg.awD xrA)
+    let yRd : Signal dom (BitVec 16) := Signal.memory (addrWidth := cfg.awD) (dataWidth := 16) (sl 0 cfg.awD ywA) ywD ywE (sl 0 cfg.awD rfI)
     let sum64 : Signal dom (BitVec 64) := sx 64 xRd + sx 64 rdat1
     let sumC : Signal dom (BitVec 64) := clamp64 19 sum64
     let skipRes : Signal dom Bool := isMV &&& ((argIs 1 &&& faultIs 1) ||| (argIs 2 &&& faultIs 2))
@@ -615,7 +615,7 @@ def layerSeqKV (cfg : SeqCfg)
       let r := rmsNormUnit 19 48 rmsInV rmsXin rmsLastIn opEps wq
       let wAddr : Signal dom (BitVec 16) := zx 16 (Signal.fst (Signal.snd r))
       let rd : Signal dom (BitVec 19) :=
-        Signal.memory (addrWidth := 16) (dataWidth := 19) (sl 0 16 wlCnt) (sl 0 19 wData) nwAcc wAddr
+        Signal.memory (addrWidth := cfg.awDF) (dataWidth := 19) (sl 0 cfg.awDF wlCnt) (sl 0 19 wData) nwAcc (sl 0 cfg.awDF wAddr)
       bundle2 rd r
     let rmsO := Signal.snd rmsLoop
     let rmsReady : Signal dom Bool := Signal.fst rmsO
@@ -641,7 +641,7 @@ def layerSeqKV (cfg : SeqCfg)
     let ropeRA : Signal dom (BitVec 16) :=
       Signal.mux (rpSt === (K 3 1 : Signal dom (BitVec 3))) (rpBase + zx 16 rpJ) (rpBase + zx 16 rpJ + (K 16 half : Signal dom (BitVec 16)))
     let bufRA : Signal dom (BitVec 16) := Signal.mux qBusy (qBase + qI) ropeRA
-    let bufRd : Signal dom (BitVec 18) := Signal.memory (addrWidth := 16) (dataWidth := 18) bwA bwD bwE bufRA
+    let bufRd : Signal dom (BitVec 18) := Signal.memory (addrWidth := cfg.awDF) (dataWidth := 18) (sl 0 cfg.awDF bwA) bwD bwE (sl 0 cfg.awDF bufRA)
     let grpEnd : Signal dom Bool := p2v &&& p2l
     let grpNext : Signal dom Bool := grpEnd &&& (~~~ngLast)
     let quantFinEv : Signal dom Bool := grpEnd &&& ngLast
@@ -736,16 +736,16 @@ def layerSeqKV (cfg : SeqCfg)
     let qqRA : Signal dom (BitVec 16) := atHB + zx 16 atD
     let kqRA : Signal dom (BitVec 16) := layRow * (K 16 cfg.D : Signal dom (BitVec 16)) + qqRA
     let kaRA : Signal dom (BitVec 16) := layRow * (K 16 cfg.NH : Signal dom (BitVec 16)) + zx 16 atH
-    let qqRd : Signal dom (BitVec 8) := Signal.memory (addrWidth := 16) (dataWidth := 8) qqA qqD qqE qqRA
-    let kqRdOld : Signal dom (BitVec 8) := Signal.memory (addrWidth := 16) (dataWidth := 8) kvA kvD kqE kqRA
-    let qaRd : Signal dom (BitVec 15) := Signal.memory (addrWidth := 16) (dataWidth := 15) sAq sD saE (zx 16 atH)
-    let kaRdOld : Signal dom (BitVec 15) := Signal.memory (addrWidth := 16) (dataWidth := 15) sAkv sD kaE kaRA
+    let qqRd : Signal dom (BitVec 8) := Signal.memory (addrWidth := cfg.awD) (dataWidth := 8) (sl 0 cfg.awD qqA) qqD qqE (sl 0 cfg.awD qqRA)
+    let kqRdOld : Signal dom (BitVec 8) := Signal.memory (addrWidth := cfg.awKV) (dataWidth := 8) (sl 0 cfg.awKV kvA) kvD kqE (sl 0 cfg.awKV kqRA)
+    let qaRd : Signal dom (BitVec 15) := Signal.memory (addrWidth := cfg.awNH) (dataWidth := 15) (sl 0 cfg.awNH sAq) sD saE (sl 0 cfg.awNH atH)
+    let kaRdOld : Signal dom (BitVec 15) := Signal.memory (addrWidth := cfg.awKS) (dataWidth := 15) (sl 0 cfg.awKS sAkv) sD kaE (sl 0 cfg.awKS kaRA)
     -- head buffers read by the attention loop
     let kbufRd : Signal dom (BitVec 32) :=
-      Signal.memory (addrWidth := 12) (dataWidth := 32) ldWA ldWD kbE (zx 12 atT * (K 12 HD4 : Signal dom (BitVec 12)) + zx 12 (sl 2 6 atD))
+      Signal.memory (addrWidth := cfg.awHB) (dataWidth := 32) (sl 0 cfg.awHB ldWA) ldWD kbE (sl 0 cfg.awHB (zx 12 atT * (K 12 HD4 : Signal dom (BitVec 12)) + zx 12 (sl 2 6 atD)))
     let kLn' := sl 0 2 atD
     let kqRd : Signal dom (BitVec 8) := Signal.mux extC (laneSel kbufRd kLn) kqRdOld
-    let kaRd : Signal dom (BitVec 15) := Signal.mux extC (Signal.memory (addrWidth := 8) (dataWidth := 15) ldSA ldSD kaBE atT) kaRdOld
+    let kaRd : Signal dom (BitVec 15) := Signal.mux extC (Signal.memory (addrWidth := cfg.awMP) (dataWidth := 15) (sl 0 cfg.awMP ldSA) ldSD kaBE (sl 0 cfg.awMP atT)) kaRdOld
     let as_ : Nat → Signal dom Bool := fun n => atSt === (K 4 n : Signal dom (BitVec 4))
     let atDLast : Signal dom Bool := atD === (K 8 (HD - 1) : Signal dom (BitVec 8))
     let atTLast : Signal dom Bool := atT === pos
@@ -763,16 +763,16 @@ def layerSeqKV (cfg : SeqCfg)
       let kvDd : Signal dom (BitVec 6) := Signal.fst (Signal.snd (Signal.snd r))
       let vRow : Signal dom (BitVec 16) := zx 16 layer * (K 16 cfg.MAXPOS : Signal dom (BitVec 16)) + zx 16 kvT
       let vqRdOld : Signal dom (BitVec 8) :=
-        Signal.memory (addrWidth := 16) (dataWidth := 8) kvA kvD vqE (vRow * (K 16 cfg.D : Signal dom (BitVec 16)) + atHB + zx 16 kvDd)
+        Signal.memory (addrWidth := cfg.awKV) (dataWidth := 8) (sl 0 cfg.awKV kvA) kvD vqE (sl 0 cfg.awKV (vRow * (K 16 cfg.D : Signal dom (BitVec 16)) + atHB + zx 16 kvDd))
       let vaRdOld : Signal dom (BitVec 15) :=
-        Signal.memory (addrWidth := 16) (dataWidth := 15) sAkv sD vaE (vRow * (K 16 cfg.NH : Signal dom (BitVec 16)) + zx 16 atH)
+        Signal.memory (addrWidth := cfg.awKS) (dataWidth := 15) (sl 0 cfg.awKS sAkv) sD vaE (sl 0 cfg.awKS (vRow * (K 16 cfg.NH : Signal dom (BitVec 16)) + zx 16 atH))
       -- SDRAM mode: head buffers (word = 4 int8, lane selected one cycle later)
       let vbufRd : Signal dom (BitVec 32) :=
-        Signal.memory (addrWidth := 12) (dataWidth := 32) ldWA ldWD vbE (zx 12 kvT * (K 12 HD4 : Signal dom (BitVec 12)) + zx 12 (sl 2 4 kvDd))
+        Signal.memory (addrWidth := cfg.awHB) (dataWidth := 32) (sl 0 cfg.awHB ldWA) ldWD vbE (sl 0 cfg.awHB (zx 12 kvT * (K 12 HD4 : Signal dom (BitVec 12)) + zx 12 (sl 2 4 kvDd)))
       let vLn : Signal dom (BitVec 2) := Signal.register 0#2 (sl 0 2 kvDd)
       let vqRd : Signal dom (BitVec 8) := Signal.mux extC (laneSel vbufRd vLn) vqRdOld
       let vaRd : Signal dom (BitVec 15) :=
-        Signal.mux extC (Signal.memory (addrWidth := 8) (dataWidth := 15) ldSA ldSD vaBE kvT) vaRdOld
+        Signal.mux extC (Signal.memory (addrWidth := cfg.awMP) (dataWidth := 15) (sl 0 cfg.awMP ldSA) ldSD vaBE (sl 0 cfg.awMP kvT)) vaRdOld
       bundle2 vqRd (bundle2 vaRd r)
     let smO := Signal.snd (Signal.snd smLoop)
     let smOv : Signal dom Bool := Signal.fst (Signal.snd (Signal.snd (Signal.snd smO)))
@@ -825,11 +825,11 @@ def layerSeqKV (cfg : SeqCfg)
     let kvLaneW : Signal dom (BitVec 2) := sl 0 2 kvA
     let mkStage : Signal dom Bool → Signal dom (BitVec 32) := fun en =>
       catAt 32 8 0 ((List.range 4).map fun i =>
-        (Signal.memory (addrWidth := 8) (dataWidth := 8) kvWordA kvD (en &&& (kvLaneW === (K 2 i : Signal dom (BitVec 2)))) stAddrN : Signal dom (BitVec 8)))
+        (Signal.memory (addrWidth := cfg.awSt) (dataWidth := 8) (sl 0 cfg.awSt kvWordA) kvD (en &&& (kvLaneW === (K 2 i : Signal dom (BitVec 2)))) (sl 0 cfg.awSt stAddrN) : Signal dom (BitVec 8)))
     let kStW : Signal dom (BitVec 32) := mkStage kqE
     let vStW : Signal dom (BitVec 32) := mkStage vqE
-    let kStSc : Signal dom (BitVec 15) := Signal.memory (addrWidth := 8) (dataWidth := 15) (sl 0 8 sAkv) sD kaE (zx 8 atH)
-    let vStSc : Signal dom (BitVec 15) := Signal.memory (addrWidth := 8) (dataWidth := 15) (sl 0 8 sAkv) sD vaE (zx 8 atH)
+    let kStSc : Signal dom (BitVec 15) := Signal.memory (addrWidth := cfg.awNH) (dataWidth := 15) (sl 0 cfg.awNH sAkv) sD kaE (sl 0 cfg.awNH atH)
+    let vStSc : Signal dom (BitVec 15) := Signal.memory (addrWidth := cfg.awNH) (dataWidth := 15) (sl 0 cfg.awNH sAkv) sD vaE (sl 0 cfg.awNH atH)
     let wIdxNow : Signal dom (BitVec 5) := sl 0 5 kvCnt
     let wWord : Signal dom (BitVec 32) :=
       Signal.mux (Signal.ult wIdxNow (K 5 HD4 : Signal dom (BitVec 5))) (Signal.mux kvIsV vStW kStW)
