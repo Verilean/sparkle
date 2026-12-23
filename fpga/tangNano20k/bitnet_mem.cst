@@ -1,0 +1,21 @@
+// Pin constraints of bitnet_mem_top (the memory-path estimate top; no UART) (same pins as pqc.cst for the common ones).
+// SDRAM: the embedded SDRAM ports O_sdram_clk, O_sdram_cke, O_sdram_cs_n, O_sdram_cas_n, O_sdram_ras_n, O_sdram_wen_n, O_sdram_dqm[3:0], O_sdram_addr[10:0],
+// O_sdram_ba[1:0], IO_sdram_dq[31:0] have NO IO_LOC line on purpose: the chip database of the pinned apycula (0.28, GW2A-18C) names exactly these 55 ports and the pinned
+// nextpnr-himbaechel binds them to fixed die-internal IOB sites by name (identical for two placer seeds), see notes/bitnet-tang20k/board-top.md section 2.3.
+// Not confirmed there: I/O standard and bank voltage, SDRAM clock phase, the SDRAM part's timing.  Nothing here was run on a board; do not flash a bitstream from this file.
+IO_LOC "clk" 4;
+IO_PORT "clk" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+IO_LOC "rst" 88;
+IO_PORT "rst" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+IO_LOC "led[0]" 15;
+IO_LOC "led[1]" 16;
+IO_LOC "led[2]" 17;
+IO_LOC "led[3]" 18;
+IO_LOC "led[4]" 19;
+IO_LOC "led[5]" 20;
+IO_PORT "led[0]" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8;
+IO_PORT "led[1]" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8;
+IO_PORT "led[2]" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8;
+IO_PORT "led[3]" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8;
+IO_PORT "led[4]" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8;
+IO_PORT "led[5]" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8;
