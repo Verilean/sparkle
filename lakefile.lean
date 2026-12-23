@@ -2529,6 +2529,11 @@ lean_exe «pqc-wots-sign-hw-jit-test» where
   root := `Tests.Drivers.PqcWotsSignHWJITMain
   supportInterpreter := true
 
+-- leanSPHINCS: the WOTS+C encoding unit (IP.PQC.WotsEncodeHW: the counter search) against `wotsCounter` / `digits` (JIT).
+lean_exe «pqc-wots-encode-hw-jit-test» where
+  root := `Tests.Drivers.PqcWotsEncodeHWJITMain
+  supportInterpreter := true
+
 -- leanSPHINCS: the keygen unit (IP.PQC.KeygenHW: P/prf, 2^b WOTS leaves, kept tree memory, surrogates, root) against `keygen S b` (JIT).
 lean_exe «pqc-keygen-hw-jit-test» where
   root := `Tests.Drivers.PqcKeygenHWJITMain
