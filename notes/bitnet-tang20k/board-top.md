@@ -193,3 +193,5 @@ not registered in I/O cells.  Recovery / removal of the asynchronous-preset pins
 * Real configuration through the board top in RTL; Verilator; board.
 * Per-unit synthesis (the contributor table is a cone attribution).
 * **Board writes need the user's confirmation of the target and the programming action first.**
+
+Update: the fit work of branch `bitnet/fit` (memories sized, RoPE rows from the SDRAM, exact-width multipliers, DSP mapping flow, block-RAM packing) is in `fit.md`: the sequencer + binding + SDRAM controller places and routes (LUT4 49 %, 44 / 46 BSRAM, 44 MULT18X18, 50.8 MHz [pnr]).  The numbers above are those of `bitnet/top`.

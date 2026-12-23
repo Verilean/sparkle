@@ -63,7 +63,8 @@ With LUT RAM (RAM16SDP4, 180 cells: the K/V staging buffers 128, the score / cos
 
 ## 3. Tests [sim]
 layer-seq-test, bitnet-kv-test, bitnet-generate-test, bitnet-nonlinear-test, tiled-linear-test, bitnet-memmap-test (BSRAM 42/46 of its own placement), bitnet-sdram-write-test, sdram-test: ALL PASS after the final commit (see the report for the exact commit).
-Whole-top RTL test (`scripts/bitnet/rtl_sim/run_top.sh`, Icarus, small synthetic configuration): see section 5.  I/O boundary checks (`fpga/tangNano20k/controls/run_bitnet_controls.sh`): C1, C2, C5, C6 PASS on the full netlist, 9 negative controls fail as required.
+Whole-top RTL test (`scripts/bitnet/rtl_sim/run_top.sh GEN OUT short`, Icarus, small synthetic configuration, generated Verilog of `804fae81`): **68 checks, 0 errors, ALL PASS** (1,233,009 cycles, SDRAM model: 0 violations); `controls`: the baseline passes (22 response bytes after 145,879 cycles), inverted weight words / corrupted response / tRCD 4 are each detected.
+The bench needed two fixes first: it loaded only 8,192 words of the 8,584-word image (the RoPE rows at its end were X: the sequencer answered with an error frame), and `bitnet_top.v` still connected the 364-bit output layout of before the KV-port merge.  I/O boundary checks (`fpga/tangNano20k/controls/run_bitnet_controls.sh`): C1, C2, C5, C6 PASS on the full netlist, 9 negative controls fail as required.
 
 ## 4. Timing  [struct, pnr]
 * LUT levels (`scripts/bitnet/lut_depth.py`, structural): longest register-to-register path **34 -> 25** (generated realkv) / 22 (fit wrapper).  The deepest endpoints are `low1` / `idx1` of the recip / rsqrt interpolation (leading-one search, shift, table lookup, subtract).
@@ -72,12 +73,9 @@ Whole-top RTL test (`scripts/bitnet/rtl_sim/run_top.sh`, Icarus, small synthetic
   It is a contained change (one more stage in `normInterp` / `expUnit`, one more wait cycle per call) but it is not free of risk and was left for a decision.  The DSP multipliers are used combinationally (no input / output registers): enabling `AREG / BREG / OUT_REG` is the other lever.
 * The SDRAM parameters of `genTop` assume a 100 MHz controller clock (sdram.md); at ~50 MHz the controller would have to be re-parameterised (`clk_div` of the top).  No timing constraint of the SDRAM pins exists.
 
-## 5. Whole-top RTL test and what is NOT done
-See the section "Whole-top RTL test" below (filled with the result of the run).
-
-NOT done:
+## 5. What is NOT done
 * Step 5 pipelining (above); Fmax 50.8 MHz instead of 99 MHz.
 * The board top (`bitnet_top.v`) still instantiates the internal-KV top (`bitnetGenReal`, 16 positions) or `bitnetGenSmall`; switching it to `bitnetGenRealKv` (256 positions, KV through the SDRAM) was not done.  Only its output layout was updated to the 457-bit `genTop` (binding status flags at 362..363).  A place-and-route of the full board top was not run (only `fit_top.v`).
-* Real-configuration whole-top RTL simulation (850 k cycles per token at 8 k cycles/s).
+* Real-configuration whole-top RTL simulation (850 k cycles per token).
 * The DSP-mapped netlist as a whole was not simulated (units and the multiplier probe were); the step-1-only synthesis numbers were not re-measured.
 * A narrower configuration was not needed for fit and is not proposed.
