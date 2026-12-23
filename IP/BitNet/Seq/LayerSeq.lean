@@ -564,33 +564,22 @@ def layerSeqKV (cfg : SeqCfg)
     let xqOdd : Signal dom Bool := xqE &&& ((sl 0 1 xqB) === (K 1 1 : Signal dom (BitVec 1)))
     let xqEven : Signal dom Bool := xqE &&& ((sl 0 1 xqB) === (K 1 0 : Signal dom (BitVec 1)))
     let xqHold : Signal dom (BitVec 18) := Signal.loop (dom := dom) (α := BitVec 18) fun h => Signal.register 0#18 (Signal.mux xqEven xqD h)
-    let banksLoop := Signal.loop (dom := dom) (α := BitVec 288 × (LinOut × (LinOut × Bool))) fun bself =>
+    let banksLoop := Signal.loop (dom := dom) (α := BitVec 288 × (LinOut × LinOut)) fun bself =>
       let bd := Signal.fst bself
-      -- the engines have 8 lanes (half the 16-lane weight word per cycle): they address the banks in half rows (address = 2 * row + half),
-      -- the bank row is the address >> 1 and the half selects the bank group 0..7 / 8..15 of the registered (one cycle later) read data
-      let selHi : Signal dom Bool := Signal.snd (Signal.snd (Signal.snd bself))
-      let act64 : Signal dom (BitVec 64) :=
-        Signal.mux selHi
-          (catAt 64 8 0 ((List.range 8).map fun i => (sl (18 * (i + 8)) 8 bd : Signal dom (BitVec 8))))
-          (catAt 64 8 0 ((List.range 8).map fun i => (sl (18 * i) 8 bd : Signal dom (BitVec 8))))
-      let hAct : Signal dom (BitVec 144) :=
-        Signal.mux selHi
-          (catAt 144 18 0 ((List.range 8).map fun i => (sl (18 * (i + 8)) 18 bd : Signal dom (BitVec 18))))
-          (catAt 144 18 0 ((List.range 8).map fun i => (sl (18 * i) 18 bd : Signal dom (BitVec 18))))
-      let tl := tiledLinear 8 mvStart tlWValid wData act64 aX mReg kReg opNM1 opKwM1 opTotalW opHiB
-      let hd := headLinear 8 18 hdStart headWValid wData hAct headM headK opNM1 opKwM1 opTotalW opHiB
-      let raRaw : Signal dom (BitVec 16) := Signal.mux (isK kHEAD) (linAddr hd) (linAddr tl)
-      let selNext : Signal dom Bool := Signal.register false ((sl 0 1 raRaw) === (K 1 1 : Signal dom (BitVec 1)))
-      let ra : Signal dom (BitVec 16) := Signal.map (BitVec.zeroExtend 16 ·) (sl 1 15 raRaw)
+      let act128 : Signal dom (BitVec 128) :=
+        catAt 128 8 0 ((List.range 16).map fun i => (sl (18 * i) 8 bd : Signal dom (BitVec 8)))
+      let tl := tiledLinear 16 mvStart tlWValid wData act128 aX mReg kReg opNM1 opKwM1 opTotalW opHiB
+      let hd := headLinear 16 18 hdStart headWValid wData bd headM headK opNM1 opKwM1 opTotalW opHiB
+      let ra : Signal dom (BitVec 16) := Signal.mux (isK kHEAD) (linAddr hd) (linAddr tl)
       -- 8 memories of 36 bit, each holding the two lanes 2j (bits 0..17) and 2j+1 (bits 18..35): the elements of a vector are written in
       -- index order, so the even lane is held for one write and stored together with its odd neighbour (8 block RAMs instead of 16)
       let bankW : List (Signal dom (BitVec 36)) := (List.range 8).map fun j =>
         Signal.memory (addrWidth := cfg.awBank) (dataWidth := 36) (sl 0 cfg.awBank xqA) (catAt 36 18 0 [xqHold, xqD])
           (xqOdd &&& ((sl 1 3 xqB) === (K 3 j : Signal dom (BitVec 3)))) (sl 0 cfg.awBank ra)
       let banks : List (Signal dom (BitVec 18)) := bankW.flatMap fun w => [sl 0 18 w, sl 18 18 w]
-      bundle2 (catAt 288 18 0 banks) (bundle2 tl (bundle2 hd selNext))
+      bundle2 (catAt 288 18 0 banks) (bundle2 tl hd)
     let tl := Signal.fst (Signal.snd banksLoop)
-    let hd := Signal.fst (Signal.snd (Signal.snd banksLoop))
+    let hd := Signal.snd (Signal.snd banksLoop)
     let tlReady := linReady tl
     let tlV := linV tl
     let tlRow := linRow tl
