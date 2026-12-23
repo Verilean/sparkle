@@ -338,3 +338,98 @@ rest in the controls), the `full` 17-tree run about 8.5 minutes. Most of it is t
 - Secret handling: S is inside the sub-units only (no output); the layer signature memory and the root are
   read only through `rdOk`, which a reset and a start clear; the sub-units' own secret memories have no read
   path from the layer. The reset sweep of the memories is still unit 6.
+
+## 12. Unit 6: whole-signature top (implemented)
+
+Labels as at the top: **measured** = a JIT or Icarus RTL simulation result of this tree; **estimate** = arithmetic.
+Nothing here is a signer fit, speed, 100 ms or board claim; VERIFY-only place-and-route is not signer fit.
+
+- Files: generator `scripts/pqc/gen_signer_top_hw.py` -> `IP/PQC/SignerTopHW.lean`; Verilog `Tests/PQC/SignerTopHWVerilog.lean`
+  (modules `signerTop` with the reduction ports and `signerProfile` with them tied to the profile); JIT test
+  `Tests/PQC/SignerTopHWJIT.lean`, target `pqc-signer-top-hw-jit-test` (ip-tests group `pqc`); reference side
+  `Tests/PQC/SignerRef.lean`, target `pqc-signer-ref` (`dump`, `official`, `verify`); RTL bench
+  `scripts/pqc/rtl_sim/tb_signer.sv`, `run_signer.sh`, `kept_image.py`.
+- Wiring (one clock): `KeygenHW` (kept memory, cold start), `DigestHW`, `ForsSignHW` and ONE `HtLayerHW` that is run three
+  times (layers 0, 1, 2; layer 2 reads the keygen kept memory through the keygen read port, warm). **Sponge count: seven
+  Keccak-f sponges** (keygen 1, digest 1, FORS 1, layer 4); the plan's single shared sponge (section 2) is not done. The
+  layer <-> keygen read loop is closed through one extra register (`kdR`), so the layer sees 3 edges of read latency
+  (the 4-cycle-per-byte read of the layer tolerates it; measured by the runs below).
+- Sequence of a sign (all in hardware, the host moves bytes only): read P, root, prf from the kept memory (288 cycles) ->
+  load the digest chain (prf, P, root, message) and the FORS chain (P, S) -> digest search -> load the 17 FORS indices ->
+  FORS sign -> copy R and the FORS part into the 6,772 B signature buffer -> for layer 0, 1, 2: load P, S and M (the FORS
+  public key, then the root of the layer below), run the layer, copy its bytes -> **commit** (the stage register reaches
+  the stream state only then) -> byte stream with ready/valid (`outValid`, `outData`, `outLast`, 4 cycles per byte) ->
+  sweep. Output order: R (20) || FORS (220 nT) || layer 0 || layer 1 || layer 2 = 6,772 bytes at the profile.
+- Host commands (only while `busy` = 0): S bytes through `loadEn`, message bytes through `mLoadEn`, `kgStart` (cold
+  keygen at `bIn`), `signStart`, `clr`. Errors: `err` with code 1 (digest cap), 2 (layer encoding cap), 3 (sign without a
+  valid key); no byte is sent after an error, the buffer is swept.
+- Reduction ports for tests (the profile top ties them): `bIn` (key b), `bDig` (randomizer b), `hIn` (height of layers 0/1),
+  `nTIn` (FORS trees), `attemptCap`. When they are reduced the top masks the layer leaf to `hIn` / `bIn` bits so that the
+  reduced trees exist; at the profile the mask is the identity. The reference `refSign` applies the same moduli and
+  otherwise calls the code of `sign` (`randomizer`, `forsSign`, `signLayer`, the code of `signLayer` at height h).
+- Secret-handling contract (section 5) in this unit:
+  1. No debug exposure: the outputs are the FSM stage, flags, the byte stream and the public key P || root of the keygen.
+     S, prf, the message copy, secrets and sponge states have no output; the kept-memory read port and every unit read
+     port are driven only by this top.
+  2. Read gating and commit before output: `outValid` is 0 and `outData` is 0 in every state except the stream state, which
+     is entered only after the layer-2 copy is complete (checked every cycle in the JIT and RTL runs: no valid outside the
+     stream state, data 0 when not valid, the byte held while valid and not ready).
+  3. Clear: S, the message, the prf copy, the root, R and the FORS/layer public-value copies are registers cleared by reset
+     and by the sweep; **the signature buffer (8,192 B, inferred RAM without reset) is swept to 0 after reset, after an
+     error, after the stream and on `clr`** (8,192 cycles, measured in JIT and RTL). `clr` also clears S and the key-valid
+     flag. **Not swept: the unit-internal memories** (WOTS scratch, FORS secret buffer and signature part, layer signature
+     memory) **and the keygen kept memory (it holds prf and S-derived nodes)**: this top has no write path into them.
+     They are covered by documented gating only: every one is reachable only through a port gated by a completion flag
+     that reset and the next start clear, and no such port is visible outside this module. A sweep of these memories is
+     a unit change (not done); the contract's "clear before idle" is therefore met for the signature buffer and the
+     registers, and by gating for the rest.
+  4. Retry and error: a new request starts from clean unit state (each unit restarts at its own `start`); the caps make a
+     run end in `err` without a byte.
+  5. No CPU involvement in signing: the host loads S and the message and reads bytes; the digest, indices, positions, all
+     hashing, the layer chaining and the byte order are in hardware. The test bench supplies P/root/prf only through the
+     keygen (cold) or, in the warm run below, by loading the kept memory (a simulation backdoor).
+- **Measured, JIT at reduced parameters (b = 1, bDig = 14, h = 1, nT = 1)**, `pqc-signer-top-hw-jit-test`, 17 checks: reset
+  sweep 8,192 cycles; sign without a key -> code 3; keygen 150,520 cycles with the public key equal; attempt cap 1 -> error
+  (code 2: the first randomizer try of this message is accepted, so the cap stops the layer-0 encoding; the digest cap
+  itself, code 1, is tested in the digest unit test); the whole 3,092-byte stream equals `refSign` (commit at 1,455,824
+  cycles, last byte 1,472,468, with back-pressure); a one-bit-changed message gives a different stream equal to the
+  reference of the changed input (warm, no second keygen); 8 meta-controls of the predicate (accepts the original; rejects
+  first / middle / last byte flipped, short, long, two bytes swapped, empty); reset mid-run (idle after the sweep, key
+  invalid, no byte); `clr`. Test time 6 min 19 s (about 6 min of it is the start-up of the reference module and the
+  reference computation).
+- **Measured, Icarus 12.0 RTL, same reduced parameters** (`run_signer.sh`, generated Verilog `/tmp/pqc_signer_hw.sv`): cold
+  keygen 150,521 cycles and public key equal; 3,092 bytes equal the reference; commit 1,455,825, last byte 1,472,467 (one
+  edge of counting difference with the JIT); about 5 min wall. Controls: expected stream with the first byte corrupted ->
+  FAIL (1 byte differs); changed message (cold) -> PASS against the reference of the changed message (commit 1,477,663)
+  and FAIL (2,698 bytes differ) against the unchanged message's reference.
+- **Measured, Icarus 12.0 RTL at the official profile** (`signerProfile`: b = bDig = 10, h = 5, nT = 17; message and seed
+  of `Tests/PQC/LeanSphincsRef.lean`; back-pressure pattern on the stream), generated Verilog sha256
+  `d621965bbb18cd6df98111459b4f2f0bb9a8c406727b06cbc84dc730b335cae9` (from the head recorded in the Job report):
+  - **warm run** (kept memory loaded by `$readmemh` from an image made by `kept_image.py` with the independent Python
+    reference; the keygen's latched b and the key-valid register are set by a hierarchical write; the keygen is NOT run in
+    this simulation): **all 6,772 bytes equal the reference stream**, which equals the official signature of the
+    committed vector (`pqc-signer-ref dump 10 10 5 17` recomputed `sign` in Lean and compared: equal; the kept image
+    equals the Lean `keygen S 10` image byte for byte). Sign cycles from the `signStart` edge to the first output byte
+    (commit): **11,804,281**; to the last byte with the back-pressure pattern: 11,840,738; wall 1,967 s (about 33 min).
+    Phase cycles (from the stage log): read P/root/prf 288; digest and FORS chain loads 164; digest search 156,270 (877
+    tries, equal to the unit test); FORS indices 17; FORS sign 6,535,950 (equal to the unit test); R and FORS copy
+    14,980; layer 0 2,605,465 + copy 3,616; layer 1 2,406,214 + copy 3,616; layer 2 72,658 + copy 4,816; per-layer loads 72
+    each. The first warm attempt failed in layer 2 only (bytes 6,392..6,571): the backdoor had not set the keygen's latched b,
+    so the read-port address map of the kept memory was wrong for levels >= 1; a bench error, not a design change (the
+    cold run sets b itself).
+  - verifier reference: see the verify line recorded below (`pqc-signer-ref verify`).
+  - **cold run** (keygen at b = 10 inside the same simulation, then the sign): see the end of this section.
+- Measured vs estimate: the last whole-signer estimate (section 11) was about 12.3 M cycles (estimate); measured
+  11.80 M at commit (0.96 of the estimate). The terms: digest 156,270 (estimate 0.16-0.18 M), FORS 6,535,950 (6.54 M),
+  layers 0 and 1 2.61 M and 2.41 M (estimate 2.63 M each: the difference is the data-dependent encoding search, about
+  1,760 and 60 attempts at 117 cycles, arithmetic from the unit costs), layer 2 72,658 (estimate 0.28 M: about 200
+  attempts), copies and loads about 0.04 M (the 4-cycle-per-byte copy of 6,772 bytes is 27 k of that). So the sum of the
+  unit costs predicts the whole run; the top adds about 0.4 % (arithmetic: 11,804,281 minus the sum of the unit
+  measurements). The encoding searches are the data-dependent part: a different message changes the total by the
+  counters of three layers (this vector: 1,760 / 60 / 200 attempts, estimate mean about 2,000 each). At 13.5 MHz the
+  number is about 0.87 s per signature (arithmetic only: no frequency, fit or timing result exists for this design).
+- Warm and cold are kept separate: warm = the sign above; cold adds the keygen (75,309,890 cycles at b = 10, baseline core,
+  keygen-report) once per key.
+- Not done (this unit): sharing of the seven sponges; the narrow core in the top; sweeping of the unit-internal and kept
+  memories; the host frame of contract.md section 5 and the multi-key / counter-reservation rules; a pipelined copy (4
+  cycles per byte); fit, timing, board; speed beyond the cycle counts above.

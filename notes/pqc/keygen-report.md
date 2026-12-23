@@ -402,3 +402,14 @@ Logs there: `logs/` (builds, JIT, Icarus), `mem/` (default-flow yosys log, netli
 ## Still not done (at the time of the narrow runs; history)
 b = 3..10 (narrow), the signer, the keygen unit inside the board top, the smaller kept depth (described above only),
 CI registration of the narrow JIT tests and the RTL benches, mutation controls re-run on the narrow Verilog.
+
+## Whole-signature runs that use this keygen (signer top)
+
+`IP.PQC.SignerTopHW` (notes/pqc/signer-plan.md section 12) contains this keygen unit as its cold start and reads the kept
+memory (P, root, prf, the layer-2 path and surrogates) through the read port. Measured in Icarus RTL: at b = 1 the cold
+keygen inside the top takes 150,521 cycles and the public key equals the reference; at the official profile the warm
+sign (kept memory loaded by `$readmemh` from an image of the independent Python reference, `scripts/pqc/rtl_sim/kept_image.py`,
+which equals the Lean `keygen S 10` image byte for byte) gave all 6,772 bytes equal to the official signature. A warm
+backdoor must also set the keygen's latched b: the read-port address map of levels >= 1 depends on it (found by a failing
+first attempt). The cold b = 10 run inside the top is recorded in the signer plan. Keygen cold cost stays 75,309,890
+cycles (measured, baseline core); it is paid once per key.
