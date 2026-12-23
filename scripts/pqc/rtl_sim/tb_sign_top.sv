@@ -30,16 +30,18 @@ module tb;
   always #5 clk = ~clk;
   integer cyc = 0;
   always @(posedge clk) cyc <= cyc + 1;
+  integer lastst = -1;
+  always @(posedge clk) if (dut.u_frame.st !== lastst) begin lastst = dut.u_frame.st; $display("  frame state %0d at cycle %0d", lastst, cyc); $fflush; end
   reg [7:0] req [0:8191]; reg [7:0] resp [0:8191];
   reg [8*1024-1:0] fReq, fResp, fKept;
-  integer nfr, nw, reqn, nresp = 0, txbad = 0, k, i, maxcyc, warm, fd, respLen, rel, bad = 0, t0;
-  reg [7:0] mb;
+  integer flen, m, got, nf, nfr, nw, reqn, nresp = 0, txbad = 0, k, i, maxcyc, warm, fd, respLen, rel, bad = 0, t0;
+  reg [7:0] mb; integer kk;
   // TX monitor
   initial forever begin
     @(negedge tx);
     repeat (P / 2) @(posedge clk);
     if (tx !== 1'b0) txbad = txbad + 1;
-    for (k = 0; k < 8; k = k + 1) begin repeat (P) @(posedge clk); mb[k] = tx; end
+    for (kk = 0; kk < 8; kk = kk + 1) begin repeat (P) @(posedge clk); mb[kk] = tx; end
     repeat (P) @(posedge clk);
     if (tx !== 1'b1) txbad = txbad + 1;
     if ((^mb) === 1'bx) txbad = txbad + 1;
@@ -79,22 +81,26 @@ module tb;
       $display("WARM: kept memory loaded from %0s, keyValid forced (the keygen is not run in this simulation); keyValid=%0d", fKept, dut.u_frame.s_keyValid);
     end
     t0 = cyc;
-    for (j = 0; j < reqn; j = j + 1) send_byte(req[j]);
-    $display("request of %0d bytes sent at cycle %0d (took %0d cycles)", reqn, cyc, cyc - t0);
-    // collect: frames may be several; stop when the last response frame is complete (3 + len bytes each) and the line is quiet
-    c = 0;
-    while (c < maxcyc) begin
-      @(posedge clk); c = c + 1;
-      if (nresp >= 3) begin
-        // walk the response frames
-        nw = 0; k = 0;
-        while (k + 3 <= nresp && k + 3 + {resp[k+1], resp[k+2]} <= nresp) begin k = k + 3 + {resp[k+1], resp[k+2]}; nw = nw + 1; end
-        if (k == nresp && nw == nfr) begin
-          // all complete: wait a little to see that nothing more arrives
-          repeat (30 * P) @(posedge clk);
-          if (k == nresp) c = maxcyc + 1;   // nothing more arrived
-        end
+    // one request frame at a time: the UART has no flow control and the frame layer takes no byte between the first
+    // response byte and the end of Clear (contract 5.1), so the host waits for the whole response and for busy to fall
+    j = 0; nw = 0;
+    while (j + 3 <= reqn) begin
+      flen = {req[j+1], req[j+2]};
+      for (m = 0; m < 3 + flen; m = m + 1) send_byte(req[j + m]);
+      $display("frame %0d (cmd %0h len %0d) sent at cycle %0d", nw, req[j], flen, cyc);
+      j = j + 3 + flen; nw = nw + 1;
+      // wait for the response frame
+      c = 0; got = 0;
+      while (!got && c < maxcyc) begin
+        @(posedge clk); c = c + 1;
+        k = 0; nf = 0;
+        while (k + 3 <= nresp && k + 3 + {resp[k+1], resp[k+2]} <= nresp) begin k = k + 3 + {resp[k+1], resp[k+2]}; nf = nf + 1; end
+        if (nf == nw && k == nresp) got = 1;
       end
+      if (!got) begin $display("ERROR: no complete response to frame %0d after %0d cycles", nw - 1, c); end
+      c = 0; while (dut.u_frame.busy && c < 100000) begin @(posedge clk); c = c + 1; end
+      $display("frame %0d answered: %0d response bytes so far, cycle %0d, busy low after %0d more", nw - 1, nresp, cyc, c);
+      repeat (4 * P) @(posedge clk);
     end
     $display("response %0d bytes at cycle %0d, TX framing errors %0d, phase %0d, busy %0d", nresp, cyc, txbad, dut.u_frame.phase, dut.u_frame.busy);
     fd = $fopen(fResp, "w");

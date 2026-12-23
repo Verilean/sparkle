@@ -44,7 +44,7 @@ import sys
 b = [int(x, 16) for x in open(sys.argv[1]).read().split()]; i = n = 0
 while i + 3 <= len(b): n += 1; i += 3 + (b[i+1] << 8 | b[i+2])
 print(n)' "$REQ")}
-args=(+REQ="$REQ" +REQN=$REQN +RESP="$RESP" +NFRAMES=$NFR)
+args=(+REQ="$REQ" +REQN=$REQN +RESP="$RESP" +NFRAMES=$NFR ${SIGN_MAXCYC:++MAXCYC=$SIGN_MAXCYC})
 [ -n "${SIGN_WARM:-}" ] && args+=(+KEPT="$SIGN_WARM")
-vvp -n "$SIGN_WORK/top.vvp" "${args[@]}" 2>&1 </dev/null | tee "$SIGN_WORK/sim.log" | grep -E "reset released|signer idle|WARM|request of|response|RESULT|ERROR|FAIL"
+vvp -n "$SIGN_WORK/top.vvp" "${args[@]}" 2>&1 </dev/null | tee "$SIGN_WORK/sim.log" | grep --line-buffered -E "reset released|signer idle|WARM|request of|response|RESULT|ERROR|FAIL|frame state"
 grep -q "RESULT DONE" "$SIGN_WORK/sim.log"
