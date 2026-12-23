@@ -101,7 +101,7 @@ w('''/-
                         a TEST/size parameter: the reference with fewer indices is forsSign on those)
     rdAddr              signature read address (0..3,739), used in idle; `rdData` follows one cycle later
   Outputs: busy, done (one cycle, the cycle after the last step), stage, pkLo/pkMid/pkHi (the FORS
-  public key, 20 B, valid after done), rdOk (a run has completed and no start/reset since), rdData (the
+  public key, 20 B, 0 unless rdOk: the work register is never visible, valid after done), rdOk (a run has completed and no start/reset since), rdData (the
   signature byte at rdAddr; 0 unless rdOk).
 
   Secrets: S, the secrets in secBuf and the sponge state are not visible on any output. The signature
@@ -328,9 +328,9 @@ w("")
 w(f"    return ({{ busy := {NOT('isIDLE')}")
 w(f"            , done := {dn}")
 w(f"            , stage := {st}")
-w(f"            , pkLo := {SL(cur,0,64)}")
-w(f"            , pkMid := {SL(cur,64,64)}")
-w(f"            , pkHi := {SL(cur,128,32)}")
+w(f"            , pkLo := {MUX(okr, SL(cur,0,64), K(64,0), 64)}")
+w(f"            , pkMid := {MUX(okr, SL(cur,64,64), K(64,0), 64)}")
+w(f"            , pkHi := {MUX(okr, SL(cur,128,32), K(32,0), 32)}")
 w(f"            , rdOk := {okr}")
 w(f"            , rdData := {MUX(okr, 'sigByte', K(8,0), 8)} }} : ForsSignOut dom)")
 w("")
