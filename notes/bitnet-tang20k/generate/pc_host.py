@@ -4,9 +4,10 @@ arithmetic: tokenizer (pinned `tokenizer.json`, BPE 4096) in, token ids over the
 usage (python3 -I; the tokenizer needs the `tokenizers` package, e.g. the pinned environment's python):
   pc_host.py --tok tokenizer.json --prompt "Once upon a time" --max-new 8 --driver CMD [ARG ...]    talk to a simulation driver process
   pc_host.py --ids 5 17 33 --max-new 6 --driver CMD [ARG ...]                                        raw ids (no tokenizer needed)
+  pc_host.py --ids 5 17 33 --max-new 6 --port /dev/cu.usbserial-XXXX [--baud 115200] [--timeout S]  talk to the board over its UART
   pc_host.py --encode-only ... / --selftest                                                          frame encode / self test (no driver)
-The transport is the driver's stdin / stdout (the simulation stand-in for the UART): the request frame is written to its stdin, the
-response frame read from its stdout.  On a board the same bytes go over the serial line.
+Transports: --driver (a simulation driver process: request frame on its stdin, response frame from its stdout) or --port (the board's
+serial line, raw 8N1 via termios, standard library only).  The bytes are the same on both.
 
 Frame layer = the SLIP framing of IP/Net/SLIP.lean (END 0xC0 delimits frames, ESC 0xDB escapes END -> DB DC and ESC -> DB DD) around
     type(1) | seq(1) | n(2, LE) | payload(n) | crc32(4, LE; IEEE 802.3 as IP/Net/CRC32.lean, over type..payload)
@@ -15,7 +16,7 @@ Frame layer = the SLIP framing of IP/Net/SLIP.lean (END 0xC0 delimits frames, ES
   type 0x7F ERROR     payload: ASCII text
 The receiver rejects a frame with a bad length, a bad CRC or a malformed escape; the PC never resends silently.
 """
-import sys, zlib, struct, subprocess, argparse
+import sys, os, time, zlib, struct, subprocess, argparse
 
 END, ESC, ESC_END, ESC_ESC = 0xC0, 0xDB, 0xDC, 0xDD
 T_PROMPT, T_GEN, T_ERR = 0x01, 0x02, 0x7F
@@ -65,11 +66,44 @@ def ids_of(payload):
     if len(payload) % 2: raise ValueError('odd id payload')
     return list(struct.unpack('<%dH' % (len(payload) // 2), payload))
 
-def exchange(cmd, ids, max_new, seq=0):
+BAUDS = {9600: 'B9600', 19200: 'B19200', 38400: 'B38400', 57600: 'B57600', 115200: 'B115200', 230400: 'B230400'}
+
+def serial_open(port, baud):
+    import termios
+    fd = os.open(port, os.O_RDWR | os.O_NOCTTY)
+    a = termios.tcgetattr(fd)
+    a[0] = 0; a[1] = 0                                           # iflag, oflag: raw
+    a[2] = termios.CS8 | termios.CREAD | termios.CLOCAL         # cflag: 8N1, no flow control
+    a[3] = 0                                                     # lflag: no echo, non-canonical
+    sp = getattr(termios, BAUDS[baud]); a[4] = a[5] = sp
+    a[6][termios.VMIN] = 0; a[6][termios.VTIME] = 1              # reads return after 0.1 s without data
+    termios.tcsetattr(fd, termios.TCSANOW, a); termios.tcflush(fd, termios.TCIOFLUSH)
+    return fd
+
+def serial_transfer(port, baud, req, timeout):
+    """Send one request frame, return the bytes up to and including the first complete response frame (END ... END with content)."""
+    fd = serial_open(port, baud)
+    try:
+        os.write(fd, req)
+        buf, t0 = bytearray(), time.monotonic()
+        while time.monotonic() - t0 < timeout:
+            chunk = os.read(fd, 4096)
+            if chunk:
+                buf += chunk
+                body = buf.strip(bytes([END]))
+                if body and buf.count(END) >= 2 and buf.rstrip(bytes([END])) != buf: return bytes(buf)
+        raise TimeoutError('no complete response frame within %.1f s (%d bytes received)' % (timeout, len(buf)))
+    finally: os.close(fd)
+
+def exchange(cmd, ids, max_new, seq=0, port=None, baud=115200, timeout=60.0):
     req = prompt_frame(ids, max_new, seq)
-    p = subprocess.run(cmd, input=req, stdout=subprocess.PIPE, stderr=sys.stderr, check=False)
-    if p.returncode != 0: raise RuntimeError('driver exit code %d' % p.returncode)
-    frames, rest = slip_decode(p.stdout)
+    if port:
+        out = serial_transfer(port, baud, req, timeout)
+    else:
+        p = subprocess.run(cmd, input=req, stdout=subprocess.PIPE, stderr=sys.stderr, check=False)
+        if p.returncode != 0: raise RuntimeError('driver exit code %d' % p.returncode)
+        out = p.stdout
+    frames, rest = slip_decode(out)
     if rest or len(frames) != 1: raise ValueError('expected exactly one complete response frame, got %d (+%d stray bytes)' % (len(frames), len(rest)))
     ftype, rseq, pl = parse_frame(frames[0])
     if rseq != seq & 255: raise ValueError('sequence mismatch')
@@ -107,6 +141,8 @@ def main():
     ap.add_argument('--tok'); ap.add_argument('--prompt'); ap.add_argument('--ids', type=int, nargs='*')
     ap.add_argument('--max-new', type=int, default=8)
     ap.add_argument('--driver', nargs=argparse.REMAINDER); ap.add_argument('--selftest', action='store_true')
+    ap.add_argument('--port', help='serial device of the board UART (e.g. /dev/cu.usbserial-XXXX on macOS)')
+    ap.add_argument('--baud', type=int, default=115200, choices=sorted(BAUDS)); ap.add_argument('--timeout', type=float, default=60.0)
     ap.add_argument('--encode-only', action='store_true', help='write the request frame to stdout and exit')
     a = ap.parse_args()
     if a.selftest: return selftest()
@@ -117,7 +153,8 @@ def main():
         tk = Tokenizer.from_file(a.tok); ids = tk.encode(a.prompt).ids
     print('prompt ids:', ids, file=sys.stderr)
     if a.encode_only: sys.stdout.buffer.write(prompt_frame(ids, a.max_new)); return
-    gen = exchange(a.driver, ids, a.max_new)
+    if not a.port and not a.driver: ap.error('give --driver CMD ... or --port DEVICE')
+    gen = exchange(a.driver, ids, a.max_new, port=a.port, baud=a.baud, timeout=a.timeout)
     print('generated ids:', gen, file=sys.stderr)
     if tk is None and a.tok:
         from tokenizers import Tokenizer
