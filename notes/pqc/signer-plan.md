@@ -1,6 +1,6 @@
 # leanSPHINCS signer: unit plan (Issue sparkle-pqc-signer)
 
-Status: plan plus units 1 (WOTS sign), 2 (FORS sign), 3 (digest), 4 (WOTS encoding) and 5 (hypertree layer, as a wired composition) implemented and JIT-tested.
+Status: plan plus units 1 (WOTS sign), 2 (FORS sign), 3 (digest), 4 (WOTS encoding), 5 (hypertree layer, as a wired composition) and 6 (whole-signature top with signature buffer, commit and byte stream, section 12) implemented, JIT-tested (units, and the top at reduced parameters) and run in Icarus RTL (the top at reduced parameters and at the official profile).
 Base: PR #243 head bae6abae4 (keygen units 1 and 2).
 
 Labels used throughout: **measured** = a JIT or RTL simulation result in this tree; **estimate** =
@@ -45,7 +45,7 @@ those (keygen-report: 119,959 cycles per `wotsPk`, measured).
 | 3 | `DigestHW` | message randomizer seed `o`, digest and index search, FORS indices, position split | third | implemented, JIT-tested (section 10) |
 | 4 | `WotsEncodeHW` | the counter search: keccak256 of 66 B per counter until the digit sum is T (this is `wotsCounter`; unit 1 takes counter and digits as loaded values) | fourth (built second, it is small) | implemented, JIT-tested (section 8) |
 | 5 | `HtLayerHW` | layers 0/1: encoding (unit 4) -> WOTS sign (unit 1) -> 2^h `WotsHW` leaves, node stack, auth path, root; layer 2: encoding and sign, then auth path and surrogates read from the `KeygenHW` kept memory | fifth | implemented as a wiring of the existing units, JIT-tested (section 11) |
-| 6 | `SigStreamHW` | the 6772 B signature buffer, commit before output (contract 5.2), byte stream out with ready/valid, clear | last | not started |
+| 6 | `SignerTopHW` | top sequencer over keygen, digest, FORS and the layer unit; the 6772 B signature buffer, commit before output (contract 5.2), byte stream out with ready/valid, sweep | last | implemented, JIT-tested at reduced parameters, RTL-run at the profile (section 12) |
 
 Why this order: unit 1 is the smallest and proves the digit-bounded chain reuse; FORS (unit 2) is about
 45 % of all permutations; digest and encode are small sequencers that need the sponge in Keccak-256 mode
@@ -184,8 +184,7 @@ Full-signer JIT is long; the whole signature is compared in the RTL bench (Icaru
 
 ## 6. Not done
 
-The stream and frame unit (unit 6) and a whole-signature sequencer (digest -> FORS -> three layers, with R and the FORS part joined into the 6,772 bytes) and its comparison with `sign` and the verifier reference; one shared sponge for the units (the layer unit has four); any RTL (Icarus) bench of units 1 to 5; the narrow
-builds of units 1 to 4 (the generators accept `--core narrow`, only generated, not built; the layer unit has no narrow variant); signer fit, timing, speed, the 100 ms target, board operation; the memory sweep.
+(Status after section 12; the first version of this list named the whole-signature sequencer, the RTL bench and the sweep, which now exist.) Still not done: one shared sponge for the units (the whole top has seven Keccak-f sponges, section 12); the narrow builds of units 1 to 5 and of the top (the generators accept `--core narrow` for units 1 to 4, only generated, not built; the layer unit and the top have no narrow variant); a sweep of the unit-internal memories and of the kept memory (documented gating instead, section 12); the host frame of contract.md section 5 around the top (the top has its own byte stream and commands, not the frame); signer fit, timing, speed, the 100 ms target, board operation.
 
 ## 7. Unit 2: FORS sign (implemented)
 

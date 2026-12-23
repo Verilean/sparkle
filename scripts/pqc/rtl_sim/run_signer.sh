@@ -4,7 +4,7 @@
 #   1. kjob lake build Tests.PQC.SignerTopHWVerilog && kjob lake env lean Tests/PQC/SignerTopHWVerilog.lean
 #        writes /tmp/pqc_signer_hw.sv (reduction ports) and /tmp/pqc_signer_profile.sv (profile tied)
 #   2. run_signer.sh OUTDIR [--sv FILE] [--profile] [--b B --bd BD --h H --nt NT] [--warm] [--stall] [--mutate]
-#                    [--msgflip K] [--ref DIR] [--lake "kjob lake"]
+#                    [--msgflip K] [--ref DIR] [--dumpkept FILE] [--lake "kjob lake"]
 # OUTDIR gets everything of the run (outside the source tree): ref/ (seed, msg, exp, pk, kept hex), sim.log, verify.log,
 # sha256.txt (of the Verilog and of the reference files), iverilog.txt, times.txt (wall time), warm_names.svh.
 #   --profile   the profile top (b = bDig = 10, h = 5, nT = 17 tied), 6,772 bytes; default SV /tmp/pqc_signer_profile.sv
@@ -12,6 +12,7 @@
 #   --warm      load the kept memory from ref/kept.hex (b = 10 only) by $readmemh and force keyValid (no keygen)
 #   --stall     a back-pressure pattern on the stream      --mutate   corrupt the first expected byte: must FAIL
 #   --msgflip K flips one bit of message byte K in the reference and the bench input (negative control, with --mutate absent)
+#   --dumpkept F  (cold) write the kept memory after the keygen to F (reusable as ref/kept.hex of a warm run)
 #   --ref DIR   reuse a reference directory made by `pqc-signer-ref dump` (default: made in OUTDIR/ref)
 # Needs iverilog and vvp on PATH. Exit status 0 only if RESULT PASS and the verifier reference accepts (profile).
 set -euo pipefail
@@ -20,13 +21,13 @@ ROOT=$(cd "$HERE/../../.." && pwd)
 die() { echo "run_signer: $*" >&2; exit 1; }
 [ $# -ge 1 ] || { sed -n '2,16p' "$0"; exit 2; }
 O=$1; shift
-SV=; PROFILE=0; B=1; BD=14; H=1; NT=1; WARM=0; STALL=0; MUT=0; FLIP=; REF=; LAKE=${LAKE:-"kjob lake"}
+SV=; PROFILE=0; B=1; BD=14; H=1; NT=1; WARM=0; STALL=0; MUT=0; FLIP=; REF=; DUMPKEPT=; LAKE=${LAKE:-"kjob lake"}
 while [ $# -gt 0 ]; do
   case "$1" in
     --sv) SV=$2; shift 2 ;; --profile) PROFILE=1; shift ;;
     --b) B=$2; shift 2 ;; --bd) BD=$2; shift 2 ;; --h) H=$2; shift 2 ;; --nt) NT=$2; shift 2 ;;
     --warm) WARM=1; shift ;; --stall) STALL=1; shift ;; --mutate) MUT=1; shift ;;
-    --msgflip) FLIP=$2; shift 2 ;; --ref) REF=$2; shift 2 ;; --lake) LAKE=$2; shift 2 ;;
+    --msgflip) FLIP=$2; shift 2 ;; --ref) REF=$2; shift 2 ;; --dumpkept) DUMPKEPT=$2; shift 2 ;; --lake) LAKE=$2; shift 2 ;;
     *) die "unknown argument $1" ;;
   esac
 done
@@ -56,13 +57,29 @@ for _ in 1 2 3 4; do
 done
 tail -n +"$TOP" "$SV" | grep -qE "^\s*$KV <= " || die "keyValid register not found"
 [ -n "$KEPT" ] && [ "$(echo "$KEPT" | wc -l)" = 1 ] || die "kept array not found in $SV"
-printf '`define KEPT %s\n`define KVALID %s\n' "$KEPT" "$KV" > "$O/warm_names.svh"
+# the keygen's own latched b (the read-port address map of kept depends on it): the 4-bit register of the top module whose
+# next value is a plain two-way mux (start ? bIn : hold), found by this pattern (a warm run has to set it as the keygen would)
+KGB=$(tail -n +"$TOP" "$SV" | python3 -I -c '
+import re, sys
+t = sys.stdin.read()
+regs = re.findall(r"logic \[3:0\] (_tmp_a_\d+) = 4.h0;", t)
+hits = []
+for r in regs:
+    m = re.search(r"_tmp_a_\d+ <= (_tmp_reg_input_\d+);", t[t.index(r + " <= ") :]) if (r + " <= ") in t else None
+    if not m: continue
+    d = re.search(r"assign " + m.group(1) + r" = \((_tmp_\w+) \? (_tmp_\w+) : (_tmp_\w+)\);", t)
+    if d: hits.append(r)
+print(hits[0] if len(hits) == 1 else "")
+')
+[ -n "$KGB" ] || die "keygen b register not found uniquely in $SV"
+printf '`define KEPT %s\n`define KVALID %s\n`define KGB %s\n' "$KEPT" "$KV" "$KGB" > "$O/warm_names.svh"
 { sha256sum "$SV"; ( cd "$REF" && sha256sum *.hex ); } > "$O/sha256.txt"
 { iverilog -V 2>&1 || true; } | head -1 > "$O/iverilog.txt"
 DEF=; [ $PROFILE = 1 ] && DEF=-DPROFILE
 iverilog -g2012 $DEF -I "$O" -o "$O/tb.vvp" "$HERE/tb_signer.sv" "$SV" > "$O/iverilog.log" 2>&1 || die "iverilog failed ($O/iverilog.log)"
 args=(+SEED="$REF/seed.hex" +MSG="$REF/msg.hex" +EXP="$EXP" +PK="$REF/pk.hex" +B=$B +BD=$BD +H=$H +NT=$NT +OUT="$O/got.hex" +STALL=$STALL +LIM=60000000)
 [ $WARM = 1 ] && args+=(+KEPT="$REF/kept.hex")
+[ -n "$DUMPKEPT" ] && args+=(+DUMPKEPT="$DUMPKEPT")
 cp "$REF/pk.hex" "$O/pk.hex" 2>/dev/null || true
 start=$(date +%s)
 set +e

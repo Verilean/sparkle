@@ -15,6 +15,8 @@
                                      b = 10 kept.hex (the 65,536-byte kept image of keygen at b = 10);
                                      msgflip K flips one bit of message byte K. At the profile it also
                                      checks the expectation against the committed official signature.
+    official DIR                     writes seed.hex, msg.hex, exp.hex, pk.hex from the committed official
+                                     vector (no recomputation; the kept image is made by kept_image.py)
     verify DIR                       reads got.hex, pk.hex, msg.hex, exp.hex of DIR; prints whether the
                                      captured stream equals the expectation and whether `verify pk m sig`
                                      (the verifier reference) accepts it.
@@ -100,6 +102,15 @@ def main (args : List String) : IO UInt32 := do
         IO.println s!"profile: expected stream equals the committed official signature and public key: {same}"
         return (if same then 0 else 1)
       return 0
+  | ["official", dir] =>
+    -- the committed official Standard vector (no recomputation): seed, message, signature, public key
+    IO.FS.createDirAll dir
+    IO.FS.writeFile s!"{dir}/seed.hex" (lines Sparkle.Tests.PQC.LeanSphincsRef.seed)
+    IO.FS.writeFile s!"{dir}/msg.hex" (lines Sparkle.Tests.PQC.LeanSphincsRef.message)
+    IO.FS.writeFile s!"{dir}/exp.hex" (lines Sparkle.Tests.PQC.LeanSphincsRef.signature)
+    IO.FS.writeFile s!"{dir}/pk.hex" (lines Sparkle.Tests.PQC.LeanSphincsRef.publicKey)
+    IO.println s!"official vector: signature {Sparkle.Tests.PQC.LeanSphincsRef.signature.length} bytes, pk {Sparkle.Tests.PQC.LeanSphincsRef.publicKey.length} bytes"
+    return 0
   | ["verify", dir] =>
     let got ← readHex s!"{dir}/got.hex"
     let pk ← readHex s!"{dir}/pk.hex"
@@ -107,10 +118,11 @@ def main (args : List String) : IO UInt32 := do
     let exp ← readHex s!"{dir}/exp.hex"
     let eq := got == exp
     let ver := verify pk m got
-    IO.println s!"captured {got.length} bytes; equals the reference stream: {eq}; verifier reference `verify pk m sig`: {ver}"
+    let verS := if got.length == SIG then toString ver else "n/a (the stream is not a 6,772-byte profile signature)"
+    IO.println s!"captured {got.length} bytes; equals the reference stream: {eq}; verifier reference `verify pk m sig`: {verS}"
     return (if eq && (ver || got.length != SIG) then 0 else 1)
   | _ =>
-    IO.println "usage: pqc-signer-ref dump DIR b bDig h nT [msgflip K] | verify DIR"
+    IO.println "usage: pqc-signer-ref dump DIR b bDig h nT [msgflip K] | official DIR | verify DIR"
     return 2
 
 end Sparkle.Tests.PQC.SignerRef

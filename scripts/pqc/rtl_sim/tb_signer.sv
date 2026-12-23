@@ -6,7 +6,8 @@
 //   +SEED=<32 bytes, one hex byte per line> +MSG=<40 bytes> +EXP=<expected stream, one byte per line>
 //   +PK=<40 bytes, public key P || root> +B=<b> +BD=<bDig> +H=<h> +NT=<nT>   (ignored for -DPROFILE)
 //   +KEPT=<65,536 lines, the kept image>   warm: load the kept memory by $readmemh and set the key-valid register
-//        (a backdoor into the generated Verilog; the keygen is NOT run in that run: `warm` is stated in RESULT)
+//        (a backdoor into the generated Verilog: also the keygen's latched b; the keygen is NOT run in that run: `warm` is stated in RESULT)
+//   +DUMPKEPT=<file> (cold) write the kept memory after the keygen ($writememh; reusable as +KEPT)
 //   +OUT=<file> the captured stream, one byte per line   +STALL=1 a back-pressure pattern on outReady
 //   +LIM=<cycle limit of the sign>   +CAPN=<attemptCap, default 2^32>
 // Checks: the public key output after the keygen (cold), every stream byte equals EXP, the stream length, outData = 0
@@ -72,8 +73,10 @@ module tb_signer;
     loadEn <= 0; @(posedge clk);
     bIn <= b; bDig <= bd; hIn <= h; nTIn <= nt;
     if (warm) begin
+      #1;                                   // after the edge's non-blocking updates: no race with the register
       $readmemh(fKept, dut.`KEPT);
       dut.`KVALID = 1'b1;
+      dut.`KGB = b;                         // the keygen's latched b (the kept address map depends on it)
       @(posedge clk); #1;
       if (!keyValid) begin $display("ERROR: warm: keyValid not set"); bad = bad + 1; end
       $display("WARM: kept memory loaded from %0s by $readmemh and keyValid forced (keygen not run in this simulation)", fKept);
@@ -85,6 +88,9 @@ module tb_signer;
       pkGot = {pHi, pMid, pLo, rootHi, rootMid, rootLo};
       for (i = 0; i < 40; i = i + 1) pkWant[319 - 8*i -: 8] = pkm[i];
       $display("KEYGEN cycles %0d keyValid %0d", kgCyc, keyValid);
+      if ($value$plusargs("DUMPKEPT=%s", fKept)) begin
+        $writememh(fKept, dut.`KEPT); $display("kept memory written to %0s", fKept);
+      end
       if (!keyValid) begin $display("ERROR: no keyValid after the keygen"); bad = bad + 1; end
       if (havePk && pkGot !== pkWant) begin $display("ERROR: public key output differs from the reference"); bad = bad + 1; end
       else if (havePk) $display("public key output equals the reference");
