@@ -17,12 +17,12 @@ Frame layer = the SLIP framing of IP/Net/SLIP.lean (END 0xC0 delimits frames, ES
   type 0x7F ERROR     payload: ASCII text
 Model loader (SDRAM addresses are 32-bit WORD indices, little-endian words, 2^21 words in the SDRAM; frames are served one at a time, the response
 of one frame is awaited before the next is sent; the FPGA writes a LOAD only after its frame CRC has been checked):
-  type 0x10 LOAD      payload: addr(4) then n words (n = 8, 16, 24 or 32; addr a multiple of 8)        -> 0x11 LOADED   addr(4) n(4)
+  type 0x10 LOAD      payload: addr(4) then exactly 8 words (addr a multiple of 8)               -> 0x11 LOADED   addr(4) n(4)  (n = 8)
   type 0x12 CHECK     payload: addr(4) n(4)  (n a multiple of 8, >= 8)                                  -> 0x13 CHECKSUM addr(4) n(4) crc(4)
-                      crc = IEEE CRC-32 (zlib.crc32) over the 4n bytes of the range, computed by the FPGA from what it reads back from the SDRAM
-  type 0x14 READBACK  payload: addr(4) n(4)  (n = 8, 16, 24 or 32)                                     -> 0x15 DATA     addr(4) then n words
+                      crc = IEEE CRC-32 (zlib.crc32) over the 4n bytes of the range, computed by the FPGA from what it reads back from the SDRAM (bursts of 8 words)
+  type 0x14 READBACK  payload: addr(4) n(4)  (n = 8 exactly)                                            -> 0x15 DATA     addr(4) then 8 words
   error responses (0x7F) for a size / alignment / range violation.  `--load IMAGE`: IMAGE is a binary file of little-endian 32-bit words (or a .txt / .hex
-  file with one hex word per line); it is padded with zero words to a multiple of 8 words; the host sends it in LOAD frames of 32 words, asks for the
+  file with one hex word per line); it is padded with zero words to a multiple of 8 words; the host sends it in LOAD frames of 8 words (the link's frame buffer is 8 words), asks for the
   FPGA's CRC-32 of the whole range and compares length and checksum with its own, then reads back the first and the last block and compares them.
 The receiver rejects a frame with a bad length, a bad CRC or a malformed escape; the PC never resends silently.
 """
@@ -107,7 +107,7 @@ def loader_exchange(xfer, ftype, seq, payload, want):
     if t != want: raise ValueError('unexpected frame type 0x%02x (wanted 0x%02x)' % (t, want))
     return pl
 
-def load_image(xfer, words, block=32, log=lambda *a: None):
+def load_image(xfer, words, block=8, log=lambda *a: None):
     """Send `words` to SDRAM address 0, then verify length and checksum (FPGA side) and read back the first and last block.  Raises on any mismatch."""
     n, seq = len(words), 0
     for a in range(0, n, block):
@@ -120,8 +120,8 @@ def load_image(xfer, words, block=32, log=lambda *a: None):
     mine = words_crc(words)
     if rn != n: raise ValueError('length mismatch: the board checked %d words, the image has %d' % (rn, n))
     if crc != mine: raise ValueError('checksum mismatch: board 0x%08x, image 0x%08x' % (crc, mine))
-    for a in (0, max(0, n - 32) // 8 * 8):
-        k = min(32, n - a)
+    for a in (0, max(0, n - 8) // 8 * 8):
+        k = min(8, n - a)
         pl = loader_exchange(xfer, T_READBACK, seq, struct.pack('<II', a, k), T_DATA); seq += 1
         got = list(struct.unpack('<%dI' % ((len(pl) - 4) // 4), pl[4:]))
         if struct.unpack('<I', pl[:4])[0] != a or got != words[a:a + k]: raise ValueError('readback mismatch at word %d' % a)
@@ -217,7 +217,7 @@ def selftest():
             def err(txt): return make_frame(T_ERR, sq, txt.encode())
             if t == T_LOAD:
                 n = (len(pl) - 4) // 4; a = struct.unpack('<I', pl[:4])[0]
-                if len(pl) < 36 or len(pl) > 132 or n % 8 or a % 8: return err('bad loader frame (size or alignment)')
+                if len(pl) != 36 or a % 8: return err('bad loader frame (size or alignment)')
                 if a + n > SDRAM_WORDS: return err('loader range outside the SDRAM')
                 self.nload += 1
                 if self.drop is not None and self.nload - 1 == self.drop: return make_frame(T_LOADED, sq, struct.pack('<II', a, n))   # acknowledges, writes nothing
@@ -231,6 +231,8 @@ def selftest():
                 if a + n > SDRAM_WORDS: return err('loader range outside the SDRAM')
                 return make_frame(T_CHECKSUM, sq, struct.pack('<III', a, n, words_crc([self.mem.get(a + i, 0) for i in range(n)])))
             if t == T_READBACK:
+                if n != 8 or a % 8: return err('bad loader frame (size or alignment)')
+                if a + n > SDRAM_WORDS: return err('loader range outside the SDRAM')
                 return make_frame(T_DATA, sq, struct.pack('<I', a) + b''.join(struct.pack('<I', self.mem.get(a + i, 0)) for i in range(n)))
             return err('bad PROMPT frame')
     img = [rnd.randrange(1 << 32) for _ in range(203)]; img = img + [0] * (-len(img) % 8)
@@ -238,7 +240,7 @@ def selftest():
     for kw, what in (({'corrupt': 3}, 'a corrupted word in a LOAD frame'), ({'drop': 2}, 'a LOAD frame acknowledged but not written')):
         try: load_image(Board(**kw), img); raise SystemExit('FAIL: %s not detected' % what)
         except ValueError as e: assert 'checksum mismatch' in str(e), e
-    for bad in (struct.pack('<I', 4) + b'\x00' * 32, struct.pack('<I', 0) + b'\x00' * 28, struct.pack('<I', SDRAM_WORDS - 8) + b'\x00' * 64):
+    for bad in (struct.pack('<I', 4) + b'\x00' * 32, struct.pack('<I', 0) + b'\x00' * 28, struct.pack('<I', 0) + b'\x00' * 64):
         try: loader_exchange(Board(), T_LOAD, 1, bad, T_LOADED); raise SystemExit('FAIL: bad LOAD accepted')
         except RuntimeError: pass
     # failure replies: an ERROR frame is a failure whatever the driver's exit status, a non-zero exit is a failure, GENERATED is success

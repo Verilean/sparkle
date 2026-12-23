@@ -42,6 +42,7 @@ def ck_resp(addr, n, seq): return pc.make_frame(pc.T_CHECKSUM, seq, struct.pack(
 def rb_resp(addr, n, seq): return pc.make_frame(pc.T_DATA, seq, struct.pack('<I', addr) + b''.join(struct.pack('<I', w) for w in words(addr, n)))
 def lreq(t, a, n, seq): return pc.make_frame(t, seq, struct.pack('<II', a, n))
 E4, E5 = "bad loader frame (size or alignment)", "loader range outside the SDRAM"
+def ld_frame_at(addr, seq): return pc.make_frame(pc.T_LOAD, seq, pc.load_payload(addr, words(0, 8)))
 
 cases = []   # (label, request bytes, expected response bytes (None: no response), note)
 cases.append(("prompt [5,17,33] max_new 6", prompt(P, 6, 0), gen_resp(0, GEN)))
@@ -69,20 +70,23 @@ cases.append(("empty prompt (max_new only)", slip(raw_frame(1, 42, struct.pack('
 cases.append(("good request after the domain errors", prompt(P, 6, 43), gen_resp(43, GEN)))
 
 # loader cases on the preloaded image (they must not change the generation: the LOAD rewrites the same words)
-cases.append(("LOAD rewrites image words 0..31 (same data)", ld_frame(0, 32, 16), ld_resp(0, 32, 16)))
+cases.append(("LOAD rewrites image words 0..7 (same data)", ld_frame(0, 8, 16), ld_resp(0, 8, 16)))
 cases.append(("CHECKSUM of words 0..63", lreq(pc.T_CHECK, 0, 64, 17), ck_resp(0, 64, 17)))
-cases.append(("READBACK words 32..63", lreq(pc.T_READBACK, 32, 32, 18), rb_resp(32, 32, 18)))
+cases.append(("READBACK words 32..39", lreq(pc.T_READBACK, 32, 8, 18), rb_resp(32, 8, 18)))
 cases.append(("READBACK of the last 8 image words", lreq(pc.T_READBACK, len(IMG) - 8, 8, 19), rb_resp(len(IMG) - 8, 8, 19)))
 cases.append(("CHECKSUM with the sequence byte 0xC0 (END escaped in the response)", lreq(pc.T_CHECK, 128, 8, 0xC0), ck_resp(128, 8, 0xC0)))
 cases.append(("LOAD of 7 words (not a multiple of 8)", pc.make_frame(pc.T_LOAD, 20, struct.pack('<I', 0) + b''.join(struct.pack('<I', w) for w in words(0, 7))), err_resp(20, E4)))
 cases.append(("LOAD at word address 4 (not a multiple of 8)", ld_frame(4, 8, 21), err_resp(21, E4)))
-cases.append(("LOAD of 40 words (more than the buffer)", pc.make_frame(pc.T_LOAD, 22, struct.pack('<I', 0) + b''.join(struct.pack('<I', w) for w in (words(0, 40)))), err_resp(22, E4)))
-cases.append(("LOAD beyond the SDRAM (address 2^21 - 8, 16 words)", pc.make_frame(pc.T_LOAD, 23, struct.pack('<I', (1 << 21) - 8) + b''.join(struct.pack('<I', w) for w in words(0, 16))), err_resp(23, E5)))
+cases.append(("LOAD of 40 words (more than the 8-word buffer)", pc.make_frame(pc.T_LOAD, 22, struct.pack('<I', 0) + b''.join(struct.pack('<I', w) for w in (words(0, 40)))), err_resp(22, E4)))
+cases.append(("LOAD beyond the SDRAM (address 2^21)", ld_frame_at(1 << 21, 23), err_resp(23, E5)))
+cases.append(("LOAD of 16 words (frames are exactly 8 words)", pc.make_frame(pc.T_LOAD, 45, struct.pack('<I', (1 << 21) - 8) + b''.join(struct.pack('<I', w) for w in words(0, 16))), err_resp(45, E4)))
+cases.append(("LOAD at the last 8 words of the SDRAM (2^21 - 8) is accepted and rewrites nothing of the image", ld_frame_at((1 << 21) - 8, 46), ld_resp((1 << 21) - 8, 8, 46)))
 cases.append(("CHECKSUM of 0 words", lreq(pc.T_CHECK, 0, 0, 24), err_resp(24, E4)))
 cases.append(("CHECKSUM of 12 words", lreq(pc.T_CHECK, 0, 12, 25), err_resp(25, E4)))
 cases.append(("CHECKSUM beyond the SDRAM (2^21 - 8, 16 words)", lreq(pc.T_CHECK, (1 << 21) - 8, 16, 26), err_resp(26, E5)))
 cases.append(("CHECKSUM with a word count that wraps 32 bit (0xFFFFFFF8)", lreq(pc.T_CHECK, 8, 0xFFFFFFF8, 27), err_resp(27, E5)))
 cases.append(("READBACK of 40 words", lreq(pc.T_READBACK, 0, 40, 28), err_resp(28, E4)))
+cases.append(("READBACK of 16 words (frames are exactly 8 words)", lreq(pc.T_READBACK, 0, 16, 47), err_resp(47, E4)))
 cases.append(("CHECKSUM frame with a payload of 9 bytes", pc.make_frame(pc.T_CHECK, 29, struct.pack('<II', 0, 8) + b'\x00'), err_resp(29, E4)))
 INV = [w ^ 0xFFFFFFFF for w in words(0, 8)]       # DIFFERENT data (inverted words), frame CRC wrong: must be rejected and must not reach the SDRAM
 cases.append(("LOAD of inverted words 0..7 with a bad frame CRC is rejected", slip(raw_frame(pc.T_LOAD, 30, pc.load_payload(0, INV), crc=(zlib.crc32(struct.pack('<BBH', pc.T_LOAD, 30, 36) + pc.load_payload(0, INV)) & 0xFFFFFFFF) ^ 1)), err_resp(30, E0)))
@@ -114,10 +118,10 @@ out_dir = out
 def full_load(seqbase=100):
     items, a = [], 0
     while a < NW:
-        n = min(32, NW - a); items.append((f"LOAD words {a}..{a + n - 1}", ld_frame(a, n, seqbase + len(items)), ld_resp(a, n, seqbase + len(items)))); a += n
+        n = min(8, NW - a); items.append((f"LOAD words {a}..{a + n - 1}", ld_frame(a, n, seqbase + len(items)), ld_resp(a, n, seqbase + len(items)))); a += n
     k = len(items)
     items.append((f"CHECKSUM of the whole image ({NW} words)", lreq(pc.T_CHECK, 0, NW, seqbase + k), ck_resp(0, NW, seqbase + k)))
-    for j, (a, n) in enumerate(((0, 32), (4000, 32), (NW - 8, 8))):
+    for j, (a, n) in enumerate(((0, 8), (4000, 8), (NW - 8, 8))):
         items.append((f"READBACK words {a}..{a + n - 1}", lreq(pc.T_READBACK, a, n, seqbase + k + 1 + j), rb_resp(a, n, seqbase + k + 1 + j)))
     items.append(("generation from the image loaded over the UART", prompt(P, 6, 3), gen_resp(3, GEN)))
     return items
@@ -125,12 +129,12 @@ open(f"{out}/cases_load.svh", "w").write("\n".join(case_lines(full_load(), "L"))
 # small controls: 64 words loaded, checksum of them expected for the TRUE data; variants load corrupted / incomplete data
 def small(variant):
     items = []
-    for a in (0, 32):
+    for a in range(0, 64, 8):
         flip = 5 if (variant == "flip" and a == 32) else None
         if variant == "drop" and a == 32: continue
-        items.append((f"LOAD words {a}..{a + 31}", ld_frame(a, 32, 200 + a, flip), ld_resp(a, 32, 200 + a)))
+        items.append((f"LOAD words {a}..{a + 7}", ld_frame(a, 8, 200 + a, flip), ld_resp(a, 8, 200 + a)))
     items.append(("CHECKSUM of words 0..63", lreq(pc.T_CHECK, 0, 64, 210), ck_resp(0, 64, 210)))
-    items.append(("READBACK words 32..63", lreq(pc.T_READBACK, 32, 32, 211), rb_resp(32, 32, 211)))
+    items.append(("READBACK words 32..39", lreq(pc.T_READBACK, 32, 8, 211), rb_resp(32, 8, 211)))
     if variant == "ok":   # a LOAD with a wrong frame CRC and different data is rejected and writes nothing
         bad = pc.load_payload(0, [w ^ 0xFFFFFFFF for w in words(0, 8)])
         items.append(("LOAD of inverted words 0..7 with a bad frame CRC", slip(raw_frame(pc.T_LOAD, 212, bad, crc=(zlib.crc32(struct.pack('<BBH', pc.T_LOAD, 212, 36) + bad) & 0xFFFFFFFF) ^ 1)), err_resp(212, E0)))
