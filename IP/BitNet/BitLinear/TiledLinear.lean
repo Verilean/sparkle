@@ -174,19 +174,17 @@ def tiledLinear (L : Nat)
     let base : Signal dom (BitVec 20) := Signal.mux s2first (Signal.pure 0#20 : Signal dom (BitVec 20)) acc
     let acc' := Signal.mux s2v (base + lsum) acc
     let d1v' := s2v &&& s2last
-    -- stage 3: P = acc * a
-    let acc40 : Signal dom (BitVec 40) := Signal.map (BitVec.signExtend 40 ·) acc
-    let a40 : Signal dom (BitVec 40) := Signal.map (BitVec.zeroExtend 40 ·) aIn
-    let pReg' := Signal.mux d1v (acc40 * a40) pReg
+    -- stage 3: P = acc * a   (20-bit signed x 20-bit unsigned, exact 40-bit product)
+    let pReg' := Signal.mux d1v (mulSU acc aIn) pReg
     let d2v' := d1v
-    -- stage 4: out = clamp(rshr(P * M, k))
-    let p64 : Signal dom (BitVec 64) := Signal.map (BitVec.signExtend 64 ·) pReg
-    let m64 : Signal dom (BitVec 64) := Signal.map (BitVec.zeroExtend 64 ·) mIn
+    -- stage 4: out = clamp(rshr(P * M, k)).  P*M is the exact 56-bit product; the rounding add, the shift and the clamp
+    -- run in 64 bits (k up to 62; the C simulation backend sign-extends an arithmetic shift only for the widths 8/16/32/64)
+    let prod : Signal dom (BitVec 56) := mulSU pReg mIn
+    let p64 : Signal dom (BitVec 64) := Signal.map (BitVec.signExtend 64 ·) prod
     let k64 : Signal dom (BitVec 64) := Signal.map (BitVec.zeroExtend 64 ·) kIn
     let half : Signal dom (BitVec 64) :=
       (Signal.pure 1#64 : Signal dom (BitVec 64)) <<< (k64 - (Signal.pure 1#64 : Signal dom (BitVec 64)))
-    let prod : Signal dom (BitVec 64) := p64 * m64
-    let rs : Signal dom (BitVec 64) := Signal.ashr (prod + half) k64
+    let rs : Signal dom (BitVec 64) := Signal.ashr (p64 + half) k64
     let hiV : Signal dom (BitVec 64) := Signal.map (BitVec.signExtend 64 ·) hiB
     let loV : Signal dom (BitVec 64) := (~~~hiV)          -- -hi-1 = -2^(outW-1)
     let tooBig : Signal dom Bool := Signal.slt hiV rs

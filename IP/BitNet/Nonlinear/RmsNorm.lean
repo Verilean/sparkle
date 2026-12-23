@@ -85,8 +85,8 @@ def rmsNormUnit (inW ssW : Nat)
     -- load
     let ldAcc : Signal dom Bool := inV &&& ph0
     let lastAcc : Signal dom Bool := ldAcc &&& inLast
-    let x64 : Signal dom (BitVec 64) := sx 64 x
-    let sq : Signal dom (BitVec ssW) := zx ssW (x64 * x64)
+    -- x^2 as the exact inW x inW signed product (< 2^(2 inW - 2) + 1 <= 2^(ssW - 1), so zero-extending it to ssW bits is exact)
+    let sq : Signal dom (BitVec ssW) := zx ssW (mulSS x x)
     let ssAdd : Signal dom (BitVec ssW) := ss + sq
     let ssTot : Signal dom (BitVec ssW) := ssAdd + zx ssW eps
     let ss' : Signal dom (BitVec ssW) := Signal.mux ldAcc (Signal.mux inLast (Signal.pure (BitVec.ofNat ssW 0) : Signal dom (BitVec ssW)) ssAdd) ss

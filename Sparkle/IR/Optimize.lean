@@ -1073,8 +1073,15 @@ def optimizeModule (m : Module)
       match stmt with
       | .register out .. => liveSet.contains out
       | _ => true
+    -- A memory statement is kept unconditionally (above), so its read-data wire keeps its declaration even when nothing reads it
+    -- (an unread memory otherwise lost the declaration of `<mem>_rdata` while its `always_ff` stayed: iverilog rejected the result).
+    let memDefined := reachableBody.foldl (fun s stmt =>
+      match stmt with
+      | .memory _ _ _ _ _ _ _ _ rd _ _ extraReads =>
+        extraReads.foldl (fun acc (_, r) => acc.insert r true) (s.insert rd true)
+      | _ => s) ({} : HashMap String Bool)
     let reachableWires := finalWires.filter fun w =>
-      liveSet.contains w.name || outputSet.contains w.name
+      liveSet.contains w.name || outputSet.contains w.name || memDefined.contains w.name
     -- Only adopt the pruned body if it still drives every output.  A
     -- reachability bug that drops a live register would otherwise silently
     -- produce a module with undriven outputs; keeping the unpruned body in

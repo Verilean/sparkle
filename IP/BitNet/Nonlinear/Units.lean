@@ -44,14 +44,17 @@ def normInterp (W : Nat) (nmask : Nat) (tab : List Nat) (idxOff shDelta : Nat)
   let v1 := Signal.register false inV
   let ne1 := Signal.register 0#6 ne
   let idx1 := Signal.register 0#6 idx
-  let low1 := Signal.register 0#64 low
+  let lowW : Signal dom (BitVec W) := Signal.map (BitVec.extractLsb' 0 W ·) low   -- low < 2^fb <= 2^(W-4): W bits are plenty
+  let low1 := Signal.register 0#W lowW
   let fb1 := Signal.register 0#64 fb
   -- stage 2: table + interpolation
   let t0 : Signal dom (BitVec 13) := lutList 13 (idx1 + (c6 idxOff : Signal dom (BitVec 6))) 0 tab
   let t1 : Signal dom (BitVec 13) := lutList 13 (idx1 + (c6 (idxOff + 1) : Signal dom (BitVec 6))) 0 tab
   let t064 : Signal dom (BitVec 64) := zx 64 t0
   let t164 : Signal dom (BitVec 64) := zx 64 t1
-  let prod : Signal dom (BitVec 64) := (t064 - t164) * low1
+  -- (t0 - t1) is a 14-bit signed difference, low1 an unsigned W-bit value: exact (14+W)-bit product (equal to the old 64-bit product)
+  let dT : Signal dom (BitVec 14) := zx 14 t0 - zx 14 t1
+  let prod : Signal dom (BitVec 64) := sx 64 (mulSU dT low1)
   let sub : Signal dom (BitVec 64) := rshr64 prod (fb1 + (c64 shDelta : Signal dom (BitVec 64)))
   let r : Signal dom (BitVec 64) := t064 - sub
   let r13 : Signal dom (BitVec 13) := Signal.map (BitVec.extractLsb' 0 13 ·) r
@@ -84,14 +87,14 @@ def expUnit (inV : Signal dom Bool) (d : Signal dom (BitVec 15)) (idxOff shDelta
   let v1 := Signal.register false inV
   let nn1 := Signal.register 0#64 nn
   let idx1 := Signal.register 0#6 idx
-  let low1 := Signal.register 0#64 low
+  let low1 := Signal.register 0#19 (Signal.map (BitVec.extractLsb' 0 19 ·) low)   -- low < 2^19
   let tab := Tables.expL.toList
   let t0 : Signal dom (BitVec 13) := lutList 13 (idx1 + (c6 idxOff : Signal dom (BitVec 6))) 0 tab
   let t1 : Signal dom (BitVec 13) := lutList 13 (idx1 + (c6 (idxOff + 1) : Signal dom (BitVec 6))) 0 tab
   let t064 : Signal dom (BitVec 64) := zx 64 t0
   let t164 : Signal dom (BitVec 64) := zx 64 t1
   let e0 : Signal dom (BitVec 64) :=
-    t064 - rshr64 ((t064 - t164) * low1) (c64 (19 + shDelta) : Signal dom (BitVec 64))
+    t064 - rshr64 (sx 64 (mulSU (zx 14 t0 - zx 14 t1) low1)) (c64 (19 + shDelta) : Signal dom (BitVec 64))
   let big : Signal dom Bool := Signal.ult (c64 13 : Signal dom (BitVec 64)) nn1
   let e : Signal dom (BitVec 64) :=
     Signal.mux big (c64 0 : Signal dom (BitVec 64)) (rshr64 e0 nn1)
@@ -110,6 +113,38 @@ def reluSqUnit (inV : Signal dom Bool) (u : Signal dom (BitVec 17)) (shDelta : N
   let c : Signal dom (BitVec 64) := clamp64 19 r
   let c19 : Signal dom (BitVec 19) := Signal.map (BitVec.extractLsb' 0 19 ·) c
   bundle2 (Signal.register false inV) (Signal.register 0#19 c19)
+
+/-- RoPE cos from the internal ROM (mux tree), registered: value of ROM[t*20 + j] one cycle later. -/
+def ropeRomCos (t : Signal dom (BitVec 8)) (j : Signal dom (BitVec 5)) : Signal dom (BitVec 14) :=
+  let t16 : Signal dom (BitVec 16) := zx 16 t
+  let addr : Signal dom (BitVec 16) := t16 * (Signal.pure 20#16 : Signal dom (BitVec 16)) + zx 16 j
+  let cosF : Nat → Nat := fun i => (Tables.cosPack >>> (Tables.ropeBits * i)) % (2 ^ Tables.ropeBits)
+  Signal.register 0#14 (romTree 14 cosF Tables.ropeEntries addr 13 0)
+
+/-- RoPE sin, as `ropeRomCos`. -/
+def ropeRomSin (t : Signal dom (BitVec 8)) (j : Signal dom (BitVec 5)) : Signal dom (BitVec 14) :=
+  let t16 : Signal dom (BitVec 16) := zx 16 t
+  let addr : Signal dom (BitVec 16) := t16 * (Signal.pure 20#16 : Signal dom (BitVec 16)) + zx 16 j
+  let sinF : Nat → Nat := fun i => (Tables.sinPack >>> (Tables.ropeBits * i)) % (2 ^ Tables.ropeBits)
+  Signal.register 0#14 (romTree 14 sinF Tables.ropeEntries addr 13 0)
+
+/-- RoPE rotation core: `co1` / `sn1` are the (already registered) cos / sin of the pair, valid with the registered `a1` / `a2`.
+    Two register stages from `inV` / `a1` / `a2`: latency 2.  Shared by `ropeUnit` (internal ROM) and the sequencer's RAM-row mode. -/
+def ropeCore (inV : Signal dom Bool) (a1 : Signal dom (BitVec 15)) (a2 : Signal dom (BitVec 15))
+    (co1 sn1 : Signal dom (BitVec 14)) (shDelta : Nat := 0)
+    : Signal dom (Bool × (BitVec 15 × BitVec 15)) :=
+  let v1 := Signal.register false inV
+  let a11 := Signal.register 0#15 a1
+  let a21 := Signal.register 0#15 a2
+  let c64s : Signal dom (BitVec 64) := sx 64 co1
+  let s64s : Signal dom (BitVec 64) := sx 64 sn1
+  let x1 : Signal dom (BitVec 64) := sx 64 a11
+  let x2 : Signal dom (BitVec 64) := sx 64 a21
+  let o1 : Signal dom (BitVec 64) := clamp64 15 (rshr64 (x1 * c64s - x2 * s64s) (c64 (12 + shDelta) : Signal dom (BitVec 64)))
+  let o2 : Signal dom (BitVec 64) := clamp64 15 (rshr64 (x2 * c64s + x1 * s64s) (c64 (12 + shDelta) : Signal dom (BitVec 64)))
+  bundle2 (Signal.register false v1)
+    (bundle2 (Signal.register 0#15 (Signal.map (BitVec.extractLsb' 0 15 ·) o1))
+             (Signal.register 0#15 (Signal.map (BitVec.extractLsb' 0 15 ·) o2)))
 
 /-- RoPE pair rotation.  Inputs: position t (8 bit, < 256), pair index j (5 bit, < 20), a1 = a[j], a2 = a[j+20] (15 bit signed).
     cos/sin = ROM[t*20 + j] (14 bit signed, CB = 12).  Outputs (valid, o1, o2), 15 bit signed:

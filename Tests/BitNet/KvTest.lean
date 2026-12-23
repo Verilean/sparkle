@@ -23,6 +23,9 @@ import Tests.BitNet.GenDriver
 import Sparkle.Core.JIT
 import Sparkle.Core.SimTyped
 
+-- the sequencer's design is compiled by `#sim` at this depth (the op program and the let chain of `layerSeqKV` are long)
+set_option maxRecDepth 100000
+
 open Sparkle.Core.Domain
 open Sparkle.Core.Signal
 open Sparkle.Core.JIT
@@ -63,7 +66,7 @@ def loadGolden (dir : String) : IO Golden := do
   let segs ← loadTrace (dir ++ "/trace.txt")
   pure { mt, segs }
 
-def wordsPerToken (c : SeqCfg) : Nat := 2 + c.D / 16 + c.L * c.layerWords + c.D + c.V * c.D / 16
+def wordsPerToken (c : SeqCfg) : Nat := 2 + c.D / 16 + c.L * c.layerWords + c.D + c.V * c.D / 16 + (if c.ropeExt then c.ropeRowWords else 0)   -- the RoPE row of the position (`kROPELD`)
 
 /-- Expected KV traffic of `steps` tokens (positions 0 .. steps-1): (write words, read words, requests, write requests). -/
 def kvExpected (c : SeqCfg) (steps : Nat) : Nat × Nat × Nat × Nat :=
@@ -193,7 +196,7 @@ def main' (args : List String) : IO UInt32 := do
   let prompt := (g.get "PROMPT").toArray
   let steps := g.one "STEPS"
   let (expSegs, expToks) := expectFor g steps
-  let expW := steps * wordsPerToken smallCfg
+  let expW := steps * wordsPerToken smallPlacedCfg
   let kvx := kvExpected c steps
   IO.println s!"  golden: {expSegs.size} trace segments, {steps} steps (prompt {prompt.size} tokens, {steps - prompt.size + 1} generated), expected KV traffic: {kvx.1} words written in {kvx.2.2.2} requests, {kvx.2.1} read in {kvx.2.2.1 - kvx.2.2.2}"
   check s!"the run is longer than the earlier internal cache limit: {steps} positions > 16" (steps > 16)
@@ -210,7 +213,7 @@ def main' (args : List String) : IO UInt32 := do
   if gen != g.get "GENERATED" then fails := fails + 1
   check s!"zero SDRAM protocol violations ({base.sdViols.size})" base.sdViols.isEmpty
   if !base.sdViols.isEmpty then fails := fails + 1
-  check s!"weight words consumed {base.words} = {steps} x {wordsPerToken smallCfg}" (base.words == expW)
+  check s!"weight words consumed {base.words} = {steps} x {wordsPerToken smallPlacedCfg}" (base.words == expW)
   check s!"KV words written {base.kvWrWords} = {kvx.1}, read {base.kvRdWords} = {kvx.2.1}; requests {base.kvReqs} = {kvx.2.2.1} ({base.kvWrReqs} writes)" (base.kvWrWords == kvx.1 && base.kvRdWords == kvx.2.1 && base.kvReqs == kvx.2.2.1 && base.kvWrReqs == kvx.2.2.2)
   check s!"KV status {base.kvStat} and arbiter status {base.arbStat} clear (no context overflow, no arbitration wait, no address overflow)" (base.kvStat == 0 && base.arbStat == 0)
   check s!"refresh: {base.refAfterInit} after power-up in {base.cycles - base.initDone} cycles, largest gap {base.maxRefGap} <= {refGapLimit}" (base.maxRefGap ≤ refGapLimit)
@@ -245,7 +248,7 @@ def main' (args : List String) : IO UInt32 := do
   IO.println "\n-- hardware / memory negative controls (8 tokens each; each must be detected) --"
   let n8 := 8
   let (es8, et8) := expectFor g n8
-  let w8 := n8 * wordsPerToken smallCfg
+  let w8 := n8 * wordsPerToken smallPlacedCfg
   let kv8 := kvExpected c n8
   let good8 ← runOn img { nSteps := n8, prompt }
   check "baseline 8 tokens accepted" (accepts es8 et8 w8 kv8 good8)

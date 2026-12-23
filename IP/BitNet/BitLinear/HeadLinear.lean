@@ -150,13 +150,15 @@ def headLinear (L AW : Nat)
     let pReg' := Signal.mux d1v acc40 pReg
     let d2v' := d1v
     -- stage 4: out = clamp(rshr(P * M, k))
-    let p64 : Signal dom (BitVec 64) := Signal.map (BitVec.signExtend 64 ·) pReg
-    let m64 : Signal dom (BitVec 64) := Signal.map (BitVec.zeroExtend 64 ·) mIn
+    -- P is the 32-bit signed dot (|acc| < 2^31 by the domain); P * M is the exact 48-bit product; the rounding add, the shift
+    -- and the clamp run in 64 bits (the C simulation backend sign-extends an arithmetic shift only for the widths 8/16/32/64)
+    let p32 : Signal dom (BitVec 32) := Signal.map (BitVec.extractLsb' 0 32 ·) pReg
+    let prod : Signal dom (BitVec 48) := mulSU p32 mIn
+    let p64 : Signal dom (BitVec 64) := Signal.map (BitVec.signExtend 64 ·) prod
     let k64 : Signal dom (BitVec 64) := Signal.map (BitVec.zeroExtend 64 ·) kIn
     let half : Signal dom (BitVec 64) :=
       (Signal.pure 1#64 : Signal dom (BitVec 64)) <<< (k64 - (Signal.pure 1#64 : Signal dom (BitVec 64)))
-    let prod : Signal dom (BitVec 64) := p64 * m64
-    let rs : Signal dom (BitVec 64) := Signal.ashr (prod + half) k64
+    let rs : Signal dom (BitVec 64) := Signal.ashr (p64 + half) k64
     let hiV : Signal dom (BitVec 64) := Signal.map (BitVec.signExtend 64 ·) hiB
     let loV : Signal dom (BitVec 64) := (~~~hiV)          -- -hi-1 = -2^(outW-1)
     let tooBig : Signal dom Bool := Signal.slt hiV rs

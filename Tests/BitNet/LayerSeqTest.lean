@@ -19,6 +19,9 @@ import IP.BitNet.Seq.LayerSeq
 import Sparkle.Core.JIT
 import Sparkle.Core.SimTyped
 
+-- the sequencer's design is compiled by `#sim` at this depth (the op program and the let chain of `layerSeqKV` are long)
+set_option maxRecDepth 100000
+
 open Sparkle.Core.Domain
 open Sparkle.Core.Signal
 open Sparkle.Core.JIT
