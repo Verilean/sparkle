@@ -126,7 +126,7 @@ module tb_top;
 `include "cases.svh"
         end
         check(mdl.viol == 0, "SDRAM model: zero violations after the protocol cases");
-        $display("INFO  SDRAM after the protocol cases: WR bursts %0d, ACT %0d PRE %0d REF %0d RD bursts %0d, MRS %0d, largest refresh gap %0d (limit 780), violations %0d",
+        $display("INFO  SDRAM after the protocol cases: WR bursts %0d, ACT %0d PRE %0d REF %0d RD bursts %0d, MRS %0d, largest refresh gap %0d (limit 315), violations %0d",
                  mdl.nwr, mdl.nact, mdl.npre, mdl.nref, mdl.nrd, mdl.nmrs, mdl.maxgap, mdl.viol);
         if (FULL == 0) begin
         // ---- R1: key pressed in the middle of a generation; core reset at once; re-init of the SDRAM controller; next request correct ----

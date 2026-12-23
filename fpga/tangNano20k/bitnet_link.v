@@ -104,6 +104,9 @@ module bitnet_link #(
         else lbyte = ~lcrc >> {gi[1:0], 3'b000};
     end
     wire [7:0] rtype = (gmode == 2'd1) ? 8'h7F : (gmode == 2'd2) ? ((ltype == 2'd0) ? 8'h11 : (ltype == 2'd1) ? 8'h13 : 8'h15) : 8'h02;
+    // the byte of the response that enters the response CRC (header byte, error text, loader response byte or generated token byte): ONE crc8 network
+    wire [7:0] gcb = (gst == G_HDR) ? ((gi[1:0] == 0) ? rtype : (gi[1:0] == 1) ? gseq[7:0] : (gi[1:0] == 2) ? glen[7:0] : glen[15:8])
+                   : (gmode == 2'd1) ? mchar : (gmode == 2'd2) ? lbyte : (gi[0] ? tk_word[15:8] : tk_word[7:0]);
     wire [15:0] ldrlen = (ltype == 2'd2) ? ({lnw[5:0], 2'b00} + 16'd4) : (ltype == 2'd1) ? 16'd12 : 16'd8;
     // loader frame checks (valid frame, type 10 / 12 / 14)
     wire [15:0] l4 = len - 16'd4;
@@ -225,16 +228,16 @@ module bitnet_link #(
                             2'd2: lb <= glen[7:0];
                             default: lb <= glen[15:8];
                         endcase
-                        gcrc <= crc8(gcrc, (gi[1:0] == 0) ? rtype : (gi[1:0] == 1) ? gseq[7:0] : (gi[1:0] == 2) ? glen[7:0] : glen[15:8]);
+                        gcrc <= crc8(gcrc, gcb);
                         if (gi[1:0] == 2'd3) begin gst <= G_PAY; gi <= 0; end else gi <= gi + 1;
                     end
                     G_PAY: begin
                         if (gi == glen) begin gst <= G_CRC; gi <= 0; end
-                        else if (gmode == 1) begin lb <= mchar; lb_raw <= 0; lb_v <= 1; gcrc <= crc8(gcrc, mchar); gi <= gi + 1; end
-                        else if (gmode == 2) begin lb <= lbyte; lb_raw <= 0; lb_v <= 1; gcrc <= crc8(gcrc, lbyte); gi <= gi + 1; end
+                        else if (gmode == 1) begin lb <= mchar; lb_raw <= 0; lb_v <= 1; gcrc <= crc8(gcrc, gcb); gi <= gi + 1; end
+                        else if (gmode == 2) begin lb <= lbyte; lb_raw <= 0; lb_v <= 1; gcrc <= crc8(gcrc, gcb); gi <= gi + 1; end
                         else if (tk_have) begin
                             lb <= gi[0] ? tk_word[15:8] : tk_word[7:0]; lb_raw <= 0; lb_v <= 1;
-                            gcrc <= crc8(gcrc, gi[0] ? tk_word[15:8] : tk_word[7:0]); gi <= gi + 1;
+                            gcrc <= crc8(gcrc, gcb); gi <= gi + 1;
                         end
                     end
                     G_CRC: begin
