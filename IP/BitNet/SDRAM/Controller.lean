@@ -48,6 +48,7 @@ def cPRE : Nat := 2
 def cREF : Nat := 1
 def cMRS : Nat := 0
 
+set_option linter.unusedVariables false in
 /-- Geometry (column 8 / bank 2 / row 11 bits, 32-bit data) is fixed in the types of this
 generator; timings, burst length, init counts and refresh come from `SdramParams`.
 `actCmd` is the command driven for ACTIVATE (`kk 3 cACT`); a NOP there is the broken-controller
@@ -256,6 +257,7 @@ def sdramTopNoAct (reqValid : Signal defaultDomain Bool) (reqWriteIn : Signal de
     (dqIn : Signal defaultDomain (BitVec 32)) : Signal defaultDomain (BitVec 88) :=
   sdramTop defaultParams (kk 3 cNOP) reqValid reqWriteIn reqAddrIn reqLenIn wValid wData sReady dqIn
 
+#synthesizeVerilog sdramTopD
 #sim sdramTopD
 #sim sdramTopNoAct
 
