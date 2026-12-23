@@ -94,7 +94,7 @@ Serial line at 17 clk_div cycles per bit (BITDIV 16, the board uses 116), the re
   are zero in this run and the signature is verified against the reference key, `--verify-pk`): message `a0..c7` (the official
   vector's 40 bytes) in over the UART frame, **6,772 signature bytes out over the UART frame, equal to the committed official
   signature (0 differences)**, signature sha256 `ba6a3600fd495fcedbe0bcaeb2a898e100b58449974a0050ad6b8a3a5875ca5d`
-  (the file hash of the hex text is not the same thing), `sign_demo.py` pure-Python verifier: **ACCEPT**. Cycles: SIGN request
+  (of the raw bytes), `sign_demo.py` pure-Python verifier: **ACCEPT**. Cycles: SIGN request
   sent at 158,468, response complete at 13,136,102 (12.98 M cycles including 6,775 response bytes at 170 cycles per byte over
   the serial line, i.e. about 11.8 M signer cycles as in `signer-plan.md` section 12, plus 1.15 M serial); busy low 8,033
   cycles after the last byte (the buffer sweep). Wall time 2,174 s (36 min). 0 TX framing errors.
@@ -102,3 +102,67 @@ Serial line at 17 clk_div cycles per bit (BITDIV 16, the board uses 116), the re
   message and a changed key (`--selftest`); `sign_demo.py --sim` against a runner that replays the captured response with
   one bit flipped in the signature exits 1 with REJECT (positions 3000 and 6800 of the response), with a flipped status
   byte exits 1.
+
+## 3. Host script (step 3): `scripts/pqc/sign_demo.py`
+
+`python3 -I`, stdlib only, serial through `termios` (115200 8N1, raw, no flow control), same frame. It sends KEYGEN (len 0) to
+read the public key, then SIGN with the 40-byte message, and verifies the 6,772 bytes with a **pure-Python verifier written
+for this demo**: the repository had the Lean verifier (`pqc-signer-ref verify`) and a Python reference of the keygen
+(`rtl_sim/pqc_ref.py`: Keccak, adrs, `th`, secrets), but **no Python verifier**, so `verify` in the script is a port of
+`verify` of `IP/PQC/LeanSphincs.lean` (digest, FORS root from the opening, three WOTS+C layers, root compare) on the
+independent Keccak of `pqc_ref.py`. Checked (measured): accepts the committed official vector (`pqc-signer-ref official`),
+rejects one flipped bit at 7 positions, a changed message and a changed key. It is not a proof of equivalence with the
+upstream spec; the Lean `pqc-signer-ref verify` result on the same bytes was also recorded in `signer-plan.md` section 12.
+
+```
+python3 -I scripts/pqc/sign_demo.py --selftest DIR                         # DIR from: kjob lake exe pqc-signer-ref official DIR
+python3 -I scripts/pqc/sign_demo.py --port /dev/cu.usbserial-XXXX --text "hello"      # needs a bitstream that fits: NONE exists
+python3 -I scripts/pqc/sign_demo.py --sim scripts/pqc/rtl_sim/run_sign_top.sh --msg-hex <80 hex chars> [--verify-pk HEX]
+```
+
+`--text S` signs `SHAKE256(S)[:40]` (the profile signs a 40-byte message). Exit status 0 only if the signature verifies against
+the key the device returned (and `--expect-pk`, if given, matches). `--sim RUNNER` calls `RUNNER REQ.hex RESP.hex` with
+both frames in one request; `run_sign_top.sh` is that runner for the Icarus whole-top bench (environment variables
+`SIGN_GEN` generated Verilog dir, `SIGN_WORK`, optional `SIGN_WARM` kept image).
+The serial path was **not run against any device** (none was used); it was only exercised against the simulated frame
+through the same `exchange` interface by the `--sim` runs. Serial timing is an assumption: KEYGEN timeout 60 s (estimate
+5.6 s keygen at 13.5 MHz), SIGN timeout 120 s (estimate 0.9 s compute plus 0.6 s serial at 115200).
+
+## 4. Place and route and bitstream (step 4)
+
+**Not done: the signer does not fit** (section 1). No nextpnr run, no Fmax, no bitstream, no sha256. Therefore there is no
+flashing command to give; the two lines below are what the repository flow would be **if** a fitting top existed and are not
+tested for this design: `openFPGALoader -b tangnano20k <bitstream>.fs` (SRAM) or `... -f <bitstream>.fs` (flash), with the
+Mac script above. Nothing was flashed.
+
+## 5. Reproduction (simulation only)
+
+```
+# generated Verilog (kjob lake; files are written outside the source tree: /tmp/pqc_signer_profile.sv, build/pqc_uart_*.v)
+kjob lake build Tests.PQC.SignerTopHWVerilog Tests.PQC.PqcBoardVerilog
+kjob lake env lean Tests/PQC/SignerTopHWVerilog.lean ; kjob lake env lean Tests/PQC/PqcBoardVerilog.lean
+# reference files and the warm kept image
+kjob lake exe pqc-signer-ref official DIR ; python3 -I scripts/pqc/rtl_sim/kept_image.py GEN/kept.hex DIR/seed.hex
+# whole top, warm (about 36 min on one core) and cold (keygen inside, about 4.3 h)
+SIGN_GEN=GEN SIGN_WORK=W SIGN_WARM=GEN/kept.hex nix develop path:fpga/tangNano20k/nix -c \
+  python3 -I scripts/pqc/sign_demo.py --sim scripts/pqc/rtl_sim/run_sign_top.sh --msg-hex $(tr -d '\n' < DIR/msg.hex) --verify-pk $(tr -d '\n' < DIR/pk.hex)
+# synthesis and structure check
+yosys -p "read_verilog -sv GEN/pqc_uart_rx.v GEN/pqc_uart_tx.v GEN/pqc_signer_profile.sv; read_verilog -sv fpga/tangNano20k/pqc_sign_frame.v fpga/tangNano20k/pqc_sign_top.v; synth_gowin -nowidelut -top pqc_sign_top -json top.json"
+python3 -I scripts/fpga/io_boundary.py top.json fpga/tangNano20k/io/pqc_sign_top.spec.json
+```
+(`GEN` holds `pqc_signer_profile.sv`, `pqc_uart_rx.v`, `pqc_uart_tx.v`; `nix develop path:fpga/tangNano20k/nix` gives yosys 0.55,
+nextpnr 0.9, apycula 0.28, openFPGALoader 1.0.0 and Icarus 12.0.)
+
+## 6. Unconfirmed / not done
+
+- **Fit: no.** 3.5 to 3.7x the LUTs, 2.1x the FFs, one BSRAM over. A sponge-sharing redesign is estimated at about 13k LUT but
+  is unbuilt, untested and its routing (the baseline core alone did not route in 60 min; the narrow sponge did) is unknown.
+- **No hardware run of any kind**: no place-and-route, Fmax, bitstream, flashing, serial transfer, board timing. The
+  serial `termios` path of `sign_demo.py` and the UART at 115200 on the board are untested; the bench ran the line at 17
+  cycles per bit, not 117.
+- The frame layer is hand-written Verilog, not Sparkle-generated, and is checked by RTL simulation only (no JIT test).
+- The review of PR #255 (reset gate, RX re-check, checker) is open; the merge keeps its state as is.
+- The warm run uses a simulation backdoor for the kept memory and key-valid; the cold run (keygen inside the same simulation)
+  is section 7.
+- No usage counter (contract 5.3), no sweep of unit-internal or kept memories, no timing/side-channel claim. Test key only.
+- Speed numbers above are cycle counts from simulation; 13.5 MHz seconds are arithmetic, not a measurement.
