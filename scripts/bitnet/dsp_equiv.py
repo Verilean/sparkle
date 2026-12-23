@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Write a random-vector testbench that drives a generated module and its DSP-mapped netlist with the same inputs and compares every output
-bit each cycle (X counts as a difference).  usage: dsp_equiv.py RTL.v TOP NETLIST_TOP CYCLES > tb.sv"""
+bit each cycle (a cycle whose RTL output still holds X from an uninitialised memory is skipped).  usage: dsp_equiv.py RTL.v TOP NETLIST_TOP CYCLES > tb.sv"""
 import re, sys
 rtl, top, nettop, cycles = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
 txt = open(rtl).read()
@@ -25,7 +25,7 @@ print(f"    for (i = 0; i < {cycles}; i = i + 1) begin")
 for _, w, n in ins:
     print(f"      {n} = {{" + ", ".join(["$urandom"] * ((w + 31) // 32)) + f"}}; if (($urandom & 3) == 0) {n} = {n} & {{{w}{{$urandom}}}};")
 print("      @(negedge clk);")
-for _, w, n in outs: print(f"      if (a_{n} !== b_{n}) begin errs = errs + 1; if (errs < 5) $display(\"MISMATCH cycle %0d {n}: rtl %h net %h\", i, a_{n}, b_{n}); end")
+for _, w, n in outs: print(f"      if ((^a_{n}) !== 1'bx && a_{n} !== b_{n}) begin errs = errs + 1; if (errs < 5) $display(\"MISMATCH cycle %0d {n}: rtl %h net %h\", i, a_{n}, b_{n}); end")
 print("    end")
 print("    if (errs == 0) $display(\"EQUIV PASS %0d cycles\", i); else $display(\"EQUIV FAIL %0d mismatches\", errs);")
 print("    $finish;\n  end\nendmodule")

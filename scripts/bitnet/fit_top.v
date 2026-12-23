@@ -8,7 +8,7 @@ module fit_top (input clk, input rst, input din, output y);
     bitnetGenRealKv g (.clk(clk), .rst(rst), ._gen_startTok(sh[0]), ._gen_tokIn(sh[16:1]), ._gen_selfFeed(sh[17]), ._gen_seqReset(sh[18]),
                        ._gen_dbgFault(3'b000), ._gen_dqIn(sh[56:25]), .out(o));
     reg r;
-    // the bits bitnet_top.v uses of the sequencer top: token / done 44..60, SDRAM controller 229..282, binding violation flags 361..362
-    always @(posedge clk) r <= (^o[60:44]) ^ o[229] ^ (^o[282:230]) ^ (^o[362:361]);
+    // the bits bitnet_top.v uses of the sequencer top: token / done 44..60, SDRAM controller 229..282, binding status flags 362..363
+    always @(posedge clk) r <= (^o[60:44]) ^ o[229] ^ (^o[282:230]) ^ (^o[363:362]);
     assign y = r;
 endmodule

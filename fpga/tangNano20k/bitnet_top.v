@@ -88,8 +88,8 @@ module bitnet_top #(
 
     // ---- sequencer + binding + SDRAM controller (Sparkle) ----
     // out bits (LSB first): sequencer 0..194 (token 44..59, done 60), SDRAM 195..282 (cmd 280..282 {RAS#,CAS#,WE#}, ba 278..279,
-    // addr 267..277, dqOe 266, dqOut 234..265, initDone 229), binding 283..363 (violation flags 361..362)
-    wire [363:0] gt;
+    // addr 267..277, dqOe 266, dqOut 234..265, initDone 229), binding 283..364 (82 bits, status flags 362..363), KV arbiter 365..369, KV port 370..456 (unused here)
+    wire [456:0] gt;
     wire [31:0] dq_in = IO_sdram_dq;
     `GENTOP u_gen(.clk(clk_div), .rst(rst_core), ._gen_startTok(seq_start), ._gen_tokIn(seq_tok), ._gen_selfFeed(seq_self),
                   ._gen_seqReset(seq_reset), ._gen_dbgFault(3'b000), ._gen_dqIn(dq_in), .out(gt));
@@ -108,5 +108,5 @@ module bitnet_top #(
     assign O_sdram_clk = clk_div;                    // TODO: phase / delay of the SDRAM clock is a device decision, not made here
     assign IO_sdram_dq = gt[266] ? gt[265:234] : 32'bz;
 
-    assign led = ~{err_seen[0] | err_seen[1] | err_seen[2] | (|gt[362:361]), init_done, lk_phase[1:0], lk_busy, lock_s[1]};   // LOCK only through its synchroniser
+    assign led = ~{err_seen[0] | err_seen[1] | err_seen[2] | (|gt[363:362]), init_done, lk_phase[1:0], lk_busy, lock_s[1]};   // LOCK only through its synchroniser
 endmodule
