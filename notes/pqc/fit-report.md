@@ -22,7 +22,7 @@ Not achieved and not claimed here:
 - The **baseline** Keccak core alone did not complete routing under the seeds, constraints, tools and time
   caps used below; its overuse stopped improving. This is not a proof that it cannot route.
 - The baseline board top did not route (4 h cap).
-- **Sign and keygen do not fit.** There is no fitted signer or keygen board top. Keygen is tracked separately
+- **Sign and keygen: fit not established.** There is no fitted signer or keygen board top, so neither a fit nor a non-fit is claimed. Keygen is tracked separately
   (sparkle-pqc-keygen, PR #243). Keygen plus verifier exceed the device unless they share the sponge.
 - The 100 ms and 1 s targets remain unachieved. This report does not assume that a higher clock would meet them.
 

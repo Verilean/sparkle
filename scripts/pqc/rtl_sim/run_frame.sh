@@ -11,7 +11,7 @@ SV=${1:-/tmp/pqc_verifier_frame.sv}
 H=$(dirname "$0")
 if [ -z "${DUT:-}" ]; then
   for m in verifierFrameRtl verifierFrameNarrowRtl; do
-    if grep -Eq "^module $m( |\(|$)" "$SV"; then DUT=${DUT:+ambiguous}${DUT:-$m}; fi
+    if grep -Eq "^module $m( |\(|$)" "$SV"; then if [ -n "${DUT:-}" ]; then DUT=ambiguous; else DUT=$m; fi; fi
   done
 fi
 case "${DUT:-}" in ""|ambiguous) echo "run_frame.sh: cannot pick the DUT module in $SV; set DUT=<module>" >&2; exit 2 ;; esac
