@@ -2534,6 +2534,11 @@ lean_exe «pqc-wots-encode-hw-jit-test» where
   root := `Tests.Drivers.PqcWotsEncodeHWJITMain
   supportInterpreter := true
 
+-- leanSPHINCS: the FORS signing unit (IP.PQC.ForsSignHW: secret leaves, treehash, auth paths, FORS public key) against `forsSign` (JIT).
+lean_exe «pqc-fors-sign-hw-jit-test» where
+  root := `Tests.Drivers.PqcForsSignHWJITMain
+  supportInterpreter := true
+
 -- leanSPHINCS: the keygen unit (IP.PQC.KeygenHW: P/prf, 2^b WOTS leaves, kept tree memory, surrogates, root) against `keygen S b` (JIT).
 lean_exe «pqc-keygen-hw-jit-test» where
   root := `Tests.Drivers.PqcKeygenHWJITMain

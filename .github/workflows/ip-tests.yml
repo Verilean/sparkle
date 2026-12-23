@@ -174,7 +174,7 @@ jobs:
             exes: >-
               pqc-hash-kat-test pqc-leansphincs-ref-test pqc-foundry-vectors-test
               pqc-sponge-hw-jit-test pqc-verifier-hw-jit-test pqc-verifier-hw-foundry-jit-test
-              pqc-verifier-frame-jit-test pqc-wots-hw-jit-test pqc-wots-sign-hw-jit-test pqc-wots-encode-hw-jit-test
+              pqc-verifier-frame-jit-test pqc-wots-hw-jit-test pqc-wots-sign-hw-jit-test pqc-wots-encode-hw-jit-test pqc-fors-sign-hw-jit-test
 
           # Narrow Keccak candidate (notes/pqc/keccak-narrow.md, 16 slices per cycle) and the sponge,
           # verifier and framed verifier on it, against the same references.
