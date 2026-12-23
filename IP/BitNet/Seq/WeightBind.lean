@@ -24,7 +24,7 @@ import IP.BitNet.SDRAM.Controller
   address / 22-bit length of the controller.  (A request that arrives while the previous read's dropped tail words are still being
   popped is NOT an error: the sequencer holds its request until acknowledged, and the binding takes it when it is idle again.)
 
-  Output (MSB first): status(2) sdLen(22) sdAddr(21) sdReqValid(1) sdReady(1) ack(1) wValid(1) wData(32) = 81 bits.
+  Output (MSB first): idle(1) status(2) sdLen(22) sdAddr(21) sdReqValid(1) sdReady(1) ack(1) wValid(1) wData(32) = 82 bits.
 -/
 
 namespace Sparkle.IP.BitNet.Seq
@@ -37,7 +37,7 @@ def weightBind
     (sqValid : Signal defaultDomain Bool) (sqBase : Signal defaultDomain (BitVec 24)) (sqLen : Signal defaultDomain (BitVec 24))
     (sqHdr : Signal defaultDomain (BitVec 24)) (sqHasHdr : Signal defaultDomain Bool) (sqWReady : Signal defaultDomain Bool)
     (sdReqReady : Signal defaultDomain Bool) (sdValid : Signal defaultDomain Bool) (sdData : Signal defaultDomain (BitVec 32))
-    : Signal defaultDomain (BitVec 81) :=
+    : Signal defaultDomain (BitVec 82) :=
   circuit do
     let rSt ← Signal.reg (BitVec.ofNat 2 0)          -- 0 idle, 1 ack, 2 request to the controller, 3 stream
     let rHdrPh ← Signal.reg (BitVec.ofNat 1 0)       -- the current read is the header read
@@ -97,7 +97,7 @@ def weightBind
     rLeft <~ (Signal.mux load (sl 0 22 span24) (Signal.mux pop (leftL - kk 22 1) leftL) : Signal defaultDomain (BitVec 22))
     let zeroLen := (load &&& isZ 24 selN : Signal defaultDomain Bool)
     rViol <~ (viol ||| (kk 1 0 ++ b1 zeroLen) ||| (b1 (load &&& ovf) ++ kk 1 0) : Signal defaultDomain (BitVec 2))
-    return (viol ++ (spanR ++ (addrR ++ (b1 isReq ++ (b1 sdReady ++ (b1 isAck ++ (b1 wValid ++ sdData))))))
-      : Signal defaultDomain (BitVec 81))
+    return (b1 isIdle ++ (viol ++ (spanR ++ (addrR ++ (b1 isReq ++ (b1 sdReady ++ (b1 isAck ++ (b1 wValid ++ sdData)))))))
+      : Signal defaultDomain (BitVec 82))
 
 end Sparkle.IP.BitNet.Seq

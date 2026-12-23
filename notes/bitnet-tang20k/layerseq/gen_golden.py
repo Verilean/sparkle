@@ -18,9 +18,11 @@ sys.path.insert(0, os.path.join(HERE, '..', 'fixedpoint'))
 import numpy as np
 from fxref import FX, rec_cfg, rshr, rshr_v
 
-D, NH, FFN, V, L, MAXPOS, SEED = 80, 2, 160, 64, 2, 16, int(os.environ.get("LS_SEED", "7"))
+D, NH, FFN, V, L, MAXPOS, SEED = 80, 2, 160, 64, 2, int(os.environ.get("LS_MAXPOS", "16")), int(os.environ.get("LS_SEED", "7"))
 HD = D // NH
-PROMPT, GEN = [5, 17, 33], 6
+PROMPT, GEN = [5, 17, 33], int(os.environ.get("LS_GEN", "6"))
+if os.environ.get("LS_PLEN"):          # long seeded random prompt (a separate generator, so the model weights are unchanged)
+    PROMPT = [int(x) for x in np.random.default_rng(1234).integers(0, 64, int(os.environ["LS_PLEN"]))]
 OUT = sys.argv[1]; FULL = '--full' in sys.argv
 os.makedirs(OUT, exist_ok=True)
 c = rec_cfg()

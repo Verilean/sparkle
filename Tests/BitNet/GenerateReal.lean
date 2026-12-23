@@ -8,7 +8,7 @@
   IMAGE.bin: `memmap.py pack MODEL --out IMAGE.bin` (the placement packer; the table in `Placement/Table.lean` addresses it).
   GOLDEN_DIR: `real_golden.py` output (meta.txt, trace.txt: layer outputs, logits and tokens of every step from fxref).
   Compared: for every step the output of every layer, the 4096 logits and the token, value by value, plus the hashes; zero SDRAM
-  protocol violations; refresh interleaved.  The sequencer's KV cache memories are internal (16 positions here).
+  protocol violations; refresh interleaved.  The KV cache goes through the SDRAM (`realKvCfg`: 256 positions, head buffers on chip).
 -/
 
 import Sparkle
@@ -26,11 +26,13 @@ open Tests.BitNet.Gen
 
 namespace Tests.BitNet.GenerateReal
 
-def realMaxPos : Nat := 16
+def realMaxPos : Nat := 256
+
+def kvParams : SdramParams := { defaultParams with wFifo := true }
 
 def genReal (startTok : Signal defaultDomain Bool) (tokIn : Signal defaultDomain (BitVec 16)) (selfFeed : Signal defaultDomain Bool)
     (seqReset : Signal defaultDomain Bool) (dbgFault : Signal defaultDomain (BitVec 3)) (dqIn : Signal defaultDomain (BitVec 32)) :=
-  genTop (realCfg 16) defaultParams startTok tokIn selfFeed seqReset dbgFault dqIn
+  genTop realKvCfg kvParams startTok tokIn selfFeed seqReset dbgFault dqIn
 #sim genReal
 
 def mkDut : IO GenDut := do
@@ -45,11 +47,15 @@ def mkDut : IO GenDut := do
          , destroy := sim.destroy }
 
 def runOn (img : Array UInt32) (o : Opts) : IO Run := do
+  let t0 ← IO.monoMsNow
   let m ← Model.new defaultParams
   loadImage m img
   let dut ← mkDut
+  let t1 ← IO.monoMsNow
   let r ← runGen dut m o
   dut.destroy
+  let t2 ← IO.monoMsNow
+  IO.eprintln s!"[wall: {(t1 - t0) / 1000} s JIT load, {(t2 - t1) / 1000} s for {r.cycles} cycles]"
   return r
 
 def readImage (path : String) : IO (Array UInt32) := do
@@ -84,12 +90,13 @@ def main' (args : List String) : IO UInt32 := do
   let expToks := ((metaGet mt "TOKENS_OUT").take steps).toArray
   IO.println s!"=== real configuration through the SDRAM path (JIT): image {img.size} words, prompt {prompt}, {steps} steps, KV positions {realMaxPos} ==="
   let r ← runOn img { nSteps := steps, prompt, keepTags := [23, 25, 26], verbose := true, maxCycles := 100000000 }
-  let c := realCfg realMaxPos
+  let c := realKvCfg
   let wordsPerTok := 2 + c.D / 16 + c.L * c.layerWords + c.D + c.V * c.D / 16
   IO.println s!"done={r.done} timedOut={r.timedOut} cycles={r.cycles} initDone={r.initDone}"
   IO.println s!"tokens {r.toks} (expected {expToks}); cycles per token {r.tokCycles}"
   IO.println s!"segments {r.segs.size}/{expSegs.size}; equal: {r.segs == expSegs}; first mismatch index: {(List.range (max r.segs.size expSegs.size)).find? (fun i => r.segs[i]? != expSegs[i]?)}"
   IO.println s!"SDRAM: violations {r.sdViols.size}, ACT {r.nAct} PRE {r.nPre} REF {r.nRef} RD {r.nRd}, refresh after init {r.refAfterInit}, between reads {r.refBetweenReads}, max gap {r.maxRefGap}"
+  IO.println s!"KV port: requests {r.kvReqs} ({r.kvWrReqs} writes), words written {r.kvWrWords}, read {r.kvRdWords}; sequencer KV status {r.kvStat}, arbiter status {r.arbStat}"
   IO.println s!"binding violations {r.bindViol}; requests {r.requests}; weight words consumed {r.words} (expected per token {wordsPerTok} -> {steps * wordsPerTok})"
   for s in r.segs do
     if s.tag == 25 then IO.println s!"  logits step {s.tok}: count {s.count} hash {s.hash} (our digest)"
@@ -100,7 +107,7 @@ def main' (args : List String) : IO UInt32 := do
         for (_, v) in s.full do bytes := bytes ++ ⟨(i64le v).toArray⟩
     IO.FS.writeBinFile path bytes
     IO.println s!"logits dumped (int64 LE) to {path}"
-  let ok := r.done && !r.timedOut && r.sdViols.isEmpty && r.bindViol == 0 && r.segs == expSegs && r.toks == expToks && r.words == steps * wordsPerTok
+  let ok := r.done && !r.timedOut && r.sdViols.isEmpty && r.bindViol == 0 && r.segs == expSegs && r.toks == expToks && r.words == steps * wordsPerTok && r.kvStat == 0 && r.arbStat == 0
   IO.println s!"bitnet-generate-real: {if ok then "ALL MATCH" else "MISMATCH"}"
   pure (if ok then 0 else 1)
 

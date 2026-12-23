@@ -8,7 +8,9 @@ import IP.BitNet.SDRAM.Model
   CI test (`GenerateTest.lean`, seeded synthetic configuration) and the local real-configuration run (`GenerateReal.lean`).
 
   Packed output of the top (LSB first): sequencer bundle bits 0..194 (offsets as in `LayerSeqTest`), SDRAM controller bundle at 195
-  (88 bits, offsets as in `SdramBench`), weight-binding bundle at 283 (81 bits, `WeightBind.lean`).
+  (88 bits, offsets as in `SdramBench`), weight-binding bundle at 283 (82 bits, `WeightBind.lean`; status bits 79..80, idle bit 81), KV arbiter bundle at 365
+  (5 bits: ack 0, driveReq 1, owns 2, status 3..4, `KvPort.lean`) and the sequencer's KV port bundle at 370 (87 bits: status 0..2, wData 3..34, wValid 35, rReady 36,
+  len 37..60, addr 61..84, write 85, reqValid 86; `layerSeqKV`).
 -/
 
 open Sparkle.IP.BitNet.SDRAM
@@ -47,6 +49,8 @@ structure Opts where
   settle : Nat := 8
   /-- print a progress line per token -/
   verbose : Bool := false
+  /-- called when token `i` (0-based) has been produced, with the SDRAM model (test hook: corrupt memory) -/
+  afterToken : Nat → Model → IO Unit := fun _ _ => pure ()
 
 structure Run where
   segs : Array Seg := #[]
@@ -70,6 +74,15 @@ structure Run where
   maxRefGap : Nat := 0
   requests : Nat := 0
   logitHash : Array Nat := #[]
+  /-- KV port: requests accepted (all / writes), words pushed to the write FIFO, words read, OR of the sequencer's and the arbiter's status bits -/
+  kvReqs : Nat := 0
+  kvWrReqs : Nat := 0
+  kvWrWords : Nat := 0
+  kvRdWords : Nat := 0
+  kvStat : Nat := 0
+  arbStat : Nat := 0
+  /-- the packed output word of the last simulated cycle (for stall diagnosis) -/
+  lastOut : Nat := 0
 
 def refStats (cmds : Array (Nat × Nat)) : Nat × Nat × Nat := Id.run do
   -- (refreshes after the mode register set, those between reads, largest gap between consecutive refreshes)
@@ -119,6 +132,13 @@ def runGen (dut : GenDut) (m : Model) (o : Opts) : IO Run := do
     let bn := fld out 283 81
     r := { r with bindViol := r.bindViol ||| fld bn 79 2 }
     if fld bn 32 1 == 1 && fld out 120 1 == 1 then r := { r with words := r.words + 1 }
+    -- KV port (sequencer bundle at 370) and arbiter (at 365)
+    let arb := fld out 365 5
+    if fld arb 0 1 == 1 then
+      r := { r with kvReqs := r.kvReqs + 1, kvWrReqs := r.kvWrReqs + (if fld out 455 1 == 1 then 1 else 0) }
+    if fld out 405 1 == 1 && fld sd 37 1 == 1 then r := { r with kvWrWords := r.kvWrWords + 1 }
+    if fld out 406 1 == 1 && fld sd 33 1 == 1 && fld arb 2 1 == 1 then r := { r with kvRdWords := r.kvRdWords + 1 }
+    r := { r with kvStat := r.kvStat ||| fld out 370 3, arbStat := r.arbStat ||| fld arb 3 2 }
     let rq := fld out 169 1 == 1
     if rq && !prevReq then r := { r with requests := r.requests + 1 }
     prevReq := rq
@@ -144,9 +164,11 @@ def runGen (dut : GenDut) (m : Model) (o : Opts) : IO Run := do
       running := true; startCyc := t
     if fld out 60 1 == 1 then
       r := { r with toks := r.toks.push (fld out 44 16), tokCycles := r.tokCycles.push (t - startCyc) }
+      o.afterToken tokCount m
       tokCount := tokCount + 1
       running := false; stepIdx := stepIdx + 1; nextStart := t + 3
       if o.verbose then IO.println s!"    token {stepIdx - 1}: out {fld out 44 16}, {t - startCyc} cycles (at cycle {t})"
+    r := { r with lastOut := out }
     t := t + 1
   if let some s := cur then r := { r with segs := r.segs.push s }
   let st ← m.st.get
