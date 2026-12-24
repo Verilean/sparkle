@@ -2657,3 +2657,8 @@ lean_exe «pqc-keygen-hw-kept3-port-jit-test» where
 lean_exe «pqc-signer-top-hw-shared-all-kept3-jit-test» where
   root := `Tests.Drivers.PqcSignerTopHWSharedAllKept3JITMain
   supportInterpreter := true
+
+-- leanSPHINCS: the same top with the serial byte registers sR, prfR, pR, rootR, mR as byte memories (IP.PQC.SignerTopHWSharedAllKept3Tm, gen_signer_top_hw.py --topmem), same checks (JIT).
+lean_exe «pqc-signer-top-hw-shared-all-kept3-tm-jit-test» where
+  root := `Tests.Drivers.PqcSignerTopHWSharedAllKept3TmJITMain
+  supportInterpreter := true

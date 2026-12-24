@@ -12,6 +12,7 @@ Run: python3 scripts/pqc/gen_signer_top_hw.py > IP/PQC/SignerTopHW.lean"""
 import sys
 K3 = "--kept3" in sys.argv    # (with --shared-all) the keygen kept memory as three 16,384 x 8 banks, 8 BSRAM fewer
 ALL = "--shared-all" in sys.argv    # ALL seven sponges (keygen, digest, FORS, the layer's four) on ONE shared narrow sponge
+TM = "--topmem" in sys.argv    # the top's serial byte-rotating registers sR, prfR, pR, rootR, mR as byte memories (notes/pqc/shared-sponge.md section 12)
 SHARED = "--shared" in sys.argv or ALL   # --shared: digest + FORS on ONE shared narrow sponge (notes/pqc/shared-sponge.md)
 CLN = ["K", "D", "F", "E", "S", "P", "L"] if ALL else ["D", "F"]   # arbiter clients, lowest number = highest priority
 
@@ -160,6 +161,8 @@ regs = [("stR", SW), ("segR", 3), ("cR", 8), ("kphR", 2), ("aR", 12), ("dR", 13)
         ("idxSh", 176), ("kdR", 8),
         ("seedCntR", 6), ("bkR", 4), ("bdR", 5), ("hR", 5), ("nTR", 5), ("capR", 33),
         ("keyValidR", 0), ("errR", 0), ("errCodeR", 3), ("wipeR", 0), ("outValidR", 0), ("doneR", 0)]
+if TM:
+    regs = [r for r in regs if r[0] not in ("sR", "prfR", "pR", "rootR", "mR")] + [("sP", 5), ("fP", 5), ("pP", 5), ("tP", 5), ("mP", 6)]
 for n, wd in regs:
     w(f"    let {n} ← Signal.reg " + ("false" if wd == 0 else f"({0}#{wd})"))
 if SHARED:
@@ -175,7 +178,11 @@ def R(n):
     return f"({n} : " + ("Signal dom Bool" if wd == 0 else B(wd)) + ")"
 st, seg, cc, kph, aa, dd, ln, ly = R("stR"), R("segR"), R("cR"), R("kphR"), R("aR"), R("dR"), R("lenR"), R("lyR")
 oa, tot, sw_ = R("oaR"), R("totR"), R("swR")
-sS, prf, pp, rt, mm, mc, rr, ish, kd = R("sR"), R("prfR"), R("pR"), R("rootR"), R("mR"), R("mCur"), R("rR"), R("idxSh"), R("kdR")
+mc, rr, ish, kd = R("mCur"), R("rR"), R("idxSh"), R("kdR")
+if not TM:
+    sS, prf, pp, rt, mm = R("sR"), R("prfR"), R("pR"), R("rootR"), R("mR")
+else:
+    sP, fP, pP, tP, mP = R("sP"), R("fP"), R("pP"), R("tP"), R("mP")
 sc = R("seedCntR")
 bk, bd, hh, nt, cap = R("bkR"), R("bdR"), R("hR"), R("nTR"), R("capR")
 kv, er, ec, wp, ov, dn = R("keyValidR"), R("errR"), R("errCodeR"), R("wipeR"), R("outValidR"), R("doneR")
@@ -203,18 +210,47 @@ w("")
 w("    -- the sub-units. keygen read data returns through one extra register (kdR): the layer <-> keygen loop")
 w("    -- needs it, so the read latency seen by the layer is 3 edges (4 cycles per byte tolerate it)")
 # loads
-w(f"    let digByte := {NMUX(seg, 3, [top8(prf,256), top8(pp,160), top8(rt,160), top8(mm,320)], 8)}")
+if TM:
+    # byte memories (read-old, one cycle latency): each ring is addressed by its pointer's NEXT value, so the read data is
+    # the byte the shift register would show at the top. S and M have one consumer each; the memory B holds prf, P and root
+    # and its read address follows the next consumer, predicted from registers only (no unit output: a unit's input must not depend on it).
+    def wrap(pt, n, wd): return MUX(EQ(pt, wd, n - 1), K(wd, 0), ADDC(pt, wd, 1), wd)
+    def nxt(pt, n, wd, cnd): return MUX(cnd, wrap(pt, n, wd), pt, wd)
+    sInc = OR(AND('idle', 'loadEn'), AND('isLD_F', EQ(seg,3,1)), AND('isLD_L', EQ(seg,3,1)))
+    fInc = OR(AND('isRD', 'kph3', EQ(seg,3,2)), AND('isLD_D', EQ(seg,3,0)))
+    pInc = OR(AND('isRD', 'kph3', EQ(seg,3,0)), AND('isLD_D', EQ(seg,3,1)), AND('isLD_F', EQ(seg,3,0)), AND('isLD_L', EQ(seg,3,0)))
+    tInc = OR(AND('isRD', 'kph3', EQ(seg,3,1)), AND('isLD_D', EQ(seg,3,2)))
+    mInc = OR(AND('idle', 'mLoadEn'), AND('isLD_D', EQ(seg,3,3)))
+    for n_, e_ in (("sInc", sInc), ("fInc", fInc), ("pInc", pInc), ("tInc", tInc), ("mInc", mInc)): w(f"    let {n_} := {e_}")
+    for n_, pt_, N_, wd_ in (("sN", sP, 32, 5), ("fN", fP, 32, 5), ("pN", pP, 20, 5), ("tN", tP, 20, 5), ("mN", mP, 40, 6)):
+        w(f"    let {n_} := {nxt(pt_, N_, wd_, n_[0] + 'Inc')}")
+    sw7 = SL(sw_, 0, 7)
+    # S: 32 bytes. M: 40 bytes. Both are written by the host byte (separate enables) and zeroed in the sweep (S only when wiping)
+    w(f"    let sMem := Signal.memory {MUX('isSWP', sw7, Z(sP, 5, 2), 7)} {MUX('isSWP', K(8,0), 'loadData', 8)} {OR(AND('idle','loadEn'), AND('isSWP', wp))} {Z('sN',5,2)}")
+    w(f"    let mMem := Signal.memory {MUX('isSWP', sw7, Z(mP, 6, 1), 7)} {MUX('isSWP', K(8,0), 'loadData', 8)} {OR(AND('idle','mLoadEn'), 'isSWP')} {Z('mN',6,1)}")
+    # B: prf at 0, P at 32, root at 64. Written by the keygen read data in RD, zeroed by the destructive read of prf (LD_D, segment 0) and the sweep
+    wB = MUX('isSWP', sw7, MUX('isRD', NMUX(seg, 3, [ADDC(Z(pP,5,2),7,32), ADDC(Z(tP,5,2),7,64), Z(fP,5,2)], 7), Z(fP,5,2), 7), 7)
+    w(f"    let bWE := {OR('isSWP', AND('isRD','kph3'), AND('isLD_D', EQ(seg,3,0)))}")
+    w(f"    let bWD := {MUX(OR('isSWP','isLD_D'), K(8,0), kd, 8)}")
+    # read region of the NEXT cycle: RD -> prf (the load starts with it); LD_D segment 0 not at its last byte -> prf; LD_D segments 1 (last) and 2 (not last) -> root; else P
+    rdPrf = OR('isRD', AND('isLD_D', EQ(seg,3,0), NOT('segLast')))
+    rdRoot = OR(AND('isLD_D', EQ(seg,3,1), 'segLast'), AND('isLD_D', EQ(seg,3,2), NOT('segLast')))
+    rB = MUX(rdPrf, Z('fN',5,2), MUX(rdRoot, ADDC(Z('tN',5,2),7,64), ADDC(Z('pN',5,2),7,32), 7), 7)
+    w(f"    let bMem := Signal.memory {wB} bWD bWE {rB}")
+    w(f"    let digByte := {NMUX(seg, 3, ['bMem', 'bMem', 'bMem', 'mMem'], 8)}")
+else:
+    w(f"    let digByte := {NMUX(seg, 3, [top8(prf,256), top8(pp,160), top8(rt,160), top8(mm,320)], 8)}")
 if SHARED:
     w("    -- the ONE shared sponge (narrow core), driven only by the arbiter registers; see notes/pqc/shared-sponge.md")
     for l in SPX.arb_head(len(CLN), CLN): w(l)
     w(f"    let dig := Sparkle.IP.PQC.DigestHWPort.digestHWPort (isD_S : Signal dom Bool) (isLD_D : Signal dom Bool) digByte {bd} {cap} rdyD ovD shByte dnD")
 else:
     w(f"    let dig := Sparkle.IP.PQC.DigestHW.digestHW (isD_S : Signal dom Bool) (isLD_D : Signal dom Bool) digByte {bd} {cap}")
-w(f"    let forsByte := {MUX(EQ(seg,3,0), top8(pp,160), top8(sS,256), 8)}")
+w(f"    let forsByte := {MUX(EQ(seg,3,0), 'bMem', 'sMem', 8) if TM else MUX(EQ(seg,3,0), top8(pp,160), top8(sS,256), 8)}")
 w(f"    let treeF := {Z('dig.tree0',25,39)}")
 w(f"    let leafF := {Z('dig.leaf0',5,27)}")
 w(f"    let fors := Sparkle.IP.PQC.ForsSignHW{'Port' if SHARED else ''}.forsSignHW{'Port' if SHARED else ''} (isF_S : Signal dom Bool) (isLD_F : Signal dom Bool) forsByte (isLD_I : Signal dom Bool) {SL(ish,166,10)} treeF leafF {nt} {SL(aa,0,12)}" + (" rdyF ovF shByte dnF" if SHARED else ""))
-w(f"    let layByte := {NMUX(seg, 3, [top8(pp,160), top8(sS,256), top8(mc,160)], 8)}")
+w(f"    let layByte := {NMUX(seg, 3, ['bMem', 'sMem', top8(mc,160)], 8) if TM else NMUX(seg, 3, [top8(pp,160), top8(sS,256), top8(mc,160)], 8)}")
 w(f"    let layLd := {AND('isLD_L', NOT(EQ(seg,3,2)))}")
 w(f"    let layMLd := {AND('isLD_L', EQ(seg,3,2))}")
 mask5 = NMUX(hh, 5, [K(32, v) for v in (0, 1, 3, 7, 15, 31)], 32)
@@ -311,14 +347,21 @@ w(f"    oaR <~ {UPD(oa, [('changed', K(13,0)), ('outAcc', ADDC(oa,13,1))], 13)}"
 w(f"    totR <~ {UPD(tot, [(AND('isCP_L','cpEnd', EQ(ly,2,2)), ADDC(dd,13,1))], 13)}")
 w(f"    swR <~ {UPD(sw_, [('changed', K(13,0)), ('isSWP', ADDC(sw_,13,1))], 13)}")
 # secret and data registers
-sUps = [(AND('idle','loadEn'), shl_in(sS,256,'loadData')),
-        (AND('isLD_F', EQ(seg,3,1)), rotl8(sS,256)), (AND('isLD_L', EQ(seg,3,1)), rotl8(sS,256)),
-        (AND('isSWP', wp), K(256,0))]
-w(f"    sR <~ {UPD(sS, [sUps[3]] + sUps[:3], 256)}")
-w(f"    prfR <~ {UPD(prf, [('isSWP', K(256,0)), (AND('isLD_D','stEnd'), K(256,0)), (AND('isRD','kph3', EQ(seg,3,2)), shl_in(prf,256,kd)), (AND('isLD_D', EQ(seg,3,0)), rotl8(prf,256))], 256)}")
-w(f"    pR <~ {UPD(pp, [('isSWP', K(160,0)), (AND('isRD','kph3', EQ(seg,3,0)), shl_in(pp,160,kd)), (AND('isLD_D', EQ(seg,3,1)), rotl8(pp,160)), (AND('isLD_F', EQ(seg,3,0)), rotl8(pp,160)), (AND('isLD_L', EQ(seg,3,0)), rotl8(pp,160))], 160)}")
-w(f"    rootR <~ {UPD(rt, [('isSWP', K(160,0)), (AND('isRD','kph3', EQ(seg,3,1)), shl_in(rt,160,kd)), (AND('isLD_D', EQ(seg,3,2)), rotl8(rt,160))], 160)}")
-w(f"    mR <~ {UPD(mm, [('isSWP', K(320,0)), (AND('idle','mLoadEn'), shl_in(mm,320,'loadData')), (AND('isLD_D', EQ(seg,3,3)), rotl8(mm,320))], 320)}")
+if TM:
+    w(f"    sP <~ {UPD(sP, [('sInc', wrap(sP,32,5))], 5)}")
+    w(f"    fP <~ {UPD(fP, [('fInc', wrap(fP,32,5))], 5)}")
+    w(f"    pP <~ {UPD(pP, [('pInc', wrap(pP,20,5))], 5)}")
+    w(f"    tP <~ {UPD(tP, [('tInc', wrap(tP,20,5))], 5)}")
+    w(f"    mP <~ {UPD(mP, [('mInc', wrap(mP,40,6))], 6)}")
+else:
+    sUps = [(AND('idle','loadEn'), shl_in(sS,256,'loadData')),
+            (AND('isLD_F', EQ(seg,3,1)), rotl8(sS,256)), (AND('isLD_L', EQ(seg,3,1)), rotl8(sS,256)),
+            (AND('isSWP', wp), K(256,0))]
+    w(f"    sR <~ {UPD(sS, [sUps[3]] + sUps[:3], 256)}")
+    w(f"    prfR <~ {UPD(prf, [('isSWP', K(256,0)), (AND('isLD_D','stEnd'), K(256,0)), (AND('isRD','kph3', EQ(seg,3,2)), shl_in(prf,256,kd)), (AND('isLD_D', EQ(seg,3,0)), rotl8(prf,256))], 256)}")
+    w(f"    pR <~ {UPD(pp, [('isSWP', K(160,0)), (AND('isRD','kph3', EQ(seg,3,0)), shl_in(pp,160,kd)), (AND('isLD_D', EQ(seg,3,1)), rotl8(pp,160)), (AND('isLD_F', EQ(seg,3,0)), rotl8(pp,160)), (AND('isLD_L', EQ(seg,3,0)), rotl8(pp,160))], 160)}")
+    w(f"    rootR <~ {UPD(rt, [('isSWP', K(160,0)), (AND('isRD','kph3', EQ(seg,3,1)), shl_in(rt,160,kd)), (AND('isLD_D', EQ(seg,3,2)), rotl8(rt,160))], 160)}")
+    w(f"    mR <~ {UPD(mm, [('isSWP', K(320,0)), (AND('idle','mLoadEn'), shl_in(mm,320,'loadData')), (AND('isLD_D', EQ(seg,3,3)), rotl8(mm,320))], 320)}")
 mcUps = [('isSWP', K(160,0)),
          (AND('isF_W','fors.done'), CAT(CAT('fors.pkHi',32,'fors.pkMid',64),96,'fors.pkLo',64)),
          (AND('isL_W','lay.done'), CAT(CAT('lay.rootHi',32,'lay.rootMid',64),96,'lay.rootLo',64)),
@@ -366,6 +409,7 @@ w("end Sparkle.IP.PQC.SignerTopHW")
 text = "\n".join(out)
 if SHARED:
     SUF = ("SharedAllKept3" if K3 else "SharedAll") if ALL else "Shared"
+    if TM: SUF += "Tm"
     reps = [("scripts/pqc/gen_signer_top_hw.py; edit", "scripts/pqc/gen_signer_top_hw.py --shared" + (("-all" + (" --kept3" if K3 else "")) if ALL else "") + "; edit"),
             ("import IP.PQC.DigestHW\nimport IP.PQC.ForsSignHW\n", "import IP.PQC.SpPort\nimport IP.PQC.SpongeHWNarrow\nimport IP.PQC.DigestHWPort\nimport IP.PQC.ForsSignHWPort\n"),
             ("namespace Sparkle.IP.PQC.SignerTopHW\n", f"namespace Sparkle.IP.PQC.SignerTopHW{SUF}\n"),
