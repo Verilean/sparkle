@@ -16,63 +16,66 @@ namespace Tests.BitNet.Sdram
 
 def bit (b : Bool) : BitVec 1 := if b then 1#1 else 0#1
 
-/-- A controller under simulation: one call = one clock cycle (inputs → packed outputs). -/
+/-- Inputs of one clock cycle, by channel and field name (request, write data, stream-ready, data pins). -/
+structure In where
+  reqValid : Bool
+  reqWrite : Bool
+  reqAddr : Nat
+  reqLen : Nat
+  wrValid : Bool
+  wrData : Nat
+  sReady : Bool
+  dqIn : Nat
+
+/-- What the controller drives in one cycle, by name (the fields of `SdramPins`). -/
+structure Obs where
+  done : Bool
+  sData : Nat
+  sValid : Bool
+  initDone : Bool
+  rdLast : Bool
+  rdValid : Bool
+  wReady : Bool
+  reqReady : Bool
+  dqOut : Nat
+  dqOe : Bool
+  addr : Nat
+  ba : Nat
+  cmd : Nat
+
+/-- The named output ports of a JIT simulation of `sdramTop*` as an `Obs` (a macro: the four simulations have four distinct `SimOutput` types with the same field names). -/
+macro "sdramObs! " o:term:max : term =>
+  `(({ done := ($o).done.toNat == 1, sData := ($o).sData.toNat, sValid := ($o).sValid.toNat == 1, initDone := ($o).initDone.toNat == 1,
+       rdLast := ($o).rdLast.toNat == 1, rdValid := ($o).rdValid.toNat == 1, wReady := ($o).wReady.toNat == 1,
+       reqReady := ($o).reqReady.toNat == 1, dqOut := ($o).dqOut.toNat, dqOe := ($o).dqOe.toNat == 1, addr := ($o).addr.toNat,
+       ba := ($o).ba.toNat, cmd := ($o).cmd.toNat } : Obs))
+
+/-- A controller under simulation: one call = one clock cycle. -/
 structure Dut where
-  step : (reqValid reqWrite : Bool) → (reqAddr reqLen : Nat) → (wValid : Bool) → (wData : Nat) →
-         (sReady : Bool) → (dqIn : Nat) → IO Nat
+  step : In → IO Obs
   destroy : IO Unit
+
+macro "sdramStep! " sim:term:max i:term:max ty:term:max : term =>
+  `(do
+      Sparkle.Core.Sim.Sim.step $sim
+        ({ _gen_reqValid := bit ($i).reqValid, _gen_reqWrite := bit ($i).reqWrite,
+           _gen_reqAddr := BitVec.ofNat 21 ($i).reqAddr, _gen_reqLen := BitVec.ofNat 22 ($i).reqLen,
+           _gen_wrValid := bit ($i).wrValid, _gen_wrData := BitVec.ofNat 32 ($i).wrData,
+           _gen_sReady := bit ($i).sReady, _gen_dqIn := BitVec.ofNat 32 ($i).dqIn } : $ty)
+      let o ← Sparkle.Core.Sim.Sim.read $sim
+      return sdramObs! o)
 
 def mkDutGood : IO Dut := do
   let sim ← sdramTopD.Sim.load
-  return { step := fun rv rw ra rl wv wd sr dq => do
-             Sparkle.Core.Sim.Sim.step sim
-               ({ _gen_reqValid := bit rv, _gen_reqWriteIn := bit rw,
-                  _gen_reqAddrIn := BitVec.ofNat 21 ra, _gen_reqLenIn := BitVec.ofNat 22 rl,
-                  _gen_wValid := bit wv, _gen_wData := BitVec.ofNat 32 wd,
-                  _gen_sReady := bit sr, _gen_dqIn := BitVec.ofNat 32 dq } : sdramTopD.Sim.SimInput)
-             let o ← Sparkle.Core.Sim.Sim.read sim
-             return o.out.toNat
-         , destroy := sim.destroy }
+  return { step := fun i => sdramStep! sim i sdramTopD.Sim.SimInput, destroy := sim.destroy }
 
 def mkDutNoAct : IO Dut := do
   let sim ← sdramTopNoAct.Sim.load
-  return { step := fun rv rw ra rl wv wd sr dq => do
-             Sparkle.Core.Sim.Sim.step sim
-               ({ _gen_reqValid := bit rv, _gen_reqWriteIn := bit rw,
-                  _gen_reqAddrIn := BitVec.ofNat 21 ra, _gen_reqLenIn := BitVec.ofNat 22 rl,
-                  _gen_wValid := bit wv, _gen_wData := BitVec.ofNat 32 wd,
-                  _gen_sReady := bit sr, _gen_dqIn := BitVec.ofNat 32 dq } : sdramTopNoAct.Sim.SimInput)
-             let o ← Sparkle.Core.Sim.Sim.read sim
-             return o.out.toNat
-         , destroy := sim.destroy }
+  return { step := fun i => sdramStep! sim i sdramTopNoAct.Sim.SimInput, destroy := sim.destroy }
 
 def mkDutOldDone : IO Dut := do
   let sim ← sdramTopOldDone.Sim.load
-  return { step := fun rv rw ra rl wv wd sr dq => do
-             Sparkle.Core.Sim.Sim.step sim
-               ({ _gen_reqValid := bit rv, _gen_reqWriteIn := bit rw,
-                  _gen_reqAddrIn := BitVec.ofNat 21 ra, _gen_reqLenIn := BitVec.ofNat 22 rl,
-                  _gen_wValid := bit wv, _gen_wData := BitVec.ofNat 32 wd,
-                  _gen_sReady := bit sr, _gen_dqIn := BitVec.ofNat 32 dq } : sdramTopOldDone.Sim.SimInput)
-             let o ← Sparkle.Core.Sim.Sim.read sim
-             return o.out.toNat
-         , destroy := sim.destroy }
-
-/-- Packed output fields (see `sdramTop`). -/
-def fld (o lo w : Nat) : Nat := o / 2 ^ lo % 2 ^ w
-def oDone (o : Nat) : Bool := fld o 0 1 == 1
-def oSData (o : Nat) : Nat := fld o 1 32
-def oSValid (o : Nat) : Bool := fld o 33 1 == 1
-def oInit (o : Nat) : Bool := fld o 34 1 == 1
-def oRdLast (o : Nat) : Bool := fld o 35 1 == 1
-def oRdValid (o : Nat) : Bool := fld o 36 1 == 1
-def oWReady (o : Nat) : Bool := fld o 37 1 == 1
-def oReqReady (o : Nat) : Bool := fld o 38 1 == 1
-def oDqOut (o : Nat) : Nat := fld o 39 32
-def oOe (o : Nat) : Bool := fld o 71 1 == 1
-def oAddr (o : Nat) : Nat := fld o 72 11
-def oBa (o : Nat) : Nat := fld o 83 2
-def oCmd (o : Nat) : Nat := fld o 85 3
+  return { step := fun i => sdramStep! sim i sdramTopOldDone.Sim.SimInput, destroy := sim.destroy }
 
 /-- A request: write (with its data) or read of `len` words at word address `addr`. -/
 structure Req where
@@ -136,41 +139,41 @@ def run (dut : Dut) (m : Model) (reqs : Array Req) (ready : Nat → Bool) (maxCy
     let dqv := (← m.dq).toNat
     let sr := ready t
     let reqV := hasReq && (!rq.write || wIdx ≥ wsrc.size)
-    let o ← dut.step reqV rq.write rq.addr rq.len true wd sr dqv
+    let o ← dut.step { reqValid := reqV, reqWrite := rq.write, reqAddr := rq.addr, reqLen := rq.len, wrValid := true, wrData := wd, sReady := sr, dqIn := dqv }
     let rdPrev := rdOut
     let wrPrev := wrOut
     let allAccPrev := ri ≥ reqs.size
     -- handshakes of this cycle (all outputs are register-only)
-    if oWReady o then wIdx := wIdx + 1
-    if reqV && oReqReady o then
+    if o.wReady then wIdx := wIdx + 1
+    if reqV && o.reqReady then
       res := { res with acceptCyc := res.acceptCyc.push t }
       ri := ri + 1
       if rq.write then wrOut := wrOut + rq.len else rdOut := rdOut + rq.len
       if rq.write then
         wIdx := 0
         wsrc := rq.data
-    if allAccPrev && !fda && oDone o && sawInit then
+    if allAccPrev && !fda && o.done && sawInit then
       fda := true
       res := { res with firstDoneAfter := t }
-    if oOe o then
+    if o.dqOe then
       beats := beats + 1
       res := { res with lastBeatCyc := t }
     -- completion must never precede the outstanding work (checked on every cycle)
-    if oDone o && sawInit && (consumed < rdPrev || beats < wrPrev) then
+    if o.done && sawInit && (consumed < rdPrev || beats < wrPrev) then
       res := { res with earlyDone := res.earlyDone.push t }
-    if oSValid o && sr then
+    if o.sValid && sr then
       consumed := consumed + 1
       res := { res with lastWordCyc := t }
-      res := { res with words := res.words.push (UInt32.ofNat (oSData o)), wordCyc := res.wordCyc.push t }
-    if oInit o && !sawInit then
+      res := { res with words := res.words.push (UInt32.ofNat (o.sData)), wordCyc := res.wordCyc.push t }
+    if o.initDone && !sawInit then
       sawInit := true
       res := { res with initDoneCyc := t }
-    if oRdValid o then res := { res with rdValidSeen := res.rdValidSeen + 1, rdValidCyc := res.rdValidCyc.push t }
-    if oRdLast o then res := { res with rdLastSeen := res.rdLastSeen + 1 }
-    if oCmd o == 5 then res := { res with rdCmdCyc := res.rdCmdCyc.push t }
-    m.step { cmd := oCmd o, ba := oBa o, addr := oAddr o, oe := oOe o, dq := oDqOut o }
+    if o.rdValid then res := { res with rdValidSeen := res.rdValidSeen + 1, rdValidCyc := res.rdValidCyc.push t }
+    if o.rdLast then res := { res with rdLastSeen := res.rdLastSeen + 1 }
+    if o.cmd == 5 then res := { res with rdCmdCyc := res.rdCmdCyc.push t }
+    m.step { cmd := o.cmd, ba := o.ba, addr := o.addr, oe := o.dqOe, dq := o.dqOut }
     t := t + 1
-    if ri ≥ reqs.size && oDone o && t ≥ minCycles then
+    if ri ≥ reqs.size && o.done && t ≥ minCycles then
       quiet := quiet + 1
       if quiet ≥ drain then
         finished := true

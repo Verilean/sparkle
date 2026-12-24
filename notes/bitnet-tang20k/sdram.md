@@ -69,7 +69,7 @@ banks, so a long linear stream crosses a bank boundary every 256 words and a row
   and the reader emits them in that order (`wValid=sValid`, `wData=sData`, `wReady=sReady`).  Test
   (7) packs seeded ternary matrices (N=64,K=320 and N=16,K=1280), streams them with consumer stalls and
   decodes them on the consumer side.  TiledLinear itself lives on another branch and is not imported.
-* `#synthesizeVerilog sdramTopD` and `#sim` both elaborate (88-bit packed output).
+* `#synthesizeVerilog sdramTopD` and `#sim` both elaborate (named ports: `SdramPins`, one output port per controller field; `notes/bitnet-tang20k/named-io.md`).
 
 ## 3. Behavioural model (`Model.lean`)
 

@@ -1,6 +1,7 @@
 import Sparkle
 import Sparkle.Compiler.Elab
 import Sparkle.Core.CircuitDo
+import Sparkle.Core.StateMacro
 import IP.BitNet.SDRAM.Params
 
 /-!
@@ -26,6 +27,7 @@ import IP.BitNet.SDRAM.Params
 namespace Sparkle.IP.BitNet.SDRAM
 
 open Sparkle.Core.Domain Sparkle.Core.Signal Sparkle.Core
+open Sparkle.Core.StateMacro
 
 /-- Syntactic helpers (macros, so the synthesis elaborator only ever sees literal widths). -/
 macro "kk " w:term:max n:term:max : term =>
@@ -48,6 +50,59 @@ def cPRE : Nat := 2
 def cREF : Nat := 1
 def cMRS : Nat := 0
 
+/- Request channel of the controller (handshake `valid` / `SdramOut.reqReady`): a read or write of `len` 32-bit words at word address `addr`. -/
+declare_signal_state SdramReq
+  | valid : Bool := false
+  | write : Bool := false
+  | addr : BitVec 21 := 0#21
+  | len : BitVec 22 := 0#22
+
+/- Write-data channel of the controller: a word is taken on the cycles where `SdramOut.wReady` is high (write FIFO mode: pushed when `valid`). -/
+declare_signal_state SdramWriteData
+  | valid : Bool := false
+  | data : BitVec 32 := 0#32
+
+/- Everything the controller drives, by name: the read stream (`sValid` / `sData`, consumed with `sReady`), the request / write handshakes, the status
+(`initDone`, `done`, `rdValid`, `rdLast`) and the SDRAM pins (`cmd` = {RAS#, CAS#, WE#}, `ba`, `addr`, `dqOe`, `dqOut`). One declaration: the named accessors
+`SdramOut.<field>` and the named constructor `SdramOut.mk (<field> := …)` are generated from it, nothing is addressed by bit offset. -/
+declare_signal_state SdramOut
+  | done : Bool := false
+  | sData : BitVec 32 := 0#32
+  | sValid : Bool := false
+  | initDone : Bool := false
+  | rdLast : Bool := false
+  | rdValid : Bool := false
+  | wReady : Bool := false
+  | reqReady : Bool := false
+  | dqOut : BitVec 32 := 0#32
+  | dqOe : Bool := false
+  | addr : BitVec 11 := 0#11
+  | ba : BitVec 2 := 0#2
+  | cmd : BitVec 3 := 0#3
+
+/-- The controller as a Verilog top: the same signals as module ports with the field names (the external-ABI adapter of the controller). -/
+structure SdramPins (dom : DomainConfig) where
+  done : Signal dom Bool
+  sData : Signal dom (BitVec 32)
+  sValid : Signal dom Bool
+  initDone : Signal dom Bool
+  rdLast : Signal dom Bool
+  rdValid : Signal dom Bool
+  wReady : Signal dom Bool
+  reqReady : Signal dom Bool
+  dqOut : Signal dom (BitVec 32)
+  dqOe : Signal dom Bool
+  addr : Signal dom (BitVec 11)
+  ba : Signal dom (BitVec 2)
+  cmd : Signal dom (BitVec 3)
+
+instance {dom : DomainConfig} : Sparkle.Core.HasDomain (SdramPins dom) dom := ⟨⟩
+
+def sdramPins {dom : DomainConfig} (o : Signal dom SdramOut) : SdramPins dom :=
+  { done := SdramOut.done o, sData := SdramOut.sData o, sValid := SdramOut.sValid o, initDone := SdramOut.initDone o,
+    rdLast := SdramOut.rdLast o, rdValid := SdramOut.rdValid o, wReady := SdramOut.wReady o, reqReady := SdramOut.reqReady o,
+    dqOut := SdramOut.dqOut o, dqOe := SdramOut.dqOe o, addr := SdramOut.addr o, ba := SdramOut.ba o, cmd := SdramOut.cmd o }
+
 set_option linter.unusedVariables false in
 /-- Geometry (column 8 / bank 2 / row 11 bits, 32-bit data) is fixed in the types of this
 generator; timings, burst length, init counts and refresh come from `SdramParams`.
@@ -55,9 +110,14 @@ generator; timings, burst length, init counts and refresh come from `SdramParams
 negative control. `legacyDone` selects the superseded completion condition (negative control only;
 a constant input of the generator, not a port). -/
 def sdramTop (p : SdramParams) (actCmd : Signal defaultDomain (BitVec 3))
-    (reqValid : Signal defaultDomain Bool) (reqWriteIn : Signal defaultDomain Bool) (reqAddrIn : Signal defaultDomain (BitVec 21)) (reqLenIn : Signal defaultDomain (BitVec 22))
-    (wValid : Signal defaultDomain Bool) (wData : Signal defaultDomain (BitVec 32)) (sReady : Signal defaultDomain Bool) (dqIn : Signal defaultDomain (BitVec 32))
-    (legacyDone : Signal defaultDomain (BitVec 1)) : Signal defaultDomain (BitVec 88) :=
+    (req : Signal defaultDomain SdramReq) (wr : Signal defaultDomain SdramWriteData) (sReady : Signal defaultDomain Bool)
+    (dqIn : Signal defaultDomain (BitVec 32)) (legacyDone : Signal defaultDomain (BitVec 1)) : Signal defaultDomain SdramOut :=
+  let reqValid := SdramReq.valid req
+  let reqWriteIn := SdramReq.write req
+  let reqAddrIn := SdramReq.addr req
+  let reqLenIn := SdramReq.len req
+  let wValid := SdramWriteData.valid wr
+  let wData := SdramWriteData.data wr
   circuit do
     let rSt ← Signal.reg (BitVec.ofNat 3 0)
     let rCtr ← Signal.reg (BitVec.ofNat 16 p.initWait)
@@ -267,32 +327,39 @@ def sdramTop (p : SdramParams) (actCmd : Signal defaultDomain (BitVec 3))
       &&& isZ 4 wBeat &&& (dqOeR === kk 1 0) &&& isZ 5 wfOcc : Signal defaultDomain Bool)
     let doneOld := (run &&& (reqAct === kk 1 0) &&& isZ 6 rsv &&& isZ 6 occ : Signal defaultDomain Bool)
     let doneS := Signal.mux (legacyDone === kk 1 1) doneOld doneNew
-    return (cmdR ++ (baR ++ (addrR ++ (dqOeR ++ (dqOutR ++
-      (b1 reqReadyS ++ (b1 wRdyOut ++ (rdVR ++ (rdLastR ++ (b1 run ++ (b1 sValid ++ (sData ++ b1 doneS))))))))))) : Signal defaultDomain (BitVec 88))
+    return SdramOut.mk (done := doneS) (sData := sData) (sValid := sValid) (initDone := run) (rdLast := rdLastR === kk 1 1)
+      (rdValid := rdVR === kk 1 1) (wReady := wRdyOut) (reqReady := reqReadyS) (dqOut := dqOutR) (dqOe := dqOeR === kk 1 1)
+      (addr := addrR) (ba := baR) (cmd := cmdR)
 
-/-- The default instance (monomorphic, for synthesis and the JIT). -/
-def sdramTopD (reqValid : Signal defaultDomain Bool) (reqWriteIn : Signal defaultDomain Bool) (reqAddrIn : Signal defaultDomain (BitVec 21))
-    (reqLenIn : Signal defaultDomain (BitVec 22)) (wValid : Signal defaultDomain Bool) (wData : Signal defaultDomain (BitVec 32)) (sReady : Signal defaultDomain Bool)
-    (dqIn : Signal defaultDomain (BitVec 32)) : Signal defaultDomain (BitVec 88) :=
-  sdramTop defaultParams (kk 3 cACT) reqValid reqWriteIn reqAddrIn reqLenIn wValid wData sReady dqIn (kk 1 0)
+/-- The default instance (monomorphic, for synthesis and the JIT).  The four wrappers are Verilog tops with the same ports: the request, write-data and
+    stream-ready channels and the data pins come in as ports named like the structure fields (`req*`, `wr*`, `sReady`, `dqIn`), the outputs go out as
+    `SdramPins` (port names = field names).  The named bundles `SdramReq` / `SdramWriteData` are built from the ports by name inside the module. -/
+def sdramTopD (reqValid reqWrite : Signal defaultDomain Bool) (reqAddr : Signal defaultDomain (BitVec 21)) (reqLen : Signal defaultDomain (BitVec 22))
+    (wrValid : Signal defaultDomain Bool) (wrData : Signal defaultDomain (BitVec 32)) (sReady : Signal defaultDomain Bool)
+    (dqIn : Signal defaultDomain (BitVec 32)) : SdramPins defaultDomain :=
+  sdramPins (sdramTop defaultParams (kk 3 cACT) (SdramReq.mk (valid := reqValid) (write := reqWrite) (addr := reqAddr) (len := reqLen))
+    (SdramWriteData.mk (valid := wrValid) (data := wrData)) sReady dqIn (kk 1 0))
 
 /-- Write-FIFO instance (source pushes with ready/valid, back-pressure; see `SdramParams.wFifo`). -/
-def sdramTopW (reqValid : Signal defaultDomain Bool) (reqWriteIn : Signal defaultDomain Bool) (reqAddrIn : Signal defaultDomain (BitVec 21))
-    (reqLenIn : Signal defaultDomain (BitVec 22)) (wValid : Signal defaultDomain Bool) (wData : Signal defaultDomain (BitVec 32)) (sReady : Signal defaultDomain Bool)
-    (dqIn : Signal defaultDomain (BitVec 32)) : Signal defaultDomain (BitVec 88) :=
-  sdramTop { defaultParams with wFifo := true } (kk 3 cACT) reqValid reqWriteIn reqAddrIn reqLenIn wValid wData sReady dqIn (kk 1 0)
+def sdramTopW (reqValid reqWrite : Signal defaultDomain Bool) (reqAddr : Signal defaultDomain (BitVec 21)) (reqLen : Signal defaultDomain (BitVec 22))
+    (wrValid : Signal defaultDomain Bool) (wrData : Signal defaultDomain (BitVec 32)) (sReady : Signal defaultDomain Bool)
+    (dqIn : Signal defaultDomain (BitVec 32)) : SdramPins defaultDomain :=
+  sdramPins (sdramTop { defaultParams with wFifo := true } (kk 3 cACT) (SdramReq.mk (valid := reqValid) (write := reqWrite) (addr := reqAddr) (len := reqLen))
+    (SdramWriteData.mk (valid := wrValid) (data := wrData)) sReady dqIn (kk 1 0))
 
 /-- Negative control: a controller that never issues ACTIVATE (marks the row open and reads). -/
-def sdramTopNoAct (reqValid : Signal defaultDomain Bool) (reqWriteIn : Signal defaultDomain Bool) (reqAddrIn : Signal defaultDomain (BitVec 21))
-    (reqLenIn : Signal defaultDomain (BitVec 22)) (wValid : Signal defaultDomain Bool) (wData : Signal defaultDomain (BitVec 32)) (sReady : Signal defaultDomain Bool)
-    (dqIn : Signal defaultDomain (BitVec 32)) : Signal defaultDomain (BitVec 88) :=
-  sdramTop defaultParams (kk 3 cNOP) reqValid reqWriteIn reqAddrIn reqLenIn wValid wData sReady dqIn (kk 1 0)
+def sdramTopNoAct (reqValid reqWrite : Signal defaultDomain Bool) (reqAddr : Signal defaultDomain (BitVec 21)) (reqLen : Signal defaultDomain (BitVec 22))
+    (wrValid : Signal defaultDomain Bool) (wrData : Signal defaultDomain (BitVec 32)) (sReady : Signal defaultDomain Bool)
+    (dqIn : Signal defaultDomain (BitVec 32)) : SdramPins defaultDomain :=
+  sdramPins (sdramTop defaultParams (kk 3 cNOP) (SdramReq.mk (valid := reqValid) (write := reqWrite) (addr := reqAddr) (len := reqLen))
+    (SdramWriteData.mk (valid := wrValid) (data := wrData)) sReady dqIn (kk 1 0))
 
 /-- Negative control: the superseded `done` (request inactive, nothing reserved / buffered only). -/
-def sdramTopOldDone (reqValid : Signal defaultDomain Bool) (reqWriteIn : Signal defaultDomain Bool) (reqAddrIn : Signal defaultDomain (BitVec 21))
-    (reqLenIn : Signal defaultDomain (BitVec 22)) (wValid : Signal defaultDomain Bool) (wData : Signal defaultDomain (BitVec 32)) (sReady : Signal defaultDomain Bool)
-    (dqIn : Signal defaultDomain (BitVec 32)) : Signal defaultDomain (BitVec 88) :=
-  sdramTop defaultParams (kk 3 cACT) reqValid reqWriteIn reqAddrIn reqLenIn wValid wData sReady dqIn (kk 1 1)
+def sdramTopOldDone (reqValid reqWrite : Signal defaultDomain Bool) (reqAddr : Signal defaultDomain (BitVec 21)) (reqLen : Signal defaultDomain (BitVec 22))
+    (wrValid : Signal defaultDomain Bool) (wrData : Signal defaultDomain (BitVec 32)) (sReady : Signal defaultDomain Bool)
+    (dqIn : Signal defaultDomain (BitVec 32)) : SdramPins defaultDomain :=
+  sdramPins (sdramTop defaultParams (kk 3 cACT) (SdramReq.mk (valid := reqValid) (write := reqWrite) (addr := reqAddr) (len := reqLen))
+    (SdramWriteData.mk (valid := wrValid) (data := wrData)) sReady dqIn (kk 1 1))
 
 #synthesizeVerilog sdramTopD
 #sim sdramTopD

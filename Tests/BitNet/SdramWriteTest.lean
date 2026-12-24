@@ -20,15 +20,7 @@ open Tests.BitNet.Sdram
 
 def mkDutFifo : IO Dut := do
   let sim ← sdramTopW.Sim.load
-  return { step := fun rv rw ra rl wv wd sr dq => do
-             Sparkle.Core.Sim.Sim.step sim
-               ({ _gen_reqValid := bit rv, _gen_reqWriteIn := bit rw,
-                  _gen_reqAddrIn := BitVec.ofNat 21 ra, _gen_reqLenIn := BitVec.ofNat 22 rl,
-                  _gen_wValid := bit wv, _gen_wData := BitVec.ofNat 32 wd,
-                  _gen_sReady := bit sr, _gen_dqIn := BitVec.ofNat 32 dq } : sdramTopW.Sim.SimInput)
-             let o ← Sparkle.Core.Sim.Sim.read sim
-             return o.out.toNat
-         , destroy := sim.destroy }
+  return { step := fun i => sdramStep! sim i sdramTopW.Sim.SimInput, destroy := sim.destroy }
 
 def lcgNext (s : Nat) : Nat := (s * 1664525 + 1013904223) % 4294967296
 def genWords (seed n : Nat) : Array UInt32 := Id.run do
@@ -71,20 +63,20 @@ def runW (dut : Dut) (m : Model) (reqs : Array Req) (pushOk : Nat → Bool) (rea
     let wd : Nat := if wIdx < src.size then (src[wIdx]!).toNat else 0
     let dqv := (← m.dq).toNat
     let sr := ready t
-    let o ← dut.step hasReq rq.write rq.addr rq.len wv wd sr dqv
-    if wv && oWReady o then
+    let o ← dut.step { reqValid := hasReq, reqWrite := rq.write, reqAddr := rq.addr, reqLen := rq.len, wrValid := wv, wrData := wd, sReady := sr, dqIn := dqv }
+    if wv && o.wReady then
       wIdx := wIdx + 1
       res := { res with pushCyc := res.pushCyc.push t }
-    if wv && !oWReady o then res := { res with blocked := res.blocked + 1 }
-    if hasReq && oReqReady o then ri := ri + 1
-    if oSValid o && sr then res := { res with words := res.words.push (UInt32.ofNat (oSData o)) }
-    if oInit o && !sawInit then
+    if wv && !o.wReady then res := { res with blocked := res.blocked + 1 }
+    if hasReq && o.reqReady then ri := ri + 1
+    if o.sValid && sr then res := { res with words := res.words.push (UInt32.ofNat (o.sData)) }
+    if o.initDone && !sawInit then
       sawInit := true
       res := { res with initDone := t }
-    if oCmd o == 4 && res.firstWr.isNone then res := { res with firstWr := some t }
-    m.step { cmd := oCmd o, ba := oBa o, addr := oAddr o, oe := oOe o, dq := oDqOut o }
+    if o.cmd == 4 && res.firstWr.isNone then res := { res with firstWr := some t }
+    m.step { cmd := o.cmd, ba := o.ba, addr := o.addr, oe := o.dqOe, dq := o.dqOut }
     t := t + 1
-    if ri ≥ reqs.size && oDone o && wIdx == src.size then
+    if ri ≥ reqs.size && o.done && wIdx == src.size then
       quiet := quiet + 1
       if quiet ≥ 24 then
         finished := true
