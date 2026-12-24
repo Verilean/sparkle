@@ -92,6 +92,7 @@ def sparkleModuleDeps : Array String := #[
     "-l:sparkle_Sparkle_IR_AST.so",
     "-l:sparkle_Sparkle_IR_Audit.so",
     "-l:sparkle_Sparkle_IR_Builder.so",
+    "-l:sparkle_Sparkle_IR_DumpHook.so",
     "-l:sparkle_Sparkle_IR_Optimize.so",
     "-l:sparkle_Sparkle_IR_ReorderInvariance.so",
     "-l:sparkle_Sparkle_IR_Semantics.so",
