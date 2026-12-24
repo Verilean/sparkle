@@ -14,6 +14,7 @@
 import Sparkle.IR.AST
 import Sparkle.IR.Type
 import Std.Data.HashMap
+import Std.Data.HashSet
 
 namespace Sparkle.IR.Optimize
 
@@ -99,20 +100,30 @@ def resolveSliceOfConcat (args : List Expr) (widths : List Nat)
     1. Ref aliases:    X = Y       → slice(Y, hi, lo)
     2. Slice chains:  X = Y[h:l]  → slice(Y, l+hi, l+lo)
     3. Concat args:   X = {a, b}  → a (if slice matches exactly)
-    Depth-limited to prevent infinite recursion on malformed IR. -/
+
+    Terminates structurally, with no step budget: the walk carries the set
+    of names already followed (`seen`) and stops at the first repeat, which
+    can only happen on a combinational alias cycle.  Stopping returns
+    `slice (ref name) hi lo`, which is the same value as the slice that was
+    asked for, so a stop is never a correctness issue.  (A step budget of
+    500 used to cut long alias/slice chains short; that was merely
+    suboptimal, but a budget has no place in a rewrite whose result is
+    meant to be canonical.) -/
 partial def resolveSlice (dm : DefMap) (wm : WidthMap)
-    (name : String) (hi lo : Nat) (fuel : Nat) : Expr :=
-  if fuel == 0 then .slice (.ref name) hi lo
-  else match dm.get? name with
+    (name : String) (hi lo : Nat) (seen : Std.HashSet String := {}) : Expr :=
+  if seen.contains name then .slice (.ref name) hi lo
+  else
+    let seen := seen.insert name
+    match dm.get? name with
     | some (.ref otherName) =>
-      resolveSlice dm wm otherName hi lo (fuel - 1)
+      resolveSlice dm wm otherName hi lo seen
     | some (.slice innerExpr innerHi innerLo) =>
       let newHi := innerLo + hi
       let newLo := innerLo + lo
       if newHi ≤ innerHi then
         match innerExpr with
         | .ref innerName =>
-          resolveSlice dm wm innerName newHi newLo (fuel - 1)
+          resolveSlice dm wm innerName newHi newLo seen
         | _ => .slice innerExpr newHi newLo
       else .slice (.ref name) hi lo
     | some (.concat args) =>
@@ -121,7 +132,7 @@ partial def resolveSlice (dm : DefMap) (wm : WidthMap)
       else match resolveSliceOfConcat args widths hi lo with
         | some (.ref resolvedName) => .ref resolvedName
         | some (.slice (.ref innerName) innerHi innerLo) =>
-          resolveSlice dm wm innerName innerHi innerLo (fuel - 1)
+          resolveSlice dm wm innerName innerHi innerLo seen
         | some other => other
         | none => .slice (.ref name) hi lo
     | _ => .slice (.ref name) hi lo
@@ -230,7 +241,7 @@ def foldConstants : Expr → Expr
     and propagating constant-assigned wires. -/
 partial def optimizeExpr (dm : DefMap) (wm : WidthMap) : Expr → Expr
   | .ref name => .ref name  -- Note: constant propagation deferred (needs use-count guard)
-  | .slice (.ref name) hi lo => foldConstants (resolveSlice dm wm name hi lo 500)
+  | .slice (.ref name) hi lo => foldConstants (resolveSlice dm wm name hi lo)
   | .slice e hi lo => foldConstants (.slice (optimizeExpr dm wm e) hi lo)
   | .sliceDim e hi lo => .sliceDim (optimizeExpr dm wm e) hi lo
   | .op op args => foldConstants (.op op (args.map (optimizeExpr dm wm ·)))
@@ -311,6 +322,14 @@ def optimizeStmt (dm : DefMap) (wm : WidthMap) : Stmt → Stmt
 
 /-- Recursively substitute inlinable references with their defining expressions.
 
+    There is no fuel: the recursion follows `.ref` edges between wires of the
+    `inlinable` set only, and `planInlining` guarantees that this set is
+    acyclic and at most `maxInlineDepth` levels deep, so the recursion
+    terminates and every inlinable reference is replaced by its (fully
+    substituted) definition.  Callers must pass a set produced by
+    `planInlining`; on an arbitrary set a combinational cycle would not
+    terminate.
+
     `widthOfWire` is the substituted wire's DECLARED width, and it is load-
     bearing: CSim emits expressions unmasked and re-masks only at named-wire
     assignment boundaries (`self->w = (expr) & 0x7ULL`).  A wire is therefore
@@ -323,14 +342,12 @@ def optimizeStmt (dm : DefMap) (wm : WidthMap) : Stmt → Stmt
     width is not exactly 32 or 64 is re-wrapped in an explicit
     `& (2^w − 1)`, which every backend renders inline and constant-folds. -/
 partial def substituteExpr (dm : DefMap) (inlinable : HashMap String Bool)
-    (widthOfWire : String → Nat)
-    (fuel : Nat) : Expr → Expr
+    (widthOfWire : String → Nat) : Expr → Expr
   | .ref name =>
-    if fuel == 0 then .ref name
-    else if inlinable.getD name false then
+    if inlinable.getD name false then
       match dm.get? name with
       | some defExpr =>
-        let e' := substituteExpr dm inlinable widthOfWire (fuel - 1) defExpr
+        let e' := substituteExpr dm inlinable widthOfWire defExpr
         let w := widthOfWire name
         let needsMask :=
           w != 32 && w != 64 && w != 0 &&
@@ -347,12 +364,85 @@ partial def substituteExpr (dm : DefMap) (inlinable : HashMap String Bool)
       | none => .ref name
     else .ref name
   | .const v w => .const v w
-  | .slice e hi lo => .slice (substituteExpr dm inlinable widthOfWire fuel e) hi lo
-  | .sliceDim e hi lo => .sliceDim (substituteExpr dm inlinable widthOfWire fuel e) hi lo
-  | .concat args => .concat (args.map (substituteExpr dm inlinable widthOfWire fuel ·))
-  | .op op args => .op op (args.map (substituteExpr dm inlinable widthOfWire fuel ·))
+  | .slice e hi lo => .slice (substituteExpr dm inlinable widthOfWire e) hi lo
+  | .sliceDim e hi lo => .sliceDim (substituteExpr dm inlinable widthOfWire e) hi lo
+  | .concat args => .concat (args.map (substituteExpr dm inlinable widthOfWire ·))
+  | .op op args => .op op (args.map (substituteExpr dm inlinable widthOfWire ·))
   | .index arr idx =>
-    .index (substituteExpr dm inlinable widthOfWire fuel arr) (substituteExpr dm inlinable widthOfWire fuel idx)
+    .index (substituteExpr dm inlinable widthOfWire arr) (substituteExpr dm inlinable widthOfWire idx)
+
+/-- Transitive closure of `next` from `seeds`.  Worklist with a visited set:
+    every name is expanded at most once, so the walk terminates on any input
+    and needs no step budget.  (It used to carry a `fuel` bound that had to
+    be re-derived whenever a new kind of edge was added, and a bound that
+    was too small silently truncated the result — pruning live registers.) -/
+partial def reachClosure (next : String → List String) (seeds : List String)
+    : HashMap String Bool :=
+  let rec go (work : List String) (seen : HashMap String Bool) : HashMap String Bool :=
+    match work with
+    | [] => seen
+    | w :: rest =>
+      if seen.contains w then go rest seen
+      else go (next w ++ rest) (seen.insert w true)
+  go seeds {}
+
+/-- Policy: how many levels of single-use wires may be folded into one
+    expression.  Deeper nests make backend expressions (and the host C
+    compiler's parser) blow up.  This is a size POLICY, not a correctness
+    mechanism: a wire beyond the limit is simply not inlined (see
+    `planInlining`), so its definition and every reference to it survive. -/
+def maxInlineDepth : Nat := 100
+
+/-- Decide which of the `candidates` (single-use wires) are inlined.
+
+    A wire is accepted when (1) its definition only reaches other candidates
+    through accepted ones, i.e. there is no combinational cycle through it,
+    and (2) the substitution depth it creates, `1 + max depth of accepted
+    candidate children`, is at most `maxDepth`.  Rejected wires keep their
+    assign; their parents treat them as plain references.
+
+    Candidates are processed children-first (Kahn's algorithm on the forest
+    given by "the unique use of a single-use wire"), memoising each wire's
+    depth, so the pass is linear and iterative (no recursion depth problem on
+    chains tens of thousands long).  Wires on a cycle never become ready and
+    are left out — the cycle is refused, not unrolled.
+
+    Result invariant: the accepted set is acyclic with depth ≤ `maxDepth`, so
+    `substituteExpr` over it terminates and fully substitutes every accepted
+    wire. -/
+def planInlining (dm : DefMap) (candidates : HashMap String Bool)
+    (maxDepth : Nat := maxInlineDepth) : HashMap String Bool :=
+  Id.run do
+    let mut pending : HashMap String Nat := {}
+    let mut parent : HashMap String String := {}
+    let mut ready : List String := []
+    for (w, _) in candidates.toList do
+      let kids := (match dm.get? w with
+        | some e => collectExprRefs e
+        | none => []).filter (fun k => candidates.contains k)
+      pending := pending.insert w kids.length
+      for k in kids do
+        parent := parent.insert k w
+      if kids.isEmpty then ready := w :: ready
+    let mut maxChild : HashMap String Nat := {}
+    let mut accepted : HashMap String Bool := {}
+    while !ready.isEmpty do
+      match ready with
+      | [] => pure ()
+      | w :: rest =>
+        ready := rest
+        let level := maxChild.getD w 0 + 1
+        let eff := if level ≤ maxDepth then 1 else 0
+        let effLevel := if eff == 1 then level else 0
+        if eff == 1 then accepted := accepted.insert w true
+        match parent.get? w with
+        | some p =>
+          maxChild := maxChild.insert p (max (maxChild.getD p 0) effLevel)
+          let n := pending.getD p 1 - 1
+          pending := pending.insert p n
+          if n == 0 then ready := p :: ready
+        | none => pure ()
+    return accepted
 
 /-- Inline single-use wires: replace references with their defining expressions
     and remove the now-dead assign statements. -/
@@ -413,36 +503,14 @@ def inlineSingleUseWires (m : Module) (body : List Stmt)
       | .memory _ _ _ _ wa wd we ra _ _ .. =>
         acc ++ [wa, wd, we, ra].flatMap collectExprRefs
       | _ => acc) []
-    let rec grow (work : List String) (seen : HashMap String Bool) (fuel : Nat)
-        : HashMap String Bool :=
-      match fuel, work with
-      | 0, _ => seen
-      | _, [] => seen
-      | fuel + 1, w :: rest =>
-        if seen.contains w then grow rest seen fuel
-        else
-          let seen := seen.insert w true
-          let next := (assignDefs.get? w |>.map collectExprRefs).getD []
-          grow (next ++ rest) seen fuel
-    -- Fuel must cover every possible worklist POP.  A wire is pushed at
-    -- most once per REFERENCE to it (revisits pop without pushing), so
-    -- the exact bound is seeds + the total ref count across all assign
-    -- rhss.  The old `body.length * 8` heuristic underestimates modules
-    -- whose expressions are much wider than they are numerous (XiangShan
-    -- RenameTable: deep per-register mux chains) — the walk then stopped
-    -- early and silently under-protected the memory cone.
-    let totalRefs := body.foldl (fun acc stmt =>
-      match stmt with
-      | .assign _ rhs => acc + (collectExprRefs rhs).length
-      | _ => acc) 0
-    grow seeds {} (seeds.length + totalRefs + 64)
+    reachClosure (fun w => (assignDefs.get? w |>.map collectExprRefs).getD []) seeds
 
   -- Width map (name → bit width) from the module's ports and wires.
   let widthOf := (m.inputs ++ m.outputs ++ m.wires).foldl
     (fun s (p : Port) => s.insert p.name p.ty.bitWidth) ({} : HashMap String Nat)
 
-  -- Build inlinable set: used exactly once, not output/register/memory-read/named
-  let inlinable := body.foldl (fun s stmt =>
+  -- Build candidate set: used exactly once, not output/register/memory-read/named
+  let candidates := body.foldl (fun s stmt =>
     match stmt with
     | .assign lhs rhs =>
       -- Never inline a WIDE (>64-bit) `concat` wire.  The CSim/Verilog
@@ -494,33 +562,34 @@ def inlineSingleUseWires (m : Module) (body : List Stmt)
     | _ => s
   ) ({} : HashMap String Bool)
 
+  -- Accept the candidates that can be inlined completely (acyclic, depth
+  -- within policy); everything else keeps its assign.
+  let inlinable := planInlining dm candidates
+
   -- Substitute in all statements
   let inlinedBody := body.map fun stmt =>
     match stmt with
     | .assign lhs rhs =>
-      .assign lhs (substituteExpr dm inlinable widthOfWire 100 rhs)
+      .assign lhs (substituteExpr dm inlinable widthOfWire rhs)
     | .register output clock reset input initValue =>
-      .register output clock reset (substituteExpr dm inlinable widthOfWire 100 input) initValue
+      .register output clock reset (substituteExpr dm inlinable widthOfWire input) initValue
     | .memory name aw dw clk wa wd we ra rd cr ew er =>
       .memory name aw dw clk
-        (substituteExpr dm inlinable widthOfWire 100 wa) (substituteExpr dm inlinable widthOfWire 100 wd)
-        (substituteExpr dm inlinable widthOfWire 100 we) (substituteExpr dm inlinable widthOfWire 100 ra) rd cr
+        (substituteExpr dm inlinable widthOfWire wa) (substituteExpr dm inlinable widthOfWire wd)
+        (substituteExpr dm inlinable widthOfWire we) (substituteExpr dm inlinable widthOfWire ra) rd cr
         (ew.map fun (a, d, e) =>
-          (substituteExpr dm inlinable widthOfWire 100 a,
-           substituteExpr dm inlinable widthOfWire 100 d,
-           substituteExpr dm inlinable widthOfWire 100 e))
-        (er.map fun (a, r) => (substituteExpr dm inlinable widthOfWire 100 a, r))
+          (substituteExpr dm inlinable widthOfWire a,
+           substituteExpr dm inlinable widthOfWire d,
+           substituteExpr dm inlinable widthOfWire e))
+        (er.map fun (a, r) => (substituteExpr dm inlinable widthOfWire a, r))
     | .inst modName instName conns =>
-      .inst modName instName (conns.map fun (p, e) => (p, substituteExpr dm inlinable widthOfWire 100 e))
+      .inst modName instName (conns.map fun (p, e) => (p, substituteExpr dm inlinable widthOfWire e))
 
-  -- Remove inlined assignments — but only those no longer referenced.
-  -- `substituteExpr` stops at its depth limit (100) and leaves `.ref name`
-  -- there, also for an inlinable `name`; removing that name's assign would
-  -- leave a dangling reference, and the cone behind it would then be pruned
-  -- as dead (a 127-deep single-use XOR chain lost 1792 live registers;
-  -- Tests/Compiler/OptInlineDepthTest.lean).  The references are collected
-  -- over the whole substituted body, a superset of what the kept statements
-  -- read, so no kept statement can lose a definition.
+  -- Remove inlined assignments.  `planInlining` accepted only wires that
+  -- `substituteExpr` replaces completely, so no reference to an accepted
+  -- wire survives; `stillReferenced` is kept as a structural safety net
+  -- (a surviving reference keeps its definition rather than dangling) and is
+  -- asserted never to fire by the well-formedness checks in the tests.
   let stillReferenced := inlinedBody.foldl (fun (acc : HashMap String Bool) (stmt : Stmt) =>
     let es : List Expr := match stmt with
       | .assign _ rhs => [rhs]
@@ -1052,41 +1121,11 @@ def optimizeModule (m : Module)
           acc ++ [wa, wd, we, ra].flatMap collectExprRefs
         | .inst _ _ conns => acc ++ conns.flatMap (fun (_, e) => collectExprRefs e)
         | _ => acc) []
-    let rec grow (worklist : List String) (live : HashMap String Bool)
-        (fuel : Nat) : HashMap String Bool :=
-      match fuel, worklist with
-      | 0, _ => live
-      | _, [] => live
-      | fuel + 1, w :: rest =>
-        if live.contains w then grow rest live fuel
-        else
-          let live := live.insert w true
-          let next :=
-            (assignDefs.get? w |>.map collectExprRefs |>.getD []) ++
-            (regInputs.get? w |>.map collectExprRefs |>.getD []) ++
-            (regResets.get? w |>.map ([·]) |>.getD []) ++
-            (regClocks.get? w |>.map ([·]) |>.getD [])
-          grow (next ++ rest) live fuel
-    -- Fuel: every pop is either a revisit (pushed once per reference) or
-    -- a fresh wire (pushes its def's refs).  Bound fuel by seeds + the
-    -- TOTAL ref count across assign rhss, register inputs and register
-    -- resets — the old `finalBody.length * 8` heuristic ran out on
-    -- XiangShan's RenameTable (few statements, enormous mux expressions)
-    -- and the truncated liveSet silently pruned LIVE registers
-    -- (spec_table_0..2), which Phase 5 then cascaded into dropped concat
-    -- operands.  The `allOutputsDriven` fail-safe cannot catch this:
-    -- outputs stay driven by the surviving assigns.
-    let totalRefs := finalBody.foldl (fun acc stmt =>
-      match stmt with
-      | .assign _ rhs => acc + (collectExprRefs rhs).length
-      -- +2: each register can push its reset AND its clock name.
-      -- Adding regClocks without raising this exhausted the fuel and the
-      -- truncated liveSet pruned LIVE registers again (DelayReg's whole
-      -- r_3_* pipeline stage) — the exact failure mode this comment
-      -- already warns about.
-      | .register _ _ _ input _ => acc + (collectExprRefs input).length + 2
-      | _ => acc) 0
-    let liveSet := grow seeds {} (seeds.length + totalRefs + 64)
+    let liveSet := reachClosure (fun w =>
+        (assignDefs.get? w |>.map collectExprRefs |>.getD []) ++
+        (regInputs.get? w |>.map collectExprRefs |>.getD []) ++
+        (regResets.get? w |>.map ([·]) |>.getD []) ++
+        (regClocks.get? w |>.map ([·]) |>.getD [])) seeds
     let reachableBody := finalBody.filter fun stmt =>
       match stmt with
       | .register out .. => liveSet.contains out

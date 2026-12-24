@@ -55,13 +55,49 @@ def check (n : Nat) : Bool × String :=
   (regCount == n && dangling.isEmpty,
    s!"n={n}: registers {regCount}/{n}, dangling refs {dangling.length}{if dangling.isEmpty then "" else s!" (e.g. {dangling.head!})"}")
 
+/-- Wires of the optimized module that are still plain assigns (neither
+    output nor register): a chain within the inline limit must leave none. -/
+def leftoverAssigns (m : Module) : Nat :=
+  m.body.filter (fun | .assign l _ => !(m.outputs.any (·.name == l)) | _ => false) |>.length
+
+/-- A dead combinational cycle of single-use wires (`a = ~b`, `b = ~a`, nobody
+    else reads them) next to a live design.  Substitution must terminate and
+    the live logic must survive; the cycle is refused, never unrolled. -/
+def cycleModule : Module :=
+  let w8 := HWType.bitVector 8
+  { name := "cyc"
+    inputs := [⟨"clk", .bit⟩, ⟨"rst", .bit⟩, ⟨"a", w8⟩]
+    outputs := [⟨"out", w8⟩]
+    wires := [⟨"ca", w8⟩, ⟨"cb", w8⟩, ⟨"r", w8⟩]
+    body := [ .register "r" "clk" ("rst", .synchronous) (.op .add [.ref "a", .const 1 8]) 0
+            , .assign "ca" (.op .not [.ref "cb"])
+            , .assign "cb" (.op .not [.ref "ca"])
+            , .assign "out" (.ref "r") ] }
+
 def main : IO UInt32 := do
-  IO.println "=== optimizeModule: single-use chains deeper than the inliner limit ==="
+  IO.println "=== optimizeModule: single-use chains around/beyond the inliner limit ==="
   let mut ok := true
-  for n in [50, 130, 300] do
+  -- 99/100 fit the policy depth, 101/102 cross it; 192 and 5000 are far beyond
+  for n in [50, 99, 100, 101, 102, 130, 192, 300, 5000] do
     let (good, msg) := check n
     IO.println s!"  {if good then "✓" else "✗"} {msg}"
     ok := ok && good
+  -- chains within the limit fold completely: no intermediate assign is left
+  for n in [50, 99] do
+    let left := leftoverAssigns (optimizeModule (chainModule n))
+    let good := left == 0
+    IO.println s!"  {if good then "✓" else "✗"} n={n}: leftover intermediate assigns {left} (want 0)"
+    ok := ok && good
+  -- the policy bound is structural: a chain of n wires needs about n/limit kept wires
+  let left5000 := leftoverAssigns (optimizeModule (chainModule 5000))
+  let good5000 := left5000 ≤ 5000 / maxInlineDepth + 2
+  IO.println s!"  {if good5000 then "✓" else "✗"} n=5000: kept wires {left5000} (≤ {5000 / maxInlineDepth + 2})"
+  ok := ok && good5000
+  -- cycle: terminates, live logic stays
+  let mc := optimizeModule cycleModule
+  let regs := mc.body.filter (fun | .register .. => true | _ => false) |>.length
+  IO.println s!"  {if regs == 1 then "✓" else "✗"} dead cycle refused, terminates, register kept ({regs})"
+  ok := ok && regs == 1
   IO.println (if ok then "ALL PASS" else "FAIL")
   return (if ok then 0 else 1)
 
