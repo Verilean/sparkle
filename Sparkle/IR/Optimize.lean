@@ -968,15 +968,25 @@ def cseAndMergeInstances (m : Module) (body0 : List Stmt)
 
 
 /-- Optimize a module: strip zero-bit shapes, eliminate concat/slice
-    chains, then remove dead code. -/
-def optimizeModule (m : Module)
-    (observableWires : Option (List String) := none) : Module :=
-  if m.isPrimitive then m
+    chains, then remove dead code.
+
+    `optimizeModuleM` is the single implementation.  After every phase it
+    calls `hook phaseName moduleSoFar`, which lets a caller check an
+    invariant on each intermediate module (see `Sparkle.IR.Audit`: IR
+    well-formedness after every pass) and abort in its own monad.  The plain
+    `optimizeModule` runs it in `Id` with a no-op hook.  Intermediate modules
+    that carry the phase's body but not a refreshed wire list reuse the wire
+    list of the previous phase. -/
+def optimizeModuleM {M : Type → Type} [Monad M] (hook : String → Module → M Unit)
+    (m : Module) (observableWires : Option (List String) := none) : M Module := do
+  if m.isPrimitive then return m
   else
+    hook "input" m
     -- Phase -1: strip 0-bit wires and the constants/slices/concats that
     -- only existed to carry them.  Must run before the other passes so
     -- they don't get a chance to canonicalise the broken shapes.
     let m := eliminateZeroBits m
+    hook "eliminateZeroBits" m
     let wm := buildWidthMap m
     -- Collect wires directly referenced by register inputs (before any optimization).
     -- These must not be inlined away, because CppSim's evalTick generates
@@ -992,6 +1002,7 @@ def optimizeModule (m : Module)
     -- Only propagate constants and aliases to wires that are NOT register outputs.
     -- Register outputs change every cycle and must not be treated as constants.
     let constPropBody := propagateConstants m.body
+    hook "propagateConstants" { m with body := constPropBody }
 
     -- Phase 0.5: Remove duplicate and identity assigns.
     -- SSA lowering can produce identical assigns from case/if branches,
@@ -1023,6 +1034,7 @@ def optimizeModule (m : Module)
             result := result ++ [s]
         | _ => result := result ++ [s]
       result
+    hook "dedupAssigns" { m with body := dedupBody }
 
     -- Phase 0.6: cross-wire CSE + duplicate instance merge (Issue
     -- #107 — the elaborator's per-register-leaf re-walks duplicate
@@ -1036,6 +1048,7 @@ def optimizeModule (m : Module)
        -- Match Phase 3 (see the note there): observability is opt-in.
        | none => false)
     let cseBody := cseAndMergeInstances m dedupBody protectedWire
+    hook "cseAndMergeInstances" { m with body := cseBody }
     -- Rebuild the def-map: CSE renamed references, and Phase 1's
     -- slice-of-concat resolution must not chase stale entries that
     -- mention dropped wires.
@@ -1043,6 +1056,7 @@ def optimizeModule (m : Module)
 
     -- Phase 1: Replace slice-of-concat with direct references
     let optimizedBody := cseBody.map (optimizeStmt dm wm)
+    hook "resolveSlices" { m with body := optimizedBody }
 
     -- Phase 2: Dead code elimination.  Observable wires (read BY NAME at
     -- runtime through `JIT.resolveWires`, e.g. `_gen_done`,
@@ -1072,9 +1086,11 @@ def optimizeModule (m : Module)
         stmtDefined.contains w.name
 
     let m2 := { m with body := prunedBody, wires := prunedWires }
+    hook "deadCode" m2
 
     -- Phase 3: Single-use wire inlining
     let (inlinedBody, inlinedWires) := inlineSingleUseWires m2 m2.body observableWires registerInputWires
+    hook "inlineSingleUseWires" { m with body := inlinedBody, wires := inlinedWires }
 
     -- Phase 4: Dead code elimination (again, to catch newly-dead wires)
     let useCounts2 := countAllUses inlinedBody
@@ -1145,8 +1161,8 @@ def optimizeModule (m : Module)
       finalBody.foldl (fun acc stmt =>
         match stmt with
         -- memory writes and instance ports are observable side effects
-        | .memory _ _ _ _ wa wd we ra _ _ .. =>
-          acc ++ [wa, wd, we, ra].flatMap collectExprRefs
+        | .memory _ _ _ clk wa wd we ra _ _ .. =>
+          acc ++ clk :: [wa, wd, we, ra].flatMap collectExprRefs
         | .inst _ _ conns => acc ++ conns.flatMap (fun (_, e) => collectExprRefs e)
         | _ => acc) []
     let liveSet := reachClosure (fun w =>
@@ -1154,9 +1170,14 @@ def optimizeModule (m : Module)
         (regInputs.get? w |>.map collectExprRefs |>.getD []) ++
         (regResets.get? w |>.map ([·]) |>.getD []) ++
         (regClocks.get? w |>.map ([·]) |>.getD [])) seeds
+    -- Prune assigns together with the registers: the wire list is cut to the
+    -- live set just below, so an assign left behind would name an undeclared
+    -- wire (its only reader was a dead register).  An assign whose lhs is not
+    -- live is read by nothing live and is not an output/observable.
     let reachableBody := finalBody.filter fun stmt =>
       match stmt with
       | .register out .. => liveSet.contains out
+      | .assign lhs _ => liveSet.contains lhs || keepName lhs
       | _ => true
     let reachableWires := finalWires.filter fun w =>
       liveSet.contains w.name || outputSet.contains w.name
@@ -1181,8 +1202,16 @@ def optimizeModule (m : Module)
     -- `slice (.op …) hi lo` if X was an op-defining assign.  Emitting
     -- that to Verilog produces `(a + 1)[7:0]`, which is a syntax
     -- error.  Run the peephole again on the post-inline body.
+    hook "reachability" { m with body := finalBody, wires := finalWires }
     let finalM := { m with body := finalBody, wires := finalWires }
-    eliminateZeroBits finalM
+    let result := eliminateZeroBits finalM
+    hook "eliminateZeroBits(final)" result
+    return result
+
+/-- Optimize a module (no per-phase hook). -/
+def optimizeModule (m : Module)
+    (observableWires : Option (List String) := none) : Module :=
+  Id.run (optimizeModuleM (fun _ _ => pure ()) m observableWires)
 
 /-- Optimize all modules in a design -/
 def optimizeDesign (d : Design)

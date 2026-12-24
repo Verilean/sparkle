@@ -16,6 +16,8 @@ import Sparkle.Backend.CSim
 import Sparkle.Backend.CudaSim
 import Sparkle.Backend.CudaIntra
 import Sparkle.IR.Optimize
+import Sparkle.IR.Audit
+import Sparkle.IR.DumpHook
 import Sparkle.IR.Semantics
 import Sparkle.IR.ZeroWidth
 import Sparkle.IR.RegDedup
@@ -77,6 +79,17 @@ structure CompilerState where
   -- pointer identity.  Switching to `ExprStructMap` collapses
   -- those duplicates onto the same wire.
   exprCache : Option (IO.Ref (Lean.ExprStructMap String)) := none
+
+/-- Optional per-design audit and dump (environment-variable driven; both are
+    no-ops when their variable is unset).  `SPARKLE_IR_AUDIT=1` re-checks IR
+    well-formedness after every optimizer phase and compares optimized with
+    unoptimized behaviour by simulation (`Sparkle.IR.Audit`); a violation
+    aborts the command.  `SPARKLE_IR_DUMP_DIR=dir` writes the optimized
+    SystemVerilog of every module (`Sparkle.IR.DumpHook`). -/
+def auditOptimized {m : Type → Type} [Monad m] [MonadLiftT IO m]
+    (d : Sparkle.IR.AST.Design) (observableWires : Option (List String)) : m Unit := do
+  liftM (m := IO) (Sparkle.IR.Audit.auditDesignIfEnabled d observableWires)
+  liftM (m := IO) (Sparkle.IR.DumpHook.dumpDesignIfEnabled d observableWires)
 
 /-- Compiler monad: combines CircuitM builder with MetaM -/
 abbrev CompilerM := ReaderT CompilerState (StateT CircuitState MetaM)
@@ -4695,6 +4708,7 @@ elab "#synthesizeVerilog" id:ident : command => do
     -- without this we'd output `assign x = 0'd0;`, an invalid
     -- 0-width SystemVerilog literal that yosys/iverilog reject.
     let optimized := Sparkle.IR.Optimize.optimizeModule module
+    auditOptimized { topModule := module.name, modules := [module] } none
     let verilog := toVerilog optimized
     -- NB: `IO.println`, not `logInfo`.  This command's primary role
     -- is CLI / `lake build` smoke-testing — the synthesis check is
@@ -4750,6 +4764,7 @@ elab "#showVerilog" id:ident : command => do
     runModuleDRC module
     -- Optimize before emission — same rationale as #synthesizeVerilog.
     let optimized := Sparkle.IR.Optimize.optimizeModule module
+    auditOptimized { topModule := module.name, modules := [module] } none
     let src := toVerilog optimized
     let escSrc := src
       |>.replace "&" "&amp;"
@@ -4835,6 +4850,7 @@ elab "#writeCppSimDesign" id:ident str:str : command => do
     let design ← synthesizeHierarchical declName
     runDesignDRC design
     let optimized := Sparkle.IR.Optimize.optimizeDesign design
+    auditOptimized design none
     let cSrc := Sparkle.Backend.CSim.toCDesign optimized
     let path := str.getString
     if let some dir := (System.FilePath.mk path).parent then
@@ -4867,6 +4883,7 @@ elab_rules : command
       -- CSim has a fixed ABI.  Optimize only after every symbolic dimension
       -- has become concrete because the optimizer itself queries bit widths.
       let optimized := Sparkle.IR.Optimize.optimizeDesign concrete
+      auditOptimized concrete none
       let cSrc := Sparkle.Backend.CSim.toCDesign optimized
       let outputPath := path.getString
       if let some dir := (System.FilePath.mk outputPath).parent then
@@ -4885,6 +4902,7 @@ elab "#writeCudaDesign" id:ident str:str : command => do
     let design ← synthesizeHierarchical declName
     runDesignDRC design
     let optimized := Sparkle.IR.Optimize.optimizeDesign design
+    auditOptimized design none
     let cu := Sparkle.Backend.CudaSim.toCudaSimDesign optimized
     let path := str.getString
     if let some dir := (System.FilePath.mk path).parent then
@@ -4918,6 +4936,7 @@ elab_rules : command
         | .ok specialized => pure specialized
         | .error message => throwError message
       let optimized := Sparkle.IR.Optimize.optimizeDesign concrete
+      auditOptimized concrete none
       let cu := Sparkle.Backend.CudaSim.toCudaSimDesign optimized
       let outputPath := path.getString
       if let some dir := (System.FilePath.mk outputPath).parent then
@@ -4938,6 +4957,7 @@ elab "#writeCudaIntraDesign" id:ident str:str : command => do
     let design ← synthesizeHierarchical declName
     runDesignDRC design
     let optimized := Sparkle.IR.Optimize.optimizeDesign design
+    auditOptimized design none
     match Sparkle.Backend.CudaIntra.toCudaIntraDesign optimized with
     | .error e => throwError "CUDA intra backend: {e}"
     | .ok cu =>
@@ -4972,11 +4992,13 @@ private def writeDesignCore (declName : Name) (svPath cppPath : String)
   IO.println s!"Written {design.modules.length} modules to {svPath}"
   -- CSim (optimized, no observableWires — keep all _gen_ as members for header)
   let optimized := Sparkle.IR.Optimize.optimizeDesign design
+  auditOptimized design none
   let cSrc := Sparkle.Backend.CSim.toCDesign optimized
   IO.FS.writeFile cppPath cSrc
   IO.println s!"Written C simulation ({optimized.modules.length} modules) to {cppPath}"
   -- JIT wrapper (optimized with observableWires — demote non-observable to locals)
   let jitOptimized := Sparkle.IR.Optimize.optimizeDesign design observableWires
+  auditOptimized design observableWires
   let jitC := Sparkle.Backend.CSim.toCJIT jitOptimized observableWires
   let jitPath :=
     (cppPath.replace "_cppsim.h" "_jit.c").replace "_jit.c" "_jit.c"
@@ -5031,6 +5053,7 @@ elab "#sim" id:ident : command => do
   let (ns, jitPath, svPath, topName, userInputs, outputs) ← Lean.Elab.Command.liftTermElabM do
     let design ← synthesizeHierarchical declName
     let optimized := Sparkle.IR.Optimize.optimizeDesign design
+    auditOptimized design none
     let jitC := Sparkle.Backend.CSim.toCJIT optimized
     let verilog := Sparkle.Backend.Verilog.toVerilogDesign optimized
     let ns := simLeanIdent (toString declName.components.getLast!)

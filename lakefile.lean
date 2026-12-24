@@ -90,6 +90,7 @@ def sparkleModuleDeps : Array String := #[
     "-l:sparkle_Sparkle_Display.so",
     "-l:sparkle_Sparkle_Display_Synthesise.so",
     "-l:sparkle_Sparkle_IR_AST.so",
+    "-l:sparkle_Sparkle_IR_Audit.so",
     "-l:sparkle_Sparkle_IR_Builder.so",
     "-l:sparkle_Sparkle_IR_Optimize.so",
     "-l:sparkle_Sparkle_IR_ReorderInvariance.so",
@@ -2487,3 +2488,8 @@ lean_exe «opt-inline-depth-test» where
 lean_exe «let-cache-collision-test» where
   root := `Tests.Drivers.LetCacheCollisionTestMain
   supportInterpreter := true
+
+-- Randomized soundness of optimizeModule: seeded random IR modules, IR
+-- well-formedness after every phase, optimized-vs-unoptimized simulation.
+lean_exe «opt-fuzz-test» where
+  root := `Tests.Drivers.OptFuzzTestMain
