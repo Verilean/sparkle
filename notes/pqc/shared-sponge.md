@@ -1,6 +1,6 @@
 # Shared sponge: port protocol, arbiter, and what was measured (stage C)
 
-Status: candidate, not approved. The default files (`SignerTopHW`, `DigestHW`, `ForsSignHW`, ...) are unchanged and
+Status: candidate, not approved. Revision 2 (section 10): ALL seven sponges of the signer top are on the one narrow shared sponge. The default files (`SignerTopHW`, `DigestHW`, `ForsSignHW`, ...) are unchanged and
 byte-identical to the generators' default output. Everything here is behind generator options.
 "Measured" means a run in this job; "estimate" means arithmetic.
 
@@ -67,11 +67,12 @@ cycles, first byte 1 cycle later than the private sponge, 1 cycle on the last by
   (`SpongeHWNarrow`) from the arbiter registers, builds `respD` / `respF`, and assigns the arbiter registers after the
   units. The other units (layers, keygen) keep their private baseline sponge in this first revision.
 
-## 4. Scope of this revision
+## 4. Scope
 
-Clients converted: DigestHW and ForsSignHW (the two units the inventory names first). The other five sponges (keygen
-and the four of the layer) are still private baseline sponges. So this revision is a **partial** sharing: one narrow
-shared sponge for two units plus five private baseline sponges. The full sharing is NOT done (section 9 has the plan).
+Revision 1 converted DigestHW and ForsSignHW (partial sharing: one narrow shared sponge for two units, five private
+baseline sponges). Revision 2 (this job, section 10) converts the other five: KeygenHW, WotsEncodeHW, WotsSignHW, WotsHW
+(the three units inside the layer) and the layer's own node-hash sponge, so the signer top has ONE sponge for all seven
+clients (`gen_signer_top_hw.py --shared-all`).
 
 One finding that changed the arbiter (measured, JIT): `ForsSignHW` keeps `inValid` high after the byte it flagged
 `inLast` (the private sponge stops it by dropping `inReady` while it pads). A first arbiter that only buffered one byte
@@ -107,13 +108,9 @@ gen_port_unit_test.py); every original check, including its negative controls an
 The difference is mostly the narrow core (+76 cycles per permutation, sponge-narrow.md), not the handshake: the
 handshake costs about 2 cycles per request in the arbiter test.
 
-One number I did not explain: the committed (private) `DigestHW` unit test gives 225,632 cycles for the official vector
-(877 tries, 257 per try) and the port-form digest on the NARROW sponge gives exactly the same 225,632, while a scratch run
-of the port-form digest on the BASELINE sponge (not committed) gave 158,904 (181 per try; 181 is what the baseline core
-predicts for 120 input bytes, 62 + 119). The expected narrow penalty of 76 cycles per try is visible in the port-form pair
-(181 vs 257), but not between the committed private unit and the narrow port form. I did not find out why the private
-unit measures 257. The checks of the digest unit test that I read are on bytes and try counts, and all pass in both forms,
-so the function result is not in doubt; the cycle figure is. Treat the digest cycle numbers as unexplained.
+The digest cycle question of revision 1 is answered in section 10.3: it was a test-infrastructure artifact (two tests
+with the same `#sim` name), not a property of the design. The private DigestHW unit test measures 156,270 cycles for the
+official vector (877 tries, 178 per try); revision 1's "225,632" for the private unit was the narrow port form's file.
 
 ## 6. What the arbiter's proof says (Lean, kernel-checked)
 
@@ -133,6 +130,17 @@ so the function result is not in doubt; the cycle figure is. Treat the digest cy
   `Arb.waiting_silent` (a client without the grant sees none of them, however long it waits).
 - `#print axioms` (recorded by the build in the same file): `transparency` and `buffer_inv` and `window` depend on
   `propext`, `Quot.sound`; `inv` and `excl_rdy` on `propext` only. No `sorryAx`, no `Classical.choice`.
+
+N clients (revision 2): `transparency` was already stated for any owner width `w` and any family of clients (the clients are
+functions of the index), so it was never 2- or 3-client specific. What the Spec left abstract is the select `sel`. Added
+in `SpArbiter.lean`: `prioAux` (the generated fixed-priority mux chain over clients `0 .. n-1`: the lowest requesting client,
+else the last), `prioAux_bounds`, `prioAux_req` (the chain returns a requesting client if any client in range requests),
+`prioAux_min` (no lower-numbered client requests), and `transparency_N`: for the `n`-client instance (owner register `w` bits,
+`n <= 2^w`, no request from an index `>= n`, `sel = prioAux ...`), at a grant the selected client requests, no
+lower-numbered client requests, and the transparency statement holds for it. The top of revision 2 is the instance `n = 7`,
+`w = 3` (clients K, D, F, E, S, P, L). `#print axioms`: `transparency_N`, `prioAux_req`, `prioAux_min` depend on `propext`
+and `Quot.sound` only; no `sorry`. The `hsel` hypothesis (the select is the chain) and `Spec` are transcriptions of the
+generated text (same status as before).
 
 `Arb.Spec` is a transcription: its fields are the arbiter's register equations (and the wiring of the sponge's inputs),
 one per register of the generated arbiter (`sp_port_xform.py` `arb_tail`), written over `Signal.val`. **That the
@@ -186,17 +194,168 @@ Not run: the official-profile warm run (about 35 min for the unshared top; the s
 seven bench injections 1 to 7 on the shared top. They are not needed for what this revision claims (the stream equals
 the reference at reduced parameters) and were left for time.
 
-## 9. Plan for the remaining five sponges (not done)
+## 9. The plan of revision 1 for the other five sponges: done in revision 2 (section 10)
 
-1. `--port` for `gen_wots_encode_hw.py`, `gen_wots_sign_hw.py`, `gen_wots_hw.py`, `gen_keygen_hw.py`: the sponge line has
-   the same shape in all four (`let sp := ...spongeHW ARGS (Signal.pure true ...)`), so `sp_port_xform.port_transform`
-   applies unchanged (it asserts the line is found once). `gen_ht_layer_hw.py --port`: the layer instantiates the three
-   units above plus its own sponge; it takes four response sets and returns four request sets (flat signals, names
-   prefixed per client).
-2. `gen_signer_top_hw.py --shared`: `arb_regs`/`arb_head`/`arb_tail` already take any number of clients (owner register
-   width `ceil(log2 n)`); the top passes seven names instead of two. The sponge call stays where it is (before the units).
-3. Re-run the six unit tests as generated port-form tests (`gen_port_unit_test.py` needs the top-function pattern of each
-   test), the arbiter test (extend the scenarios to seven clients), the whole top test (7 to 9 min), the Icarus runs.
-4. Assumption to check per unit before converting: that the unit does not abandon a request between its `start` and the
-   sponge's `done` (the arbiter would keep the grant forever), and whether it keeps `inValid` high after `inLast` (handled).
-5. Then the synthesis of section 7 for the full top, and the placement/routing question.
+What was planned was done as written: `--port` for the four unit generators and the layer (four clients: the three sub-units
+and the layer's own node hash), `--shared-all` for the top (seven clients, owner register 3 bits), generated port-form unit
+tests, the arbiter harness kept at three clients. Check 4 of the plan (units that abandon a request between `start` and
+`done`, units that keep `inValid` high after `inLast`) was done by running every unit's full test in port form (section 10.1);
+no unit hung the arbiter, and the `aEndR` rule of revision 1 covers the late-`inValid` case.
+
+## 10. Revision 2: all seven sponges on one shared narrow sponge (this job)
+
+"Measured" = run in this job. "Estimate" = arithmetic. Generators (defaults reproduce the committed files byte for byte,
+checked): `gen_keygen_hw.py --port`, `gen_wots_hw.py --port`, `gen_wots_sign_hw.py --port`, `gen_wots_encode_hw.py --port`,
+`gen_ht_layer_hw.py --port`, `gen_signer_top_hw.py --shared-all` (module `SignerTopHWSharedAll`), `--shared-all --kept3`
+(module `SignerTopHWSharedAllKept3`, the candidate), `gen_keygen_hw.py --kept3` (the kept memory as three banks).
+
+### 10.1 Tests (all JIT, measured; `kjob lake exe TARGET`; every target also builds)
+
+| target | what | result |
+|---|---|---|
+| `pqc-wots-encode-hw-port-jit-test`, `pqc-wots-hw-port-jit-test`, `pqc-wots-sign-hw-port-jit-test`, `pqc-keygen-hw-port-jit-test`, `pqc-ht-layer-hw-port-jit-test` (and the revision 1 `pqc-digest-hw-port-jit-test`, `pqc-fors-sign-hw-port-jit-test`) | the unit's whole committed test (all checks incl. negative controls), generated (`gen_port_unit_test.py UNIT`): only the top function changes to the unit's port form + the arbiter (1 client; the layer: 4 clients E, S, P, L) + ONE narrow sponge | ALL PASS, 0 failed checks, every pk / signature byte / kept entry equal to the reference |
+| `pqc-signer-top-hw-shared-all-jit-test` | the whole-signature top test (37 checks, as the unshared top) with all seven sponges on the shared sponge | ALL PASS: 3,092 bytes equal the reference; cold keygen b = 1 249,186 cycles; first byte 2,350,124, last 2,374,961 cycles (with back-pressure) |
+| `pqc-signer-top-hw-shared-all-kept3-jit-test` | the same top with the keygen kept memory as three banks | ALL PASS, the same cycles (the bank select adds no cycle) |
+| `pqc-kept-banks-jit-test` | direct test of the three banks (`kept_banks.py` text): all 41,392 addresses written and read back in order and in a strided order, the bank edges, a write in bank 1 with reads of banks 0 and 2, and a control that the test pattern separates the banks (24,404 of 24,576 sampled addresses differ from the next bank's) | ALL PASS |
+| `pqc-keygen-hw-kept3-port-jit-test` | the keygen unit test (b = 1, 2, 3, negative controls) on the banked kept memory, port form | ALL PASS |
+
+Control (c) of the keygen test pins the cycle count of a b = 2 run (297,433 for the private baseline-core unit). In port form on
+the narrow core the b = 2 run takes 492,954 cycles (measured by the same test's earlier b = 2 run), so the generator rewrites that one
+constant (`gen_port_unit_test.py`); the pk comparison of that check is unchanged.
+
+The kept3 keygen unit's reduced runs (b <= 3) only touch banks 0 and 2 (the tree at b = 3 is 15 nodes; the surrogates, P, prf and
+root sit above 40,940, i.e. bank 2). Bank 1 is first used by a b >= 9 tree, which no JIT run reaches (b = 9 is about 37 M cycles
+estimated). That is why the bank test exists; the bank-1 use by the real unit (rdIdx map, node writes at `wptr2`) is NOT exercised
+end to end. Estimate of the risk: the read and write paths use the same address slices as the bank test and the keygen's own
+`addr`/`wptr2` registers; the unit test at b = 3 exercises banks 0 and 2 through the same logic.
+
+### 10.2 Cycles, private (baseline core) vs port form on the one narrow sponge (measured, JIT)
+
+| | private | shared narrow, port form | ratio |
+|---|---|---|---|
+| digest, official vector (877 tries) | 156,270 | 225,632 | 1.44 |
+| FORS, 2 trees | 769,013 | 1,149,998 | 1.50 |
+| WOTS public key (`wotsPk`), one leaf | 73,371 | 121,759 | 1.66 |
+| WOTS sign (375 chain steps) | 46,097 | 76,181 | 1.65 |
+| WOTS encode, per attempt | 117 | 196 | 1.68 |
+| keygen b = 1 / 2 / 3 | 150,519 / 297,433 / 591,433 | 249,185 / 492,954 / 980,743 | 1.66 |
+| layer 0 (h = 2) / layer 2 (b = 2) | 355,885 / 52,065 | 589,870 / 84,440 | 1.66 / 1.62 |
+| whole signature, reduced (b = 1, bDig = 14, h = 1, nT = 1): first / last byte | 1,455,824 / 1,480,660 | digest+FORS only shared: 1,646,514 / 1,671,351; all seven shared: 2,350,124 / 2,374,961 | 1.61 first byte |
+
+Per sponge call the cost is +79 cycles: 76 for the narrow core's permutation (101 against 25 cycles, sponge-narrow.md) and 3 for
+the port (buffer register, grant, release). Exact check on the digest: 878 hashes (the seed hash and 877 tries) x 3 = 2,634 =
+158,904 - 156,270, and 878 x 76 = 66,728 = 225,632 - 158,904 (see 10.3). At the profile (official parameters, a b = 10 keygen of about
+123 M baseline-core cycles, estimate from keygen-report.md at 120.1 k cycles per leaf) the keygen alone would be about 1.66 times
+that (estimate). The signer is slower by 1.6 times on the first byte; this is the price of the area.
+
+### 10.3 The unexplained digest cycle number of revision 1: a name collision in the tests
+
+Revision 1 saw 225,632 cycles for the committed private `DigestHW` unit test and for the narrow port form, and 158,904 for the
+port form on the baseline core (a scratch run). Cause (found by renaming): `#sim NAME` writes the JIT C file as
+`.lake/build/gen/sim/NAME_jit.c`, where NAME is the short (unqualified) name of the test's top function, and the test executable
+reads that file at run time. The private test and the generated port test both defined `digTop`, and the build cache
+(seeded from earlier builds) keeps the last file written, so one test ran the other's circuit. The same happened to every unit
+test that has a generated port twin (`wotsHWTop`, `keygenHWTop`, `layTop`, ...): in this job the first private runs of WotsHW and KeygenHW
+printed the port-form cycles (121,759 and 249,185) and the committed keygen control (c) failed on its pinned 297,433.
+Control experiment: a renamed copy of the private digest test gave 156,270 cycles (178 per try), the documented value.
+Fix in this revision: every test now has a unique `#sim` name (private tests got a `Priv` suffix, port tests `Port`, the shared tops
+`Shared`, `SharedAll`, `SharedAllKept3`; a script check found no repeated `#sim` name under `Tests/PQC`). All figures in 10.1
+and 10.2 are from runs after the rename. Consequence for revision 1: its port-form PASS results were obtained under the same hazard;
+they were re-run here after the rename (digest, FORS, the 2-client top: ALL PASS again) and the cycle figures of revision 1 for
+the port forms stand (digest 225,632 and FORS 1,149,998 are the real port-form numbers). A control (`pqc-digest-hw-port-base-jit-test`,
+the port form on the BASELINE-core shared sponge) gives 158,904 cycles, i.e. exactly the private 156,270 plus 3 per hash.
+
+### 10.4 BSRAM
+
+`gen_keygen_hw.py --kept3`: the kept memory (41,392 bytes used) as three 16,384 x 8 banks (bank = address[15:14]; one extra
+2-bit register for the read-side bank and one for the write-side bank) instead of one 65,536 x 8. Measured (yosys 0.55
+`synth_gowin`, section 10.5): BSRAM 47 -> 39 (DPB 42 -> 34; DPX9B 5 unchanged), i.e. -8 as estimated in signer-plan.md section 2
+and keygen-report.md. The target (<= 46) is met with 7 blocks to spare. The value of every kept byte is unchanged (bank test, keygen
+unit test, whole-top test above). The 47th block named in sign-demo.md is gone.
+
+Synthesis finding that cost time: the Signal DSL synthesiser does not accept a register whose next state is a bare `.map` slice
+(`r <~ x.map (fun v => extractLsb' ..)`) when `r` is compared with `===`; the generated text ANDs the slice with a constant
+(`kept_banks.bank_next`), and compares registers, not slices.
+
+### 10.5 Synthesis (yosys 0.55 `synth_gowin`, measured; Verilog of this job's generator output)
+
+Profile top (b = bDig = 10, h = 5, nT = 17 tied), `synth_gowin -top signerProfile` (no `-nowidelut`, as section 7), about 40 s and 0.9 GB:
+
+| | LUT4 (LUT1+2+3+4) | ALU | MUX2 (LUT5..8) | FF | BSRAM | DSP |
+|---|---|---|---|---|---|---|
+| unshared top, 7 baseline sponges (section 7) | 77,607 | 1,071 | 28,499 | 32,503 | 47 | 0 |
+| digest + FORS shared (section 7) | 67,098 | 1,032 | 24,683 | 31,065 | 47 | 0 |
+| all seven shared, 65,536 x 8 kept (`--shared-all`) | 16,148 | 862 | 5,817 | 14,865 | 47 (DPB 42 + DPX9B 5) | 0 |
+| all seven shared + three-bank kept (`--shared-all --kept3`) | 16,046 | 862 | 5,635 | 14,867 | 39 (DPB 34 + DPX9B 5) | 0 |
+| GW2AR-18 | 20,736 | | | 15,552 | 46 | 48 |
+
+(Verilog sha256 prefixes: `0501adbc5f895505` all seven shared; `620ba34952968e97` all seven shared + banks.) The estimate of
+revision 1 was 15-17 k LUT, 14.6 k FF: measured 16.0 k / 14.9 k, inside it. LUT4 77 %, FF 95.6 %, BSRAM 85 %.
+
+Board top (`pqc_sign_top` of the sign-demo branch: rPLL, reset, UART RX/TX, the frame layer `pqc_sign_frame`, wrapping the signer profile),
+`synth_gowin -nowidelut -top pqc_sign_top`, 40 s: LUT4 14,905 (LUT1 56 + LUT2 1,754 + LUT3 10,526 + LUT4 2,569; without wide LUTs the
+MUX2 cells are mapped to LUTs), ALU 966, FF 15,026 (96.6 % of 15,552), BSRAM 39, DSP 0, rPLL 1. The board files come from the
+sign-demo branch: its `pqc_sign_frame.v`, `pqc_sign_top.v`, `pqc_sign.cst`, and the UART blocks generated from that branch's
+`Tests/PQC/PqcBoardVerilog.lean` (the RX with the start-bit re-check; only in that branch). I did NOT merge the sign-demo branch into this
+one: `git merge-tree` shows no textual conflict, but the merge brings 218 commits of other work (and changes `SignerTopHW.lean`
+comments and the UART block); instead the merged tree was checked out into a scratch directory outside the repository for the
+UART generation. The signer profile used is this job's, not the sign-demo branch's (same port list; the frame wires it unchanged).
+
+Place and route (nextpnr, `--device GW2AR-LV18QN88C8/I7 --freq 13.5 --vopt family=GW2A-18C --seed 1`, the clock of the demo top; run once per tool):
+- pinned nextpnr-himbaechel 0.9: no result. The analytical placer printed its first iteration (`type LUT4 ... legal = 463256`
+  against `wirelen solved = 32118`) and then did not progress for 34 minutes of one CPU (stopped by me).
+- nextpnr-himbaechel 0.11.1 (a toolchain change, as the instruction allows: the store path of that version was used directly,
+  not the flake of the bitnet branch): `ERROR: Unable to find legal placement for all cells, design is probably at utilisation limit.`
+  after 9 min 33 s. Reported utilisation: LUT4 16,009 / 20,736 (77 %), ALU 1,104, DFF 15,026 / 15,552 (96 %), BSRAM 39 / 46 (84 %),
+  rPLL 1 / 2.
+- apycula 0.35 / `gowin_pack`: not run (nothing placed). No Fmax, no bitstream, no timing number. **The design does not place on
+  the device**, although the yosys counts are under the device totals.
+
+Hypothesis, NOT verified: the failure is the FF density. The device has 15,552 FFs against 20,736 LUT sites (3 of 4 slices have a
+register); a design at 96 % of the FFs with 77 % of the LUTs is a placement the legaliser cannot close. What I would try next
+(estimates, none done): bring the FF count to about 90 % (13,900, i.e. -1,100 FF) by moving wide shift registers into BSRAM (the
+layer's 800-bit node stack `stkR`, the 320-bit message register, the 256-bit seed and prf copies are candidates; 7 BSRAM blocks are
+free), and by sharing the narrow core's 1,600-bit state registers with nothing else (they are needed); and re-run both nextpnr
+versions with a few seeds.
+
+### 10.6 RTL (Icarus 12.0, measured, reduced parameters b = 1, bDig = 14, h = 1, nT = 1)
+
+Verilog `signerTop` of `SignerTopHWSharedAllKept3` (sha256 `2cec2c645495d5fc...`), `scripts/pqc/rtl_sim/run_signer.sh OUT --sv FILE`
+(cold, no stall pattern; the script now accepts a banked kept memory for cold runs; `--warm` / `--dumpkept` are refused for it), the
+reference stream from `pqc-signer-ref dump`:
+
+| run | result |
+|---|---|
+| normal | `RESULT PASS`: cold stream of 3,092 bytes equal to the reference, 0 mismatches; keygen 249,187 cycles; first valid byte 2,350,125; last 2,365,580 cycles (the JIT run with back-pressure: 2,350,124 / 2,374,961, first byte agrees); 829 s wall |
+| `--mutate` (first expected byte corrupted) | `RESULT FAIL`, 1 mismatch (as it must); 775 s |
+| `--inject 8` (done delayed beyond 200 cycles after the last byte) | `RESULT FAIL`, 1 problem: "timeout ... or done later than 200 cycles after the last byte" (as it must); 776 s |
+
+Not run: the official-profile warm run (it needs the single 65,536-line kept array; the banked top has three arrays, so
+`--warm` is refused; also the shared top is slower per permutation than the 35 minutes of the unshared top) and the bench injections
+1 to 7 on this top.
+
+### 10.7 What is proved and what is not (kernel-checked part: `IP/PQC/Proof/SpArbiter.lean`, section 6)
+
+Proved: the arbiter's transparency for any number of clients (the 7-client top is an instance), the priority select returns the
+lowest requesting client, exclusivity, no byte lost/added/reordered, buffer empty after the response; axioms `propext`,
+`Quot.sound`; no `sorry`. NOT proved: (1) that the generated circuit text satisfies `Spec` / `hsel` (the bridge from the
+generated Lean circuit, now the 7-client `signerTopHWSharedAllKept3` and its units, to the equations; the Verilog is not related to
+the Lean text by a theorem either); (2) liveness (a request is eventually granted and answered; the proof is about requests that
+are granted and answered; in the tests no unit hung, the monitor of the arbiter test found no violation); (3) Keccak/SHAKE correctness
+(`F` is a hypothesis); (4) the units' own functions and the signature (the checks above are tests against the reference, not proofs);
+(5) that the three-bank kept memory is equivalent to the 64 Ki one beyond the bank test and the unit tests (the unit's bank-1
+use is not exercised, 10.1).
+
+### 10.8 Contract
+
+No CPU computes any part of the signature: the shared sponge, the arbiter and all units are generated hardware; the host only loads
+the seed and message and reads the stream, as before. The arbiter adds no software step.
+
+### 10.9 Not done
+
+- Place and route (section 10.5): no placed design, no Fmax, no bitstream. Reducing the FFs and re-running is the next step.
+- The official-profile warm RTL run; the bench injections 1 to 7 on the shared top; a b >= 9 JIT/RTL run exercising bank 1 of the
+  kept memory.
+- The Lean bridge from the generated circuit to `Spec`; liveness.
+- Merging the sign-demo branch into this one (see 10.5).
+- Board flashing: not done, no bitstream.

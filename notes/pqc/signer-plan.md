@@ -501,3 +501,4 @@ Nothing here is a signer fit, speed, 100 ms or board claim; VERIFY-only place-an
 ## 13. Sharing the sponge (stage C, partial)
 
 See notes/pqc/shared-sponge.md: digest and FORS on one shared narrow sponge (JIT 37 checks, Icarus reduced run PASS, Lean transparency theorem of the arbiter, synthesis 67,098 LUT4 / 31,065 FF / 47 BSRAM against 77,607 / 32,503 / 47 unshared); the other five sponges are still private; not a fit.
+Revision 2 (same note, section 10): all seven sponges on the one shared narrow sponge (JIT whole-signature 3,092 bytes equal, Icarus reduced PASS / mutate FAIL), the keygen kept memory as three 16,384 x 8 banks (BSRAM 47 -> 39), yosys 16.0 k LUT4 / 14.9 k FF / 39 BSRAM (measured), place and route failed (nextpnr 0.11.1: no legal placement at 96 % of the FFs; 0.9 did not finish), the 1.6x slower first byte (measured, JIT).
