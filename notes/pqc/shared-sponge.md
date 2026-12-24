@@ -429,3 +429,87 @@ All nine port-form tests ALL PASS on the final generators: digest, fors-sign, wo
 keygen 249,186 cycles, first byte 2,350,124, last byte 2,374,961: the same as before this revision).
 RTL (Icarus 12.0, reduced b = 1, bDig = 14, h = 1, nT = 1, Verilog `signerTop` of `SignerTopHWSharedAllKept3`, sha256 `6d528121bb43...7c44`):
 normal run PASS (3,092 bytes equal, keygen 249,187 cycles, commit 2,350,207, last byte 2,365,662); `--mutate` FAIL as required.
+
+## 12. Revision 4: byte memories for the serial registers; the signer top is placed and routed (this job)
+
+"Measured" = run in this job. "Estimate" = arithmetic. Nothing was written to a board, nothing flashed. The tests use test keys only; no CPU computes any
+part of the signature (the memories are generated hardware, the host only loads seed and message and reads the stream).
+
+### 12.1 What changed (each its own commit, generator flag, default output byte-identical: checked by regenerating every default file and `diff`)
+
+All serial byte-rotating registers that the feeders read at the top byte become byte memories (`Signal.memory`, read-old, one cycle latency; yosys
+maps them to LUT-RAM `RAM16SDP4` and BSRAM: the BSRAM count stays 39 + 5 (34 DPB + 5 DPX9B), the 68 `RAM16SDP4` are new). A shift-register of N bytes
+becomes a ring of N bytes with a pointer; a rotation reads the byte at the pointer and increments it, a shift-in writes at the pointer and increments
+it. The read address is the NEXT pointer of the NEXT consumer, predicted from registers and the sponge's `inReady` input (never from a unit output:
+that would be a combinational loop in the generated text), so the read data is the byte the register would show at the top. Cycle counts are unchanged.
+
+| commit (flag) | what | FF removed (estimate: the register widths) |
+|---|---|---|
+| `gen_signer_top_hw.py --topmem` | top: sR 256, prfR 256, pR 160, rootR 160, mR 320 become three memories (S, M, and B = prf + P + root); prf is zeroed by a destructive read; the sweep zeroes the memories | 1,152 |
+| `gen_digest_hw.py --port --dmem` | digest: the 112-byte load chain (prf, P, root, m) becomes one memory with four region rings | 896 |
+| `gen_wots_hw.py`, `gen_wots_sign_hw.py`, `gen_fors_sign_hw.py` (`--port --psmem`, `scripts/pqc/ps_mem.py`) | P || S (52-byte load chain) as one memory each | 3 x 416 |
+| `gen_keygen_hw.py --port --kept3 --smem` | the seed S as a 32-byte ring memory (exact for any number of loaded bytes) | 256 |
+| `gen_ht_layer_hw.py --port --stkmem --umem` | the layer uses the WOTS and WOTS-sign memory units | (the two units above) |
+| `gen_signer_top_hw.py --topmem --umem` | module `SignerTopHWSharedAllKept3Tm`, the candidate | |
+
+Not changed (still registers): the layer's own P/M/left/val/root registers, the WOTS-encode unit (P || M 40 bytes), the `cur` node registers (160 each),
+the top's mCur, rR, idxSh (500 FF), the keygen's P. The generators of the unit files are `--port` only (the private forms are unchanged).
+
+Limit (by design, documented): in the digest and in the P || S units a LOAD resets the region pointers to 0, which is exact for complete loads (112
+or 52 bytes, as the top and all tests do) but not for a partial load: the keygen unit's own test (1 + 32 bytes) found exactly that for S and the S ring is
+therefore addressed from the write pointer (exact for any count). The top's own rings are exact for any count (their pointers are the shift count).
+
+### 12.2 Tests after the last change (all measured, `kjob lake exe`; JIT)
+
+| test | result |
+|---|---|
+| `pqc-digest-hw-port-mem-jit-test` | ALL PASS, official vector 877 tries, 225,632 cycles (the same as the port form) |
+| `pqc-fors-sign-hw-port-mem-jit-test`, `pqc-wots-hw-port-mem-jit-test`, `pqc-wots-sign-hw-port-mem-jit-test` | ALL PASS |
+| `pqc-keygen-hw-kept3-port-mem-jit-test` | ALL PASS (the first version with pointers reset to 0 FAILED control (c), the partial-load check; fixed as described) |
+| `pqc-ht-layer-hw-port-mem-jit-test` and `... full` (h = 5, layers 0 and 1) | ALL PASS / ALL PASS (full) |
+| `pqc-sp-arbiter-jit-test` | ALL PASS (unchanged unit; its own negative controls print the expected crosses) |
+| `pqc-wots-encode-hw-port-jit-test` | unchanged unit, see the report |
+| `pqc-signer-top-hw-shared-all-kept3-tm-jit-test` (`--topmem --umem`) | ALL PASS, 37 checks, 3,092 bytes equal the reference, keygen 249,186 cycles, first byte 2,350,206, last 2,375,043: the same numbers as the committed `...-kept3-jit-test` of HEAD 0b44eb28 (measured here: 2,350,206 / 2,375,043; the 2,350,124 / 2,374,961 of section 11.8 were from before the stack commit) |
+
+Extra cycles: none (the read address is computed one cycle ahead).
+
+### 12.3 Synthesis and place and route (measured; yosys 0.55 `synth_gowin -nowidelut -top pqc_sign_top`, board top of the sign-demo branch; nextpnr 0.11.1 himbaechel, apycula 0.35, 13.5 MHz, device GW2AR-LV18QN88C8/I7)
+
+| netlist | LUT1-4 | ALU | FF | RAM16SDP4 | BSRAM | nextpnr |
+|---|---|---|---|---|---|---|
+| start (HEAD 0b44eb28, re-synthesised here) | 12,513 | 970 | 12,626 | 0 | 34 + 5 | all seeds: "Unable to find legal placement" |
+| + top memories (`--topmem`) | 12,620 | 996 | 11,524 | 24 | 34 + 5 | seeds 1, 2: legalisation failure |
+| + units (`--topmem --umem`, the candidate) | 12,783 | 1,112 | 9,255 | 68 | 34 + 5 | 3 of 5 seeds placed and routed |
+
+(LUT1-4 are the sum of the LUT1..LUT4 cells without ALU; with ALU: 13,483 / 13,616 / 13,895. The 12,513 of the 11.2 table is this LUT1-4 sum, not "incl. ALU".)
+Candidate in nextpnr: LUT4 14,613 / 20,736 (70 %, including ALU 1,286 and the `RAM16SDP4` slices), DFF 9,663 / 15,552 (62 %), RAM16SDP4 68 / 648,
+BSRAM 39 / 46 (84 %).
+
+Candidate netlist (profile top `pqc_sign_top`, Verilog sha256 `7e4cdbe3c501...`, `signerProfile` of `SignerTopHWSharedAllKept3Tm` at HEAD
+cea59de6): seeds 1 to 5 of 0.11.1: seeds 1, 3, 4 placed and routed ("Program finished normally"), seeds 2, 5 "Unable to find legal placement". Fmax after routing
+(clock `clk_div`, 13.5 MHz target): seed 1 76.41 MHz, seed 3 80.17 MHz, seed 4 68.64 MHz (all PASS at 13.5 MHz). `gowin_pack -d GW2A-18C` (apycula 0.35,
+`env -u PYTHONPATH`) packed seeds 1 and 3 (7,261,470 bytes each): sha256 of the seed 1 bitstream `cc02dd77dd6fbd6eaf37f494293dbdc8a213b4336ffbdd436d9623422d605c01`,
+seed 3 `5d4e76d77bd171c962e9c8ed066b3451d17679eec262eb8eab33481c3bdcc784`. The bitstreams are kept outside the repository (the job's state directory), NOT committed, NOT flashed.
+Pinned nextpnr 0.9 on the same netlist (once, as asked): "Unable to find legal placement for cell ... of type 'RAM16SDP4'" after about 70 M attempts in the
+HeAP placer; a second run with `--placer-heap-cell-placement-timeout 0`: no progress after the BSRAM step of the first analytical iteration for about 20 minutes (the same picture as in 11.3), stopped by me.
+So pinned 0.9 gives no result on this netlist; 0.11.1 does.
+
+The site model of 11.4 (about 21,000 sites needed against about 19,000) is consistent with this: the FF-to-FF shift registers removed here are about
+3,400 FF (12,626 to 9,255); the netlist now places in 3 of 5 seeds, i.e. it is near the limit but under it.
+
+### 12.4 RTL (Icarus 12.0, reduced b = 1, bDig = 14, h = 1, nT = 1, `signerTop` of the candidate, Verilog sha256 `7f66f30dfc69...`)
+
+| run | result |
+|---|---|
+| normal | `RESULT PASS`: cold stream of 3,092 bytes equal to the reference, 0 mismatches; keygen 249,187 cycles; commit 2,350,207; last byte 2,365,662 (the same as section 11.8); 787 s wall |
+| `--mutate` (first expected byte corrupted) | `RESULT FAIL`, as required; 784 s |
+
+(`scripts/pqc/rtl_sim/run_signer.sh OUT --sv FILE [--mutate]`, iverilog 12.0 at the store path of 11.7; the Verilog is `Tests/PQC/SignerTopHWSharedAllKept3TmVerilog.lean` output, `scripts/pqc/gen_tm_test.sh` derives that test.)
+
+### 12.5 Not done
+
+- Pinned 0.9: no placement (first run: legalisation error for a `RAM16SDP4` cell; second run with the attempt limit removed: no progress for about 20 minutes, stopped). No 0.9 Fmax.
+- No hold/setup timing sign-off beyond the nextpnr report; no on-board run; no flashing.
+- The remaining serial registers listed in 12.1 are still registers (the layer's own P/M/left/val/root, WOTS-encode, the `cur` registers, mCur/rR/idxSh).
+- Seeds 2 and 5 do not place: the margin is small (LUT4 70 %, plus `RAM16SDP4` slices); a further cut (the items above) would raise it. Estimate, not measured.
+- The official-profile (b = 10) warm RTL run and bench injections 1 to 7 were not run (as in 10.6).
