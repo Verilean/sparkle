@@ -95,7 +95,7 @@ wr('Tests/Drivers/PqcVerifierFrameNarrowJITMain.lean',
 # --- board wrapper and build script
 t = rd('fpga/tangNano20k/pqc_top.v')
 t = sub(t, [
-    ("module pqc_top(", "module pqc_narrow_top("),
+    ("module pqc_top #(", "module pqc_narrow_top #("),
     ("`pqcFrameTop`, `pqcUartRxTop`, `pqcUartTxTop` (Tests/PQC/PqcBoardVerilog.lean)",
      "`pqcNarrowFrameTop`, `pqcNarrowUartRxTop`, `pqcNarrowUartTxTop` (Tests/PQC/PqcBoardNarrowVerilog.lean)"),
     ("pqcUartRxTop u_rx", "pqcNarrowUartRxTop u_rx"), ("pqcFrameTop u_frame", "pqcNarrowFrameTop u_frame"),

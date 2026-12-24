@@ -22,18 +22,24 @@ Not achieved and not claimed here:
 - The **baseline** Keccak core alone did not complete routing under the seeds, constraints, tools and time
   caps used below; its overuse stopped improving. This is not a proof that it cannot route.
 - The baseline board top did not route (4 h cap).
-- **Sign and keygen do not fit.** There is no fitted signer or keygen board top. Keygen is tracked separately
+- **Sign and keygen: fit not established.** There is no fitted signer or keygen board top, so neither a fit nor a non-fit is claimed. Keygen is tracked separately
   (sparkle-pqc-keygen, PR #243). Keygen plus verifier exceed the device unless they share the sponge.
 - The 100 ms and 1 s targets remain unachieved. This report does not assume that a higher clock would meet them.
 
 Limits of the current candidate before any board run (tracked in Issue sparkle-io-boundary-pqc, a gate before
 flashing):
 
-- The wrapper does not use the PLL LOCK output.
-- `rst_core = por | ~rst` takes the external button without a synchroniser and fans it out as the synchronous
-  reset of every block.
-- Only the UART RX line has a two-stage synchroniser.
-- The I/O boundary check has not been run on this top.
+- **Updated on branch pqc/io-boundary-top (notes/pqc/io-boundary-top.md):** the reset is now **asserted
+  asynchronously** when the button is pressed (preset of a press-capture and a reset register chain), and
+  **released synchronously** only after a debounce count of the released button and a count of stable PLL LOCK
+  (LOCK passes two flip-flops first); the RX has a start-bit mid-point re-check, and the I/O boundary check passes on both synthesised netlists (structure only). The fit and
+  timing numbers in this report are from **before** that change; a post-route estimate for the changed
+  narrow top is in the new note. The earlier wording of this list ("wrapper does not use LOCK", "button
+  without a synchroniser", "no I/O boundary check") describes the committed #242 tops and is history.
+- Reset details, the checker rule C6 and the simulated bench results are in `notes/pqc/io-boundary-top.md`.
+  Recovery/removal timing of the asynchronous preset against `clk_div` is **not confirmed** (no timing
+  constraint or report covers it); neither is behaviour on a board.
+- Still open: no board run; real glitch immunity, I/O pin timing and metastability are not measured.
 
 Routing success says nothing about the reset, clock or I/O boundary.
 
