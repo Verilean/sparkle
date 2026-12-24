@@ -271,6 +271,10 @@ lean_lib «IP.USB» where
 lean_lib «IP.Crypto» where
   roots := #[`IP.Crypto]
 
+-- Tang Nano 20K ternary matrix-vector unit (notes/tang20k/bitlinear-plan.md).
+lean_lib «IP.Tang20K» where
+  roots := #[`IP.Tang20K]
+
 -- TLS 1.3 stack: record layer, handshake state machine.
 -- Builds on IP.Crypto (AES-GCM, HKDF, X25519, SHA-256).
 lean_lib «IP.TLS» where
@@ -834,6 +838,12 @@ lean_exe «circuit-seq-test» where
 -- `circuit seq do`, checked against Lean models of the C functions.
 lean_exe «circuit-seq-c-test» where
   root := `Tests.Drivers.CircuitSeqCTestMain
+  supportInterpreter := true
+
+-- Experimental C-like front end (`c_like_def`): circuits against the
+-- reference interpreter (value, done cycle), refusals, Verilog.
+lean_exe «clike-test» where
+  root := `Tests.Drivers.CLikeTestMain
   supportInterpreter := true
 
 -- Sim + synth check for the HList-based generic `runCircuitH`
@@ -1675,6 +1685,21 @@ lean_exe «timemux-sim-test» where
   root := `Tests.Synthesis.TimeMuxSim
   supportInterpreter := true
 
+-- Tang Nano 20K 64x64 matvec core against the spec (JIT).
+lean_exe «tang20k-matvec-core-test» where
+  root := `Tests.Drivers.Tang20KMatVecCoreTestMain
+  supportInterpreter := true
+
+-- Tang Nano 20K matvec protocol through the UART blocks on a simulated line (JIT).
+lean_exe «tang20k-matvec-proto-test» where
+  root := `Tests.Drivers.Tang20KMatVecProtoTestMain
+  supportInterpreter := true
+
+-- Test vectors of the Lean reference for the Python host reference (ip-tests.yml, bitnet group).
+lean_exe «tang20k-matvec-vectors» where
+  root := `Tests.Drivers.Tang20KMatVecVectorsMain
+  supportInterpreter := true
+
 lean_exe «golden-compare-test» where
   root := `Tests.Synthesis.GoldenCompare
   supportInterpreter := true
@@ -2260,6 +2285,12 @@ lean_exe «keccakf-hw-jit-test» where
   root := `Tests.Drivers.KeccakFHWJITTestMain
   supportInterpreter := true
 
+-- Narrow Keccak-f[1600] candidate (16 slices per cycle, notes/pqc/keccak-narrow.md): JIT co-sim against
+-- the Lean reference and the baseline core, protocol controls (start while busy, reset mid-run, back to back).
+lean_exe «keccakf-narrow-jit-test» where
+  root := `Tests.Drivers.KeccakNarrowJITTestMain
+  supportInterpreter := true
+
 -- Probe: start pulse while the core is busy (KeccakFHWJITTest).
 lean_exe «keccakf-hw-busy-start-probe» where
   root := `Tests.Drivers.KeccakFHWBusyStartProbeMain
@@ -2476,3 +2507,114 @@ lean_lib «Tests.Gaa.MethodsRules» where
 
 lean_lib «Tests.Gaa.RulesDoShareVed» where
   roots := #[`Tests.Gaa.RulesDoShareVed]
+
+-- leanSPHINCS (notes/pqc/contract.md): SHAKE256 / sponge and the reference transcription.
+lean_lib «IP.PQC» where
+  globs := #[.submodules `IP.PQC]
+
+-- leanSPHINCS (notes/pqc/contract.md): pure SHAKE256 / Keccak-256 sponge against the official
+-- known answers (lean-sphincs 8cc0d760, formal/Tests/Vectors.lean), with mutated controls.
+lean_exe «pqc-hash-kat-test» where
+  root := `Tests.Drivers.PqcHashKatMain
+  supportInterpreter := true
+
+-- leanSPHINCS reference transcription on the official vectors (formal/Tests/Spec.lean at
+-- lean-sphincs 8cc0d760); `full` also runs Standard keygen + sign and compares all bytes.
+lean_exe «pqc-leansphincs-ref-test» where
+  root := `Tests.Drivers.PqcLeanSphincsRefMain
+  supportInterpreter := true
+
+-- leanSPHINCS: the byte-streaming sponge HW (IP.PQC.SpongeHW) against the pure sponge (JIT).
+lean_exe «pqc-sponge-hw-jit-test» where
+  root := `Tests.Drivers.PqcSpongeHWJITMain
+  supportInterpreter := true
+
+-- leanSPHINCS: the verifier HW (IP.PQC.VerifierHW) on the official vectors against the reference (JIT).
+-- Variant A: the same sponge with only the core swapped for the narrow candidate (notes/pqc/fit-report.md).
+lean_exe «pqc-sponge-hw-narrow-jit-test» where
+  root := `Tests.Drivers.PqcSpongeHWNarrowJITMain
+  supportInterpreter := true
+
+lean_exe «pqc-verifier-hw-jit-test» where
+  root := `Tests.Drivers.PqcVerifierHWJITMain
+  supportInterpreter := true
+
+-- leanSPHINCS: the verifier HW on the ten official Foundry vectors (+ one flipped control), JIT.
+lean_exe «pqc-verifier-hw-foundry-jit-test» where
+  root := `Tests.Drivers.PqcVerifierHWFoundryJITMain
+  supportInterpreter := true
+
+-- leanSPHINCS: the WOTS public-key unit (IP.PQC.WotsHW) against the reference wotsPk (JIT).
+lean_exe «pqc-wots-hw-jit-test» where
+  root := `Tests.Drivers.PqcWotsHWJITMain
+  supportInterpreter := true
+
+-- leanSPHINCS: the WOTS signing unit (IP.PQC.WotsSignHW: each secret chained to its digit) against `wotsSign` / `chain` (JIT).
+lean_exe «pqc-wots-sign-hw-jit-test» where
+  root := `Tests.Drivers.PqcWotsSignHWJITMain
+  supportInterpreter := true
+
+-- leanSPHINCS: the WOTS+C encoding unit (IP.PQC.WotsEncodeHW: the counter search) against `wotsCounter` / `digits` (JIT).
+lean_exe «pqc-wots-encode-hw-jit-test» where
+  root := `Tests.Drivers.PqcWotsEncodeHWJITMain
+  supportInterpreter := true
+
+-- leanSPHINCS: the message randomizer / digest unit (IP.PQC.DigestHW: seed hash, randomizer search, FORS indices, positions) against `randomizer` / `digest` / `position` (JIT).
+lean_exe «pqc-digest-hw-jit-test» where
+  root := `Tests.Drivers.PqcDigestHWJITMain
+  supportInterpreter := true
+
+-- leanSPHINCS: one hypertree layer (IP.PQC.HtLayerHW: WOTS encoding -> WOTS sign -> auth path -> root, the keygen kept memory for layer 2) against `signLayer` (JIT).
+lean_exe «pqc-ht-layer-hw-jit-test» where
+  root := `Tests.Drivers.PqcHtLayerHWJITMain
+  supportInterpreter := true
+
+-- leanSPHINCS: the FORS signing unit (IP.PQC.ForsSignHW: secret leaves, treehash, auth paths, FORS public key) against `forsSign` (JIT).
+lean_exe «pqc-fors-sign-hw-jit-test» where
+  root := `Tests.Drivers.PqcForsSignHWJITMain
+  supportInterpreter := true
+
+-- leanSPHINCS: the keygen unit (IP.PQC.KeygenHW: P/prf, 2^b WOTS leaves, kept tree memory, surrogates, root) against `keygen S b` (JIT).
+lean_exe «pqc-keygen-hw-jit-test» where
+  root := `Tests.Drivers.PqcKeygenHWJITMain
+  supportInterpreter := true
+
+-- Verifier built on the narrow-core sponge: the ten Foundry vectors (+ one flipped control), JIT.
+lean_exe «pqc-verifier-hw-narrow-foundry-jit-test» where
+  root := `Tests.Drivers.PqcVerifierHWNarrowFoundryJITMain
+  supportInterpreter := true
+
+-- leanSPHINCS: the framed byte-stream layer (IP.PQC.VerifierFrame, VERIFY only) on the official vectors (JIT).
+lean_exe «pqc-verifier-frame-jit-test» where
+  root := `Tests.Drivers.PqcVerifierFrameJITMain
+  supportInterpreter := true
+
+-- Framed verifier on the narrow Keccak core: frame cases, error statuses and the ten Foundry vectors (JIT).
+lean_exe «pqc-verifier-frame-narrow-jit-test» where
+  root := `Tests.Drivers.PqcVerifierFrameNarrowJITMain
+  supportInterpreter := true
+
+-- leanSPHINCS: the reference on the ten valid vectors of the official Foundry test (each also
+-- with a one-bit-flip control).
+lean_exe «pqc-foundry-vectors-test» where
+  root := `Tests.Drivers.PqcFoundryVectorsMain
+  supportInterpreter := true
+
+-- Narrow-core variants of the keygen units (the sponge on the unapproved narrow Keccak candidate), JIT.
+lean_exe «pqc-wots-hw-narrow-jit-test» where
+  root := `Tests.Drivers.PqcWotsHWNarrowJITMain
+  supportInterpreter := true
+
+lean_exe «pqc-keygen-hw-narrow-jit-test» where
+  root := `Tests.Drivers.PqcKeygenHWNarrowJITMain
+  supportInterpreter := true
+
+-- leanSPHINCS: reference dump / verifier tool for the whole-signature RTL bench (Tests.PQC.SignerRef).
+lean_exe «pqc-signer-ref» where
+  root := `Tests.Drivers.PqcSignerRefMain
+  supportInterpreter := true
+
+-- leanSPHINCS: the whole-signature top (IP.PQC.SignerTopHW: keygen, digest, FORS, three layers, stream) against `sign` at reduced parameters (JIT).
+lean_exe «pqc-signer-top-hw-jit-test» where
+  root := `Tests.Drivers.PqcSignerTopHWJITMain
+  supportInterpreter := true
