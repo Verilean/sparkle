@@ -36,7 +36,7 @@ set_option maxRecDepth 400000
 set_option maxHeartbeats 16000000
 set_option exponentiation.threshold 400
 
-def digTop (start : Signal defaultDomain Bool) (loadEn : Signal defaultDomain Bool)
+def digTopPort (start : Signal defaultDomain Bool) (loadEn : Signal defaultDomain Bool)
     (loadData : Signal defaultDomain (BitVec 8)) (bIn : Signal defaultDomain (BitVec 5))
     (cap : Signal defaultDomain (BitVec 33)) :
     Sparkle.IP.PQC.DigestHWPort.DigestOut defaultDomain :=
@@ -77,7 +77,7 @@ def digTop (start : Signal defaultDomain Bool) (loadEn : Signal defaultDomain Bo
     aBufL <~ (Signal.mux pushV u.spInLast (aBufL : Signal defaultDomain Bool) : Signal defaultDomain Bool)
     return u
 
-#sim digTop
+#sim digTopPort
 
 structure Key where
   P : Bytes
@@ -164,7 +164,7 @@ def mark (b : Bool) : String := if b then "✓" else "✗"
 
 def main : IO UInt32 := do
   IO.println "=== digestHW (JIT) vs the reference randomizer / digest / position ==="
-  let sim ← digTop.Sim.load
+  let sim ← digTopPort.Sim.load
   let h := sim.handle
   JIT.reset h
   let official : Key := ⟨Sparkle.Tests.PQC.LeanSphincsRef.P, Sparkle.Tests.PQC.LeanSphincsRef.prf, Sparkle.Tests.PQC.LeanSphincsRef.root⟩

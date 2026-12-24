@@ -37,7 +37,7 @@ namespace Sparkle.Tests.PQC.SignerTopHWJIT
 set_option maxRecDepth 800000
 set_option exponentiation.threshold 1000
 
-def sigTop (kgStart : Signal defaultDomain Bool) (signStart : Signal defaultDomain Bool)
+def sigTopPriv (kgStart : Signal defaultDomain Bool) (signStart : Signal defaultDomain Bool)
     (clr : Signal defaultDomain Bool) (loadEn : Signal defaultDomain Bool)
     (loadData : Signal defaultDomain (BitVec 8)) (mLoadEn : Signal defaultDomain Bool)
     (bIn : Signal defaultDomain (BitVec 4)) (bDig : Signal defaultDomain (BitVec 5))
@@ -46,7 +46,7 @@ def sigTop (kgStart : Signal defaultDomain Bool) (signStart : Signal defaultDoma
     Sparkle.IP.PQC.SignerTopHW.SignerOut defaultDomain :=
   Sparkle.IP.PQC.SignerTopHW.signerTopHW kgStart signStart clr loadEn loadData mLoadEn bIn bDig hIn nTIn cap outReady
 
-#sim sigTop
+#sim sigTopPriv
 
 def accepts (want got : Bytes) : Bool := !got.isEmpty && got.length == want.length && got == want
 
@@ -177,7 +177,7 @@ def setParams (h : JITHandle) (b bDig hh nT cap : Nat) : IO Unit := do
 
 def main (_args : List String) : IO UInt32 := do
   IO.println "=== signerTopHW (JIT) vs the reference sign (reduced parameters) ==="
-  let sim ← sigTop.Sim.load
+  let sim ← sigTopPriv.Sim.load
   let h := sim.handle
   let S := Sparkle.Tests.PQC.LeanSphincsRef.seed
   let m := Sparkle.Tests.PQC.LeanSphincsRef.message

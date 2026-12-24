@@ -37,7 +37,7 @@ namespace Sparkle.Tests.PQC.HtLayerHWJIT
 
 set_option maxRecDepth 800000
 
-def layTop (start : Signal defaultDomain Bool) (loadEn : Signal defaultDomain Bool)
+def layTopPriv (start : Signal defaultDomain Bool) (loadEn : Signal defaultDomain Bool)
     (loadData : Signal defaultDomain (BitVec 8)) (mLoadEn : Signal defaultDomain Bool)
     (layer : Signal defaultDomain (BitVec 8)) (tree : Signal defaultDomain (BitVec 64))
     (leaf : Signal defaultDomain (BitVec 32)) (hIn : Signal defaultDomain (BitVec 5))
@@ -46,16 +46,16 @@ def layTop (start : Signal defaultDomain Bool) (loadEn : Signal defaultDomain Bo
     Sparkle.IP.PQC.HtLayerHW.HtLayerOut defaultDomain :=
   Sparkle.IP.PQC.HtLayerHW.htLayerHW start loadEn loadData mLoadEn layer tree leaf hIn cap rdAddr kRdData
 
-#sim layTop
+#sim layTopPriv
 
-def kgTop (start : Signal defaultDomain Bool) (bIn : Signal defaultDomain (BitVec 4))
+def kgTopPriv (start : Signal defaultDomain Bool) (bIn : Signal defaultDomain (BitVec 4))
     (loadEn : Signal defaultDomain Bool) (loadData : Signal defaultDomain (BitVec 8))
     (rdLevel : Signal defaultDomain (BitVec 5)) (rdIdx : Signal defaultDomain (BitVec 10))
     (rdByte : Signal defaultDomain (BitVec 5)) :
     Sparkle.IP.PQC.KeygenHW.KeygenOut defaultDomain :=
   Sparkle.IP.PQC.KeygenHW.keygenHW start bIn loadEn loadData rdLevel rdIdx rdByte
 
-#sim kgTop
+#sim kgTopPriv
 
 /-- The reference of one layer-0/1 signature with tree height `h` (the code of `signLayer`, height a parameter). -/
 def layerRef (P S : Bytes) (layer tree leaf h : Nat) (M : Bytes) : Option (Bytes × Bytes) := do
@@ -182,9 +182,9 @@ def runKeygen (hk : JITHandle) (S : Bytes) (b : Nat) : IO Nat := do
 
 def main (args : List String) : IO UInt32 := do
   IO.println "=== htLayerHW (JIT) vs the reference signLayer ==="
-  let sl ← layTop.Sim.load
+  let sl ← layTopPriv.Sim.load
   let hl := sl.handle
-  let sk ← kgTop.Sim.load
+  let sk ← kgTopPriv.Sim.load
   let hk := sk.handle
   JIT.reset hl
   let S := Sparkle.Tests.PQC.LeanSphincsRef.seed

@@ -50,7 +50,15 @@ if [ $MUT = 1 ]; then EXP=$O/exp_mut.hex; { echo "ff"; tail -n +2 "$REF/exp.hex"
 # the hierarchical names in the generated Verilog (auto-named temporaries: found, not assumed)
 TOP=$(grep -nE "^module (signerTop|signerProfile) " "$SV" | cut -d: -f1)
 [ -n "$TOP" ] || die "top module not found in $SV"
-KEPT=$(tail -n +"$TOP" "$SV" | grep -E "logic \[7:0\] [A-Za-z0-9_]+ \[0:65535\];" | sed -E 's/.*\] ([A-Za-z0-9_]+) \[0:65535\];.*/\1/')
+KEPT=$(tail -n +"$TOP" "$SV" | grep -E "logic \[7:0\] [A-Za-z0-9_]+ \[0:65535\];" | sed -E 's/.*\] ([A-Za-z0-9_]+) \[0:65535\];.*/\1/') || true
+# the banked kept memory (keygen --kept3: three 16,384 x 8 arrays): cold runs only; KEPT then names one bank so the bench compiles
+# (+KEPT / +DUMPKEPT need the single 65,536-line array and are refused for a banked top)
+BANKED=0
+if [ -z "$KEPT" ]; then
+  KB=$(tail -n +"$TOP" "$SV" | grep -E "logic \[7:0\] [A-Za-z0-9_]+ \[0:16383\];" | sed -E 's/.*\] ([A-Za-z0-9_]+) \[0:16383\];.*/\1/') || true
+  if [ "$(echo "$KB" | grep -c .)" = 3 ]; then KEPT=$(echo "$KB" | head -1); BANKED=1; fi
+fi
+if [ $BANKED = 1 ]; then { [ $WARM = 0 ] && [ -z "$DUMPKEPT" ]; } || die "banked kept memory: --warm and --dumpkept are not supported"; fi
 # keyValid is a wire of the top module: follow the assign chain to the register written with <=
 KV=$(tail -n +"$TOP" "$SV" | grep -E "assign keyValid = " | sed -E 's/.*= ([A-Za-z0-9_]+);.*/\1/')
 for _ in 1 2 3 4; do

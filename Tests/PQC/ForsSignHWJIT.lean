@@ -34,7 +34,7 @@ namespace Sparkle.Tests.PQC.ForsSignHWJIT
 
 set_option maxRecDepth 200000
 
-def forsTop (start : Signal defaultDomain Bool) (loadEn : Signal defaultDomain Bool)
+def forsTopPriv (start : Signal defaultDomain Bool) (loadEn : Signal defaultDomain Bool)
     (loadData : Signal defaultDomain (BitVec 8)) (loadIdxEn : Signal defaultDomain Bool)
     (loadIdx : Signal defaultDomain (BitVec 10)) (tree : Signal defaultDomain (BitVec 64))
     (leaf : Signal defaultDomain (BitVec 32)) (nT : Signal defaultDomain (BitVec 5))
@@ -42,7 +42,7 @@ def forsTop (start : Signal defaultDomain Bool) (loadEn : Signal defaultDomain B
     Sparkle.IP.PQC.ForsSignHW.ForsSignOut defaultDomain :=
   Sparkle.IP.PQC.ForsSignHW.forsSignHW start loadEn loadData loadIdxEn loadIdx tree leaf nT rdAddr
 
-#sim forsTop
+#sim forsTopPriv
 
 def testP (seed : Bytes) : Bytes :=
   (shake256 (TAG ++ List.replicate 8 0 ++ be 1 Profile.standard.b ++ adrs 0 0 KEYS ++ seed) (N + 32)).take N
@@ -126,7 +126,7 @@ def mark (b : Bool) : String := if b then "✓" else "✗"
 
 def main (args : List String) : IO UInt32 := do
   IO.println "=== forsSignHW (JIT) vs the reference forsSign ==="
-  let sim ← forsTop.Sim.load
+  let sim ← forsTopPriv.Sim.load
   let h := sim.handle
   JIT.reset h
   let S := Sparkle.Tests.PQC.LeanSphincsRef.seed

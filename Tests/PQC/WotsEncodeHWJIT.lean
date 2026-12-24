@@ -29,14 +29,14 @@ namespace Sparkle.Tests.PQC.WotsEncodeHWJIT
 
 set_option maxRecDepth 200000
 
-def encTop (start : Signal defaultDomain Bool) (loadEn : Signal defaultDomain Bool)
+def encTopPriv (start : Signal defaultDomain Bool) (loadEn : Signal defaultDomain Bool)
     (loadData : Signal defaultDomain (BitVec 8))
     (layer : Signal defaultDomain (BitVec 8)) (tree : Signal defaultDomain (BitVec 64))
     (leaf : Signal defaultDomain (BitVec 32)) (cap : Signal defaultDomain (BitVec 33)) :
     Sparkle.IP.PQC.WotsEncodeHW.WotsEncodeOut defaultDomain :=
   Sparkle.IP.PQC.WotsEncodeHW.wotsEncodeHW start loadEn loadData layer tree leaf cap
 
-#sim encTop
+#sim encTopPriv
 
 def testP (seed : Bytes) : Bytes :=
   (shake256 (TAG ++ List.replicate 8 0 ++ be 1 Profile.standard.b ++ adrs 0 0 KEYS ++ seed) (N + 32)).take N
@@ -100,7 +100,7 @@ def mark (b : Bool) : String := if b then "✓" else "✗"
 
 def main : IO UInt32 := do
   IO.println "=== wotsEncodeHW (JIT) vs the reference wotsCounter / digits ==="
-  let sim ← encTop.Sim.load
+  let sim ← encTopPriv.Sim.load
   let h := sim.handle
   JIT.reset h
   let S := Sparkle.Tests.PQC.LeanSphincsRef.seed

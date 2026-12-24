@@ -33,13 +33,13 @@ namespace Sparkle.Tests.PQC.DigestHWJIT
 set_option maxRecDepth 200000
 set_option exponentiation.threshold 400
 
-def digTop (start : Signal defaultDomain Bool) (loadEn : Signal defaultDomain Bool)
+def digTopPriv (start : Signal defaultDomain Bool) (loadEn : Signal defaultDomain Bool)
     (loadData : Signal defaultDomain (BitVec 8)) (bIn : Signal defaultDomain (BitVec 5))
     (cap : Signal defaultDomain (BitVec 33)) :
     Sparkle.IP.PQC.DigestHW.DigestOut defaultDomain :=
   Sparkle.IP.PQC.DigestHW.digestHW start loadEn loadData bIn cap
 
-#sim digTop
+#sim digTopPriv
 
 structure Key where
   P : Bytes
@@ -126,7 +126,7 @@ def mark (b : Bool) : String := if b then "✓" else "✗"
 
 def main : IO UInt32 := do
   IO.println "=== digestHW (JIT) vs the reference randomizer / digest / position ==="
-  let sim ← digTop.Sim.load
+  let sim ← digTopPriv.Sim.load
   let h := sim.handle
   JIT.reset h
   let official : Key := ⟨Sparkle.Tests.PQC.LeanSphincsRef.P, Sparkle.Tests.PQC.LeanSphincsRef.prf, Sparkle.Tests.PQC.LeanSphincsRef.root⟩

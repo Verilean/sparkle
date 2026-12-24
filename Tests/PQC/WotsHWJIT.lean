@@ -23,13 +23,13 @@ namespace Sparkle.Tests.PQC.WotsHWJIT
 
 set_option maxRecDepth 200000
 
-def wotsHWTop (start : Signal defaultDomain Bool) (loadEn : Signal defaultDomain Bool)
+def wotsHWTopPriv (start : Signal defaultDomain Bool) (loadEn : Signal defaultDomain Bool)
     (loadData : Signal defaultDomain (BitVec 8)) (layer : Signal defaultDomain (BitVec 8))
     (tree : Signal defaultDomain (BitVec 64)) (leaf : Signal defaultDomain (BitVec 32)) :
     Sparkle.IP.PQC.WotsHW.WotsOut defaultDomain :=
   Sparkle.IP.PQC.WotsHW.wotsHW start loadEn loadData layer tree leaf
 
-#sim wotsHWTop
+#sim wotsHWTopPriv
 
 /-- `keygen`'s P for the test seed (the same derivation as `keygen`). -/
 def testP (seed : Bytes) : Bytes :=
@@ -79,7 +79,7 @@ def hexOf (b : Bytes) : String :=
 
 def main : IO UInt32 := do
   IO.println "=== wotsHW (JIT) vs the reference wotsPk ==="
-  let sim ← wotsHWTop.Sim.load
+  let sim ← wotsHWTopPriv.Sim.load
   let h := sim.handle
   JIT.reset h
   let S := Sparkle.Tests.PQC.LeanSphincsRef.seed

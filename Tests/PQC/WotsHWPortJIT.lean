@@ -26,7 +26,7 @@ namespace Sparkle.Tests.PQC.WotsHWPortJIT
 set_option maxRecDepth 1600000
 set_option maxHeartbeats 64000000
 
-def wotsHWTop (start : Signal defaultDomain Bool) (loadEn : Signal defaultDomain Bool)
+def wotsHWTopPort (start : Signal defaultDomain Bool) (loadEn : Signal defaultDomain Bool)
     (loadData : Signal defaultDomain (BitVec 8)) (layer : Signal defaultDomain (BitVec 8))
     (tree : Signal defaultDomain (BitVec 64)) (leaf : Signal defaultDomain (BitVec 32)) :
     Sparkle.IP.PQC.WotsHWPort.WotsOut defaultDomain :=
@@ -67,7 +67,7 @@ def wotsHWTop (start : Signal defaultDomain Bool) (loadEn : Signal defaultDomain
     aBufL <~ (Signal.mux pushV u.spInLast (aBufL : Signal defaultDomain Bool) : Signal defaultDomain Bool)
     return u
 
-#sim wotsHWTop
+#sim wotsHWTopPort
 
 /-- `keygen`'s P for the test seed (the same derivation as `keygen`). -/
 def testP (seed : Bytes) : Bytes :=
@@ -117,7 +117,7 @@ def hexOf (b : Bytes) : String :=
 
 def main : IO UInt32 := do
   IO.println "=== wotsHW (JIT) vs the reference wotsPk ==="
-  let sim ← wotsHWTop.Sim.load
+  let sim ← wotsHWTopPort.Sim.load
   let h := sim.handle
   JIT.reset h
   let S := Sparkle.Tests.PQC.LeanSphincsRef.seed

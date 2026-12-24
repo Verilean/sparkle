@@ -23,14 +23,14 @@ namespace Sparkle.Tests.PQC.KeygenHWJIT
 
 set_option maxRecDepth 800000
 
-def keygenHWTop (start : Signal defaultDomain Bool) (bIn : Signal defaultDomain (BitVec 4))
+def keygenHWTopPriv (start : Signal defaultDomain Bool) (bIn : Signal defaultDomain (BitVec 4))
     (loadEn : Signal defaultDomain Bool) (loadData : Signal defaultDomain (BitVec 8))
     (rdLevel : Signal defaultDomain (BitVec 5)) (rdIdx : Signal defaultDomain (BitVec 10))
     (rdByte : Signal defaultDomain (BitVec 5)) :
     Sparkle.IP.PQC.KeygenHW.KeygenOut defaultDomain :=
   Sparkle.IP.PQC.KeygenHW.keygenHW start bIn loadEn loadData rdLevel rdIdx rdByte
 
-#sim keygenHWTop
+#sim keygenHWTopPriv
 
 def wordBytes (hi mid lo : UInt64) : Bytes :=
   (List.range 4).map (fun i => (hi >>> (8 * (3 - i)).toUInt64).toUInt8) ++
@@ -117,7 +117,7 @@ def snapshot (h : JITHandle) (b : Nat) : IO (Bytes × Bytes × Bytes × Bytes ×
 
 def main : IO UInt32 := do
   IO.println "=== keygenHW (JIT) vs the reference keygen S b ==="
-  let sim ← keygenHWTop.Sim.load
+  let sim ← keygenHWTopPriv.Sim.load
   let h := sim.handle
   JIT.reset h
   let S := Sparkle.Tests.PQC.LeanSphincsRef.seed
