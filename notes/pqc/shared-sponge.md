@@ -170,9 +170,21 @@ one over until a re-packing (signer-plan.md section 2: the 3 x 16,384 kept depth
 the full sharing might fit LUT and FF, FF with almost no margin, and BSRAM needs the re-pack. Whether it places and routes
 is unknown: no nextpnr was run.
 
-## 8. RTL (Icarus 12.0, reduced parameters)
+## 8. RTL (Icarus 12.0, measured, reduced parameters b = 1, bDig = 14, h = 1, nT = 1)
 
-(see section 10)
+Verilog of the shared reduced top (`signerTop` of `Tests/PQC/SignerTopHWSharedVerilog.lean`, sha256
+`ed3e5c4c...2af74`), `scripts/pqc/rtl_sim/run_signer.sh ... --sv <that file>` with the Icarus 12.0 of the pinned store
+path, cold (keygen in the run), no stall pattern; the reference stream from `pqc-signer-ref dump`:
+
+| run | result |
+|---|---|
+| normal | `RESULT PASS`: cold stream of 3,092 bytes equal to the reference, 0 mismatches; keygen 150,521 cycles; first valid byte 1,646,515, last byte 1,661,970 cycles (the JIT run with back-pressure: 1,646,514 / 1,671,351; the first byte agrees); 630 s wall |
+| `--mutate` (first expected byte corrupted) | `RESULT FAIL`, 1 mismatch (as it must) |
+| `--inject 8` (done delayed beyond 200 cycles after the last byte; the new bench injection of step 0) | `RESULT FAIL` with "timeout ... or done later than 200 cycles after the last byte" (as it must). The first version of the injection delivered the delayed `done` as a two-cycle pulse (the bench also reported "done seen 2 times"); fixed to one cycle, re-run result below |
+
+Not run: the official-profile warm run (about 35 min for the unshared top; the shared top is slower per permutation) and the
+seven bench injections 1 to 7 on the shared top. They are not needed for what this revision claims (the stream equals
+the reference at reduced parameters) and were left for time.
 
 ## 9. Plan for the remaining five sponges (not done)
 

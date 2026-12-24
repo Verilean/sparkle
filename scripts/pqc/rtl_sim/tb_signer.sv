@@ -50,7 +50,7 @@ module tb_signer;
   reg donePend = 0, doneRel = 0;   // injection 8: the done pulse is held back until 260 cycles after the last byte
   always @(posedge clk) begin
     if (inj == 8 && done) donePend <= 1;
-    doneRel <= (inj == 8) && donePend && sinceFinal >= 260;
+    doneRel <= (inj == 8) && donePend && sinceFinal >= 260 && !doneRel;
     if (doneRel) donePend <= 0;
   end
   wire doneO = (inj == 8) ? doneRel : (done & ~(inj == 1));
