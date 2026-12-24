@@ -2677,3 +2677,7 @@ lean_exe «pqc-wots-sign-hw-port-mem-jit-test» where
   root := `Tests.Drivers.PqcWotsSignHWPortMemJITMain
   supportInterpreter := true
 
+lean_exe «pqc-fors-sign-hw-port-mem-jit-test» where
+  root := `Tests.Drivers.PqcForsSignHWPortMemJITMain
+  supportInterpreter := true
+
