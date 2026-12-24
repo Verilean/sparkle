@@ -171,16 +171,20 @@ def wellFormed (m : Module) : List String := Id.run do
 -- Simulation
 -- ---------------------------------------------------------------------------
 
+/-- Does the expression contain a `sliceDim` or `index` node?  `partial`: the
+    recursion through `List.any` is not accepted structurally by every
+    supported Lean version. -/
+partial def exprHasDim : Expr → Bool
+  | .sliceDim .. | .index .. => true
+  | .op _ args | .concat args => args.any exprHasDim
+  | .slice e .. => exprHasDim e
+  | _ => false
+
 /-- Why a module cannot be simulated here (`none` = it can). -/
 def simUnsupported (m : Module) : Option String :=
-  let rec hasDim : Expr → Bool
-    | .sliceDim .. | .index .. => true
-    | .op _ args | .concat args => args.any hasDim
-    | .slice e .. => hasDim e
-    | _ => false
   if m.body.any (fun | .inst .. => true | _ => false) then some "sub-module instance"
   else if m.body.any (fun | .memory .. => true | _ => false) then some "memory"
-  else if m.body.any (fun s => (stmtExprs s).any hasDim) then some "sliceDim/index"
+  else if m.body.any (fun s => (stmtExprs s).any exprHasDim) then some "sliceDim/index"
   else none
 
 /-- SplitMix64 step. -/
