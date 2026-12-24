@@ -2481,3 +2481,9 @@ lean_lib «Tests.Gaa.RulesDoShareVed» where
 -- chains deeper than the inliner's depth limit.
 lean_exe «opt-inline-depth-test» where
   root := `Tests.Drivers.OptInlineDepthTestMain
+
+-- Regression (#228): hardware-let / loop / instance caches are keyed by the canonical
+-- expression, not its 32-bit hash; colliding literals keep separate wires.
+lean_exe «let-cache-collision-test» where
+  root := `Tests.Drivers.LetCacheCollisionTestMain
+  supportInterpreter := true
