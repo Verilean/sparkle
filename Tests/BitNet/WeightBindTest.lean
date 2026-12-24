@@ -25,12 +25,14 @@ namespace Tests.BitNet.WeightBindTest
 
 def wb (sqValid : Signal defaultDomain Bool) (sqBase : Signal defaultDomain (BitVec 24)) (sqLen : Signal defaultDomain (BitVec 24))
     (sqHdr : Signal defaultDomain (BitVec 24)) (sqHasHdr : Signal defaultDomain Bool) (sqWReady : Signal defaultDomain Bool)
-    (sdReqReady : Signal defaultDomain Bool) (sdValid : Signal defaultDomain Bool) (sdData : Signal defaultDomain (BitVec 32)) :=
-  weightBind sqValid sqBase sqLen sqHdr sqHasHdr sqWReady sdReqReady sdValid sdData
+    (sdReqReady : Signal defaultDomain Bool) (sdValid : Signal defaultDomain Bool) (sdData : Signal defaultDomain (BitVec 32)) : WeightBindPins defaultDomain :=
+  let o := weightBind
+    (WeightReq.mk (valid := sqValid) (base := sqBase) (len := sqLen) (hdr := sqHdr) (hasHdr := sqHasHdr) (wReady := sqWReady))
+    (BindSdramIn.mk (reqReady := sdReqReady) (sValid := sdValid) (sData := sdData))
+  weightBindPins o
 #sim wb
 
 def bit (b : Bool) : BitVec 1 := if b then 1#1 else 0#1
-def fld (o lo w : Nat) : Nat := o / 2 ^ lo % 2 ^ w
 
 structure Case where
   name : String
@@ -53,12 +55,12 @@ def runCase (c : Case) : IO (Nat × Nat × Nat) := do
       ({ _gen_sqValid := bit (t == 1), _gen_sqBase := BitVec.ofNat 24 c.base, _gen_sqLen := BitVec.ofNat 24 c.len,
          _gen_sqHdr := BitVec.ofNat 24 c.hdr, _gen_sqHasHdr := bit c.hasHdr, _gen_sqWReady := bit true,
          _gen_sdReqReady := bit true, _gen_sdValid := bit true, _gen_sdData := BitVec.ofNat 32 (t + 1) } : wb.Sim.SimInput)
-    let o := (← Sparkle.Core.Sim.Sim.read sim).out.toNat
-    st := st ||| fld o 79 2
-    let rq := fld o 35 1 == 1
+    let o ← Sparkle.Core.Sim.Sim.read sim
+    st := st ||| o.status.toNat
+    let rq := o.reqValid == 1#1
     if rq && !prevReq then reqs := reqs + 1
     prevReq := rq
-    if fld o 32 1 == 1 then fwd := fwd + 1
+    if o.wValid == 1#1 then fwd := fwd + 1
   sim.destroy
   return (st, reqs, fwd)
 

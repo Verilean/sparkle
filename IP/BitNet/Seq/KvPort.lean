@@ -1,6 +1,7 @@
 import Sparkle
 import Sparkle.Compiler.Elab
 import Sparkle.Core.CircuitDo
+import Sparkle.Core.StateMacro
 import IP.BitNet.SDRAM.Controller
 
 /-!
@@ -15,20 +16,48 @@ import IP.BitNet.SDRAM.Controller
       the arbiter is the hardware guard.  Status bit 1 records the one event that would be an arbitration wait (KV request while the weight side
       is busy or has a request waiting) — expected 0; bit 0 records a KV address or length that does not fit the controller (21 / 22 bits).
 
-  Inputs: the KV request (valid, address and length in words, 24 bit), `weightReq` (the sequencer's weight request is valid), `wbIdle` (weight binding idle),
-  `sdReqReady` (controller takes a request), `sdDone` (controller idle and drained).
-  Output (MSB first): status(2) owns(1) driveReq(1) ack(1) = 5 bits.  `driveReq`: the KV request is presented to the controller (state 1);
-  `owns`: the KV port owns the controller (states 1 and 2); `ack`: the controller takes the KV request in this cycle.
+  Inputs: `KvArbReq` = the KV request (valid, address and length in words, 24 bit); `KvArbWatch` = what the arbiter observes of the other users:
+  `weightReq` (the sequencer's weight request is valid), `wbIdle` (weight binding idle), `sdReqReady` (controller takes a request), `sdDone` (controller idle
+  and drained).
+  Output `KvArbOut` (all by name): `driveReq`: the KV request is presented to the controller (state 1); `owns`: the KV port owns the controller
+  (states 1 and 2); `ack`: the controller takes the KV request in this cycle; `status` (2 bit, see above).
 -/
 
 namespace Sparkle.IP.BitNet.Seq
 
 open Sparkle.Core.Domain Sparkle.Core.Signal Sparkle.Core
 open Sparkle.IP.BitNet.SDRAM
+open Sparkle.Core.StateMacro
+
+/- The KV request of the sequencer as seen by the arbiter. -/
+declare_signal_state KvArbReq
+  | valid : Bool := false
+  | addr : BitVec 24 := 0#24
+  | len : BitVec 24 := 0#24
+
+/- The state of the other users of the controller, observed by the arbiter. -/
+declare_signal_state KvArbWatch
+  | weightReq : Bool := false
+  | wbIdle : Bool := false
+  | sdReqReady : Bool := false
+  | sdDone : Bool := false
+
+/- What the arbiter drives. -/
+declare_signal_state KvArbOut
+  | ack : Bool := false
+  | driveReq : Bool := false
+  | owns : Bool := false
+  | status : BitVec 2 := 0#2
 
 set_option linter.unusedVariables false in
-def kvPort (kvReqV : Signal defaultDomain Bool) (kvAddr kvLen : Signal defaultDomain (BitVec 24))
-    (weightReq wbIdle sdReqReady sdDone : Signal defaultDomain Bool) : Signal defaultDomain (BitVec 5) :=
+def kvPort (req : Signal defaultDomain KvArbReq) (watch : Signal defaultDomain KvArbWatch) : Signal defaultDomain KvArbOut :=
+  let kvReqV := KvArbReq.valid req
+  let kvAddr := KvArbReq.addr req
+  let kvLen := KvArbReq.len req
+  let weightReq := KvArbWatch.weightReq watch
+  let wbIdle := KvArbWatch.wbIdle watch
+  let sdReqReady := KvArbWatch.sdReqReady watch
+  let sdDone := KvArbWatch.sdDone watch
   circuit do
     let rSt ← Signal.reg (BitVec.ofNat 2 0)          -- 0 idle, 1 request presented to the controller, 2 transaction running
     let rStat ← Signal.reg (BitVec.ofNat 2 0)
@@ -47,6 +76,21 @@ def kvPort (kvReqV : Signal defaultDomain Bool) (kvAddr kvLen : Signal defaultDo
     rSt <~ stN
     let ovf := (~~~(isZ 3 (sl 21 3 kvAddr)) ||| ~~~(isZ 2 (sl 22 2 kvLen)) ||| ~~~(isZ 3 (sl 21 3 (kvAddr + kvLen))) : Signal defaultDomain Bool)
     rStat <~ (stat ||| (b1 (want &&& weightBusy) ++ b1 (grant &&& ovf)) : Signal defaultDomain (BitVec 2))
-    return (stat ++ (b1 (isReq ||| isRun) ++ (b1 isReq ++ b1 ack)) : Signal defaultDomain (BitVec 5))
+    return KvArbOut.mk (ack := ack) (driveReq := isReq) (owns := isReq ||| isRun) (status := stat)
+
+/-- The KV arbiter as module ports: one port per `KvArbOut` field. -/
+structure KvArbPins (dom : DomainConfig) where
+  ack : Signal dom Bool
+  driveReq : Signal dom Bool
+  owns : Signal dom Bool
+  status : Signal dom (BitVec 2)
+
+instance {dom : DomainConfig} : Sparkle.Core.HasDomain (KvArbPins dom) dom := ⟨⟩
+
+def kvArbPins {dom : DomainConfig} (o : Signal dom KvArbOut) : KvArbPins dom :=
+  { ack := KvArbOut.ack o,
+    driveReq := KvArbOut.driveReq o,
+    owns := KvArbOut.owns o,
+    status := KvArbOut.status o }
 
 end Sparkle.IP.BitNet.Seq

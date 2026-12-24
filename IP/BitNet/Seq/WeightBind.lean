@@ -1,6 +1,7 @@
 import Sparkle
 import Sparkle.Compiler.Elab
 import Sparkle.Core.CircuitDo
+import Sparkle.Core.StateMacro
 import IP.BitNet.SDRAM.Controller
 
 /-!
@@ -28,20 +29,54 @@ import IP.BitNet.SDRAM.Controller
   (the generation drivers reject a run with non-zero status).  (A request that arrives while the previous read's dropped tail words are still being
   popped is NOT an error: the sequencer holds its request until acknowledged, and the binding takes it when it is idle again.)
 
-  Output (MSB first): idle(1) status(2) sdLen(22) sdAddr(21) sdReqValid(1) sdReady(1) ack(1) wValid(1) wData(32) = 82 bits.
+  Output `WeightBindOut`, by name: the word stream to the sequencer (`wValid`, `wData`), the request acknowledge `ack`, the request / stream-ready channels to the
+  controller (`reqValid`, `addr`, `len`, `sReady`), the sticky `status` and `idle`.
 -/
 
 namespace Sparkle.IP.BitNet.Seq
 
 open Sparkle.Core.Domain Sparkle.Core.Signal Sparkle.Core
 open Sparkle.IP.BitNet.SDRAM
+open Sparkle.Core.StateMacro
+
+/- The sequencer's weight request and its stream-ready, as seen by the binding.  `reqLen` / `reqBase` count 32-bit words; `hasHdr` / `hdr` as above. -/
+declare_signal_state WeightReq
+  | valid : Bool := false
+  | base : BitVec 24 := 0#24
+  | len : BitVec 24 := 0#24
+  | hdr : BitVec 24 := 0#24
+  | hasHdr : Bool := false
+  | wReady : Bool := false
+
+/- The controller's response, as seen by the binding: request taken, a stream word valid, the word. -/
+declare_signal_state BindSdramIn
+  | reqReady : Bool := false
+  | sValid : Bool := false
+  | sData : BitVec 32 := 0#32
+
+/- What the binding drives. -/
+declare_signal_state WeightBindOut
+  | wData : BitVec 32 := 0#32
+  | wValid : Bool := false
+  | ack : Bool := false
+  | sReady : Bool := false
+  | reqValid : Bool := false
+  | addr : BitVec 21 := 0#21
+  | len : BitVec 22 := 0#22
+  | status : BitVec 2 := 0#2
+  | idle : Bool := false
 
 set_option linter.unusedVariables false in
-def weightBind
-    (sqValid : Signal defaultDomain Bool) (sqBase : Signal defaultDomain (BitVec 24)) (sqLen : Signal defaultDomain (BitVec 24))
-    (sqHdr : Signal defaultDomain (BitVec 24)) (sqHasHdr : Signal defaultDomain Bool) (sqWReady : Signal defaultDomain Bool)
-    (sdReqReady : Signal defaultDomain Bool) (sdValid : Signal defaultDomain Bool) (sdData : Signal defaultDomain (BitVec 32))
-    : Signal defaultDomain (BitVec 82) :=
+def weightBind (sq : Signal defaultDomain WeightReq) (sd : Signal defaultDomain BindSdramIn) : Signal defaultDomain WeightBindOut :=
+  let sqValid := WeightReq.valid sq
+  let sqBase := WeightReq.base sq
+  let sqLen := WeightReq.len sq
+  let sqHdr := WeightReq.hdr sq
+  let sqHasHdr := WeightReq.hasHdr sq
+  let sqWReady := WeightReq.wReady sq
+  let sdReqReady := BindSdramIn.reqReady sd
+  let sdValid := BindSdramIn.sValid sd
+  let sdData := BindSdramIn.sData sd
   circuit do
     let rSt ← Signal.reg (BitVec.ofNat 2 0)          -- 0 idle, 1 ack, 2 request to the controller, 3 stream
     let rHdrPh ← Signal.reg (BitVec.ofNat 1 0)       -- the current read is the header read
@@ -109,7 +144,32 @@ def weightBind
     rLeft <~ (Signal.mux load (sl 0 22 span26) (Signal.mux pop (leftL - kk 22 1) leftL) : Signal defaultDomain (BitVec 22))
     let zeroLen := ((load &&& isZ 24 selN) ||| (idleGo &&& isZ 24 sqLen) : Signal defaultDomain Bool)
     rViol <~ (viol ||| (kk 1 0 ++ b1 zeroLen) ||| (b1 (load &&& ovf) ++ kk 1 0) : Signal defaultDomain (BitVec 2))
-    return (b1 isIdle ++ (viol ++ (spanR ++ (addrR ++ (b1 isReq ++ (b1 sdReady ++ (b1 isAck ++ (b1 wValid ++ sdData)))))))
-      : Signal defaultDomain (BitVec 82))
+    return WeightBindOut.mk (wData := sdData) (wValid := wValid) (ack := isAck) (sReady := sdReady) (reqValid := isReq) (addr := addrR)
+      (len := spanR) (status := viol) (idle := isIdle)
+
+/-- The weight binding as module ports: one port per `WeightBindOut` field. -/
+structure WeightBindPins (dom : DomainConfig) where
+  wData : Signal dom (BitVec 32)
+  wValid : Signal dom Bool
+  ack : Signal dom Bool
+  sReady : Signal dom Bool
+  reqValid : Signal dom Bool
+  addr : Signal dom (BitVec 21)
+  len : Signal dom (BitVec 22)
+  status : Signal dom (BitVec 2)
+  idle : Signal dom Bool
+
+instance {dom : DomainConfig} : Sparkle.Core.HasDomain (WeightBindPins dom) dom := ⟨⟩
+
+def weightBindPins {dom : DomainConfig} (o : Signal dom WeightBindOut) : WeightBindPins dom :=
+  { wData := WeightBindOut.wData o,
+    wValid := WeightBindOut.wValid o,
+    ack := WeightBindOut.ack o,
+    sReady := WeightBindOut.sReady o,
+    reqValid := WeightBindOut.reqValid o,
+    addr := WeightBindOut.addr o,
+    len := WeightBindOut.len o,
+    status := WeightBindOut.status o,
+    idle := WeightBindOut.idle o }
 
 end Sparkle.IP.BitNet.Seq
