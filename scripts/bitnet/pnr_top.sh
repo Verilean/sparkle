@@ -4,6 +4,7 @@
 # usage: pnr_top.sh GENDIR OUTDIR [FREQ_MHZ] [SEED]   GENDIR = directory with bitnet_gen_realkv.v, bitnet_uart_rx.v, bitnet_uart_tx.v (Tests/BitNet/BoardVerilog.lean)
 #        OUTDIR must be OUTSIDE the source tree (scratch).  Writes OUTDIR/{in.v,syn.log,syn.json,pnr.log,pnr.json,bitnet.fs}; no flashing here.
 # Optional environment: NEXTPNR / GOWIN_PACK = other place-and-route / packer binaries (default: the pinned ones on PATH; integration.md section 4.7 used nextpnr-himbaechel 0.11.1 + apycula 0.35),
+#   (the packer runs without PYTHONPATH: inside the pinned shell that variable points to apycula 0.28 and would mix versions - observed, integration.md 4.7),
 #   PNR_TIMEOUT = wall-time cap of nextpnr in seconds (default 3600), PNR_OPTS = extra nextpnr options.
 # The nextpnr target frequency applies to the PLL output (the 27 MHz pin is constrained by the same --freq, the rPLL is not a timing arc for it).
 set -euo pipefail
@@ -15,5 +16,5 @@ timeout "${PNR_TIMEOUT:-3600}" "${NEXTPNR:-nextpnr-himbaechel}" --device GW2AR-L
 grep -E 'Device utilisation' -A14 "$W/pnr.log" | tail -16
 grep -E 'Max frequency|ERROR|Program finished' "$W/pnr.log" | tail -8
 if grep -q 'Max frequency' "$W/pnr.log" && [ -s "$W/pnr.json" ]; then
-  "${GOWIN_PACK:-gowin_pack}" -d GW2A-18C -o "$W/bitnet.fs" "$W/pnr.json" && sha256sum "$W/bitnet.fs"
+  env -u PYTHONPATH -u PYTHONHOME "${GOWIN_PACK:-gowin_pack}" -d GW2A-18C -o "$W/bitnet.fs" "$W/pnr.json" && sha256sum "$W/bitnet.fs"
 fi
