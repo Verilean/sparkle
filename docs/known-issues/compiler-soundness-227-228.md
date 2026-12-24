@@ -1,6 +1,7 @@
 # Compiler soundness: #227 (inline fuel) and #228 (hash-keyed caches)
 
-PR description draft. "Measured" = produced by a run in this session;
+PR description draft (PR #266, branch `fix/compiler-soundness`; revised after
+review, see "Review round 1" below). "Measured" = produced by a run in this session;
 "estimate" = arithmetic from the code, not run.
 
 ## Root causes
@@ -90,10 +91,21 @@ merged and the second `let` reused the first one's wire.  Measured: literals
 * `optimizeModuleM` is now the single implementation of `optimizeModule`; it
   calls a hook after every phase.  `Audit.optimizeChecked` fails (in `Except`)
   naming the phase if a phase introduces a violation the input did not have.
+* `wellFormed m (design)`: with the `Design`, an instance connection is a
+  driver only when it is on a child OUTPUT port (an input-port connection is a
+  read); duplicate-driver counting includes instance outputs.  Without the
+  design, or when the child is not in it, instance driver checks are PARTIAL:
+  the module gets a `partial:` entry (`isPartial`) and the old lenient
+  exemption for connected names applies.  A design audit always has the design.
 * `checkEquivalent`: seeded stimulus, unoptimized vs optimized, every output
-  every cycle.  Scope: modules made of assigns and registers.  Modules with
-  memories, sub-module instances or `sliceDim`/`index` are reported as SKIPPED
-  with the reason (well-formedness is still checked).
+  every cycle.  Model: a COMMON-CLOCK SYNCHRONOUS CYCLE model (evaluate
+  assigns, record outputs, update every register once, synchronous reset).
+  Scope: modules made of assigns and registers whose registers are all clocked
+  by the same top-level clock input.  Modules with memories, sub-module
+  instances, `sliceDim`/`index`, registers on another clock (constant / derived
+  wire, several clocks) or an asynchronous reset are reported as SKIPPED with
+  the reason (well-formedness is still checked).  If the two compared modules
+  differ in clock/reset contract the result is a MISMATCH, never "equivalent".
 * Elaborator commands call the audit when `SPARKLE_IR_AUDIT=1` (abort) or
   `warn` (report), and write optimized SystemVerilog per module when
   `SPARKLE_IR_DUMP_DIR` is set.  Both are no-ops otherwise.
@@ -141,10 +153,47 @@ own build (missing object files); those are not covered.
   equivalent by simulation, 24 skipped (memory), 1 skipped (sub-module
   instance), 0 failures after fix 2.  Before it, the six modules above failed the per-phase check.
 
+## Review round 1 (P1, P2, P2)
+
+* **P1: extra memory ports were not roots.**  Reachability (Phase 4.5)
+  seeded only the primary `wa/wd/we/ra`; a wire (or register) feeding only an
+  extra write address/data/enable or an extra read address was pruned and the
+  memory statement named an undeclared wire (`x = xor(d,1)` feeding two extra
+  write ports: `undeclared name x`).  Fixed in the three places that list
+  memory operands by hand: the Phase 4.5 roots, the inliner's `memoryPortRefs`
+  protection (same primary-only gap: it now covers the extra ports), and the
+  driven-name tables (`memoryReadData`, `drivenElsewhere` in
+  `cseAndMergeInstances`, `drivenAfter`), which missed the extra read-data
+  wires.  Audited and already complete: `countAllUses`, `substituteExpr` pass,
+  `eliminateZeroBitStmt`, `statementDefinedNames`, `mapStmtExprs`, the
+  `stillReferenced` net.  Instances and register clock/reset names were already
+  roots.  Test `audit-soundness-test` (shared extra write cones, extra read
+  cones, an unread extra read port, a register that is live only through an
+  extra write); all five fail on the previous `Optimize.lean` (measured).
+* **P2: the simulator ignored the clock.**  See the clock model above.  Probe
+  (register clocked by input `clk` vs by `assign off = 0`) was reported
+  equivalent; now MISMATCH.  Negative controls: both constant-clocked (skipped),
+  async reset (skipped), reset kind changed (mismatch), two clock inputs
+  (skipped), same clock input (equivalent).
+* **P2: instance outputs.**  Previously every ref on an instance connection
+  counted as a driver; an output connected only to `sink.inputOnly` passed.
+  Now see `wellFormed m design` above.  Controls: input-only undriven output,
+  two child outputs on one name, source -> wire -> sink.
+* `opt-fuzz-test` now fails unless `checked = 400` and `skipped = 0`.
+
+## Open follow-up (not settled)
+
+* `shl` width: the simulation model (`Semantics.widthOf`, max of operand
+  widths) and `foldConstants` (Verilog self-determined width) differ for a
+  narrow value shifted by a wider amount, e.g. `shl(1#1, 1#3)`.  Which is
+  intended is a question for the semantics owners; the fuzz generator avoids
+  the case.  Not decided or changed here.
+
 ## Not done
 
 * Simulation equivalence does not cover memories, instances, `sliceDim`,
-  `index`; those modules only get the well-formedness checks.  Hierarchical
+  `index`, multi-clock or asynchronous-reset modules; those only get the
+  well-formedness checks.  Hierarchical
   equivalence (flattened) is the translation-validation follow-up.
 * Icarus/Verilator were not available in this environment, so the emitted
   SystemVerilog was not elaborated by a third-party tool; "elaborates" is
