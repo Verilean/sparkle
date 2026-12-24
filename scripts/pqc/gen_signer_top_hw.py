@@ -9,6 +9,10 @@ Style of scripts/pqc/gen_ht_layer_hw.py. Edit this generator, not its output.
 Run: python3 scripts/pqc/gen_signer_top_hw.py > IP/PQC/SignerTopHW.lean"""
 
 
+import sys
+SHARED = "--shared" in sys.argv   # digest + FORS on ONE shared narrow sponge (notes/pqc/shared-sponge.md)
+
+
 def B(n): return f"Signal dom (BitVec {n})"
 def K(w, v): return f"(Signal.pure {v}#{w} : {B(w)})"
 def EQ(x, w, v): return f"({x} === ({v}#{w} : BitVec {w}) : Signal dom Bool)"
@@ -155,6 +159,11 @@ regs = [("stR", SW), ("segR", 3), ("cR", 8), ("kphR", 2), ("aR", 12), ("dR", 13)
         ("keyValidR", 0), ("errR", 0), ("errCodeR", 3), ("wipeR", 0), ("outValidR", 0), ("doneR", 0)]
 for n, wd in regs:
     w(f"    let {n} ← Signal.reg " + ("false" if wd == 0 else f"({0}#{wd})"))
+if SHARED:
+    # arbiter registers (forward declared: the shared sponge is called before the units, from these registers only)
+    for n, wd in [("aActR", 0), ("aOwnR", 1), ("aStR", 0), ("aStdR", 0), ("aDsR", 8), ("aLenR", 16),
+                  ("aBufV", 0), ("aBufB", 8), ("aBufL", 0)]:
+        w(f"    let {n} ← Signal.reg " + ("false" if wd == 0 else f"({0}#{wd})"))
 
 
 def R(n):
@@ -191,11 +200,23 @@ w("    -- the sub-units. keygen read data returns through one extra register (kd
 w("    -- needs it, so the read latency seen by the layer is 3 edges (4 cycles per byte tolerate it)")
 # loads
 w(f"    let digByte := {NMUX(seg, 3, [top8(prf,256), top8(pp,160), top8(rt,160), top8(mm,320)], 8)}")
-w(f"    let dig := Sparkle.IP.PQC.DigestHW.digestHW (isD_S : Signal dom Bool) (isLD_D : Signal dom Bool) digByte {bd} {cap}")
+if SHARED:
+    T, F_ = "(Signal.pure true : Signal dom Bool)", "(Signal.pure false : Signal dom Bool)"
+    w("    -- the ONE shared sponge (narrow core), driven only by the arbiter registers; see notes/pqc/shared-sponge.md")
+    w("    let shSp := Sparkle.IP.PQC.SpongeHWNarrow.spongeHWNarrow (aStR : Signal dom Bool) (aDsR : Signal dom (BitVec 8)) (aLenR : Signal dom (BitVec 16)) (aBufV : Signal dom Bool) (aBufB : Signal dom (BitVec 8)) (aBufL : Signal dom Bool) " + T)
+    w("    let shRdy := ((~~~(aBufV : Signal dom Bool) : Signal dom Bool) ||| shSp.inReady : Signal dom Bool)")
+    for i, u in enumerate(["D", "F"]):
+        w(f"    let own{u} := ((aActR : Signal dom Bool) &&& ((aOwnR : Signal dom (BitVec 1)) === ({i}#1 : BitVec 1) : Signal dom Bool) : Signal dom Bool)")
+        w(f"    let rdy{u} := {AND(f'own{u}', '(aStdR : Signal dom Bool)', 'shRdy')}")
+        w(f"    let ov{u} := {AND(f'own{u}', 'shSp.outValid')}")
+        w(f"    let dn{u} := {AND(f'own{u}', 'shSp.done')}")
+    w(f"    let dig := Sparkle.IP.PQC.DigestHWPort.digestHWPort (isD_S : Signal dom Bool) (isLD_D : Signal dom Bool) digByte {bd} {cap} rdyD ovD shSp.outByte dnD")
+else:
+    w(f"    let dig := Sparkle.IP.PQC.DigestHW.digestHW (isD_S : Signal dom Bool) (isLD_D : Signal dom Bool) digByte {bd} {cap}")
 w(f"    let forsByte := {MUX(EQ(seg,3,0), top8(pp,160), top8(sS,256), 8)}")
 w(f"    let treeF := {Z('dig.tree0',25,39)}")
 w(f"    let leafF := {Z('dig.leaf0',5,27)}")
-w(f"    let fors := Sparkle.IP.PQC.ForsSignHW.forsSignHW (isF_S : Signal dom Bool) (isLD_F : Signal dom Bool) forsByte (isLD_I : Signal dom Bool) {SL(ish,166,10)} treeF leafF {nt} {SL(aa,0,12)}")
+w(f"    let fors := Sparkle.IP.PQC.ForsSignHW{'Port' if SHARED else ''}.forsSignHW{'Port' if SHARED else ''} (isF_S : Signal dom Bool) (isLD_F : Signal dom Bool) forsByte (isLD_I : Signal dom Bool) {SL(ish,166,10)} treeF leafF {nt} {SL(aa,0,12)}" + (" rdyF ovF shSp.outByte dnF" if SHARED else ""))
 w(f"    let layByte := {NMUX(seg, 3, [top8(pp,160), top8(sS,256), top8(mc,160)], 8)}")
 w(f"    let layLd := {AND('isLD_L', NOT(EQ(seg,3,2)))}")
 w(f"    let layMLd := {AND('isLD_L', EQ(seg,3,2))}")
@@ -319,6 +340,27 @@ ovN = MUX('outAcc', FALSE, MUX(OR(ov, AND('isOUT','kph3')), TRUE, FALSE, 0), 0)
 w(f"    outValidR <~ {MUX('isOUT', ovN, FALSE, 0)}")
 w(f"    doneR <~ doneLast")
 w("")
+if SHARED:
+    T, F_ = "(Signal.pure true : Signal dom Bool)", "(Signal.pure false : Signal dom Bool)"
+    cl = [("D", "dig"), ("F", "fors")]
+    w("    -- ---- arbiter (one client at a time; the grant is held until the owner's response is done)")
+    w(f"    let canGrant := {AND(NOT('(aActR : Signal dom Bool)'), OR(*[c + '.spReq' for _, c in cl]))}")
+    w("    let selF := (~~~dig.spReq : Signal dom Bool)")
+    w(f"    let selDs := {MUX('selF', 'fors.spDs', 'dig.spDs', 8)}")
+    w(f"    let selLen := {MUX('selF', 'fors.spLen', 'dig.spLen', 16)}")
+    w("    aActR <~ " + MUX('canGrant', T, MUX('shSp.done', F_, '(aActR : Signal dom Bool)', 0), 0))
+    w("    aOwnR <~ " + MUX('canGrant', "(Signal.mux selF (Signal.pure 1#1 : Signal dom (BitVec 1)) (Signal.pure 0#1 : Signal dom (BitVec 1)) : Signal dom (BitVec 1))", "(aOwnR : Signal dom (BitVec 1))", 1))
+    w("    aStR <~ canGrant")
+    w("    aStdR <~ " + MUX('(aStR : Signal dom Bool)', T, MUX('shSp.done', F_, '(aStdR : Signal dom Bool)', 0), 0))
+    w("    aDsR <~ " + MUX('canGrant', 'selDs', '(aDsR : Signal dom (BitVec 8))', 8))
+    w("    aLenR <~ " + MUX('canGrant', 'selLen', '(aLenR : Signal dom (BitVec 16))', 16))
+    w(f"    let pushD := {AND('ownD', 'dig.spInValid')}")
+    w(f"    let pushF := {AND('ownF', 'fors.spInValid')}")
+    w(f"    let pushV := {AND(OR('pushD', 'pushF'), '(aStdR : Signal dom Bool)', 'shRdy')}")
+    w("    aBufV <~ " + MUX('pushV', T, AND('(aBufV : Signal dom Bool)', NOT('shSp.inReady')), 0))
+    w("    aBufB <~ " + MUX('pushV', MUX('ownD', 'dig.spInByte', 'fors.spInByte', 8), '(aBufB : Signal dom (BitVec 8))', 8))
+    w("    aBufL <~ " + MUX('pushV', MUX('ownD', 'dig.spInLast', 'fors.spInLast', 0), '(aBufL : Signal dom Bool)', 0))
+    w("")
 w(f"    return ({{ busy := {NOT('idle')}")
 w(f"            , keyValid := {kv}")
 w(f"            , err := {er}")
@@ -332,4 +374,14 @@ w(f"            , pHi := kg.pHi, pMid := kg.pMid, pLo := kg.pLo")
 w(f"            , rootHi := kg.rootHi, rootMid := kg.rootMid, rootLo := kg.rootLo }} : SignerOut dom)")
 w("")
 w("end Sparkle.IP.PQC.SignerTopHW")
-print("\n".join(out))
+text = "\n".join(out)
+if SHARED:
+    reps = [("scripts/pqc/gen_signer_top_hw.py; edit", "scripts/pqc/gen_signer_top_hw.py --shared; edit"),
+            ("import IP.PQC.DigestHW\nimport IP.PQC.ForsSignHW\n", "import IP.PQC.SpPort\nimport IP.PQC.SpongeHWNarrow\nimport IP.PQC.DigestHWPort\nimport IP.PQC.ForsSignHWPort\n"),
+            ("namespace Sparkle.IP.PQC.SignerTopHW\n", "namespace Sparkle.IP.PQC.SignerTopHWShared\n"),
+            ("def signerTopHW {dom", "def signerTopHWShared {dom"),
+            ("end Sparkle.IP.PQC.SignerTopHW", "end Sparkle.IP.PQC.SignerTopHWShared")]
+    for a, b in reps:
+        assert text.count(a) == 1, a
+        text = text.replace(a, b)
+print(text)

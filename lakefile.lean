@@ -2593,3 +2593,8 @@ lean_exe «pqc-signer-ref» where
 lean_exe «pqc-signer-top-hw-jit-test» where
   root := `Tests.Drivers.PqcSignerTopHWJITMain
   supportInterpreter := true
+
+-- leanSPHINCS: the whole-signature top with digest and FORS on ONE shared narrow sponge (IP.PQC.SignerTopHWShared, notes/pqc/shared-sponge.md), same checks as the unshared top (JIT).
+lean_exe «pqc-signer-top-hw-shared-jit-test» where
+  root := `Tests.Drivers.PqcSignerTopHWSharedJITMain
+  supportInterpreter := true
