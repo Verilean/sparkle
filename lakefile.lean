@@ -2681,3 +2681,7 @@ lean_exe «pqc-fors-sign-hw-port-mem-jit-test» where
   root := `Tests.Drivers.PqcForsSignHWPortMemJITMain
   supportInterpreter := true
 
+lean_exe «pqc-keygen-hw-kept3-port-mem-jit-test» where
+  root := `Tests.Drivers.PqcKeygenHWKept3PortMemJITMain
+  supportInterpreter := true
+
