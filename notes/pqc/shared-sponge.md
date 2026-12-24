@@ -359,3 +359,65 @@ the seed and message and reads the stream, as before. The arbiter adds no softwa
 - The Lean bridge from the generated circuit to `Spec`; liveness.
 - Merging the sign-demo branch into this one (see 10.5).
 - Board flashing: not done, no bitstream.
+
+## 11. Revision 3: FF/LUT reduction and place-and-route attempts (this job)
+
+Goal: a placed and routed signer top. Result: **not reached**. nextpnr fails with "Unable to find legal placement" on every netlist
+below, although FF use fell from 96 % to 81 % and LUT4 from 77 % to 65 %. No bitstream was built; nothing was flashed.
+
+### 11.1 Changes (each its own commit; all values and cycle counts unchanged)
+
+1. Sponge state lives in the narrow core (`gen_keccak_narrow.py --st`, `gen_sponge_hw.py --core narrow`): absorb XOR, pad and
+   clear are core ports; the 1,600-bit copy in the sponge wrapper is gone. Measured (yosys): -1,600 FF.
+2. Treehash node stack of the layer (5 x 160 FF) moves into the layer's signature memory above the signature
+   (`gen_ht_layer_hw.py --port --stkmem`; byte-serial push/pop, two new FSM states). Measured: -800 FF, -800 LUT.
+3. Core lanes 17..24 are never absorbed into (rate = 17 lanes): their absorb XOR path is removed. Measured: -1,040 LUT.
+Default generator output without the new flags is byte-identical to the committed files.
+
+### 11.2 Synthesis (measured: yosys 0.55, board top `pqc_sign_top`, `synth_gowin -nowidelut`)
+
+| step | LUT4 (incl. ALU) | ALU | FF | BSRAM |
+|---|---|---|---|---|
+| start of job (profile top) | 16,046 | | 14,867 | 39 |
+| 1 sponge state in core | | | 13,267 (profile top) | |
+| 2 + stack in memory | 13,553 | 970 | 12,626 | 34 DPB + 5 DPX9B |
+| 3 + lanes >= 17 | 12,513 | 970 | 12,626 | same |
+
+Per unit (yosys, LUT / FF, measured before step 2 for the layer): Enc 257/791, Wots 369/951, WSign 529/1,141, Digest 779/1,366,
+Keygen 784/1,023, Fors 938/1,243, Layer 2,456/4,071. Core with state: 6,401 LUT / 3,370 FF before step 3.
+Of the FFs, about 7,000 are plain FF-to-FF (shift/rotate registers: a flip-flop whose D is another flip-flop).
+
+### 11.3 Place and route (measured, nextpnr 0.11.1, himbaechel, apycula 0.35, 13.5 MHz)
+
+All runs ended with "Unable to find legal placement for all cells" after 8 to 13 minutes: step 1 netlist seeds 1-5, step 1 with wide
+LUTs, step 2 seeds 1-2, step 3 (nextpnr: LUT4 13,623 = 65 %, DFF 12,626 = 81 %) seeds 1-2, and two experiments that zeroed registers (FF 77 %)
+or removed all clock-enable/reset control sets. Pinned nextpnr 0.9 on the step 1 netlist: no progress in the first placement
+iteration for more than 46 minutes, cut at the 60-minute cap; not re-run on later netlists. No Fmax exists.
+
+### 11.4 Site model (estimate from experiments, not a proof)
+
+nextpnr-gowin packs a LUT with the FF it feeds; a FF fed by another FF takes a whole slice site. Estimate: sites = LUT4 (incl. ALU) +
+FF - packed pairs, of 20,736. Synthetic designs with 6,000 FF-to-FF registers and random logic (measured): placed at
+about 47 %, 57 % and 61 % LUT, failed at 63.7 %, 66 %; 11,000 FF + 11,957 LUT4 failed at once; 64 FF + 12,300 LUT placed in the SA phase.
+Control sets were ruled out (all CE/reset tied: still failed). So the limit is about 90 % of sites, and this top needs about
+21,000 (estimate; arithmetic from the counts above) against about 19,000. Further cut needed: about 2,000 sites, mostly FF-to-FF registers.
+
+### 11.5 Tried and not kept
+
+- Core processing 8 slices per cycle: sponge test passes (204 cycles/permutation) but 13,763 LUT / 13,667 FF (only -550 LUT, +240 FF).
+- yosys `-abc9`, `-noalu`, wide LUTs: no gain. Explicit clear reordering in the core: no change.
+
+### 11.6 Next steps (not done)
+
+Replace the serial byte-rotating registers of the top and units (top: sR 256, prfR 256, pR 160, rootR 160, mR 320; each unit's P/S/adrs
+copies, about 1,150 FF in the top alone) by byte memories (a synchronous read adds a cycle: addresses must be issued early), or share
+registers that are live in disjoint phases; then re-run P&R (0.11.1 and 0.9, several seeds), `gowin_pack -d GW2A-18C` with apycula 0.35
+(`env -u PYTHONPATH`), sha256 into the report artifacts.
+
+### 11.7 Tool store paths (nix)
+
+yosys 0.55 `/nix/store/r7rnx2kqjmb0c9jkrgdym83ndhs159va-yosys-0.55`; nextpnr 0.11.1 `/nix/store/w1m6981cx7b5qc2c4byz8293izvba9i3-nextpnr-0.11.1`;
+nextpnr 0.9 `/nix/store/s1jkwvgqls3inb5hzskp65h8rkzap05i-nextpnr-0.9`; apycula 0.35 `/nix/store/msk547k7w3yz8g30wv6hgyc2168r6j5a-python3.14-apycula-0.35`;
+iverilog 12.0 `/nix/store/49sr1m6qw81ja2hzlva163qlvj5vqmnq-iverilog-12.0`.
+Board top: overlay the sign-demo branch files (UART, BoardTop, board Verilog, `.cst`) on this tree, generate the signer Verilog from
+`Tests/PQC/SignerTopHWSharedAllKept3Verilog.lean`, synthesize `pqc_sign_top`.
