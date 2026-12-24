@@ -124,7 +124,10 @@ for i in range(25):
         ab = f"(Signal.mux (wEn &&& (lane === ({i}#5 : BitVec 5) : {D} Bool) : {D} Bool) shByte z64 : {D} (BitVec 64))"
         if i == 16:
             ab = f"({ab} ^^^ (Signal.mux inject (Signal.pure 0x8000000000000000#64 : {D} (BitVec 64)) z64 : {D} (BitVec 64)) : {D} (BitVec 64))"
-        w(f"    x{i} <~ Signal.mux busy (Signal.mux lastRound xf{i} xr{i}) (Signal.mux clr z64 (X{i} ^^^ {ab} : {D} (BitVec 64)))")
+        if i >= 17:   # the rate is 17 lanes (136 bytes): lanes 17..24 are never absorbed into
+            w(f"    x{i} <~ Signal.mux busy (Signal.mux lastRound xf{i} xr{i}) (Signal.mux clr z64 X{i})")
+        else:
+            w(f"    x{i} <~ Signal.mux busy (Signal.mux lastRound xf{i} xr{i}) (Signal.mux clr z64 (X{i} ^^^ {ab} : {D} (BitVec 64)))")
     w(f"    n{i} <~ ((nl{i} ++ (N{i}.map (fun v => BitVec.extractLsb' 16 32 v) : {D} (BitVec 32))) : {D} (BitVec 48))")
 for x in range(5):
     w(f"    cr{x} <~ Signal.mux lastCyc ((cc{x} ++ CN{x}) : {D} (BitVec 64)) {rotl(f"CR{x}", 48)}")
