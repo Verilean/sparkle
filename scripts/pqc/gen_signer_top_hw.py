@@ -13,7 +13,9 @@ import sys
 K3 = "--kept3" in sys.argv    # (with --shared-all) the keygen kept memory as three 16,384 x 8 banks, 8 BSRAM fewer
 ALL = "--shared-all" in sys.argv    # ALL seven sponges (keygen, digest, FORS, the layer's four) on ONE shared narrow sponge
 TM = "--topmem" in sys.argv    # the top's serial byte-rotating registers sR, prfR, pR, rootR, mR as byte memories (notes/pqc/shared-sponge.md section 12)
+UM = "--umem" in sys.argv    # (with --shared-all --kept3) the units with byte memories for their serial registers: DigestHWPortMem, ForsSignHWPortMem, KeygenHWKept3PortMem, HtLayerHWPortMem
 SHARED = "--shared" in sys.argv or ALL   # --shared: digest + FORS on ONE shared narrow sponge (notes/pqc/shared-sponge.md)
+PM = "PortMem" if UM else "Port"
 CLN = ["K", "D", "F", "E", "S", "P", "L"] if ALL else ["D", "F"]   # arbiter clients, lowest number = highest priority
 
 
@@ -243,13 +245,13 @@ else:
 if SHARED:
     w("    -- the ONE shared sponge (narrow core), driven only by the arbiter registers; see notes/pqc/shared-sponge.md")
     for l in SPX.arb_head(len(CLN), CLN): w(l)
-    w(f"    let dig := Sparkle.IP.PQC.DigestHWPort.digestHWPort (isD_S : Signal dom Bool) (isLD_D : Signal dom Bool) digByte {bd} {cap} rdyD ovD shByte dnD")
+    w(f"    let dig := Sparkle.IP.PQC.DigestHW{PM}.digestHW{PM} (isD_S : Signal dom Bool) (isLD_D : Signal dom Bool) digByte {bd} {cap} rdyD ovD shByte dnD")
 else:
     w(f"    let dig := Sparkle.IP.PQC.DigestHW.digestHW (isD_S : Signal dom Bool) (isLD_D : Signal dom Bool) digByte {bd} {cap}")
 w(f"    let forsByte := {MUX(EQ(seg,3,0), 'bMem', 'sMem', 8) if TM else MUX(EQ(seg,3,0), top8(pp,160), top8(sS,256), 8)}")
 w(f"    let treeF := {Z('dig.tree0',25,39)}")
 w(f"    let leafF := {Z('dig.leaf0',5,27)}")
-w(f"    let fors := Sparkle.IP.PQC.ForsSignHW{'Port' if SHARED else ''}.forsSignHW{'Port' if SHARED else ''} (isF_S : Signal dom Bool) (isLD_F : Signal dom Bool) forsByte (isLD_I : Signal dom Bool) {SL(ish,166,10)} treeF leafF {nt} {SL(aa,0,12)}" + (" rdyF ovF shByte dnF" if SHARED else ""))
+w(f"    let fors := Sparkle.IP.PQC.ForsSignHW{PM if SHARED else ''}.forsSignHW{PM if SHARED else ''} (isF_S : Signal dom Bool) (isLD_F : Signal dom Bool) forsByte (isLD_I : Signal dom Bool) {SL(ish,166,10)} treeF leafF {nt} {SL(aa,0,12)}" + (" rdyF ovF shByte dnF" if SHARED else ""))
 w(f"    let layByte := {NMUX(seg, 3, ['bMem', 'sMem', top8(mc,160)], 8) if TM else NMUX(seg, 3, [top8(pp,160), top8(sS,256), top8(mc,160)], 8)}")
 w(f"    let layLd := {AND('isLD_L', NOT(EQ(seg,3,2)))}")
 w(f"    let layMLd := {AND('isLD_L', EQ(seg,3,2))}")
@@ -261,7 +263,7 @@ w(f"    let treeL := {NMUX(ly, 2, [Z('dig.tree0',25,39), Z('dig.tree1',20,44), K
 w(f"    let leafL := {NMUX(ly, 2, [f'({Z('dig.leaf0',5,27)} &&& mask5 : {B(32)})', f'({Z('dig.leaf1',5,27)} &&& mask5 : {B(32)})', f'({Z('dig.leaf2',20,12)} &&& maskB : {B(32)})'], 32)}")
 w(f"    let hL := {MUX(EQ(ly,2,2), Z(bk,4,1), hh, 5)}")
 if ALL:
-    w(f"    let lay := Sparkle.IP.PQC.HtLayerHWPort.htLayerHWPort (isL_S : Signal dom Bool) layLd layByte layMLd {Z(ly,2,6)} treeL leafL hL {cap} {SL(aa,0,11)} {kd}" + "".join(f" rdy{c} ov{c} shByte dn{c}" for c in "ESPL"))
+    w(f"    let lay := Sparkle.IP.PQC.HtLayerHW{PM}.htLayerHW{PM} (isL_S : Signal dom Bool) layLd layByte layMLd {Z(ly,2,6)} treeL leafL hL {cap} {SL(aa,0,11)} {kd}" + "".join(f" rdy{c} ov{c} shByte dn{c}" for c in "ESPL"))
 else:
     w(f"    let lay := Sparkle.IP.PQC.HtLayerHW.htLayerHW (isL_S : Signal dom Bool) layLd layByte layMLd {Z(ly,2,6)} treeL leafL hL {cap} {SL(aa,0,11)} {kd}")
 w("    -- keygen: S load while idle; the read port belongs to the top while it reads P, root and prf, else to the layer")
@@ -269,7 +271,7 @@ rdLv = MUX('isRD', NMUX(seg, 3, [K(5,12), K(5,14), K(5,13)], 5), 'lay.kRdLevel',
 rdIx = MUX('isRD', K(10,0), 'lay.kRdIdx', 10)
 rdBy = MUX('isRD', SL(cc,0,5), 'lay.kRdByte', 5)
 if ALL:
-    w(f"    let kg := Sparkle.IP.PQC.{'KeygenHWKept3Port.keygenHWKept3Port' if K3 else 'KeygenHWPort.keygenHWPort'} (isKG_S : Signal dom Bool) {bk} ({AND('idle','loadEn')}) loadData {rdLv} {rdIx} {rdBy} rdyK ovK shByte dnK")
+    w(f"    let kg := Sparkle.IP.PQC.{('KeygenHWKept3'+PM+'.keygenHWKept3'+PM) if K3 else ('KeygenHW'+PM+'.keygenHW'+PM)} (isKG_S : Signal dom Bool) {bk} ({AND('idle','loadEn')}) loadData {rdLv} {rdIx} {rdBy} rdyK ovK shByte dnK")
 else:
     w(f"    let kg := Sparkle.IP.PQC.KeygenHW.keygenHW (isKG_S : Signal dom Bool) {bk} ({AND('idle','loadEn')}) loadData {rdLv} {rdIx} {rdBy}")
 w("")
@@ -409,14 +411,14 @@ w("end Sparkle.IP.PQC.SignerTopHW")
 text = "\n".join(out)
 if SHARED:
     SUF = ("SharedAllKept3" if K3 else "SharedAll") if ALL else "Shared"
-    if TM: SUF += "Tm"
-    reps = [("scripts/pqc/gen_signer_top_hw.py; edit", "scripts/pqc/gen_signer_top_hw.py --shared" + (("-all" + (" --kept3" if K3 else "")) if ALL else "") + "; edit"),
-            ("import IP.PQC.DigestHW\nimport IP.PQC.ForsSignHW\n", "import IP.PQC.SpPort\nimport IP.PQC.SpongeHWNarrow\nimport IP.PQC.DigestHWPort\nimport IP.PQC.ForsSignHWPort\n"),
+    if TM or UM: SUF += "Tm"
+    reps = [("scripts/pqc/gen_signer_top_hw.py; edit", "scripts/pqc/gen_signer_top_hw.py --shared" + (("-all" + (" --kept3" if K3 else "")) if ALL else "") + (" --topmem" if TM else "") + (" --umem" if UM else "") + "; edit"),
+            ("import IP.PQC.DigestHW\nimport IP.PQC.ForsSignHW\n", "import IP.PQC.SpPort\nimport IP.PQC.SpongeHWNarrow\nimport IP.PQC.DigestHW" + PM + "\nimport IP.PQC.ForsSignHW" + PM + "\n"),
             ("namespace Sparkle.IP.PQC.SignerTopHW\n", f"namespace Sparkle.IP.PQC.SignerTopHW{SUF}\n"),
             ("def signerTopHW {dom", f"def signerTopHW{SUF} {{dom"),
             ("end Sparkle.IP.PQC.SignerTopHW", f"end Sparkle.IP.PQC.SignerTopHW{SUF}")]
     if ALL:
-        reps += [("import IP.PQC.KeygenHW\n", "import IP.PQC.KeygenHWKept3Port\n" if K3 else "import IP.PQC.KeygenHWPort\n"), ("import IP.PQC.HtLayerHW\n", "import IP.PQC.HtLayerHWPort\n")]
+        reps += [("import IP.PQC.KeygenHW\n", ("import IP.PQC.KeygenHWKept3" + PM + "\n") if K3 else ("import IP.PQC.KeygenHW" + PM + "\n")), ("import IP.PQC.HtLayerHW\n", "import IP.PQC.HtLayerHW" + PM + "\n")]
     for a, b in reps:
         assert text.count(a) == 1, a
         text = text.replace(a, b)
