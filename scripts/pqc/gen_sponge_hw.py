@@ -3,10 +3,14 @@
 The lanes are unrolled because the synthesiser lowers literal-index muxes, not runtime indexing.
 Run: python3 scripts/pqc/gen_sponge_hw.py > IP/PQC/SpongeHW.lean
      python3 scripts/pqc/gen_sponge_hw.py --core narrow > IP/PQC/SpongeHWNarrow.lean
-`--core narrow` swaps only the permutation core for the unapproved 16-slice candidate
-(IP.Crypto.Keccak256Narrow, notes/pqc/keccak-narrow.md); the sponge logic is identical."""
+`--core narrow` is the sponge on the narrow core with the state in the core (IP.Crypto.Keccak256NarrowSt:
+the absorb XOR, the pad and the clear are ports of the core; the 25 state lanes of the wrapper are gone, 1,600 FFs less);
+`--core narrow-copy` is the earlier form (wrapper state `s0..s24` copied to and from the core
+IP.Crypto.Keccak256Narrow). Same bytes, same cycle counts (notes/pqc/shared-sponge.md)."""
 import sys
-NARROW = '--core' in sys.argv and sys.argv[sys.argv.index('--core') + 1] == 'narrow'
+CORE = sys.argv[sys.argv.index('--core') + 1] if '--core' in sys.argv else ''
+NARROW = CORE in ('narrow', 'narrow-copy')
+ST = CORE == 'narrow'   # state in the core (one 1,600-bit state, no copy in the wrapper)
 S = "Signal dom (BitVec 64)"
 out = []
 w = out.append
@@ -205,4 +209,29 @@ if NARROW:
     marker = "set_option maxHeartbeats 8000000 in\n"
     assert text.count(marker) == 1
     text = text.replace(marker, wrapper + marker)
+    if ST:
+        import re
+        text = text.replace("import IP.Crypto.Keccak256Narrow\n", "import IP.Crypto.Keccak256NarrowSt\n")
+        text = text.replace("open Sparkle.IP.Crypto.Keccak256Narrow (keccakF1600Narrow16)", "open Sparkle.IP.Crypto.Keccak256NarrowSt (keccakF1600NarrowSt)")
+        i0 = text.index("/-- Thin `@[hardware_module]` wrapper")
+        i1 = text.index(marker)
+        text = text[:i0] + '''/-- Thin `@[hardware_module]` wrapper around the narrow permutation with the sponge state (the
+    state registers of the core are the sponge state: `clr` zeroes them, `wEn` XORs `shByte` into lane `lane`,
+    `inject` XORs the pad bit 0x80 into byte 135). -/
+@[hardware_module] def wKeccakNarrow {dom : DomainConfig}
+    (start clr wEn : Signal dom Bool) (lane : Signal dom (BitVec 5))
+    (shByte : Signal dom (BitVec 64)) (inject : Signal dom Bool) :
+    KeccakFOut dom :=
+  keccakF1600NarrowSt start clr wEn lane shByte inject
+
+''' + text[i1:]
+        text = re.sub(r"    let s\d+ ← Signal\.reg \(0#64\)\n", "", text)
+        text = re.sub(r"    s\d+ <~ [^\n]*\n", "", text)
+        # the call of the core: replaced, and put before the squeeze (the squeeze reads the core's lanes)
+        j0 = text.index("    let kf := wKeccakNarrow (goPermR")
+        j1 = text.index("\n    -- control registers")
+        text = text[:j0] + text[j1:].lstrip("\n").join(["", ""]) if False else text[:j0] + text[j1 + 1:]
+        text = text.replace("    -- squeeze\n", "    let kf := wKeccakNarrow (goPermR : Signal dom Bool) startI wEn lane shByte inject\n\n    -- squeeze\n", 1)
+        text = re.sub(r"\(s(\d+) : Signal dom \(BitVec 64\)\)", r"(kf.l\1 : Signal dom (BitVec 64))", text)
+        text = text.replace("only the permutation core\n  swapped for the unapproved narrow candidate `keccakF1600Narrow16`", "only the permutation core\n  swapped for the unapproved narrow candidate `keccakF1600NarrowSt` (the sponge state is the core's state; no copy)")
 print(text)
