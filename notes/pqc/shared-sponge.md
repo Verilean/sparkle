@@ -14,7 +14,9 @@ only the sponge instance by a port.
 
 ## 2. The port
 
-One client at a time. Client signals (`IP.PQC.SpPort.SpReq`) and arbiter answers (`SpPort.SpResp`):
+One client at a time. The client adapter `IP.PQC.SpPort.spClient` returns one record `SpPort.SpCli` holding the client's
+request signals (`req`, `ds`, `outLen`, `inValid`, `inByte`, `inLast`) next to the four response signals it passes through; the
+arbiter's answers reach each client as four plain signals (`inReady`, `outValid`, `outByte`, `done`), not as a structure:
 
 | signal | direction | meaning |
 |---|---|---|
