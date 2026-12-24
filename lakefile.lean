@@ -2662,3 +2662,8 @@ lean_exe «pqc-signer-top-hw-shared-all-kept3-jit-test» where
 lean_exe «pqc-signer-top-hw-shared-all-kept3-tm-jit-test» where
   root := `Tests.Drivers.PqcSignerTopHWSharedAllKept3TmJITMain
   supportInterpreter := true
+
+-- leanSPHINCS: the digest unit with prf, P, root and m as one byte memory (IP.PQC.DigestHWPortMem, gen_digest_hw.py --port --dmem), the same checks as the port form (JIT; gen_port_unit_test.py digest --mem).
+lean_exe «pqc-digest-hw-port-mem-jit-test» where
+  root := `Tests.Drivers.PqcDigestHWPortMemJITMain
+  supportInterpreter := true

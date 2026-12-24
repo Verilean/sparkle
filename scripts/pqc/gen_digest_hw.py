@@ -11,6 +11,8 @@ Run: python3 scripts/pqc/gen_digest_hw.py > IP/PQC/DigestHW.lean
      python3 scripts/pqc/gen_digest_hw.py --core narrow > IP/PQC/DigestHWNarrow.lean"""
 import sys
 PORT = '--port' in sys.argv
+DMEM = '--dmem' in sys.argv    # (with --port) prf, P, root and m (the 112-byte load chain) as ONE byte memory, notes/pqc/shared-sponge.md section 12
+assert not DMEM or PORT
 NARROW = '--core' in sys.argv and sys.argv[sys.argv.index('--core') + 1] == 'narrow'
 
 
@@ -129,6 +131,8 @@ regs = [("stR", 3), ("launchR", 0), ("opRunR", 0), ("kindR", 0), ("idxR", 7), ("
         ("prfR", 256), ("pR", 160), ("rootR", 160), ("mR", 320), ("rR", 160), ("dR", 216),
         ("bR", 5), ("cntR", 33), ("capR", 33),
         ("foundR", 0), ("failR", 0), ("doneR", 0)]
+if DMEM:
+    regs = [r for r in regs if r[0] not in ("prfR", "pR", "rootR", "mR")] + [("wpR", 7), ("pfR", 5), ("ppR", 5), ("ptR", 5), ("pmR", 6)]
 for n, wd in regs:
     w(f"    let {n} ← Signal.reg " + ("false" if wd == 0 else f"({0}#{wd})"))
 
@@ -137,7 +141,11 @@ def R(n):
     return f"({n} : " + ("Signal dom Bool" if wd == 0 else B(wd)) + ")"
 st, launch, opRun, kind = R("stR"), R("launchR"), R("opRunR"), R("kindR")
 idx, ph, endr = R("idxR"), R("phR"), R("endR")
-prf, pp, rt, mm, rr, dd = R("prfR"), R("pR"), R("rootR"), R("mR"), R("rR"), R("dR")
+rr, dd = R("rR"), R("dR")
+if DMEM:
+    wpr, pfr, ppr, ptr, pmr = R("wpR"), R("pfR"), R("ppR"), R("ptR"), R("pmR")
+else:
+    prf, pp, rt, mm = R("prfR"), R("pR"), R("rootR"), R("mR")
 bb, cnt, cap = R("bR"), R("cntR"), R("capR")
 fo, fl, dn = R("foundR"), R("failR"), R("doneR")
 
@@ -153,12 +161,31 @@ w(f"    let src := {MUX(kind, srcD, srcO, 3)}")
 w(f"    let fidx := {MUX(kind, SUBC(idx,7,60), SUBC(idx,7,52), 7)}")
 frameB = NMUX("fidx", 7, [K(8, b) for b in FRAME], 8)
 w(f"    let frameByte := {frameB}")
-w(f"    let theByte := {NMUX('src', 3, [SL(prf,248,8), SL(pp,152,8), 'frameByte', SL(mm,312,8), SL(rr,152,8), SL(rt,152,8)], 8)}")
+if not DMEM:
+    w(f"    let theByte := {NMUX('src', 3, [SL(prf,248,8), SL(pp,152,8), 'frameByte', SL(mm,312,8), SL(rr,152,8), SL(rt,152,8)], 8)}")
 w(f"    let inValidS := {AND(opRun, NOT(endr))}")
 bnd = MUX(kind, OR(EQ(idx,7,19), EQ(idx,7,39), EQ(idx,7,59), EQ(idx,7,79)),
           OR(EQ(idx,7,31), EQ(idx,7,51), EQ(idx,7,71)), 0)
 w(f"    let segBnd := {bnd}")
 w(f"    let inLastS := {MUX(kind, EQ(idx,7,119), EQ(idx,7,111), 0)}")
+if DMEM:
+    # one 112-byte memory (read-old): prf 0..31, P 32..51, root 52..71, m 72..111 (the load order). Each region is a ring with its own
+    # pointer; the read address is the NEXT pointer of the NEXT source (predicted from the registers and `accept`), so the read data is
+    # the byte the shift register would show. A load resets the region pointers (a load of 112 bytes, as the top and the tests do).
+    def wrap(pt, n, wd): return MUX(EQ(pt, wd, n - 1), K(wd, 0), ADDC(pt, wd, 1), wd)
+    ldM_ = AND('isIDLE', 'loadEn')
+    w(f"    let acceptP := {AND('inValidS', 'spInReady')}")
+    for s_, nm, pt, N_, wd_, base in ((0, "f", pfr, 32, 5, 0), (1, "p", ppr, 20, 5, 32), (5, "t", ptr, 20, 5, 52), (3, "m", pmr, 40, 6, 72)):
+        w(f"    let {nm}N := {MUX(ldM_, K(wd_, 0), MUX(AND('acceptP', EQ('src', 3, s_)), wrap(pt, N_, wd_), pt, wd_), wd_)}")
+    kN = UPD(kind, [('isOL', FALSE), ('isRL', TRUE)], 0)
+    phN = UPD(ph, [(OR('isOL', 'isRL'), K(3,0)), (AND('acceptP', 'segBnd'), ADDC(ph,3,1))], 3)
+    w(f"    let kindN := {kN}")
+    w(f"    let phN := {phN}")
+    w(f"    let srcN := {MUX('kindN', NMUX('phN', 3, [K(3, 4), K(3, 1), K(3, 5), K(3, 2), K(3, 3)], 3), NMUX('phN', 3, [K(3, 0), K(3, 1), K(3, 2), K(3, 3)], 3), 3)}")
+    def Z7(x, wd): return CAT(K(7 - wd, 0), 7 - wd, x, wd)
+    ra = NMUX('srcN', 3, [Z7('fN',5), ADDC(Z7('pN',5),7,32), K(7,0), ADDC(Z7('mN',6),7,72), K(7,0), ADDC(Z7('tN',5),7,52)], 7)
+    w(f"    let dMem := Signal.memory {wpr} loadData {ldM_} {ra}")
+    w(f"    let theByte := {NMUX('src', 3, ['dMem', 'dMem', 'frameByte', 'dMem', SL(rr,152,8), 'dMem'], 8)}")
 w(f"    let sp := Sparkle.IP.PQC.SpongeHW.spongeHW {launch} (Signal.pure 1#8 : Signal dom (BitVec 8)) {MUX(kind, K(16,27), K(16,20), 16)} inValidS theByte inLastS {TRUE}")
 w(f"    let accept := {AND('inValidS', 'sp.inReady')}")
 w(f"    let opDone := sp.done")
@@ -197,10 +224,14 @@ w(f"    idxR <~ {UPD(idx, [(OR('isOL', 'isRL'), K(7,0)), ('accept', ADDC(idx,7,1
 ldM = AND('isIDLE', 'loadEn')
 srcIs = lambda s: EQ('src', 3, s)
 rot = lambda s: AND('accept', srcIs(s))
-w(f"    mR <~ {UPD(mm, [(ldM, shl_in(mm,320,'loadData')), (rot(3), rotl8(mm,320))], 320)}")
-w(f"    rootR <~ {UPD(rt, [(ldM, CAT(SL(rt,0,152),152,SL(mm,312,8),8)), (rot(5), rotl8(rt,160))], 160)}")
-w(f"    pR <~ {UPD(pp, [(ldM, CAT(SL(pp,0,152),152,SL(rt,152,8),8)), (rot(1), rotl8(pp,160))], 160)}")
-w(f"    prfR <~ {UPD(prf, [(ldM, CAT(SL(prf,0,248),248,SL(pp,152,8),8)), (rot(0), rotl8(prf,256))], 256)}")
+if DMEM:
+    w(f"    wpR <~ {UPD(wpr, [(ldM, wrap(wpr, 112, 7))], 7)}")
+    for nm, rg in (("f", "pfR"), ("p", "ppR"), ("t", "ptR"), ("m", "pmR")): w(f"    {rg} <~ {nm}N")
+else:
+  w(f"    mR <~ {UPD(mm, [(ldM, shl_in(mm,320,'loadData')), (rot(3), rotl8(mm,320))], 320)}")
+  w(f"    rootR <~ {UPD(rt, [(ldM, CAT(SL(rt,0,152),152,SL(mm,312,8),8)), (rot(5), rotl8(rt,160))], 160)}")
+  w(f"    pR <~ {UPD(pp, [(ldM, CAT(SL(pp,0,152),152,SL(rt,152,8),8)), (rot(1), rotl8(pp,160))], 160)}")
+  w(f"    prfR <~ {UPD(prf, [(ldM, CAT(SL(prf,0,248),248,SL(pp,152,8),8)), (rot(0), rotl8(prf,256))], 256)}")
 w("    -- R: the first 20 bytes of o shift in (kind false), then +1 per rejected try; a try's rotation by the feeder is a full turn")
 w(f"    rR <~ {UPD(rr, [(AND('capO', NOT(kind)), shl_in(rr,160,'sp.outByte')), (rot(4), rotl8(rr,160)), (AND('isRD', NOT('okB'), NOT('capHit')), ADDC(rr,160,1))], 160)}")
 w(f"    dR <~ {UPD(dd, [(AND('capO', kind), shl_in(dd,216,'sp.outByte'))], 216)}")
@@ -239,6 +270,9 @@ if PORT:
     sys.path.insert(0, __import__('os').path.dirname(__import__('os').path.abspath(__file__)))
     from sp_port_xform import port_transform
     text = port_transform(text, 'DigestHW', 'digestHW', 'DigestOut', 'gen_digest_hw.py')
+if DMEM:
+    for a, b in [("DigestHWPort", "DigestHWPortMem"), ("digestHWPort", "digestHWPortMem")]:
+        text = text.replace(a, b)
 if NARROW:
     reps = [("Generated by\n  scripts/pqc/gen_digest_hw.py;", "Generated by\n  scripts/pqc/gen_digest_hw.py --core narrow (the sponge on the unapproved narrow Keccak candidate);"),
             ("import IP.PQC.SpongeHW\n", "import IP.PQC.SpongeHWNarrow\n"),
