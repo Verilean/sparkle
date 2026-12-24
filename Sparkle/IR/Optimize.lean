@@ -395,17 +395,25 @@ def maxInlineDepth : Nat := 100
 
 /-- Decide which of the `candidates` (single-use wires) are inlined.
 
-    A wire is accepted when (1) its definition only reaches other candidates
-    through accepted ones, i.e. there is no combinational cycle through it,
-    and (2) the substitution depth it creates, `1 + max depth of accepted
-    candidate children`, is at most `maxDepth`.  Rejected wires keep their
-    assign; their parents treat them as plain references.
+    The candidates form a forest: a single-use wire has exactly one reader,
+    its parent (another candidate, or a statement that is kept).  A candidate
+    is accepted when
 
-    Candidates are processed children-first (Kahn's algorithm on the forest
-    given by "the unique use of a single-use wire"), memoising each wire's
-    depth, so the pass is linear and iterative (no recursion depth problem on
-    chains tens of thousands long).  Wires on a cycle never become ready and
-    are left out — the cycle is refused, not unrolled.
+      1. it is not on a combinational cycle (a cycle never becomes ready in
+         the children-first pass below, so it is refused, not unrolled), and
+      2. its nesting depth is at most `maxDepth`, where the depth is 1 for a
+         wire read by a kept statement, a wire that was refused, or a wire
+         outside the candidate set, and `1 + depth(parent)` when the parent is
+         itself accepted.
+
+    A refused wire keeps its assign, and its own definition is again a root
+    (its children start counting from 1), so a long chain is cut every
+    `maxDepth` levels counted from the reader.  This is exactly where the
+    old fuel-limited substitution cut, but decided up front on the whole
+    forest instead of discovered halfway through a rewrite.
+
+    Cost: one children-first pass (Kahn's algorithm: iterative, so chains tens
+    of thousands long are fine) and one parents-first pass; both linear.
 
     Result invariant: the accepted set is acyclic with depth ≤ `maxDepth`, so
     `substituteExpr` over it terminates and fully substitutes every accepted
@@ -424,24 +432,29 @@ def planInlining (dm : DefMap) (candidates : HashMap String Bool)
       for k in kids do
         parent := parent.insert k w
       if kids.isEmpty then ready := w :: ready
-    let mut maxChild : HashMap String Nat := {}
-    let mut accepted : HashMap String Bool := {}
+    -- children-first order; wires on a cycle never appear
+    let mut order : Array String := #[]
     while !ready.isEmpty do
       match ready with
       | [] => pure ()
       | w :: rest =>
         ready := rest
-        let level := maxChild.getD w 0 + 1
-        let eff := if level ≤ maxDepth then 1 else 0
-        let effLevel := if eff == 1 then level else 0
-        if eff == 1 then accepted := accepted.insert w true
+        order := order.push w
         match parent.get? w with
         | some p =>
-          maxChild := maxChild.insert p (max (maxChild.getD p 0) effLevel)
           let n := pending.getD p 1 - 1
           pending := pending.insert p n
           if n == 0 then ready := p :: ready
         | none => pure ()
+    -- parents-first: depth from the nearest kept reader
+    let mut depth : HashMap String Nat := {}
+    let mut accepted : HashMap String Bool := {}
+    for w in order.reverse do
+      let d := match parent.get? w with
+        | some p => if accepted.contains p then depth.getD p 0 + 1 else 1
+        | none => 1
+      depth := depth.insert w d
+      if d ≤ maxDepth then accepted := accepted.insert w true
     return accepted
 
 /-- Inline single-use wires: replace references with their defining expressions
@@ -1179,8 +1192,15 @@ def optimizeModuleM {M : Type → Type} [Monad M] (hook : String → Module → 
       | .register out .. => liveSet.contains out
       | .assign lhs _ => liveSet.contains lhs || keepName lhs
       | _ => true
+    -- A surviving register or memory keeps the wire it drives declared even
+    -- when nothing reads it: an unread memory read port (`_gen_<mem>_rdata`)
+    -- used to lose its declaration here while the memory statement that
+    -- assigns it stayed, so the emitted SystemVerilog assigned an undeclared
+    -- name.  (Found by the per-phase well-formedness check on the H.264
+    -- designs.)
+    let keptDriven := statementDefinedNames reachableBody
     let reachableWires := finalWires.filter fun w =>
-      liveSet.contains w.name || outputSet.contains w.name
+      liveSet.contains w.name || outputSet.contains w.name || keptDriven.contains w.name
     -- Only adopt the pruned body if it still drives every output.  A
     -- reachability bug that drops a live register would otherwise silently
     -- produce a module with undriven outputs; keeping the unpruned body in

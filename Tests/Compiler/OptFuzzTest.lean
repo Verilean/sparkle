@@ -165,9 +165,23 @@ def genModule (seed chainLen : Nat) : Module :=
              wires := wires, body := body }
   (act.run ⟨UInt64.ofNat (seed * 2654435761 + 12345)⟩).1
 
+/-- Directed case found by the per-phase check on the H.264 designs: a memory
+    whose read data nobody reads.  The memory statement stays, so the wire it
+    drives must stay declared. -/
+def unreadMemoryModule : Module :=
+  let w8 := HWType.bitVector 8
+  { name := "unread_mem"
+    inputs := [⟨"clk", .bit⟩, ⟨"a", .bitVector 4⟩, ⟨"d", w8⟩, ⟨"we", .bit⟩]
+    outputs := [⟨"o", w8⟩]
+    wires := [⟨"m_rdata", w8⟩]
+    body := [ .memory "m" 4 8 "clk" (.ref "a") (.ref "d") (.ref "we") (.ref "a") "m_rdata" false [] []
+            , .assign "o" (.ref "d") ] }
+
 def main : IO UInt32 := do
+  let mem := wellFormed (Sparkle.IR.Optimize.optimizeModule unreadMemoryModule)
+  IO.println s!"  {if mem.isEmpty then "✓" else "✗"} unread memory read port stays declared {mem}"
   IO.println "=== optimizeModule: seeded random IR, well-formedness per phase + simulation equivalence ==="
-  let mut bad := 0
+  let mut bad := if mem.isEmpty then 0 else 1
   let mut checked := 0
   let mut skipped := 0
   for seed in [0:400] do
