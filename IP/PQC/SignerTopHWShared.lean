@@ -131,6 +131,7 @@ def signerTopHWShared {dom : DomainConfig}
     let aBufV ← Signal.reg false
     let aBufB ← Signal.reg (0#8)
     let aBufL ← Signal.reg false
+    let aEndR ← Signal.reg false
 
     let isSWP := ((stR : Signal dom (BitVec 5)) === (0#5 : BitVec 5) : Signal dom Bool)
     let isIDLE := ((stR : Signal dom (BitVec 5)) === (1#5 : BitVec 5) : Signal dom Bool)
@@ -168,19 +169,20 @@ def signerTopHWShared {dom : DomainConfig}
     -- the ONE shared sponge (narrow core), driven only by the arbiter registers; see notes/pqc/shared-sponge.md
     let shSp := Sparkle.IP.PQC.SpongeHWNarrow.spongeHWNarrow (aStR : Signal dom Bool) (aDsR : Signal dom (BitVec 8)) (aLenR : Signal dom (BitVec 16)) (aBufV : Signal dom Bool) (aBufB : Signal dom (BitVec 8)) (aBufL : Signal dom Bool) (Signal.pure true : Signal dom Bool)
     let shRdy := ((~~~(aBufV : Signal dom Bool) : Signal dom Bool) ||| shSp.inReady : Signal dom Bool)
+    let shByte := shSp.outByte
     let ownD := ((aActR : Signal dom Bool) &&& ((aOwnR : Signal dom (BitVec 1)) === (0#1 : BitVec 1) : Signal dom Bool) : Signal dom Bool)
-    let rdyD := ((ownD &&& (aStdR : Signal dom Bool) : Signal dom Bool) &&& shRdy : Signal dom Bool)
+    let rdyD := (((ownD &&& (aStdR : Signal dom Bool) : Signal dom Bool) &&& (~~~(aEndR : Signal dom Bool) : Signal dom Bool) : Signal dom Bool) &&& shRdy : Signal dom Bool)
     let ovD := (ownD &&& shSp.outValid : Signal dom Bool)
     let dnD := (ownD &&& shSp.done : Signal dom Bool)
     let ownF := ((aActR : Signal dom Bool) &&& ((aOwnR : Signal dom (BitVec 1)) === (1#1 : BitVec 1) : Signal dom Bool) : Signal dom Bool)
-    let rdyF := ((ownF &&& (aStdR : Signal dom Bool) : Signal dom Bool) &&& shRdy : Signal dom Bool)
+    let rdyF := (((ownF &&& (aStdR : Signal dom Bool) : Signal dom Bool) &&& (~~~(aEndR : Signal dom Bool) : Signal dom Bool) : Signal dom Bool) &&& shRdy : Signal dom Bool)
     let ovF := (ownF &&& shSp.outValid : Signal dom Bool)
     let dnF := (ownF &&& shSp.done : Signal dom Bool)
-    let dig := Sparkle.IP.PQC.DigestHWPort.digestHWPort (isD_S : Signal dom Bool) (isLD_D : Signal dom Bool) digByte (bdR : Signal dom (BitVec 5)) (capR : Signal dom (BitVec 33)) rdyD ovD shSp.outByte dnD
+    let dig := Sparkle.IP.PQC.DigestHWPort.digestHWPort (isD_S : Signal dom Bool) (isLD_D : Signal dom Bool) digByte (bdR : Signal dom (BitVec 5)) (capR : Signal dom (BitVec 33)) rdyD ovD shByte dnD
     let forsByte := (Signal.mux ((segR : Signal dom (BitVec 3)) === (0#3 : BitVec 3) : Signal dom Bool) ((pR : Signal dom (BitVec 160)).map (fun v => BitVec.extractLsb' 152 8 v) : Signal dom (BitVec 8)) ((sR : Signal dom (BitVec 256)).map (fun v => BitVec.extractLsb' 248 8 v) : Signal dom (BitVec 8)) : Signal dom (BitVec 8))
     let treeF := (((Signal.pure 0#39 : Signal dom (BitVec 39)) ++ dig.tree0) : Signal dom (BitVec 64))
     let leafF := (((Signal.pure 0#27 : Signal dom (BitVec 27)) ++ dig.leaf0) : Signal dom (BitVec 32))
-    let fors := Sparkle.IP.PQC.ForsSignHWPort.forsSignHWPort (isF_S : Signal dom Bool) (isLD_F : Signal dom Bool) forsByte (isLD_I : Signal dom Bool) ((idxSh : Signal dom (BitVec 176)).map (fun v => BitVec.extractLsb' 166 10 v) : Signal dom (BitVec 10)) treeF leafF (nTR : Signal dom (BitVec 5)) ((aR : Signal dom (BitVec 12)).map (fun v => BitVec.extractLsb' 0 12 v) : Signal dom (BitVec 12)) rdyF ovF shSp.outByte dnF
+    let fors := Sparkle.IP.PQC.ForsSignHWPort.forsSignHWPort (isF_S : Signal dom Bool) (isLD_F : Signal dom Bool) forsByte (isLD_I : Signal dom Bool) ((idxSh : Signal dom (BitVec 176)).map (fun v => BitVec.extractLsb' 166 10 v) : Signal dom (BitVec 10)) treeF leafF (nTR : Signal dom (BitVec 5)) ((aR : Signal dom (BitVec 12)).map (fun v => BitVec.extractLsb' 0 12 v) : Signal dom (BitVec 12)) rdyF ovF shByte dnF
     let layByte := (Signal.mux ((segR : Signal dom (BitVec 3)) === (0#3 : BitVec 3) : Signal dom Bool) ((pR : Signal dom (BitVec 160)).map (fun v => BitVec.extractLsb' 152 8 v) : Signal dom (BitVec 8)) (Signal.mux ((segR : Signal dom (BitVec 3)) === (1#3 : BitVec 3) : Signal dom Bool) ((sR : Signal dom (BitVec 256)).map (fun v => BitVec.extractLsb' 248 8 v) : Signal dom (BitVec 8)) ((mCur : Signal dom (BitVec 160)).map (fun v => BitVec.extractLsb' 152 8 v) : Signal dom (BitVec 8)) : Signal dom (BitVec 8)) : Signal dom (BitVec 8))
     let layLd := (isLD_L &&& (~~~((segR : Signal dom (BitVec 3)) === (2#3 : BitVec 3) : Signal dom Bool) : Signal dom Bool) : Signal dom Bool)
     let layMLd := (isLD_L &&& ((segR : Signal dom (BitVec 3)) === (2#3 : BitVec 3) : Signal dom Bool) : Signal dom Bool)
@@ -255,20 +257,21 @@ def signerTopHWShared {dom : DomainConfig}
 
     -- ---- arbiter (one client at a time; the grant is held until the owner's response is done)
     let canGrant := ((~~~(aActR : Signal dom Bool) : Signal dom Bool) &&& (dig.spReq ||| fors.spReq : Signal dom Bool) : Signal dom Bool)
-    let selF := (~~~dig.spReq : Signal dom Bool)
-    let selDs := (Signal.mux selF fors.spDs dig.spDs : Signal dom (BitVec 8))
-    let selLen := (Signal.mux selF fors.spLen dig.spLen : Signal dom (BitVec 16))
+    let selIdx := (Signal.mux dig.spReq (Signal.pure 0#1 : Signal dom (BitVec 1)) (Signal.pure 1#1 : Signal dom (BitVec 1)) : Signal dom (BitVec 1))
+    let selDs := (Signal.mux dig.spReq dig.spDs fors.spDs : Signal dom (BitVec 8))
+    let selLen := (Signal.mux dig.spReq dig.spLen fors.spLen : Signal dom (BitVec 16))
     aActR <~ (Signal.mux canGrant (Signal.pure true : Signal dom Bool) (Signal.mux shSp.done (Signal.pure false : Signal dom Bool) (aActR : Signal dom Bool) : Signal dom Bool) : Signal dom Bool)
-    aOwnR <~ (Signal.mux canGrant (Signal.mux selF (Signal.pure 1#1 : Signal dom (BitVec 1)) (Signal.pure 0#1 : Signal dom (BitVec 1)) : Signal dom (BitVec 1)) (aOwnR : Signal dom (BitVec 1)) : Signal dom (BitVec 1))
+    aOwnR <~ (Signal.mux canGrant selIdx (aOwnR : Signal dom (BitVec 1)) : Signal dom (BitVec 1))
     aStR <~ canGrant
     aStdR <~ (Signal.mux (aStR : Signal dom Bool) (Signal.pure true : Signal dom Bool) (Signal.mux shSp.done (Signal.pure false : Signal dom Bool) (aStdR : Signal dom Bool) : Signal dom Bool) : Signal dom Bool)
     aDsR <~ (Signal.mux canGrant selDs (aDsR : Signal dom (BitVec 8)) : Signal dom (BitVec 8))
     aLenR <~ (Signal.mux canGrant selLen (aLenR : Signal dom (BitVec 16)) : Signal dom (BitVec 16))
     let pushD := (ownD &&& dig.spInValid : Signal dom Bool)
     let pushF := (ownF &&& fors.spInValid : Signal dom Bool)
-    let pushV := (((pushD ||| pushF : Signal dom Bool) &&& (aStdR : Signal dom Bool) : Signal dom Bool) &&& shRdy : Signal dom Bool)
+    let pushV := ((((pushD ||| pushF : Signal dom Bool) &&& (aStdR : Signal dom Bool) : Signal dom Bool) &&& (~~~(aEndR : Signal dom Bool) : Signal dom Bool) : Signal dom Bool) &&& shRdy : Signal dom Bool)
     aBufV <~ (Signal.mux pushV (Signal.pure true : Signal dom Bool) ((aBufV : Signal dom Bool) &&& (~~~shSp.inReady : Signal dom Bool) : Signal dom Bool) : Signal dom Bool)
     aBufB <~ (Signal.mux pushV (Signal.mux ownD dig.spInByte fors.spInByte : Signal dom (BitVec 8)) (aBufB : Signal dom (BitVec 8)) : Signal dom (BitVec 8))
+    aEndR <~ (Signal.mux canGrant (Signal.pure false : Signal dom Bool) (Signal.mux (pushV &&& (Signal.mux ownD dig.spInLast fors.spInLast : Signal dom Bool) : Signal dom Bool) (Signal.pure true : Signal dom Bool) (aEndR : Signal dom Bool) : Signal dom Bool) : Signal dom Bool)
     aBufL <~ (Signal.mux pushV (Signal.mux ownD dig.spInLast fors.spInLast : Signal dom Bool) (aBufL : Signal dom Bool) : Signal dom Bool)
 
     return ({ busy := (~~~idle : Signal dom Bool)

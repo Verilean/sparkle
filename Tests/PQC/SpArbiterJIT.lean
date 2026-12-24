@@ -49,6 +49,7 @@ structure Req where
   ds : UInt8
   msg : Array UInt8
   len : Nat
+  over : Bool := false   -- keeps inValid high (garbage, inLast 0) after its last byte, as ForsSignHW does
   deriving Inhabited
 
 /-- Per-request bench state. phase 0 not started, 1 started (feeding / collecting), 2 done. -/
@@ -89,6 +90,8 @@ def run (h : JITHandle) (reqs : Array Req) (mutGrant mutFlip : Bool) (limit : Na
           if s.fed < r.msg.size then
             set (6 * r.who + 3) 1; set (6 * r.who + 4) r.msg[s.fed]!.toNat
             set (6 * r.who + 5) (if s.fed + 1 == r.msg.size then 1 else 0)
+          else if r.over then
+            set (6 * r.who + 3) 1; set (6 * r.who + 4) 0xEE; set (6 * r.who + 5) 0
     JIT.eval h
     let mut nIn := 0
     let mut nOv := 0
@@ -140,6 +143,7 @@ def main : IO UInt32 := do
       ("A, B, C start in the same cycle", #[mk 0 5 0x1F 74 4 52, mk 1 5 0x01 120 5 32, mk 2 5 0x1F 62 6 20]),
       ("B starts while A is absorbing, C while A is squeezing", #[mk 0 5 0x1F 300 7 200, mk 1 60 0x01 82 8 32, mk 2 400 0x1F 66 9 20]),
       ("A twice in a row while B waits, C after", #[mk 0 5 0x1F 74 10 52, mk 0 6 0x01 120 11 32, mk 1 8 0x1F 66 12 40, mk 2 9 0x01 137 13 32]),
+      ("B keeps inValid high after its last byte (garbage must not enter), A waits", #[{ mk 1 5 0x01 137 20 32 with over := true }, mk 0 6 0x1F 74 21 52, { mk 2 7 0x01 62 22 32 with over := true }]),
       ("one-block hashes, client order C, B, A (priority is by index, not by arrival)", #[mk 2 5 0x01 62 14 32, mk 1 5 0x01 66 15 32, mk 0 6 0x01 82 16 32]) ]
   let mut ok := true
   for (name, reqs) in scenarios do

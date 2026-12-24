@@ -53,7 +53,7 @@ F = "(Signal.pure false : Signal dom Bool)"
 
 def arb_regs(n):
     return [("aActR", 0), ("aOwnR", _tw(n)), ("aStR", 0), ("aStdR", 0), ("aDsR", 8), ("aLenR", 16),
-            ("aBufV", 0), ("aBufB", 8), ("aBufL", 0)]
+            ("aBufV", 0), ("aBufB", 8), ("aBufL", 0), ("aEndR", 0)]
 
 def arb_head(n, names, flip=None):
     """The shared narrow sponge and the per-client gated responses: lets rdy<name>, ov<name>, dn<name>, and the
@@ -68,7 +68,7 @@ def arb_head(n, names, flip=None):
         o.append(f"    let shByte := (Signal.mux {flip} (shSp.outByte ^^^ (Signal.pure 1#8 : Signal dom (BitVec 8)) : Signal dom (BitVec 8)) shSp.outByte : Signal dom (BitVec 8))")
     for i, u in enumerate(names):
         o.append(f"    let own{u} := ((aActR : Signal dom Bool) &&& ((aOwnR : Signal dom (BitVec {tw})) === ({i}#{tw} : BitVec {tw}) : Signal dom Bool) : Signal dom Bool)")
-        o.append(f"    let rdy{u} := {_and(f'own{u}', '(aStdR : Signal dom Bool)', 'shRdy')}")
+        o.append(f"    let rdy{u} := {_and(f'own{u}', '(aStdR : Signal dom Bool)', '(~~~(aEndR : Signal dom Bool) : Signal dom Bool)', 'shRdy')}")
         o.append(f"    let ov{u} := {_and(f'own{u}', 'shSp.outValid')}")
         o.append(f"    let dn{u} := {_and(f'own{u}', 'shSp.done')}")
     return o
@@ -98,12 +98,13 @@ def arb_tail(n, names, cl, ignoreAct=None):
     o.append("    aLenR <~ " + _mux('canGrant', 'selLen', '(aLenR : Signal dom (BitVec 16))', "Signal dom (BitVec 16)"))
     for u, c in zip(names, cl):
         o.append(f"    let push{u} := {_and(f'own{u}', c['inValid'])}")
-    o.append(f"    let pushV := {_and(_or(*[f'push{u}' for u in names]), '(aStdR : Signal dom Bool)', 'shRdy')}")
+    o.append(f"    let pushV := {_and(_or(*[f'push{u}' for u in names]), '(aStdR : Signal dom Bool)', '(~~~(aEndR : Signal dom Bool) : Signal dom Bool)', 'shRdy')}")
     byt, lst = cl[-1]['inByte'], cl[-1]['inLast']
     for i in range(n - 2, -1, -1):
         byt = _mux(f"own{names[i]}", cl[i]['inByte'], byt, "Signal dom (BitVec 8)")
         lst = _mux(f"own{names[i]}", cl[i]['inLast'], lst, "Signal dom Bool")
     o.append("    aBufV <~ " + _mux('pushV', T, _and('(aBufV : Signal dom Bool)', '(~~~shSp.inReady : Signal dom Bool)'), "Signal dom Bool"))
     o.append("    aBufB <~ " + _mux('pushV', byt, '(aBufB : Signal dom (BitVec 8))', "Signal dom (BitVec 8)"))
+    o.append("    aEndR <~ " + _mux('canGrant', F, _mux(_and('pushV', lst), T, '(aEndR : Signal dom Bool)', "Signal dom Bool"), "Signal dom Bool"))
     o.append("    aBufL <~ " + _mux('pushV', lst, '(aBufL : Signal dom Bool)', "Signal dom Bool"))
     return o

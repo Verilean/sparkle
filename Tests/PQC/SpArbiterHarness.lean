@@ -52,19 +52,20 @@ def spHarness {dom : DomainConfig}
     let aBufV ← Signal.reg false
     let aBufB ← Signal.reg (0#8)
     let aBufL ← Signal.reg false
+    let aEndR ← Signal.reg false
     let shSp := Sparkle.IP.PQC.SpongeHWNarrow.spongeHWNarrow (aStR : Signal dom Bool) (aDsR : Signal dom (BitVec 8)) (aLenR : Signal dom (BitVec 16)) (aBufV : Signal dom Bool) (aBufB : Signal dom (BitVec 8)) (aBufL : Signal dom Bool) (Signal.pure true : Signal dom Bool)
     let shRdy := ((~~~(aBufV : Signal dom Bool) : Signal dom Bool) ||| shSp.inReady : Signal dom Bool)
     let shByte := (Signal.mux mutFlip (shSp.outByte ^^^ (Signal.pure 1#8 : Signal dom (BitVec 8)) : Signal dom (BitVec 8)) shSp.outByte : Signal dom (BitVec 8))
     let ownA := ((aActR : Signal dom Bool) &&& ((aOwnR : Signal dom (BitVec 2)) === (0#2 : BitVec 2) : Signal dom Bool) : Signal dom Bool)
-    let rdyA := ((ownA &&& (aStdR : Signal dom Bool) : Signal dom Bool) &&& shRdy : Signal dom Bool)
+    let rdyA := (((ownA &&& (aStdR : Signal dom Bool) : Signal dom Bool) &&& (~~~(aEndR : Signal dom Bool) : Signal dom Bool) : Signal dom Bool) &&& shRdy : Signal dom Bool)
     let ovA := (ownA &&& shSp.outValid : Signal dom Bool)
     let dnA := (ownA &&& shSp.done : Signal dom Bool)
     let ownB := ((aActR : Signal dom Bool) &&& ((aOwnR : Signal dom (BitVec 2)) === (1#2 : BitVec 2) : Signal dom Bool) : Signal dom Bool)
-    let rdyB := ((ownB &&& (aStdR : Signal dom Bool) : Signal dom Bool) &&& shRdy : Signal dom Bool)
+    let rdyB := (((ownB &&& (aStdR : Signal dom Bool) : Signal dom Bool) &&& (~~~(aEndR : Signal dom Bool) : Signal dom Bool) : Signal dom Bool) &&& shRdy : Signal dom Bool)
     let ovB := (ownB &&& shSp.outValid : Signal dom Bool)
     let dnB := (ownB &&& shSp.done : Signal dom Bool)
     let ownC := ((aActR : Signal dom Bool) &&& ((aOwnR : Signal dom (BitVec 2)) === (2#2 : BitVec 2) : Signal dom Bool) : Signal dom Bool)
-    let rdyC := ((ownC &&& (aStdR : Signal dom Bool) : Signal dom Bool) &&& shRdy : Signal dom Bool)
+    let rdyC := (((ownC &&& (aStdR : Signal dom Bool) : Signal dom Bool) &&& (~~~(aEndR : Signal dom Bool) : Signal dom Bool) : Signal dom Bool) &&& shRdy : Signal dom Bool)
     let ovC := (ownC &&& shSp.outValid : Signal dom Bool)
     let dnC := (ownC &&& shSp.done : Signal dom Bool)
     let cA := Sparkle.IP.PQC.SpPort.spClient startA dsA lenA validA byteA lastA rdyA ovA shByte dnA
@@ -83,9 +84,10 @@ def spHarness {dom : DomainConfig}
     let pushA := (ownA &&& cA.inValid : Signal dom Bool)
     let pushB := (ownB &&& cB.inValid : Signal dom Bool)
     let pushC := (ownC &&& cC.inValid : Signal dom Bool)
-    let pushV := ((((pushA ||| pushB : Signal dom Bool) ||| pushC : Signal dom Bool) &&& (aStdR : Signal dom Bool) : Signal dom Bool) &&& shRdy : Signal dom Bool)
+    let pushV := (((((pushA ||| pushB : Signal dom Bool) ||| pushC : Signal dom Bool) &&& (aStdR : Signal dom Bool) : Signal dom Bool) &&& (~~~(aEndR : Signal dom Bool) : Signal dom Bool) : Signal dom Bool) &&& shRdy : Signal dom Bool)
     aBufV <~ (Signal.mux pushV (Signal.pure true : Signal dom Bool) ((aBufV : Signal dom Bool) &&& (~~~shSp.inReady : Signal dom Bool) : Signal dom Bool) : Signal dom Bool)
     aBufB <~ (Signal.mux pushV (Signal.mux ownA cA.inByte (Signal.mux ownB cB.inByte cC.inByte : Signal dom (BitVec 8)) : Signal dom (BitVec 8)) (aBufB : Signal dom (BitVec 8)) : Signal dom (BitVec 8))
+    aEndR <~ (Signal.mux canGrant (Signal.pure false : Signal dom Bool) (Signal.mux (pushV &&& (Signal.mux ownA cA.inLast (Signal.mux ownB cB.inLast cC.inLast : Signal dom Bool) : Signal dom Bool) : Signal dom Bool) (Signal.pure true : Signal dom Bool) (aEndR : Signal dom Bool) : Signal dom Bool) : Signal dom Bool)
     aBufL <~ (Signal.mux pushV (Signal.mux ownA cA.inLast (Signal.mux ownB cB.inLast cC.inLast : Signal dom Bool) : Signal dom Bool) (aBufL : Signal dom Bool) : Signal dom Bool)
     return ({ inReadyA := cA.inReady, outValidA := cA.outValid, outByteA := cA.outByte, doneA := cA.done
             , inReadyB := cB.inReady, outValidB := cB.outValid, outByteB := cB.outByte, doneB := cB.done

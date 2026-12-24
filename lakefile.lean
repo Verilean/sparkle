@@ -2603,3 +2603,12 @@ lean_exe «pqc-signer-top-hw-shared-jit-test» where
 lean_exe «pqc-sp-arbiter-jit-test» where
   root := `Tests.Drivers.PqcSpArbiterJITMain
   supportInterpreter := true
+
+-- leanSPHINCS: the digest and FORS units in their shared-sponge port form (one client on one narrow sponge), the same checks as the unit tests (JIT; generated tests, scripts/pqc/gen_port_unit_test.py).
+lean_exe «pqc-digest-hw-port-jit-test» where
+  root := `Tests.Drivers.PqcDigestHWPortJITMain
+  supportInterpreter := true
+
+lean_exe «pqc-fors-sign-hw-port-jit-test» where
+  root := `Tests.Drivers.PqcForsSignHWPortJITMain
+  supportInterpreter := true
