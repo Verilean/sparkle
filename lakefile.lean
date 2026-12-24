@@ -2685,3 +2685,8 @@ lean_exe «pqc-keygen-hw-kept3-port-mem-jit-test» where
   root := `Tests.Drivers.PqcKeygenHWKept3PortMemJITMain
   supportInterpreter := true
 
+
+-- leanSPHINCS: the HT layer with the WOTS and WOTS-sign sub-units on byte memories (IP.PQC.HtLayerHWPortMem, gen_ht_layer_hw.py --port --stkmem --umem), the same checks as the port form (JIT; gen_port_unit_test.py layer --mem).
+lean_exe «pqc-ht-layer-hw-port-mem-jit-test» where
+  root := `Tests.Drivers.PqcHtLayerHWPortMemJITMain
+  supportInterpreter := true

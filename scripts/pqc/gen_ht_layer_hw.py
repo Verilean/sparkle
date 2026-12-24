@@ -12,6 +12,7 @@ Edit this generator, not its output.
 Run: python3 scripts/pqc/gen_ht_layer_hw.py > IP/PQC/HtLayerHW.lean"""
 import sys
 STK = '--stkmem' in sys.argv  # the node stack (5 x 160 FF) lives in the signature memory above the signature (bytes 1536 + 20 z), byte-serial push / pop
+UMEM = '--umem' in sys.argv  # (with --port) the WOTS and WOTS-sign sub-units with their P || S as byte memories (WotsHWPortMem, WotsSignHWPortMem)
 PORT = '--port' in sys.argv   # the four sponges (three sub-units + the layer's own) replaced by shared-sponge ports (notes/pqc/shared-sponge.md)
 
 
@@ -335,11 +336,13 @@ if PORT:
     k = text.index("scripts/pqc/gen_ht_layer_hw.py")
     text = text[:k] + "scripts/pqc/gen_ht_layer_hw.py --port (the four sponges replaced by shared-sponge ports, notes/pqc/shared-sponge.md)" + text[k + len("scripts/pqc/gen_ht_layer_hw.py"):]
     rep("import IP.PQC.SpongeHW\n", "import IP.PQC.SpPort\n")
+    MEM = {"WotsHW", "WotsSignHW"} if UMEM else set()
+    SUF = "PortMem" if UMEM else "Port"
     for _, m, _f in CL:
-        rep(f"import IP.PQC.{m}\n", f"import IP.PQC.{m}Port\n")
-    rep("namespace Sparkle.IP.PQC.HtLayerHW\n", "namespace Sparkle.IP.PQC.HtLayerHWPort\n")
-    rep("end Sparkle.IP.PQC.HtLayerHW", "end Sparkle.IP.PQC.HtLayerHWPort")
-    rep("def htLayerHW {dom", "def htLayerHWPort {dom")
+        rep(f"import IP.PQC.{m}\n", f"import IP.PQC.{m}{'PortMem' if m in MEM else 'Port'}\n")
+    rep("namespace Sparkle.IP.PQC.HtLayerHW\n", f"namespace Sparkle.IP.PQC.HtLayerHW{SUF}\n")
+    rep("end Sparkle.IP.PQC.HtLayerHW", f"end Sparkle.IP.PQC.HtLayerHW{SUF}")
+    rep("def htLayerHW {dom", f"def htLayerHW{SUF} {{dom")
     flds = "".join(f"\n  {c}Req : Signal dom Bool\n  {c}Ds : Signal dom (BitVec 8)\n  {c}Len : Signal dom (BitVec 16)\n  {c}InValid : Signal dom Bool\n  {c}InByte : Signal dom (BitVec 8)\n  {c}InLast : Signal dom Bool" for c in "espl")
     rep("\n\ninstance {dom : DomainConfig} : Sparkle.Core.HasDomain (HtLayerOut dom) dom", flds + "\n\ninstance {dom : DomainConfig} : Sparkle.Core.HasDomain (HtLayerOut dom) dom")
     resp = "".join(f" ({c}InReady : Signal dom Bool) ({c}OutValid : Signal dom Bool) ({c}OutByte : Signal dom (BitVec 8)) ({c}Done : Signal dom Bool)" for c in "espl")
@@ -348,7 +351,7 @@ if PORT:
         import re
         pat = re.compile(rf"(let {{}} := Sparkle\.IP\.PQC\.{m}\.{f} [^\n]*)\n".format({"e": "enc", "s": "sgn", "p": "wpk"}[c]))
         assert len(pat.findall(text)) == 1, m
-        text = pat.sub(lambda mm: mm.group(1).replace(f"Sparkle.IP.PQC.{m}.{f} ", f"Sparkle.IP.PQC.{m}Port.{f}Port ") + f" {c}InReady {c}OutValid {c}OutByte {c}Done\n", text)
+        text = pat.sub(lambda mm: mm.group(1).replace(f"Sparkle.IP.PQC.{m}.{f} ", f"Sparkle.IP.PQC.{m}{'PortMem' if m in MEM else 'Port'}.{f}{'PortMem' if m in MEM else 'Port'} ") + f" {c}InReady {c}OutValid {c}OutByte {c}Done\n", text)
     pat = re.compile(r"let sp := Sparkle\.IP\.PQC\.SpongeHW\.spongeHW (.*) \(Signal\.pure true : Signal dom Bool\)\n")
     assert len(pat.findall(text)) == 1
     text = pat.sub(lambda mm: f"let sp := Sparkle.IP.PQC.SpPort.spClient {mm.group(1)} lInReady lOutValid lOutByte lDone\n", text)
