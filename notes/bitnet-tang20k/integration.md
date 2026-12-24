@@ -199,7 +199,7 @@ openFPGALoader --detect                                              # must name
 ls /dev/cu.usbserial-*                                               # two ports: one JTAG, one UART
 shasum -a 256 bitnet.fs                                              # must equal the recorded sha256
 openFPGALoader -b tangnano20k bitnet.fs                              # volatile SRAM load, after the person at the board confirms
-python3 -I notes/bitnet-tang20k/memmap/memmap.py pack MODEL_PACKED_BIN --out sdram_image.bin    # build the SDRAM image (placement table incl. RoPE rows) from the pinned model file; prints its sha256 (expected 1b0d2acc..., generate.md)
+python3 -I notes/bitnet-tang20k/memmap/memmap.py pack MODEL_PACKED_BIN --out sdram_image.bin    # build the SDRAM image (placement table incl. RoPE rows) from the pinned model file; record its sha256 (the earlier 1b0d2acc... of generate.md predates the RoPE rows of the fit; not re-measured); needs numpy
 python3 pc_host.py --port /dev/cu.usbserial-XXXX --timeout 900 --load sdram_image.bin           # the SDRAM IMAGE (not the raw model file) over the UART; checks length and the FPGA's CRC-32
 python3 pc_host.py --port /dev/cu.usbserial-XXXX --timeout 900 --ids 5 17 33 --max-new 2         # link check with raw ids (a token takes ~38 ms; the first reply also waits for the SDRAM init and the prompt steps)
 python3 pc_host.py --port /dev/cu.usbserial-XXXX --timeout 3600 --tok tokenizer.json --prompt "Once upon a time" --max-new 8
