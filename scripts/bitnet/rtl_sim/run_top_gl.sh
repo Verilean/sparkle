@@ -29,6 +29,9 @@ CS=$(dirname "$(dirname "$(command -v yosys)")")/share/yosys/gowin/cells_sim.v
 awk '/^module rPLL /{skip=1} !skip{print} skip && /^endmodule/{skip=0}' "$CS" | awk '/^module IOBUF/{f=1} f && /assign I = IO;/{sub(/assign I = IO;/, "assign O = IO;"); n++} /^endmodule/{f=0} {print} END{if (n != 1) exit 1}' > "$OUT/cells_sim_norpll.v" || { echo "IOBUF model patch failed"; exit 1; }
 # 5. the bench with the hierarchical names of the flattened netlist (\u_link.x ) and without parameter overrides of the top
 sed -E 's/dut\.u_link\.([A-Za-z_]+)/dut.\\u_link.\1 /g; s/bitnet_top #\(.*\) dut\(/bitnet_top dut(/' "$HERE/tb_top.sv" > "$OUT/tb_top_gl.sv"
+# yosys recodes the link's gst state register (one-hot, 7 bits, idle is not 0): compare it with the value it has in idle at the start of case R1 instead of with 0
+sed -i -E 's/(\$display\("INFO  R1: key pressed during a generation"\);)/\1 gst_idle0 = dut.\\u_link.gst ;/; s/dut\.\\u_link\.gst  == 0/dut.\\u_link.gst  == gst_idle0/; s/^(\s*)(integer cyc = 0;)/\1reg [31:0] gst_idle0; \2/' "$OUT/tb_top_gl.sv"
+grep -q 'gst_idle0 = ' "$OUT/tb_top_gl.sv" && grep -q '== gst_idle0' "$OUT/tb_top_gl.sv" && grep -q 'reg \[31:0\] gst_idle0' "$OUT/tb_top_gl.sv" || { echo "gst patch of the bench failed"; exit 1; }
 grep -q "bitnet_top dut(" "$OUT/tb_top_gl.sv" || { echo "bench substitution failed"; exit 1; }
 gl() {  # $1 name, $2 vec dir, $3 image
   iverilog -g2012 -Ptb_top.MAXP=48 -o "$OUT/sim_gl_$1.vvp" -I "$2" -DIMAGE="\"$3\"" -DLCFILE="\"$OUT/vec/cases_lc_ok.svh\"" -Ptb_top.BD=$BD -Ptb_top.DBNP=$DBN -Ptb_top.FULL=$FULL -Ptb_top.PRELOAD=$PRE \
@@ -57,5 +60,5 @@ PY
   exit 0
 fi
 gl "$MODE" "$OUT/vec" "$IMG"
-time timeout "${GL_TIMEOUT:-7200}" vvp -n "$OUT/sim_gl_$MODE.vvp" | tee "$OUT/run_gl_$MODE.log"
+time timeout "${GL_TIMEOUT:-7200}" stdbuf -oL vvp -n "$OUT/sim_gl_$MODE.vvp" | tee "$OUT/run_gl_$MODE.log"
 grep -q "ALL PASS" "$OUT/run_gl_$MODE.log"
