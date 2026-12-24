@@ -36,6 +36,7 @@ namespace Sparkle.Tests.PQC.SignerTopHWSharedJIT
 
 set_option maxRecDepth 800000
 set_option exponentiation.threshold 1000
+set_option maxHeartbeats 16000000
 
 def sigTop (kgStart : Signal defaultDomain Bool) (signStart : Signal defaultDomain Bool)
     (clr : Signal defaultDomain Bool) (loadEn : Signal defaultDomain Bool)

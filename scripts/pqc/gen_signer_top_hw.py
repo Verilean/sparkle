@@ -161,8 +161,9 @@ for n, wd in regs:
     w(f"    let {n} ← Signal.reg " + ("false" if wd == 0 else f"({0}#{wd})"))
 if SHARED:
     # arbiter registers (forward declared: the shared sponge is called before the units, from these registers only)
-    for n, wd in [("aActR", 0), ("aOwnR", 1), ("aStR", 0), ("aStdR", 0), ("aDsR", 8), ("aLenR", 16),
-                  ("aBufV", 0), ("aBufB", 8), ("aBufL", 0)]:
+    sys.path.insert(0, __import__('os').path.dirname(__import__('os').path.abspath(__file__)))
+    import sp_port_xform as SPX
+    for n, wd in SPX.arb_regs(2):
         w(f"    let {n} ← Signal.reg " + ("false" if wd == 0 else f"({0}#{wd})"))
 
 
@@ -201,22 +202,15 @@ w("    -- needs it, so the read latency seen by the layer is 3 edges (4 cycles p
 # loads
 w(f"    let digByte := {NMUX(seg, 3, [top8(prf,256), top8(pp,160), top8(rt,160), top8(mm,320)], 8)}")
 if SHARED:
-    T, F_ = "(Signal.pure true : Signal dom Bool)", "(Signal.pure false : Signal dom Bool)"
     w("    -- the ONE shared sponge (narrow core), driven only by the arbiter registers; see notes/pqc/shared-sponge.md")
-    w("    let shSp := Sparkle.IP.PQC.SpongeHWNarrow.spongeHWNarrow (aStR : Signal dom Bool) (aDsR : Signal dom (BitVec 8)) (aLenR : Signal dom (BitVec 16)) (aBufV : Signal dom Bool) (aBufB : Signal dom (BitVec 8)) (aBufL : Signal dom Bool) " + T)
-    w("    let shRdy := ((~~~(aBufV : Signal dom Bool) : Signal dom Bool) ||| shSp.inReady : Signal dom Bool)")
-    for i, u in enumerate(["D", "F"]):
-        w(f"    let own{u} := ((aActR : Signal dom Bool) &&& ((aOwnR : Signal dom (BitVec 1)) === ({i}#1 : BitVec 1) : Signal dom Bool) : Signal dom Bool)")
-        w(f"    let rdy{u} := {AND(f'own{u}', '(aStdR : Signal dom Bool)', 'shRdy')}")
-        w(f"    let ov{u} := {AND(f'own{u}', 'shSp.outValid')}")
-        w(f"    let dn{u} := {AND(f'own{u}', 'shSp.done')}")
-    w(f"    let dig := Sparkle.IP.PQC.DigestHWPort.digestHWPort (isD_S : Signal dom Bool) (isLD_D : Signal dom Bool) digByte {bd} {cap} rdyD ovD shSp.outByte dnD")
+    for l in SPX.arb_head(2, ["D", "F"]): w(l)
+    w(f"    let dig := Sparkle.IP.PQC.DigestHWPort.digestHWPort (isD_S : Signal dom Bool) (isLD_D : Signal dom Bool) digByte {bd} {cap} rdyD ovD shByte dnD")
 else:
     w(f"    let dig := Sparkle.IP.PQC.DigestHW.digestHW (isD_S : Signal dom Bool) (isLD_D : Signal dom Bool) digByte {bd} {cap}")
 w(f"    let forsByte := {MUX(EQ(seg,3,0), top8(pp,160), top8(sS,256), 8)}")
 w(f"    let treeF := {Z('dig.tree0',25,39)}")
 w(f"    let leafF := {Z('dig.leaf0',5,27)}")
-w(f"    let fors := Sparkle.IP.PQC.ForsSignHW{'Port' if SHARED else ''}.forsSignHW{'Port' if SHARED else ''} (isF_S : Signal dom Bool) (isLD_F : Signal dom Bool) forsByte (isLD_I : Signal dom Bool) {SL(ish,166,10)} treeF leafF {nt} {SL(aa,0,12)}" + (" rdyF ovF shSp.outByte dnF" if SHARED else ""))
+w(f"    let fors := Sparkle.IP.PQC.ForsSignHW{'Port' if SHARED else ''}.forsSignHW{'Port' if SHARED else ''} (isF_S : Signal dom Bool) (isLD_F : Signal dom Bool) forsByte (isLD_I : Signal dom Bool) {SL(ish,166,10)} treeF leafF {nt} {SL(aa,0,12)}" + (" rdyF ovF shByte dnF" if SHARED else ""))
 w(f"    let layByte := {NMUX(seg, 3, [top8(pp,160), top8(sS,256), top8(mc,160)], 8)}")
 w(f"    let layLd := {AND('isLD_L', NOT(EQ(seg,3,2)))}")
 w(f"    let layMLd := {AND('isLD_L', EQ(seg,3,2))}")
@@ -341,25 +335,9 @@ w(f"    outValidR <~ {MUX('isOUT', ovN, FALSE, 0)}")
 w(f"    doneR <~ doneLast")
 w("")
 if SHARED:
-    T, F_ = "(Signal.pure true : Signal dom Bool)", "(Signal.pure false : Signal dom Bool)"
-    cl = [("D", "dig"), ("F", "fors")]
     w("    -- ---- arbiter (one client at a time; the grant is held until the owner's response is done)")
-    w(f"    let canGrant := {AND(NOT('(aActR : Signal dom Bool)'), OR(*[c + '.spReq' for _, c in cl]))}")
-    w("    let selF := (~~~dig.spReq : Signal dom Bool)")
-    w(f"    let selDs := {MUX('selF', 'fors.spDs', 'dig.spDs', 8)}")
-    w(f"    let selLen := {MUX('selF', 'fors.spLen', 'dig.spLen', 16)}")
-    w("    aActR <~ " + MUX('canGrant', T, MUX('shSp.done', F_, '(aActR : Signal dom Bool)', 0), 0))
-    w("    aOwnR <~ " + MUX('canGrant', "(Signal.mux selF (Signal.pure 1#1 : Signal dom (BitVec 1)) (Signal.pure 0#1 : Signal dom (BitVec 1)) : Signal dom (BitVec 1))", "(aOwnR : Signal dom (BitVec 1))", 1))
-    w("    aStR <~ canGrant")
-    w("    aStdR <~ " + MUX('(aStR : Signal dom Bool)', T, MUX('shSp.done', F_, '(aStdR : Signal dom Bool)', 0), 0))
-    w("    aDsR <~ " + MUX('canGrant', 'selDs', '(aDsR : Signal dom (BitVec 8))', 8))
-    w("    aLenR <~ " + MUX('canGrant', 'selLen', '(aLenR : Signal dom (BitVec 16))', 16))
-    w(f"    let pushD := {AND('ownD', 'dig.spInValid')}")
-    w(f"    let pushF := {AND('ownF', 'fors.spInValid')}")
-    w(f"    let pushV := {AND(OR('pushD', 'pushF'), '(aStdR : Signal dom Bool)', 'shRdy')}")
-    w("    aBufV <~ " + MUX('pushV', T, AND('(aBufV : Signal dom Bool)', NOT('shSp.inReady')), 0))
-    w("    aBufB <~ " + MUX('pushV', MUX('ownD', 'dig.spInByte', 'fors.spInByte', 8), '(aBufB : Signal dom (BitVec 8))', 8))
-    w("    aBufL <~ " + MUX('pushV', MUX('ownD', 'dig.spInLast', 'fors.spInLast', 0), '(aBufL : Signal dom Bool)', 0))
+    cls = [dict(req=f"{u}.spReq", ds=f"{u}.spDs", len=f"{u}.spLen", inValid=f"{u}.spInValid", inByte=f"{u}.spInByte", inLast=f"{u}.spInLast") for u in ("dig", "fors")]
+    for l in SPX.arb_tail(2, ["D", "F"], cls): w(l)
     w("")
 w(f"    return ({{ busy := {NOT('idle')}")
 w(f"            , keyValid := {kv}")

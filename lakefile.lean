@@ -2598,3 +2598,8 @@ lean_exe «pqc-signer-top-hw-jit-test» where
 lean_exe «pqc-signer-top-hw-shared-jit-test» where
   root := `Tests.Drivers.PqcSignerTopHWSharedJITMain
   supportInterpreter := true
+
+-- leanSPHINCS: the shared-sponge arbiter (three clients, one narrow sponge) against the pure sponge, with an interleaving test and two negative controls (JIT).
+lean_exe «pqc-sp-arbiter-jit-test» where
+  root := `Tests.Drivers.PqcSpArbiterJITMain
+  supportInterpreter := true
