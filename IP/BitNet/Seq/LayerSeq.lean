@@ -23,6 +23,7 @@ import Sparkle.Core.Domain
 import Sparkle.Core.StateMacro
 import Sparkle.Core.CircuitMonad
 import IP.BitNet.SignalHelpers
+import IP.BitNet.ParamState
 import IP.BitNet.Nonlinear.Common
 import IP.BitNet.Nonlinear.Units
 import IP.BitNet.Nonlinear.RmsNorm
@@ -79,6 +80,22 @@ def laneSel (w : Signal dom (BitVec 32)) (lane : Signal dom (BitVec 2)) : Signal
   | [] => Signal.pure false
   | c :: cs => c ||| orL cs
 
+
+-- State of the local loops in `layerSeqKV` (carried through `Signal.loop` as one named bundle each).
+declare_param_state BanksLoop
+  | bankData : BitVec 288
+  | tl : LinOut
+  | hd : LinOut
+  | selHi : Bool
+
+declare_param_state RmsLoop
+  | wq : BitVec 19
+  | unit : RmsOut
+
+declare_param_state SmLoop
+  | vq : BitVec 8
+  | va : BitVec 15
+  | unit : SmOut
 
 declare_signal_state SeqState
   | pc : BitVec 6 := 0#6
@@ -588,11 +605,11 @@ def layerSeqKV (cfg : SeqCfg)
     let xqOdd : Signal dom Bool := xqE &&& ((sl 0 1 xqB) === (K 1 1 : Signal dom (BitVec 1)))
     let xqEven : Signal dom Bool := xqE &&& ((sl 0 1 xqB) === (K 1 0 : Signal dom (BitVec 1)))
     let xqHold : Signal dom (BitVec 18) := Signal.loop (dom := dom) (α := BitVec 18) fun h => Signal.register 0#18 (Signal.mux xqEven xqD h)
-    let banksLoop := Signal.loop (dom := dom) (α := BitVec 288 × (LinOut × (LinOut × Bool))) fun bself =>
-      let bd := Signal.fst bself
+    let banksLoop := Signal.loop (dom := dom) (α := BanksLoop) fun bself =>
+      let bd := BanksLoop.bankData bself
       -- the engines have 8 lanes (half the 16-lane weight word per cycle): they address the banks in half rows (address = 2 * row + half),
       -- the bank row is the address >> 1 and the half selects the bank group 0..7 / 8..15 of the registered (one cycle later) read data
-      let selHi : Signal dom Bool := Signal.snd (Signal.snd (Signal.snd bself))
+      let selHi : Signal dom Bool := BanksLoop.selHi bself
       let act64 : Signal dom (BitVec 64) :=
         Signal.mux selHi
           (catAt 64 8 0 ((List.range 8).map fun i => (sl (18 * (i + 8)) 8 bd : Signal dom (BitVec 8))))
@@ -612,9 +629,9 @@ def layerSeqKV (cfg : SeqCfg)
         Signal.memory (addrWidth := cfg.awBank) (dataWidth := 36) (sl 0 cfg.awBank xqA) (catAt 36 18 0 [xqHold, xqD])
           (xqOdd &&& ((sl 1 3 xqB) === (K 3 j : Signal dom (BitVec 3)))) (sl 0 cfg.awBank ra)
       let banks : List (Signal dom (BitVec 18)) := bankW.flatMap fun w => [sl 0 18 w, sl 18 18 w]
-      bundle2 (catAt 288 18 0 banks) (bundle2 tl (bundle2 hd selNext))
-    let tl := Signal.fst (Signal.snd banksLoop)
-    let hd := Signal.fst (Signal.snd (Signal.snd banksLoop))
+      BanksLoop.mk (bankData := catAt 288 18 0 banks) (tl := tl) (hd := hd) (selHi := selNext)
+    let tl := BanksLoop.tl banksLoop
+    let hd := BanksLoop.hd banksLoop
     let tlReady := LinOut.wReady tl
     let tlV := LinOut.outValid tl
     let tlRow := LinOut.outRow tl
@@ -669,14 +686,14 @@ def layerSeqKV (cfg : SeqCfg)
     let rmsInV : Signal dom Bool := fv1 ||| rlV
     let rmsXin : Signal dom (BitVec 19) := Signal.mux fv1 feedX rlU2
     let rmsLastIn : Signal dom Bool := fl1 ||| rlLast
-    let rmsLoop := Signal.loop (dom := dom) (α := BitVec 19 × RmsOut) fun rs =>
-      let wq := Signal.fst rs
+    let rmsLoop := Signal.loop (dom := dom) (α := RmsLoop) fun rs =>
+      let wq := RmsLoop.wq rs
       let r := rmsNormUnit 19 48 rmsInV rmsXin rmsLastIn opEps wq
       let wAddr : Signal dom (BitVec 16) := zx 16 (RmsOut.wAddr r)
       let rd : Signal dom (BitVec 19) :=
         Signal.memory (addrWidth := cfg.awDF) (dataWidth := 19) (sl 0 cfg.awDF wlCnt) (sl 0 19 wData) nwAcc (sl 0 cfg.awDF wAddr)
-      bundle2 rd r
-    let rmsO := Signal.snd rmsLoop
+      RmsLoop.mk (wq := rd) (unit := r)
+    let rmsO := RmsLoop.unit rmsLoop
     let rmsReady : Signal dom Bool := RmsOut.ready rmsO
     let ov : Signal dom Bool := RmsOut.outValid rmsO
     let oy : Signal dom (BitVec 18) := RmsOut.outY rmsO
@@ -825,9 +842,9 @@ def layerSeqKV (cfg : SeqCfg)
     let score15 : Signal dom (BitVec 15) := sl 0 15 scv
     let smInV : Signal dom Bool := as_ 6
     let smLastIn : Signal dom Bool := as_ 6 &&& atTLast
-    let smLoop := Signal.loop (dom := dom) (α := BitVec 8 × (BitVec 15 × SmOut)) fun sm =>
-      let vq := Signal.fst sm
-      let va := Signal.fst (Signal.snd sm)
+    let smLoop := Signal.loop (dom := dom) (α := SmLoop) fun sm =>
+      let vq := SmLoop.vq sm
+      let va := SmLoop.va sm
       let r := softmaxPVUnit smInV score15 smLastIn ((K 6 (HD - 1) : Signal dom (BitVec 6))) vq va
       let kvT : Signal dom (BitVec 8) := SmOut.kvT r
       let kvDd : Signal dom (BitVec 6) := SmOut.kvD r
@@ -843,8 +860,8 @@ def layerSeqKV (cfg : SeqCfg)
       let vqRd : Signal dom (BitVec 8) := Signal.mux extC (laneSel vbufRd vLn) vqRdOld
       let vaRd : Signal dom (BitVec 15) :=
         Signal.mux extC (Signal.memory (addrWidth := cfg.awMP) (dataWidth := 15) (sl 0 cfg.awMP ldSA) ldSD vaBE (sl 0 cfg.awMP kvT)) vaRdOld
-      bundle2 vqRd (bundle2 vaRd r)
-    let smO := Signal.snd (Signal.snd smLoop)
+      SmLoop.mk (vq := vqRd) (va := vaRd) (unit := r)
+    let smO := SmLoop.unit smLoop
     let smOv : Signal dom Bool := SmOut.outValid smO
     let smY : Signal dom (BitVec 16) := SmOut.outY smO
     let smOl : Signal dom Bool := SmOut.outLast smO

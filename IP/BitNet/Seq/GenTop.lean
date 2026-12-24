@@ -62,17 +62,24 @@ structure GenPins (dom : DomainConfig) where
 
 instance {dom : DomainConfig} : Sparkle.Core.HasDomain (GenPins dom) dom := ⟨⟩
 
+-- The loop state of the generation top: the four unit bundles, by unit name.
+declare_param_state GenUnits
+  | seq : SeqOut
+  | sdram : SdramOut
+  | bind : WeightBindOut
+  | kvArb : KvArbOut
+
 set_option linter.unusedVariables false in
 /-- The four units wired by name.  Returns the four unit bundles packed in one signal (see the module comment). -/
 def genTopCore (cfg : SeqCfg) (p : SdramParams)
     (host : Signal defaultDomain HostCmd) (ld : Signal defaultDomain LoaderReq) (dqIn : Signal defaultDomain (BitVec 32))
-    : Signal defaultDomain (SeqOut × (SdramOut × (WeightBindOut × KvArbOut))) :=
-  Signal.loop (dom := defaultDomain) (α := SeqOut × (SdramOut × (WeightBindOut × KvArbOut))) fun self =>
+    : Signal defaultDomain GenUnits :=
+  Signal.loop (dom := defaultDomain) (α := GenUnits) fun self =>
     -- the one place where the loop's single signal is split into the four unit bundles
-    let seqO := Signal.fst self
-    let sdO := Signal.fst (Signal.snd self)
-    let bnO := Signal.fst (Signal.snd (Signal.snd self))
-    let kpO := Signal.snd (Signal.snd (Signal.snd self))
+    let seqO := GenUnits.seq self
+    let sdO := GenUnits.sdram self
+    let bnO := GenUnits.bind self
+    let kpO := GenUnits.kvArb self
     -- sequencer -> binding (weight request) and -> KV arbiter (KV request)
     let kOwns := KvArbOut.owns kpO
     let kDrive := KvArbOut.driveReq kpO
@@ -102,7 +109,7 @@ def genTopCore (cfg : SeqCfg) (p : SdramParams)
     let sdWr := SdramWriteData.mk (valid := Signal.mux sel (LoaderReq.wValid ld) (SeqOut.kvWValid seqO))
       (data := Signal.mux sel (LoaderReq.wData ld) (SeqOut.kvWData seqO))
     let sdN := sdramTop p (kk 3 cACT) sdReq sdWr (Signal.mux sel (LoaderReq.sReady ld) rqS) dqIn (kk 1 0)
-    bundle2 seqN (bundle2 sdN (bundle2 bnN kpN))
+    GenUnits.mk (seq := seqN) (sdram := sdN) (bind := bnN) (kvArb := kpN)
 
 /-- `genTopCore` as a Verilog top, ports named by unit and field (the external-ABI adapter: bundles -> `GenPins`). -/
 def genTopL (cfg : SeqCfg) (p : SdramParams)
@@ -117,8 +124,8 @@ def genTopL (cfg : SeqCfg) (p : SdramParams)
     (LoaderReq.mk (sel := ldSel) (reqValid := ldReqV) (write := ldWrite) (addr := ldAddr) (len := ldLen) (wValid := ldWValid)
       (wData := ldWData) (sReady := ldSReady))
     dqIn
-  { seq := seqPins (Signal.fst u), sdram := sdramPins (Signal.fst (Signal.snd u)),
-    bind := weightBindPins (Signal.fst (Signal.snd (Signal.snd u))), kvArb := kvArbPins (Signal.snd (Signal.snd (Signal.snd u))) }
+  { seq := seqPins (GenUnits.seq u), sdram := sdramPins (GenUnits.sdram u),
+    bind := weightBindPins (GenUnits.bind u), kvArb := kvArbPins (GenUnits.kvArb u) }
 
 /-- The generation top without a loader (the loader inputs tied off): the simulation tests' top. -/
 def genTop (cfg : SeqCfg) (p : SdramParams)

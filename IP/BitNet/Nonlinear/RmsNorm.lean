@@ -22,6 +22,7 @@ import Sparkle.Core.Domain
 import IP.BitNet.SignalHelpers
 import IP.BitNet.Nonlinear.Common
 import Sparkle.Core.StateMacro
+import IP.BitNet.ParamState
 import Sparkle.Core.CircuitMonad
 import IP.BitNet.Nonlinear.Units
 
@@ -42,52 +43,55 @@ declare_signal_state RmsOut
   | outY : BitVec 18 := 0#18
   | outLast : Bool := false
 
+declare_param_state RmsState (ssW : Nat)
+  | ph : BitVec 2
+  | cnt : BitVec 11
+  | nLast : BitVec 11
+  | ss : BitVec ssW
+  | rr : BitVec 13
+  | e2 : BitVec 5
+  | eIdx : BitVec 11
+  | s1v : Bool
+  | s1l : Bool
+  | p2 : BitVec 40
+  | v2 : Bool
+  | l2 : Bool
+  | wqD1 : BitVec 19
+  | z3 : BitVec 18
+  | v3 : Bool
+  | l3 : Bool
+  | wqD2 : BitVec 19
+  | ov : Bool
+  | oy : BitVec 18
+  | ol : Bool
+
 def rmsNormUnit (inW ssW : Nat)
     (inV : Signal dom Bool) (x : Signal dom (BitVec inW)) (inLast : Signal dom Bool)
     (eps : Signal dom (BitVec 24)) (wq : Signal dom (BitVec 19)) (idxOff shDelta : Nat := 0)
     : Signal dom RmsOut :=
   let st := Signal.loop (dom := dom)
-    (α := BitVec 2 × (BitVec 11 × (BitVec 11 × (BitVec ssW × (BitVec 13 × (BitVec 5 × (BitVec 11 × (Bool × (Bool × (BitVec 40 × (Bool × (Bool × (BitVec 19 × (BitVec 18 × (Bool × (Bool × (BitVec 19 × (Bool × (BitVec 18 × Bool)))))))))))))))))))
+    (α := RmsState ssW)
     fun self =>
-    let ph := Signal.fst self
-    let _rest0 := Signal.snd self
-    let cnt := Signal.fst _rest0
-    let _rest1 := Signal.snd _rest0
-    let nLast := Signal.fst _rest1
-    let _rest2 := Signal.snd _rest1
-    let ss := Signal.fst _rest2
-    let _rest3 := Signal.snd _rest2
-    let rr := Signal.fst _rest3
-    let _rest4 := Signal.snd _rest3
-    let e2 := Signal.fst _rest4
-    let _rest5 := Signal.snd _rest4
-    let eIdx := Signal.fst _rest5
-    let _rest6 := Signal.snd _rest5
-    let s1v := Signal.fst _rest6
-    let _rest7 := Signal.snd _rest6
-    let s1l := Signal.fst _rest7
-    let _rest8 := Signal.snd _rest7
-    let p2 := Signal.fst _rest8
-    let _rest9 := Signal.snd _rest8
-    let v2 := Signal.fst _rest9
-    let _rest10 := Signal.snd _rest9
-    let l2 := Signal.fst _rest10
-    let _rest11 := Signal.snd _rest10
-    let wqD1 := Signal.fst _rest11
-    let _rest12 := Signal.snd _rest11
-    let z3 := Signal.fst _rest12
-    let _rest13 := Signal.snd _rest12
-    let v3 := Signal.fst _rest13
-    let _rest14 := Signal.snd _rest13
-    let l3 := Signal.fst _rest14
-    let _rest15 := Signal.snd _rest14
-    let wqD2 := Signal.fst _rest15
-    let _rest16 := Signal.snd _rest15
-    let ov := Signal.fst _rest16
-    let _rest17 := Signal.snd _rest16
-    let oy := Signal.fst _rest17
-    let _rest18 := Signal.snd _rest17
-    let ol := _rest18
+    let ph := RmsState.ph self
+    let cnt := RmsState.cnt self
+    let nLast := RmsState.nLast self
+    let ss := RmsState.ss self
+    let rr := RmsState.rr self
+    let e2 := RmsState.e2 self
+    let eIdx := RmsState.eIdx self
+    let s1v := RmsState.s1v self
+    let s1l := RmsState.s1l self
+    let p2 := RmsState.p2 self
+    let v2 := RmsState.v2 self
+    let l2 := RmsState.l2 self
+    let wqD1 := RmsState.wqD1 self
+    let z3 := RmsState.z3 self
+    let v3 := RmsState.v3 self
+    let l3 := RmsState.l3 self
+    let wqD2 := RmsState.wqD2 self
+    let ov := RmsState.ov self
+    let oy := RmsState.oy self
+    let ol := RmsState.ol self
     let tt : Signal dom Bool := Signal.pure true
     let ff : Signal dom Bool := Signal.pure false
     let ph0 : Signal dom Bool := ph === (Signal.pure 0#2 : Signal dom (BitVec 2))
@@ -145,51 +149,33 @@ def rmsNormUnit (inW ssW : Nat)
     let l2' := s1l
     let v3' := v2
     let l3' := l2
-    bundle2 (Signal.register 0#2 ph')
-     (bundle2 (Signal.register 0#11 cnt')
-      (bundle2 (Signal.register 0#11 nLast')
-       (bundle2 (Signal.register 0 ss')
-        (bundle2 (Signal.register 0#13 rr')
-         (bundle2 (Signal.register 0#5 e2')
-          (bundle2 (Signal.register 0#11 eIdx')
-           (bundle2 (Signal.register false s1v')
-            (bundle2 (Signal.register false s1l')
-             (bundle2 (Signal.register 0#40 p2')
-              (bundle2 (Signal.register false v2')
-               (bundle2 (Signal.register false l2')
-                (bundle2 (Signal.register 0#19 wqD1')
-                 (bundle2 (Signal.register 0#18 z3')
-                  (bundle2 (Signal.register false v3')
-                   (bundle2 (Signal.register false l3')
-                    (bundle2 (Signal.register 0#19 wqD2')
-                     (bundle2 (Signal.register false ov')
-                      (bundle2 (Signal.register 0#18 oy')
-                       ((Signal.register false ol'))))))))))))))))))))
+    RmsState.mk
+      (ph := Signal.register 0#2 ph')
+      (cnt := Signal.register 0#11 cnt')
+      (nLast := Signal.register 0#11 nLast')
+      (ss := Signal.register 0 ss')
+      (rr := Signal.register 0#13 rr')
+      (e2 := Signal.register 0#5 e2')
+      (eIdx := Signal.register 0#11 eIdx')
+      (s1v := Signal.register false s1v')
+      (s1l := Signal.register false s1l')
+      (p2 := Signal.register 0#40 p2')
+      (v2 := Signal.register false v2')
+      (l2 := Signal.register false l2')
+      (wqD1 := Signal.register 0#19 wqD1')
+      (z3 := Signal.register 0#18 z3')
+      (v3 := Signal.register false v3')
+      (l3 := Signal.register false l3')
+      (wqD2 := Signal.register 0#19 wqD2')
+      (ov := Signal.register false ov')
+      (oy := Signal.register 0#18 oy')
+      (ol := Signal.register false ol')
   let tt : Signal dom Bool := Signal.pure true
-  let ph := Signal.fst st
-  let _rest0 := Signal.snd st
-  let _rest1 := Signal.snd _rest0
-  let _rest2 := Signal.snd _rest1
-  let _rest3 := Signal.snd _rest2
-  let _rest4 := Signal.snd _rest3
-  let _rest5 := Signal.snd _rest4
-  let eIdx := Signal.fst _rest5
-  let _rest6 := Signal.snd _rest5
-  let _rest7 := Signal.snd _rest6
-  let _rest8 := Signal.snd _rest7
-  let _rest9 := Signal.snd _rest8
-  let _rest10 := Signal.snd _rest9
-  let _rest11 := Signal.snd _rest10
-  let _rest12 := Signal.snd _rest11
-  let _rest13 := Signal.snd _rest12
-  let _rest14 := Signal.snd _rest13
-  let _rest15 := Signal.snd _rest14
-  let _rest16 := Signal.snd _rest15
-  let ov := Signal.fst _rest16
-  let _rest17 := Signal.snd _rest16
-  let oy := Signal.fst _rest17
-  let _rest18 := Signal.snd _rest17
-  let ol := _rest18
+  let ph := RmsState.ph st
+  let eIdx := RmsState.eIdx st
+  let ov := RmsState.ov st
+  let oy := RmsState.oy st
+  let ol := RmsState.ol st
   let ph0 : Signal dom Bool := ph === (Signal.pure 0#2 : Signal dom (BitVec 2))
   RmsOut.mk (ready := ph0) (wAddr := eIdx) (outValid := ov) (outY := oy) (outLast := ol)
 

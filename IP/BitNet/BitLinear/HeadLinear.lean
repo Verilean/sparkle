@@ -18,6 +18,7 @@
 import Sparkle.Core.Signal
 import Sparkle.Core.Domain
 import Sparkle.Core.StateMacro
+import IP.BitNet.ParamState
 import IP.BitNet.BitLinear.TiledLinear
 import IP.BitNet.SignalHelpers
 
@@ -44,6 +45,26 @@ def headLanes (L AW : Nat) (w : Signal dom (BitVec (2 * L))) (x : Signal dom (Bi
     headLane AW (Signal.map (BitVec.extractLsb' (2 * i) 2 ·) w)
                 (Signal.map (BitVec.extractLsb' (AW * i) AW ·) x)
 
+declare_param_state HeadState (L : Nat)
+  | run : Bool
+  | hv : Bool
+  | wreg : BitVec 32
+  | wIn : BitVec 16
+  | sub : BitVec 5
+  | acnt : BitVec 24
+  | s2v : Bool
+  | s2w : BitVec (2 * L)
+  | s2first : Bool
+  | s2last : Bool
+  | acc : BitVec 32
+  | d1v : Bool
+  | pReg : BitVec 40
+  | d2v : Bool
+  | ovalid : Bool
+  | odata : BitVec 32
+  | orow : BitVec 16
+  | cyc : BitVec 32
+
 /-- Tiled ternary linear engine with `AW`-bit activations (head).
 
     * `L` lanes (divides 16) is the only elaboration-time parameter.
@@ -65,44 +86,26 @@ def headLinear (L AW : Nat)
   let lgSubs : Nat := Nat.log2 SUBS
   -- state: run × hv × wreg × wIn × sub × acnt × s2v × s2w × s2first × s2last × acc × d1v × P × d2v × ovalid × odata × orow × cyc
   let st := Signal.loop (dom := dom)
-    (α := Bool × (Bool × (BitVec 32 × (BitVec 16 × (BitVec 5 × (BitVec 24 ×
-          (Bool × (BitVec (2 * L) × (Bool × (Bool × (BitVec 32 × (Bool × (BitVec 40 ×
-          (Bool × (Bool × (BitVec 32 × (BitVec 16 × BitVec 32)))))))))))))))))
+    (α := HeadState L)
     fun self =>
-    let run    := Signal.fst self
-    let r1     := Signal.snd self
-    let hv   := Signal.fst r1
-    let r2     := Signal.snd r1
-    let wreg   := Signal.fst r2
-    let r3     := Signal.snd r2
-    let wIn    := Signal.fst r3
-    let r4     := Signal.snd r3
-    let sub    := Signal.fst r4
-    let r5     := Signal.snd r4
-    let acnt   := Signal.fst r5
-    let r6     := Signal.snd r5
-    let s2v    := Signal.fst r6
-    let r7     := Signal.snd r6
-    let s2w    := Signal.fst r7
-    let r8     := Signal.snd r7
-    let s2first := Signal.fst r8
-    let r9     := Signal.snd r8
-    let s2last := Signal.fst r9
-    let r10    := Signal.snd r9
-    let acc    := Signal.fst r10
-    let r11    := Signal.snd r10
-    let d1v    := Signal.fst r11
-    let r12    := Signal.snd r11
-    let pReg   := Signal.fst r12
-    let r13    := Signal.snd r12
-    let d2v    := Signal.fst r13
-    let r14    := Signal.snd r13
-    let ovalid := Signal.fst r14
-    let r15    := Signal.snd r14
-    let odata  := Signal.fst r15
-    let r16    := Signal.snd r15
-    let orow   := Signal.fst r16
-    let cyc    := Signal.snd r16
+    let run := HeadState.run self
+    let hv := HeadState.hv self
+    let wreg := HeadState.wreg self
+    let wIn := HeadState.wIn self
+    let sub := HeadState.sub self
+    let acnt := HeadState.acnt self
+    let s2v := HeadState.s2v self
+    let s2w := HeadState.s2w self
+    let s2first := HeadState.s2first self
+    let s2last := HeadState.s2last self
+    let acc := HeadState.acc self
+    let d1v := HeadState.d1v self
+    let pReg := HeadState.pReg self
+    let d2v := HeadState.d2v self
+    let ovalid := HeadState.ovalid self
+    let odata := HeadState.odata self
+    let orow := HeadState.orow self
+    let cyc := HeadState.cyc self
 
     let tt : Signal dom Bool := Signal.pure true
     let ff : Signal dom Bool := Signal.pure false
@@ -177,49 +180,35 @@ def headLinear (L AW : Nat)
     let cyc' : Signal dom (BitVec 32) :=
       Signal.mux startRun (Signal.pure 0#32 : Signal dom (BitVec 32))
         (Signal.mux run (cyc + (Signal.pure 1#32 : Signal dom (BitVec 32))) cyc)
-    bundle2 (Signal.register false run')
-     (bundle2 (Signal.register false hv')
-      (bundle2 (Signal.register 0#32 wreg')
-       (bundle2 (Signal.register 0#16 wIn')
-        (bundle2 (Signal.register 0#5 sub')
-         (bundle2 (Signal.register 0#24 acnt')
-          (bundle2 (Signal.register false s2v')
-           (bundle2 (Signal.register (0 : BitVec (2 * L)) s2w')
-            (bundle2 (Signal.register false s2first')
-             (bundle2 (Signal.register false s2last')
-              (bundle2 (Signal.register 0#32 acc')
-               (bundle2 (Signal.register false d1v')
-                (bundle2 (Signal.register 0#40 pReg')
-                 (bundle2 (Signal.register false d2v')
-                  (bundle2 (Signal.register false ovalid')
-                   (bundle2 (Signal.register 0#32 odata')
-                    (bundle2 (Signal.register 0#16 orow') (Signal.register 0#32 cyc')))))))))))))))))
+    HeadState.mk
+      (run := Signal.register false run')
+      (hv := Signal.register false hv')
+      (wreg := Signal.register 0#32 wreg')
+      (wIn := Signal.register 0#16 wIn')
+      (sub := Signal.register 0#5 sub')
+      (acnt := Signal.register 0#24 acnt')
+      (s2v := Signal.register false s2v')
+      (s2w := Signal.register (0 : BitVec (2 * L)) s2w')
+      (s2first := Signal.register false s2first')
+      (s2last := Signal.register false s2last')
+      (acc := Signal.register 0#32 acc')
+      (d1v := Signal.register false d1v')
+      (pReg := Signal.register 0#40 pReg')
+      (d2v := Signal.register false d2v')
+      (ovalid := Signal.register false ovalid')
+      (odata := Signal.register 0#32 odata')
+      (orow := Signal.register 0#16 orow')
+      (cyc := Signal.register 0#32 cyc')
   -- unpack outputs
-  let run    := Signal.fst st
-  let r1     := Signal.snd st
-  let hv   := Signal.fst r1
-  let r2     := Signal.snd r1
-  let r3     := Signal.snd r2
-  let wIn    := Signal.fst r3
-  let r4     := Signal.snd r3
-  let sub    := Signal.fst r4
-  let r5     := Signal.snd r4
-  let acnt   := Signal.fst r5
-  let r6     := Signal.snd r5
-  let r7     := Signal.snd r6
-  let r8     := Signal.snd r7
-  let r9     := Signal.snd r8
-  let r10    := Signal.snd r9
-  let r11    := Signal.snd r10
-  let r12    := Signal.snd r11
-  let r13    := Signal.snd r12
-  let r14    := Signal.snd r13
-  let ovalid := Signal.fst r14
-  let r15    := Signal.snd r14
-  let odata  := Signal.fst r15
-  let r16    := Signal.snd r15
-  let orow   := Signal.fst r16
-  let cyc    := Signal.snd r16
+  let run := HeadState.run st
+  let hv := HeadState.hv st
+  let wIn := HeadState.wIn st
+  let sub := HeadState.sub st
+  let acnt := HeadState.acnt st
+  let ovalid := HeadState.ovalid st
+  let odata := HeadState.odata st
+  let orow := HeadState.orow st
+  let cyc := HeadState.cyc st
   let lastSub : Signal dom Bool := sub === (Signal.pure (BitVec.ofNat 5 (SUBS - 1)) : Signal dom (BitVec 5))
   let moreWords : Signal dom Bool := Signal.ult acnt totalW
   let ready : Signal dom Bool := run &&& moreWords &&& ((~~~hv) ||| lastSub)
