@@ -1,7 +1,9 @@
 # PQC signer: proof inventory and Tang Nano 20K fit plan
 
 Issue sparkle-pqc-release, job pqc-demo-6abc. Base: branch `pqc/sign-demo` at `03e89c5d27a5f3a0cf0f1bcce807b11d3d39d68a`
-(draft PR #262). Research and plan only: no design change, no build, no simulation was run for this note.
+(draft PR #262). Research and plan only: no design change and no simulation for this note. Upstream `formal/` was later
+re-built from an external pinned checkout (section 1.2: reproduced, 11441 jobs; not integrated into Sparkle's normal
+build or CI; `lake comparator` not run).
 
 Labels used throughout:
 - **read**: stated by a file I read in this job (cited), not re-run here.
@@ -139,7 +141,7 @@ circuits and a different layer, and none mentions a PQC unit. They do not make a
 ## 4. The chain from the spec to the Verilog, with the missing links
 
 ```
-L0  upstream spec (Spec.keygen/sign/verify; theorems about it)       proved upstream; not built by us
+L0  upstream spec (Spec.keygen/sign/verify; theorems about it)       proved upstream; re-built once from an external pinned checkout (1.2); not in our build/CI
  |  L1  spec == our reference (IP/PQC/LeanSphincs.lean)             MISSING (vectors: 2 official triples + 10 Foundry, 1 full sign)
 L1' our Keccak-f / SHAKE256 reference == spec's Keccak-f / SHAKE    MISSING (known answers only); the spec's theorems are
  |                                                                   over a permutation oracle, ours is the concrete Keccak-f
@@ -161,8 +163,11 @@ Additional gaps that are not links but matter for any "equal to the spec" statem
   narrow variants (sponge-narrow.md).
 - **What the headline upstream theorems would give even if all links existed:** the signature our hardware outputs would
   be the one the spec's `sign` returns, hence valid for `verify` (upstream `correctness`: "a signature that the signer
-  returns always verifies"). Security of the output requires the model-to-concrete step of L1' to be accepted, which is
-  upstream's modelling choice, not ours.
+  returns always verifies").
+- **L1' is functional equality only.** Proving our concrete Keccak-f / SHAKE256 equal to the spec's concrete functions
+  says that the same bytes come out. It does **not** carry the security theorems (stated over a random-permutation
+  oracle) over to the concrete permutation or to the hardware; that instantiation is a modelling assumption that
+  neither upstream nor this repository proves, and no claim of security for the device is made here.
 - **A weaker, cheaper end-to-end check that does exist:** an independent verifier (the Lean `verify`, the Python
   verifier) accepts the produced signature and rejects bit flips (measured, sign-demo.md). It detects a wrong
   signature for the tested inputs; it does not prove the unit correct for others.
@@ -282,42 +287,29 @@ three-way 16,384-deep kept packing named there (about 8 BSRAM less, estimate) is
 
 ## 6. First small unit to build next
 
-Goal: the smallest step that reduces area and also creates the first real proof in the chain.
+Order approved by the user (2026-12-24): **A → B → C** (Issues sparkle-pqc-proof-a, -proof-b, -shared-sponge, then
+sparkle-pqc-fit-full). The earlier plan of this section (a two-client `SpongePort` arbiter as the first proof, L1 later)
+is superseded; the arbiter is now part of stage C.
 
-**`SpongePort`: a two-client arbiter in front of one sponge, used by `DigestHW` and `ForsSignHW`** (two of the seven
-sponges; they run one after another in the sign sequence, signer-plan.md §12).
-
-Why this one:
-- It removes one sponge (**estimate**: about 9.9k LUT on the narrow core, about 10.8k on the baseline) without touching
-  the unit algorithms.
-- It forces the interface decision (request/response protocol, grant until last byte, one register on the loop) that
-  every later sharing step needs; if it is wrong, only two units change.
-- Its proof obligation is the arbiter transparency lemma (5.3 A (c)), which is small, sequential, and independent of
-  Keccak, so it is the first theorem the PQC chain can have.
-
-Plan:
-1. Write the port protocol as a short spec (state, transition, the lemma statement), reviewed before code.
-2. Generator change (`scripts/pqc/gen_digest_hw.py`, `gen_fors_sign_hw.py`): an option that replaces the internal
-   sponge by the port, default off, with the off output byte-equal to the committed file (the same discipline as
-   `--core narrow`, sponge-narrow.md).
-3. Tests (JIT, `kjob lake exe`): the existing `pqc-digest-hw-jit-test` and `pqc-fors-sign-hw-jit-test` run unchanged
-   against the shared top: outputs equal the reference and the cycles equal the unshared cycles plus the handshake
-   latency (record the difference). New: a sequence that interleaves requests of both clients (digest, then FORS, then
-   digest) to show state does not leak between clients. Controls: (a) a mutated arbiter that grants a second client
-   while the first has not sent its last byte must fail the test; (b) a flipped bit in the response must fail.
-4. RTL: the same shared top through Icarus with the existing `run_*.sh` runners; yosys `synth_gowin` of the pair
-   before and after, to turn the saving estimate into a measured number.
-5. Proof (Lean, in the same change if possible): the transparency lemma over the Signal semantics of the arbiter, with
-   the sponge as an abstract service (a relation on request/response streams, assumption stated explicitly and
-   discharged later by link L2(b)). No `sorry`, `#print axioms` recorded, a build target in CI.
-6. Only then extend to the other five sponges, and start L1 (import the upstream spec as a dependency and prove the
-   reference equals `Spec.verify` on the pure functions, the cheapest link).
-
-Not in this step: the narrow core in the top, the 33-BSRAM re-packing, a clock or timing claim, any board work.
+- **A (this note):** inventory and the reproduced upstream build (1.2).
+- **B (first proof, chosen by the reviewer: B1 `position`):** import the pinned upstream `Spec.position` (without adding
+  upstream as a dependency of Sparkle's normal build: a separate package or sidecar build target) and prove, for every
+  input, that the existing 30-bit position decomposition used by `DigestHW` gives `Spec.position index layer` for layers
+  0, 1, 2; then connect it to the actual `DigestHW` outputs (`IP/PQC/DigestHW.lean` ~151-159): when `found` is true the
+  output index and the tree/leaf outputs agree with `Spec.position` of that index, when `found` is false they are 0.
+  `DigestHW` has **no index input** (the index is computed internally from the digest register), so no start-latch
+  assumption is made; reset/start follow the actual Signal clock semantics. The layer-2 tree (always 0, no port) is stated
+  as a derived value. This combinational part has no memory and no completion wait (it is a function of registers that
+  are valid when `found` is high). The hash computation, the randomizer search (success/termination) and the whole
+  signature remain unproved. No `sorry`; `#print axioms` of the final theorem recorded.
+- **C:** one shared sponge with the narrow core (the arbiter of the former plan is part of this), function preservation
+  including request/response and waiting, measured synthesis.
 
 ## 7. Not done by this note
 
-- No upstream build: upstream theorem statuses are as read from its files at the pinned commit.
+- Upstream was re-built once from an external pinned checkout (job `kjob-run-formal-8522`, sparkle-dev namespace; log via
+  `kjob logs --namespace sparkle-dev kjob-run-formal-8522`; steps: clone at the pinned SHA outside the tree, `cd formal`,
+  `kjob lake exe cache get`, `kjob lake build`). Not integrated into Sparkle's normal build or CI; `lake comparator` not run.
 - No `Proof/` directory of upstream was read, so internal `sorry` or axiom use there other than what AxiomsCheck
   states is unchecked by me.
 - No synthesis, simulation or JIT run in this job; all "measured" numbers are from earlier notes at the cited commits.
