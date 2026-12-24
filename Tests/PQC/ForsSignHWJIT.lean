@@ -115,6 +115,13 @@ def fullRun (h : JITHandle) (P S : Bytes) (tree leaf nT : Nat) (idx : List Nat) 
 def refOf (P S : Bytes) (tree leaf : Nat) (idx : List Nat) (nT : Nat) : Bytes × Bytes :=
   forsSign P S tree leaf (idx.take nT)
 
+/-- All three public-key ports are 0 (the gated, not-yet-complete state). -/
+def pkPortsZero (h : JITHandle) : IO Bool := do
+  return (← JIT.getOutput h 3) == 0 && (← JIT.getOutput h 4) == 0 && (← JIT.getOutput h 5) == 0
+
+/-- The acceptance predicate for an observed pk-port sample taken while no run is complete. -/
+def pkHidden (lo mid hi : UInt64) : Bool := lo == 0 && mid == 0 && hi == 0
+
 def mark (b : Bool) : String := if b then "✓" else "✗"
 
 def main (args : List String) : IO UInt32 := do
@@ -185,15 +192,27 @@ def main (args : List String) : IO UInt32 := do
   -- ---- read gating
   loadPS h P S; loadIdx17 h idxB; startRun h 1 4 2
   let mut busyReads := true
+  let mut pkBusyZero := true
+  let mut pkBusySamples := 0
   for i in [0:20000] do
-    JIT.eval h; JIT.tick h
+    JIT.eval h
+    pkBusyZero := pkBusyZero && (← pkPortsZero h)
+    pkBusySamples := pkBusySamples + 1
+    JIT.tick h
     if i % 4000 == 3999 then
       let rd ← readByte h (i % 440)
       busyReads := busyReads && rd == 0 && (← JIT.getOutput h 6) == 0
   let busyNow := (← JIT.getOutput h 0) != 0
   IO.println s!"  {mark (busyReads && busyNow)} control: rdOk low and rdData 0 on 5 reads in the middle of a run (still busy: {busyNow})"
   ok := ok && busyReads && busyNow
+  JIT.eval h
+  pkBusyZero := pkBusyZero && (← pkPortsZero h)
+  IO.println s!"  {mark pkBusyZero} control: pkLo/pkMid/pkHi all 0 on every one of {pkBusySamples} cycles of a run (busy: {busyNow})"
+  ok := ok && pkBusyZero
   JIT.reset h; JIT.eval h
+  let pkAfterReset ← pkPortsZero h
+  IO.println s!"  {mark pkAfterReset} control: pk ports 0 right after a reset mid-run"
+  ok := ok && pkAfterReset
   let busyAfter := (← JIT.getOutput h 0) != 0
   let mut zeros := true
   for a in [0, 1, 20, 219, 220, 439] do
@@ -209,6 +228,29 @@ def main (args : List String) : IO UInt32 := do
   let rdStart ← readByte h 0
   IO.println s!"  {mark (!okStart && rdStart == 0)} control: rdOk is low and rdData 0 right after a new start"
   ok := ok && !okStart && rdStart == 0
+  -- pk after a completed run is visible; a new start hides it again at once
+  let rDone ← fullRun h P S 1 4 2 idxB
+  let pkVisible := rDone.finished && rDone.rdOk && accepts pkB sigB rDone.pk rDone.sig
+  IO.println s!"  {mark pkVisible} control: after completion pk equals the reference"
+  ok := ok && pkVisible
+  startRun h 1 4 2
+  JIT.eval h
+  let pkNewStart ← pkPortsZero h
+  let mut pkRun2 := pkNewStart
+  for _ in [0:3000] do
+    JIT.tick h; JIT.eval h
+    pkRun2 := pkRun2 && (← pkPortsZero h)
+  IO.println s!"  {mark pkRun2} control: pk ports 0 right after a new start and for 3000 cycles of that run"
+  ok := ok && pkRun2
+  -- negative control: a pk wired to the work register shows nonzero intermediate words; the
+  -- predicate must reject such a sample (here the real pk words stand in for a leaked sample)
+  let leakLo := (← JIT.getOutput h 3)
+  let wl := rDone.pk.foldl (fun a b => a * 256 + b.toNat) 0
+  let leaked := pkHidden (wl % (2 ^ 64)).toUInt64 1 0
+  let leakedHi := pkHidden 0 0 (wl / (2 ^ 128) + 1).toUInt64
+  let negOk := !leaked && !leakedHi && pkHidden leakLo 0 0 && wl != 0
+  IO.println s!"  {mark negOk} control: a pk wired to the work register (nonzero pk word while not complete) is rejected by the predicate"
+  ok := ok && negOk
   IO.println (if ok then "ALL PASS" else "FAIL")
   return (if ok then 0 else 1)
 
