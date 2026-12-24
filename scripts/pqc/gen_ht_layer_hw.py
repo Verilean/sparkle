@@ -11,6 +11,7 @@ notes/pqc/signer-plan.md); the layer's own node hash is a fourth. Style of scrip
 Edit this generator, not its output.
 Run: python3 scripts/pqc/gen_ht_layer_hw.py > IP/PQC/HtLayerHW.lean"""
 import sys
+STK = '--stkmem' in sys.argv  # the node stack (5 x 160 FF) lives in the signature memory above the signature (bytes 1536 + 20 z), byte-serial push / pop
 PORT = '--port' in sys.argv   # the four sponges (three sub-units + the layer's own) replaced by shared-sponge ports (notes/pqc/shared-sponge.md)
 
 
@@ -51,11 +52,12 @@ w = out.append
 
 STATES = ["IDLE", "E_LD", "E_ST", "E_W", "D_LD", "S_ST", "S_W", "CP_C", "CP_M",
           "L_ST", "L_W", "EV", "PW", "EV2", "ND_L", "ND_W",
-          "T_NX", "T_RD", "R_NX", "R_RD", "FE", "FAIL"]
+          "T_NX", "T_RD", "R_NX", "R_RD", "FE", "FAIL"] + (["PUSH", "POP"] if STK else [])
 SN = {n: i for i, n in enumerate(STATES)}
 SW = 5
 TRUE = "(Signal.pure true : Signal dom Bool)"
 FALSE = "(Signal.pure false : Signal dom Bool)"
+STKB = 1536  # first byte of the node stack in the signature memory (--stkmem)
 SIGB = 804   # 4-byte counter + 40 x 20 B chain values; the path follows
 
 w('''/-
@@ -134,7 +136,7 @@ def htLayerHW {dom : DomainConfig}
   circuit do''')
 
 regs = [("stR", SW), ("launchR", 0), ("opRunR", 0), ("idxR", 7), ("phR", 2), ("endR", 0),
-        ("pR", 160), ("mR", 160), ("leftR", 160), ("valR", 160), ("rootR", 160), ("stkR", 800), ("adrsSh", 176),
+        ("pR", 160), ("mR", 160), ("leftR", 160), ("valR", 160), ("rootR", 160)] + ([] if STK else [("stkR", 800)]) + [("adrsSh", 176),
         ("layerR", 8), ("treeR", 64), ("leafR", 32), ("hR", 5), ("capR", 33),
         ("jR", 6), ("zR", 5), ("iR", 10), ("sjR", 5), ("surR", 0), ("cntR", 6), ("lcR", 6),
         ("aR", 10), ("vR", 0), ("wAR", 11), ("kphR", 2), ("kLvR", 5), ("kIxR", 10), ("kBR", 5),
@@ -146,7 +148,8 @@ def R(n):
     wd = [x for x in regs if x[0] == n][0][1]
     return f"({n} : " + ("Signal dom Bool" if wd == 0 else B(wd)) + ")"
 st, launch, opRun, idx, ph, endr = R("stR"), R("launchR"), R("opRunR"), R("idxR"), R("phR"), R("endR")
-pp, mm, lf, vv, rt, sk, adsh = R("pR"), R("mR"), R("leftR"), R("valR"), R("rootR"), R("stkR"), R("adrsSh")
+pp, mm, lf, vv, rt, adsh = R("pR"), R("mR"), R("leftR"), R("valR"), R("rootR"), R("adrsSh")
+sk = None if STK else R("stkR")
 lay, tre, lef, hh, cap = R("layerR"), R("treeR"), R("leafR"), R("hR"), R("capR")
 jj, zz, ii, sj, sur, cnt, lc = R("jR"), R("zR"), R("iR"), R("sjR"), R("surR"), R("cntR"), R("lcR")
 aa, vr, wa, kph, klv, kix, kb = R("aR"), R("vR"), R("wAR"), R("kphR"), R("kLvR"), R("kIxR"), R("kBR")
@@ -195,7 +198,8 @@ w(f"    let sibMatch := {AND(NOT('zIsH'), EQS(ii, 'sibIdx'))}")
 w(f"    let iOdd := {EQ(SL(ii,0,1),1,1)}")
 w(f"    let z20 := {ADD(CAT(SL(Z(zz,5,6),0,6),6,K(4,0),4), CAT(SL(Z(zz,5,8),0,8),8,K(2,0),2), 10)}")
 w(f"    let pathBase := {ADD(K(11,SIGB), Z('z20',10,1), 11)}")
-w(f"    let popped := {NMUX(zz, 5, [SL(sk, 160 * z, 160) for z in range(5)], 160)}")
+if not STK: w(f"    let popped := {NMUX(zz, 5, [SL(sk, 160 * z, 160) for z in range(5)], 160)}")
+else: w(f"    let stkAddr0 := {ADD(K(11,STKB), Z('z20',10,1), 11)}")
 w(f"    let lastEntry := {EQ(zz,5,19)}")
 w(f"    let sNow := {OR(sur, 'zIsH')}")
 w(f"    let kLast := {EQ(kb,5,19)}")
@@ -203,9 +207,10 @@ w(f"    let kCap := {AND(EQ(kph,2,3))}")
 w(f"    let encFound := enc.found")
 w("")
 w("    -- the signature memory: one write port (counter byte, copy of the sign unit, path write, keygen read)")
-w(f"    let wData := {MUX('isCP_C', NMUX(cnt, 6, [SL('sgn.counter', 24 - 8 * i, 8) for i in range(4)], 8), MUX(vr, 'sgn.rdData', MUX('isPW', SL(vv,152,8), 'kRdData', 8), 8), 8)}")
-w(f"    let wEn := {OR('isCP_C', vr, 'isPW', AND('isT_RD', 'kCap'))}")
-w(f"    let sigByte := Signal.memory {wa} wData wEn rdAddr")
+PWX = OR('isPW', 'isPUSH') if STK else 'isPW'
+w(f"    let wData := {MUX('isCP_C', NMUX(cnt, 6, [SL('sgn.counter', 24 - 8 * i, 8) for i in range(4)], 8), MUX(vr, 'sgn.rdData', MUX(PWX, SL(vv,152,8), 'kRdData', 8), 8), 8)}")
+w(f"    let wEn := {OR('isCP_C', vr, PWX, AND('isT_RD', 'kCap'))}")
+w(f"    let sigByte := Signal.memory {wa} wData wEn " + (f"{MUX('isIDLE', 'rdAddr', wa, 11)}" if STK else "rdAddr"))
 w("")
 def shl_in(x, wd, byte): return CAT(SL(x, 0, wd - 8), wd - 8, byte, 8)
 def rotl8(x, wd): return CAT(SL(x, 0, wd - 8), wd - 8, SL(x, wd - 8, 8), 8)
@@ -233,9 +238,13 @@ nxt = [
   (AND("isEV", 'sibMatch'), K(SW, SN["PW"])), goto("EV", "EV2"),
   (AND("isPW", cnt19), K(SW, SN["EV2"])),
   (AND("isEV2", 'zIsH'), K(SW, SN["FE"])),
-  (AND("isEV2", 'iOdd'), K(SW, SN["ND_L"])),
-  goto("EV2", "L_ST"),
+  (AND("isEV2", 'iOdd'), K(SW, SN["ND_L"] if not STK else SN["POP"])),
+  goto("EV2", "L_ST" if not STK else "PUSH"),
   goto("ND_L", "ND_W"),
+] + ([
+  (AND("isPUSH", cnt19), K(SW, SN["L_ST"])),
+  (AND("isPOP", EQ(cnt,6,20)), K(SW, SN["ND_L"])),
+] if STK else []) + [
   (AND("isND_W", 'opDone'), K(SW, SN["EV"])),
   goto("T_NX", "T_RD"),
   (AND("isT_RD", 'kCap', 'kLast', 'lastEntry'), K(SW, SN["R_NX"])),
@@ -254,24 +263,26 @@ w(f"    idxR <~ {UPD(idx, [('isND_L', K(7,0)), ('accept', ADDC(idx,7,1))], 7)}")
 ldP = AND('isIDLE', 'loadEn', OR(*[EQ(lc,6,i) for i in range(20)]))
 w(f"    pR <~ {UPD(pp, [(ldP, shl_in(pp,160,'loadData')), (AND('isE_LD', 'cntLt20'), rotl8(pp,160)), (AND('accept', EQ(ph,2,0)), rotl8(pp,160))], 160)}")
 w(f"    mR <~ {UPD(mm, [(AND('isIDLE','mLoadEn'), shl_in(mm,160,'loadData')), (AND('isE_LD', NOT('cntLt20')), rotl8(mm,160))], 160)}")
-w(f"    leftR <~ {UPD(lf, [('isEV2', 'popped'), (AND('accept', EQ(ph,2,2)), rotl8(lf,160))], 160)}")
+if not STK: w(f"    leftR <~ {UPD(lf, [('isEV2', 'popped'), (AND('accept', EQ(ph,2,2)), rotl8(lf,160))], 160)}")
+else: w(f"    leftR <~ {UPD(lf, [(AND('isPOP', NOT(EQ(cnt,6,0))), shl_in(lf,160,'sigByte')), (AND('accept', EQ(ph,2,2)), rotl8(lf,160))], 160)}")
 valUps = [(AND('isL_W','wpk.done'), CAT(CAT('wpk.pkHi',32,'wpk.pkMid',64),96,'wpk.pkLo',64)),
           ('capO', shl_in(vv,160,'sp.outByte')),
           (AND('accept', EQ(ph,2,3)), rotl8(vv,160)),
-          ('isPW', rotl8(vv,160))]
+          (PWX, rotl8(vv,160))]
 w(f"    valR <~ {UPD(vv, valUps, 160)}")
 w(f"    rootR <~ {UPD(rt, [(AND('isEV2','zIsH', NOT('isTop')), vv), (AND('isR_RD','kCap'), shl_in(rt,160,'kRdData'))], 160)}")
 # stack: push at EV2 when not at the root and the node is even
 push = AND('isEV2', NOT('zIsH'), NOT('iOdd'))
-slices = []
-for z in range(5):
-    old = SL(sk, 160 * z, 160)
-    slices.append(MUX(AND(push, EQ(zz,5,z)), vv, old, 160))
-stk_new = slices[4]
-wd = 160
-for z in (3, 2, 1, 0):
-    stk_new = CAT(stk_new, wd, slices[z], 160); wd += 160
-w(f"    stkR <~ {stk_new}")
+if not STK:
+    slices = []
+    for z in range(5):
+        old = SL(sk, 160 * z, 160)
+        slices.append(MUX(AND(push, EQ(zz,5,z)), vv, old, 160))
+    stk_new = slices[4]
+    wd = 160
+    for z in (3, 2, 1, 0):
+        stk_new = CAT(stk_new, wd, slices[z], 160); wd += 160
+    w(f"    stkR <~ {stk_new}")
 w(f"    adrsSh <~ {UPD(adsh, [(launch, 'adrsC'), (AND('accept', EQ(ph,2,1)), shl(adsh,8,176))], 176)}")
 w(f"    layerR <~ {UPD(lay, [(latch, 'layerIn')], 8)}")
 w(f"    treeR <~ {UPD(tre, [(latch, 'treeIn')], 64)}")
@@ -283,12 +294,12 @@ w(f"    zR <~ {UPD(zz, [(latch, K(5,0)), (AND('isL_W','wpk.done'), K(5,0)), (AND
 w(f"    iR <~ {UPD(ii, [(AND('isL_W','wpk.done'), Z(jj,6,4)), (AND('isND_W','opDone'), CAT(K(1,0),1,SL(ii,1,9),9))], 10)}")
 w(f"    surR <~ {UPD(sur, [(latch, FALSE), ('isT_NX', 'sNow')], 0)}")
 w(f"    sjR <~ {UPD(sj, [(latch, K(5,0)), (AND('isT_RD','kCap','kLast','surR'), ADDC(sj,5,1))], 5)}")
-w(f"    cntR <~ {UPD(cnt, [(latch, K(6,0)), ('isE_LD', MUX(cnt39, K(6,0), ADDC(cnt,6,1), 6)), ('isD_LD', MUX(cnt23, K(6,0), ADDC(cnt,6,1), 6)), ('isCP_C', MUX(cnt3, K(6,0), ADDC(cnt,6,1), 6)), (AND('isEV', 'sibMatch'), K(6,0)), ('isPW', MUX(cnt19, K(6,0), ADDC(cnt,6,1), 6))], 6)}")
+w(f"    cntR <~ {UPD(cnt, [(latch, K(6,0)), ('isE_LD', MUX(cnt39, K(6,0), ADDC(cnt,6,1), 6)), ('isD_LD', MUX(cnt23, K(6,0), ADDC(cnt,6,1), 6)), ('isCP_C', MUX(cnt3, K(6,0), ADDC(cnt,6,1), 6)), (AND('isEV', 'sibMatch'), K(6,0)), ('isPW', MUX(cnt19, K(6,0), ADDC(cnt,6,1), 6))] + ([('isPUSH', MUX(cnt19, K(6,0), ADDC(cnt,6,1), 6)), ('isPOP', MUX(EQ(cnt,6,20), K(6,0), ADDC(cnt,6,1), 6))] if STK else []), 6)}")
 lcNext = MUX(EQ(lc,6,51), K(6,0), ADDC(lc,6,1), 6)
 w(f"    lcR <~ {UPD(lc, [(latch, K(6,0)), (AND('isIDLE','loadEn'), lcNext)], 6)}")
 w(f"    aR <~ {UPD(aa, [(latch, K(10,0)), ('isCP_M', ADDC(aa,10,1))], 10)}")
 w(f"    vR <~ {AND('isCP_M', NOT(a800))}")
-w(f"    wAR <~ {UPD(wa, [(latch, K(11,0)), (AND('isEV','sibMatch'), 'pathBase'), ('wEn', ADDC(wa,11,1))], 11)}")
+w(f"    wAR <~ {UPD(wa, [(latch, K(11,0)), (AND('isEV','sibMatch'), 'pathBase')] + ([(AND('isEV2', NOT('zIsH')), 'stkAddr0'), ('isPOP', ADDC(wa,11,1))] if STK else []) + [('wEn', ADDC(wa,11,1))], 11)}")
 w("    -- keygen read port: 4 cycles per byte (kph 0..3), the address changes at the capture edge")
 w(f"    kphR <~ {UPD(kph, [(OR('isT_NX','isR_NX'), K(2,0)), (OR('isT_RD','isR_RD'), MUX('kCap', K(2,0), ADDC(kph,2,1), 2))], 2)}")
 lvl = MUX('sNow', K(5,11), zz, 5)
