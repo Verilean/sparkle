@@ -140,7 +140,7 @@ module tb_top;
         wait_release(DBNP + LKNP + 100);
         repeat (4) @(posedge dut.clk_div);
         check(!dut.u_link.working && dut.u_link.cst == 0 && dut.u_link.gst == 0, "R1: link back in idle after the reset");
-        check(dut.gt[229] === 1'b0, "R1: SDRAM controller re-initialises (initDone low after reset)");
+        check(dut.sdram_initDone === 1'b0, "R1: SDRAM controller re-initialises (initDone low after reset)");
         rxn = 0;
         `include "case_r1.svh"
         check(mdl.viol == 0, "R1: SDRAM model: zero violations after the re-initialisation");
@@ -170,8 +170,8 @@ module tb_top;
         `include "case_r1.svh"
         check(mdl.viol == 0, "R: SDRAM model: zero violations at the end");
         end
-        $display("INFO  link status LEDs (active low) %b; binding violation bits %b", led, dut.gt[362:361]);
-        check(dut.gt[362:361] == 2'b00, "binding violation flags clear");
+        $display("INFO  link status LEDs (active low) %b; binding violation bits %b", led, dut.bind_status);
+        check(dut.bind_status == 2'b00, "binding violation flags clear");
         $display("SUMMARY %0d checks, %0d errors, %0d cycles: %0s", checks, errors, cyc, (errors == 0) ? "ALL PASS" : "FAIL");
         $finish;
     end

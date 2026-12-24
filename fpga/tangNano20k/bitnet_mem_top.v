@@ -47,22 +47,24 @@ module bitnet_mem_top #(
     (* keep *) wire rst_core = r2;      // kept so the netlist checker can find the net by name
 
 
-    wire [168:0] mo;   // binding bundle 88..168 (data 0..31 +88, wValid +32, ack +33, sReady +34), SDRAM bundle 0..87 (cmd 85..87, ba 83..84, addr 72..82, oe 71, dqOut 39..70)
+    // outputs of bitnetMemPath connected by name (`bind_*` weight binding, `sdram_*` controller; see Tests/BitNet/BoardVerilog.lean `MemPathPins`)
+    wire bind_ack, bind_wValid, sdram_dqOe; wire [31:0] bind_wData, sdram_dqOut; wire [2:0] sdram_cmd; wire [1:0] sdram_ba; wire [10:0] sdram_addr;
     reg sq_valid = 1'b0; reg [23:0] sq_base = 24'd0; reg [23:0] sq_len = 24'd0; reg [3:0] cnt = 4'd0; reg [31:0] chk = 32'd0;
-    wire ack = mo[88+33]; wire wv = mo[88+32];
+    wire ack = bind_ack; wire wv = bind_wValid;
     always @(posedge clk_div) begin
         if (rst_core) begin sq_valid <= 1'b0; sq_base <= 24'd0; cnt <= 4'd0; chk <= 32'd0; end
         else begin
             if (!sq_valid) begin sq_valid <= 1'b1; sq_len <= 24'd256 + {13'd0, cnt, 7'd0}; end
             else if (ack) begin sq_valid <= 1'b0; sq_base <= sq_base + 24'd4096 + {17'd0, cnt, 3'd0}; cnt <= cnt + 4'd1; end
-            if (wv) chk <= {chk[30:0], chk[31]} ^ mo[88+31:88];
+            if (wv) chk <= {chk[30:0], chk[31]} ^ bind_wData;
         end
     end
     bitnetMemPath u_mem(.clk(clk_div), .rst(rst_core), ._gen_sqValid(sq_valid), ._gen_sqBase(sq_base), ._gen_sqLen(sq_len), ._gen_sqHdr({sq_base[20:0], 3'd0}),
-                        ._gen_sqHasHdr(cnt[0]), ._gen_sqWReady(1'b1), ._gen_dqIn(IO_sdram_dq), .out(mo));
-    assign O_sdram_ras_n = mo[87]; assign O_sdram_cas_n = mo[86]; assign O_sdram_wen_n = mo[85];
-    assign O_sdram_ba = mo[84:83]; assign O_sdram_addr = mo[82:72];
+                        ._gen_sqHasHdr(cnt[0]), ._gen_sqWReady(1'b1), ._gen_dqIn(IO_sdram_dq), .bind_ack(bind_ack), .bind_wValid(bind_wValid), .bind_wData(bind_wData),
+                        .sdram_cmd(sdram_cmd), .sdram_ba(sdram_ba), .sdram_addr(sdram_addr), .sdram_dqOe(sdram_dqOe), .sdram_dqOut(sdram_dqOut));
+    assign O_sdram_ras_n = sdram_cmd[2]; assign O_sdram_cas_n = sdram_cmd[1]; assign O_sdram_wen_n = sdram_cmd[0];
+    assign O_sdram_ba = sdram_ba; assign O_sdram_addr = sdram_addr;
     assign O_sdram_cs_n = 1'b0; assign O_sdram_cke = 1'b1; assign O_sdram_dqm = 4'b0000; assign O_sdram_clk = clk_div;
-    assign IO_sdram_dq = mo[71] ? mo[70:39] : 32'bz;
+    assign IO_sdram_dq = sdram_dqOe ? sdram_dqOut : 32'bz;
     assign led = ~chk[5:0];
 endmodule

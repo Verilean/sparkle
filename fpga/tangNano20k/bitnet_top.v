@@ -84,7 +84,12 @@ module bitnet_top #(
         else begin tx_ready_r <= tx_ready; just_sent <= lk_tx_valid; end
     end
 
-    // loader port of the SDRAM controller (link -> genTopL); controller outputs: done 195, sData 196..227, sValid 228, wReady 232, reqReady 233
+    // loader port of the SDRAM controller (link -> genTopL); the controller's handshake outputs come back by name (`sdram_*`)
+    // The generated module's outputs are connected BY NAME (`<unit>_<field>`, see IP/BitNet/Seq/GenTop.lean `GenPins`); only the ports this board uses are connected.
+    wire seq_tokV; wire [15:0] seq_tokOut;                                   // sequencer: token pulse and token
+    wire sdram_initDone, sdram_dqOe, sdram_reqReady, sdram_wReady, sdram_sValid, sdram_done;
+    wire [2:0] sdram_cmd; wire [1:0] sdram_ba; wire [10:0] sdram_addr; wire [31:0] sdram_dqOut, sdram_sData;   // SDRAM controller: pins, loader handshakes
+    wire [1:0] bind_status;                                                  // weight binding: sticky violation flags
     wire ld_sel, ld_req_v, ld_write, ld_sready; wire [20:0] ld_addr; wire [21:0] ld_len; wire [31:0] ld_wdata; wire ld_wvalid;
     wire seq_start, seq_reset, seq_self, seq_done, init_done; wire [15:0] seq_tok, seq_tokout;
     wire lk_busy; wire [2:0] lk_phase; wire [3:0] err_seen;
@@ -94,31 +99,31 @@ module bitnet_top #(
         .seq_done(seq_done), .seq_tokout(seq_tokout), .seq_init_done(init_done),
         .busy(lk_busy), .phase(lk_phase), .err_seen(err_seen),
         .ld_sel(ld_sel), .ld_req_v(ld_req_v), .ld_write(ld_write), .ld_addr(ld_addr), .ld_len(ld_len), .ld_wdata(ld_wdata), .ld_wvalid(ld_wvalid), .ld_sready(ld_sready),
-        .ld_req_ready(gt[233]), .ld_wtake(gt[232]), .ld_svalid(gt[228]), .ld_sdata(gt[227:196]), .ld_done(gt[195]));
+        .ld_req_ready(sdram_reqReady), .ld_wtake(sdram_wReady), .ld_svalid(sdram_sValid), .ld_sdata(sdram_sData), .ld_done(sdram_done));
 
     // ---- sequencer + binding + SDRAM controller (Sparkle) ----
-    // out bits (LSB first): sequencer 0..194 (token 44..59, done 60), SDRAM 195..282 (cmd 280..282 {RAS#,CAS#,WE#}, ba 278..279,
-    // addr 267..277, dqOe 266, dqOut 234..265, initDone 229), binding 283..364 (82 bits, status flags 362..363), KV arbiter 365..369, KV port 370..456 (unused here)
-    wire [456:0] gt;
     wire [31:0] dq_in = IO_sdram_dq;
     `GENTOP u_gen(.clk(clk_div), .rst(rst_core), ._gen_startTok(seq_start), ._gen_tokIn(seq_tok), ._gen_selfFeed(seq_self),
                   ._gen_seqReset(seq_reset), ._gen_dbgFault(3'b000), ._gen_dqIn(dq_in),
                   ._gen_ldSel(ld_sel), ._gen_ldReqV(ld_req_v), ._gen_ldWrite(ld_write), ._gen_ldAddr(ld_addr), ._gen_ldLen(ld_len),
-                  ._gen_ldWValid(ld_wvalid), ._gen_ldWData(ld_wdata), ._gen_ldSReady(ld_sready), .out(gt));
-    assign seq_done = gt[60];
-    assign seq_tokout = gt[59:44];
-    assign init_done = gt[229];
-    wire [2:0] sd_cmd = gt[282:280];                 // {RAS#, CAS#, WE#}
-    assign O_sdram_ras_n = sd_cmd[2];
-    assign O_sdram_cas_n = sd_cmd[1];
-    assign O_sdram_wen_n = sd_cmd[0];
-    assign O_sdram_ba = gt[279:278];
-    assign O_sdram_addr = gt[277:267];
+                  ._gen_ldWValid(ld_wvalid), ._gen_ldWData(ld_wdata), ._gen_ldSReady(ld_sready),
+                  .seq_tokV(seq_tokV), .seq_tokOut(seq_tokOut),
+                  .sdram_initDone(sdram_initDone), .sdram_dqOe(sdram_dqOe), .sdram_cmd(sdram_cmd), .sdram_ba(sdram_ba), .sdram_addr(sdram_addr),
+                  .sdram_dqOut(sdram_dqOut), .sdram_reqReady(sdram_reqReady), .sdram_wReady(sdram_wReady), .sdram_sValid(sdram_sValid),
+                  .sdram_sData(sdram_sData), .sdram_done(sdram_done), .bind_status(bind_status));
+    assign seq_done = seq_tokV;
+    assign seq_tokout = seq_tokOut;
+    assign init_done = sdram_initDone;
+    assign O_sdram_ras_n = sdram_cmd[2];             // {RAS#, CAS#, WE#}
+    assign O_sdram_cas_n = sdram_cmd[1];
+    assign O_sdram_wen_n = sdram_cmd[0];
+    assign O_sdram_ba = sdram_ba;
+    assign O_sdram_addr = sdram_addr;
     assign O_sdram_cs_n = 1'b0;
     assign O_sdram_cke = 1'b1;
     assign O_sdram_dqm = 4'b0000;                    // data mask unused (sdram.md)
     assign O_sdram_clk = clk_div;                    // TODO: phase / delay of the SDRAM clock is a device decision, not made here (board-top.md 2.3)
-    assign IO_sdram_dq = gt[266] ? gt[265:234] : 32'bz;
+    assign IO_sdram_dq = sdram_dqOe ? sdram_dqOut : 32'bz;
 
-    assign led = ~{err_seen[0] | err_seen[1] | err_seen[2] | (|gt[363:362]), init_done, lk_phase[1:0], lk_busy, lock_s[1]};   // LOCK only through its synchroniser
+    assign led = ~{err_seen[0] | err_seen[1] | err_seen[2] | (|bind_status), init_done, lk_phase[1:0], lk_busy, lock_s[1]};   // LOCK only through its synchroniser
 endmodule
