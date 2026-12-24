@@ -16,6 +16,7 @@
     kgStart               cold start: run KeygenHW at b = bIn (latched here, only here), then `keyValid` = 1.
                           Needs a complete seed (32 bytes loaded since reset / clr / the last kgStart) and no
                           loadEn in the same cycle, else `err`, code 4, nothing started, `keyValid` unchanged
+                          by the refusal itself (a loadEn in the same cycle still clears it, as every loaded seed byte does)
     signStart             sign: needs `keyValid` and no loadEn in the same cycle (else `err`, code 3, no byte).
                           Uses the b of the keygen (bIn is NOT re-latched); latches bDig, hIn, nTIn, attemptCap
     clr                   wipe: see "Secret handling"; `keyValid` = 0 and the seed count = 0, so a new keygen

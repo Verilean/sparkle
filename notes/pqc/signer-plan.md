@@ -398,13 +398,13 @@ Nothing here is a signer fit, speed, 100 ms or board claim; VERIFY-only place-an
      (not claimed here): (a) a clear of the unit-internal memories and of the kept memory (a unit change, or a clear
      command into the sub-units), including `clr` reaching the sub-units; (b) the host frame and the counter
      reservation of contract.md section 5 around the top; (c) no secret-bearing public-port exposure in the single unit
-     `ForsSignHW` (the FORS public-key ports show the working register; being fixed on a separate branch, not part of
-     this top).
+     `ForsSignHW`: the FORS public-key ports are now gated on the completion flag (commit 54058c7a, merged into this chain
+     by 013599f8); the top itself is unchanged by it.
   3a. Seed and key generation (review P2-1, this revision). The loaded seed, the kept memory and the key flag now share a
      generation: the first seed byte loaded while idle drops `keyValid` (the kept memory and the old root, P, prf belong
      to the old seed). A sign needs `keyValid` and no `loadEn` in the same cycle (else error code 3, no byte); a warm
      sign needs no seed reload. A new seed needs a new `kgStart`, which needs 32 bytes loaded since reset, `clr` or the
-     last `kgStart` and no `loadEn` in its cycle, else error code 4 (nothing started, the old key flag unchanged). The b of
+     last `kgStart` and no `loadEn` in its cycle, else error code 4 (nothing started; the old key flag is unchanged by the refusal itself, but a `loadEn` in the same cycle still clears it, like every loaded seed byte). The b of
      the key is latched at `kgStart` only; `signStart` does not latch `bIn` again, so the b of layer 2 is the b of the
      keygen that filled the kept memory. After `clr` the keygen-internal seed is never reused (above).
   4. Retry and error: a new request starts from clean unit state (each unit restarts at its own `start`); the caps make a

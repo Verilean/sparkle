@@ -10,7 +10,7 @@
 //   +DUMPKEPT=<file> (cold) write the kept memory after the keygen ($writememh; reusable as +KEPT)
 //   +OUT=<file> the captured stream, one byte per line   +STALL=1 a back-pressure pattern on outReady
 //   +LIM=<cycle limit of the sign>   +CAPN=<attemptCap, default 2^32>
-//   +INJ=<1..7> an injection into the observed signals (negative controls, each must give RESULT FAIL; see the wires below)
+//   +INJ=<1..8> an injection into the observed signals (negative controls, each must give RESULT FAIL; see the wires below)
 //   +SEEDCHK=1 after the stream: load one changed seed byte, keyValid must drop and a sign must be refused (err code 3)
 // Checks: the public key output after the keygen (cold), every stream byte equals EXP, the stream length, outData = 0 and
 // outLast = 0 whenever outValid = 0 (no byte before the commit), valid/data/last unchanged from a stalled cycle to the
@@ -46,8 +46,14 @@ module tb_signer;
   reg afterSign = 0, heldPrev = 0, finalSeen = 0, timeoutBad = 0, sweepBad = 0, heldL = 0; reg [7:0] heldD = 0;
   // observed signals: the DUT's, with the injections of +INJ (negative controls of the bench: each must make RESULT FAIL)
   //   1 done suppressed   2 outLast early (byte 3)   3 outLast never   4 busy stuck after the stream (sweep stall)
-  //   5 late valid bytes after done   6 stale key after a seed load (with +SEEDCHK)   7 data flips while stalled
-  wire doneO = done & ~(inj == 1);
+  //   5 late valid bytes after done   6 stale key after a seed load (with +SEEDCHK)   7 data flips while stalled   8 done delayed beyond 200 cycles after the last byte
+  reg donePend = 0, doneRel = 0;   // injection 8: the done pulse is held back until 260 cycles after the last byte
+  always @(posedge clk) begin
+    if (inj == 8 && done) donePend <= 1;
+    doneRel <= (inj == 8) && donePend && sinceFinal >= 260;
+    if (doneRel) donePend <= 0;
+  end
+  wire doneO = (inj == 8) ? doneRel : (done & ~(inj == 1));
   wire outLastO = (inj == 3) ? 1'b0 : (outLast | (inj == 2 && outValid && n == 3));
   wire busyO = busy | (inj == 4 && afterSign);
   wire lateW = (inj == 5 && lateCnt >= 1 && lateCnt <= 3);
@@ -125,7 +131,7 @@ module tb_signer;
     end
     signCyc = cyc;
     errSeen = err;
-    timeoutBad = (cyc >= lim);
+    timeoutBad = (cyc >= lim) || (sinceFinal > 200);   // also: done arrived late (never within 200 cycles of the last byte)
     afterSign = 1;
     outReady <= 1;
     // the sweep after the stream: bounded return to idle, the monitor keeps watching (no more output, one done)
@@ -139,7 +145,7 @@ module tb_signer;
     if (n != lenExp) begin $display("ERROR: stream length %0d, expected %0d", n, lenExp); bad = bad + 1; end
     if (haveExp && mism != 0) begin $display("ERROR: %0d stream bytes differ from the reference", mism); bad = bad + 1; end
     if (!haveExp) begin $display("ERROR: no +EXP"); bad = bad + 1; end
-    if (timeoutBad) begin $display("ERROR: timeout (sign limit %0d cycles)", lim); bad = bad + 1; end
+    if (timeoutBad) begin $display("ERROR: timeout (sign limit %0d cycles, or done later than 200 cycles after the last byte: %0d)", lim, sinceFinal); bad = bad + 1; end
     if (errSeen || errMon != 0) begin $display("ERROR: err code %0d", errCode); bad = bad + 1; end
     if (doneCnt != 1) begin $display("ERROR: done seen %0d times (must be exactly 1, within 200 cycles of the last byte)", doneCnt); bad = bad + 1; end
     if (sweepBad) begin $display("ERROR: busy still high %0d cycles after the stream (the sweep did not return to idle)", waitc); bad = bad + 1; end

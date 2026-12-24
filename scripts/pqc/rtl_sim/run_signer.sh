@@ -13,7 +13,7 @@
 #   --stall     a back-pressure pattern on the stream      --mutate   corrupt the first expected byte: must FAIL
 #   --seedcheck after the stream: a changed seed byte drops keyValid and a sign is refused (err code 3)
 #   --inject N  negative control N of the bench (1 done suppressed, 2 outLast early, 3 outLast never, 4 sweep stall, 5 late
-#               output, 6 stale key after a seed load (needs --seedcheck), 7 data flip under stall (needs --stall)): must FAIL
+#               output, 6 stale key after a seed load (needs --seedcheck), 7 data flip under stall (needs --stall), 8 done delayed past 200 cycles after the last byte): must FAIL
 #   --msgflip K flips one bit of message byte K in the reference and the bench input (negative control, with --mutate absent)
 #   --dumpkept F  (cold) write the kept memory after the keygen to F (reusable as ref/kept.hex of a warm run)
 #   --ref DIR   reuse a reference directory made by `pqc-signer-ref dump` (default: made in OUTDIR/ref)
