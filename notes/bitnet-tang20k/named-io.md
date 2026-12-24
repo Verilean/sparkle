@@ -62,8 +62,148 @@ Chosen structure (applied in the commits that follow):
 
 ## 3. Before / after (representative)
 
-*(filled in by the commit that completes the refactor)*
+### 3.1 SDRAM controller: request, write data, response
+
+Before (`Controller.lean`): ten positional signals, one 88-bit result.
+```lean
+def sdramTop (p : SdramParams) (actCmd : Signal defaultDomain (BitVec 3))
+    (reqValid : Signal defaultDomain Bool) (reqWriteIn : Signal defaultDomain Bool) (reqAddrIn : Signal defaultDomain (BitVec 21)) (reqLenIn : Signal defaultDomain (BitVec 22))
+    (wValid : Signal defaultDomain Bool) (wData : Signal defaultDomain (BitVec 32)) (sReady : Signal defaultDomain Bool) (dqIn : Signal defaultDomain (BitVec 32))
+    (legacyDone : Signal defaultDomain (BitVec 1)) : Signal defaultDomain (BitVec 88) := ...
+    return (cmdR ++ (baR ++ (addrR ++ (dqOeR ++ (dqOutR ++ (b1 reqReadyS ++ (b1 wRdyOut ++ (rdVR ++ (rdLastR ++ (b1 run ++ (b1 sValid ++ (sData ++ b1 doneS)))))))))))
+-- reader (SdramBench.lean): def oReqReady (o : Nat) : Bool := fld o 38 1 == 1 ; def oCmd (o : Nat) : Nat := fld o 85 3 ; ...
+```
+After:
+```lean
+declare_signal_state SdramReq        | valid : Bool | write : Bool | addr : BitVec 21 | len : BitVec 22
+declare_signal_state SdramWriteData  | valid : Bool | data : BitVec 32
+declare_signal_state SdramOut        | done | sData | sValid | initDone | rdLast | rdValid | wReady | reqReady | dqOut | dqOe | addr | ba | cmd   -- (with types)
+def sdramTop (p : SdramParams) (actCmd : Signal defaultDomain (BitVec 3)) (req : Signal defaultDomain SdramReq) (wr : Signal defaultDomain SdramWriteData)
+    (sReady : Signal defaultDomain Bool) (dqIn : Signal defaultDomain (BitVec 32)) (legacyDone : Signal defaultDomain (BitVec 1)) : Signal defaultDomain SdramOut := ...
+    return SdramOut.mk (done := doneS) (sData := sData) (sValid := sValid) (initDone := run) ... (cmd := cmdR)
+-- reader: o.reqReady, o.cmd (SimOutput field of the Verilog output port `reqReady` / `cmd`)
+```
+
+### 3.2 The generation top: the loop and the loader multiplexer
+
+Before (`GenTop.lean`): the unit bundles are split with bit offsets, and the controller call is a positional list of eleven arguments.
+```lean
+let bWValid : Signal defaultDomain Bool := (Signal.map (BitVec.extractLsb' 32 1 ·) bnO === (Signal.pure 1#1 : Signal defaultDomain (BitVec 1)))
+let kReqV   : Signal defaultDomain Bool := (Signal.map (BitVec.extractLsb' 86 1 ·) kvO === (Signal.pure 1#1 : Signal defaultDomain (BitVec 1)))
+let sqLen := Signal.fst (Signal.snd (Signal.snd (Signal.snd (Signal.snd seqO))))
+let sdN := sdramTop p (kk 3 cACT) (Signal.mux ldSel ldReqV rqV) (Signal.mux ldSel ldWrite rqW) (Signal.mux ldSel ldAddr rqA)
+  (Signal.mux ldSel ldLen rqL) (Signal.mux ldSel ldWValid kWV) (Signal.mux ldSel ldWData kWD) (Signal.mux ldSel ldSReady rqS) dqIn (kk 1 0)
+```
+After:
+```lean
+let bnN := weightBind
+  (WeightReq.mk (valid := SeqOut.reqValid seqO &&& (~~~kOwns)) (base := SeqOut.reqBase seqO) (len := SeqOut.reqLen seqO)
+    (hdr := SeqOut.reqHdr seqO) (hasHdr := SeqOut.reqHasHdr seqO) (wReady := SeqOut.wReady seqO))
+  (BindSdramIn.mk (reqReady := sdReqReady &&& (~~~kOwns)) (sValid := sdValid &&& (~~~kOwns)) (sData := sdData))
+let sdReq := SdramReq.mk (valid := Signal.mux sel (LoaderReq.reqValid ld) rqV) (write := Signal.mux sel (LoaderReq.write ld) rqW)
+  (addr := Signal.mux sel (LoaderReq.addr ld) rqA) (len := Signal.mux sel (LoaderReq.len ld) rqL)
+let sdN := sdramTop p (kk 3 cACT) sdReq sdWr (Signal.mux sel (LoaderReq.sReady ld) rqS) dqIn (kk 1 0)
+```
+The loop's single signal is split into the four unit bundles in four local lets (`seqO sdO bnO kpO`, `GenTop.lean` `genTopCore`); the four bundle types differ, so a mix-up does not type-check.
+
+### 3.3 The module ports (the 457-bit output) and the board wrapper
+
+Before: one output `out` of 457 bits; `bitnet_top.v`:
+```verilog
+wire [456:0] gt;
+`GENTOP u_gen(... , .out(gt));
+assign seq_done = gt[60];  assign seq_tokout = gt[59:44];  assign init_done = gt[229];
+assign O_sdram_ba = gt[279:278];  assign IO_sdram_dq = gt[266] ? gt[265:234] : 32'bz;  ... (|gt[363:362])
+```
+After: 52 output ports named `<unit>_<field>` (`GenPins`), connected by name:
+```verilog
+`GENTOP u_gen(... , .seq_tokV(seq_tokV), .seq_tokOut(seq_tokOut), .sdram_initDone(sdram_initDone), .sdram_dqOe(sdram_dqOe), .sdram_cmd(sdram_cmd), ...
+              .sdram_done(sdram_done), .bind_status(bind_status));
+assign seq_done = seq_tokV;  assign O_sdram_ba = sdram_ba;  assign IO_sdram_dq = sdram_dqOe ? sdram_dqOut : 32'bz;
+```
+The generated header: `output logic seq_tokV, output logic [15:0] seq_tokOut, ..., output logic [2:0] sdram_cmd, ... output logic [1:0] bind_status` (26 `seq_*`, 13 `sdram_*`, 9 `bind_*`, 4 `kvArb_*`).
+
+### 3.4 Test side (read by name)
+
+Before (`GenDriver.lean`): `let sd := fld out 195 88`, `fld bn 79 2`, `fld out 405 1`, `fld out 169 1`, `fld out 119 1` … (21 lines).
+After: `GenObs` has one field per output port (`out.sdram_cmd`, `out.bind_status`, `out.seq_kvWValid`, `out.seq_reqValid`, `out.seq_trV` …), filled by one macro from the JIT's named `SimOutput`; the inputs of a cycle are a `GenIn` record.
+
+### 3.5 Linear / nonlinear units
+
+Before: `Signal dom (Bool × (BitVec 16 × (Bool × (BitVec 32 × (BitVec 16 × (Bool × BitVec 32))))))` and `linAddr o = Signal.fst (Signal.snd o)`, `Signal.fst (Signal.snd (Signal.snd (Signal.snd (Signal.snd rmsO))))`.
+After: `LinOut`, `RmsOut`, `SmOut`, `NormInterpOut`, `ExpOut`, `ReluOut`, `RopeOut` (`declare_signal_state` bundles): `LinOut.actAddr hd`, `RmsOut.outY rmsO`, `SmOut.kvT r`, `NormInterpOut.n rc`.
+
+## 3.6 What is NOT converted
+
+* The **internal register state tuples** of the units (e.g. the 19- and 30-field `Signal.loop` state of `rmsNormUnit` / `softmaxPVUnit` and the 18-field state of `tiledLinear` / `headLinear`, written with `Signal.fst/snd` chains over `_restN`): they are not unit-to-unit I/O and were left as they are (follow-up: `declare_signal_state` for each, as `SeqState` already does).
+* The three small local loops of `LayerSeq` (`banksLoop`, `rmsLoop`, `smLoop`) still carry a 2- or 3-tuple of (memory read data, unit bundle[, flag]); they are read with `Signal.fst/snd` on these 2-3 elements (the unit bundles inside them are named).
+* Record-of-`Signal` **inputs** cannot be projected inside an inlined unit by the synthesis elaborator (measured: `Cannot instantiate SdramReq.valid`; the compiler opens record parameters only at the top). Unit inputs are therefore `declare_signal_state` bundles
+  (`SdramReq`, `WeightReq`, …) built by field name at the call site; the Verilog tops keep one named port per signal (`_gen_startTok` …).
 
 ## 4. Verification
 
-*(filled in by the verification commit)*
+All results below are **measured** unless marked *estimate*. "Before" = `2a3a79b7` (built and run unchanged in a separate tree for the numbers that are not recorded in `integration.md`); "after" = the head of this branch. The commits of the branch build only together
+(the controller commit changes `sdramTop`, which `GenTop.lean` consumes; the generation-top commit completes the chain); the verification is of the head.
+
+### 4.1 Behaviour unchanged
+
+| test | before | after |
+|---|---|---|
+| `sdram-test`, `bitnet-sdram-write-test`, `bitnet-weightbind-test` (all cases), `bitnet-memmap-test` (23 checks) | ALL PASS | ALL PASS |
+| `layer-seq-test` (every intermediate vector bit-exact with fxref; cycles per token) | ALL PASS, `#[20169, 20505, 20841, 21177, 21513, 21849, 22185, 22521]` | ALL PASS, the same cycle list |
+| `tiled-linear-test`, `bitnet-nonlinear-test` | ALL PASS | ALL PASS |
+| `bitnet-generate-test` (whole model through the SDRAM path, synthetic config) | ALL PASS; 185018 cycles, 200 requests, ACT 863 PRE 864 REF 625 RD 7741; cycles per token `#[20664, 21029, 21362, 21699, 22017, 22362, 22690, 23029]` | the same |
+| `bitnet-kv-test` | ALL PASS; 1427099 cycles, 1125 weight requests, 720 KV requests, ACT 6615 PRE 6616 REF 4958 RD 60093 | the same |
+| whole-top RTL `short` (iverilog, pinned tools) | 120 checks, 0 errors, 2,326,591 cycles (`integration.md`) | 120 checks, 0 errors, 2,326,591 cycles |
+| whole-top RTL `controls` (inverted weights, corrupted expected response, tRCD+1, loader flip, loader drop) | all detected | all detected |
+| whole-top RTL `load` (whole synthetic image over the UART into an empty SDRAM model, CHECKSUM, READBACK) | 2,163 checks, 0 errors, 6,169,849 cycles (`integration.md`) | 2,163 checks, 0 errors, 6,169,849 cycles |
+
+The cycle counts are equal to the cycle, so the schedule is unchanged; the golden data of the tests were not touched.
+`bitnet-generate-real` (local evidence, needs an image and an fxref reference) **builds** on the new ports; it was not run (no real model in the repository, and the seeded synthetic run takes ~1.4 M cycles per token).
+Test-bench change that is a correction, not a rename: `tb_top.sv` read `dut.gt[362:361]` for "binding violation bits"; with the old layout that range was status bit 0 plus the top bit of the request length (bits 361 / 362 of the 457-bit bus; the status flags are 362..363).
+It now reads `dut.bind_status` (both flags).
+
+### 4.2 No duplicated stateful calls (generated RTL of the board configuration, `bitnetGenRealKv`; the generator emits one flat module)
+
+| count | before | after |
+|---|---|---|
+| module count | 1 | 1 |
+| register signals (assigned in `always_ff`) | 292 | 292 |
+| `always_ff` blocks | 333 | 333 |
+| non-blocking assignments | 670 | 670 |
+| memory arrays | 41 | 41 (same widths and depths; only the generated temp names differ) |
+| memory bits | 17,632,360 | 17,632,360 |
+| `*` multipliers | 44 | 44 |
+| `assign` statements | 1364 | 1413 (+49 = the 52 named output ports instead of one) |
+| output ports | 1 (`out`, 457 bit) | 52 (`seq_*` 26, `sdram_*` 13, `bind_*` 9, `kvArb_*` 4) |
+
+The same four counts are equal for `bitnetGenReal`, `bitnetGenSmall`, `bitnetGenSmallKv`. Because every unit is still instantiated once (the loop carries the four bundles; no unit is called twice) the counts cannot grow;
+the measurement confirms it.
+
+### 4.3 Synthesis of the board netlist (yosys 0.55 `synth_gowin -nowidelut`, the flow of `run_bitnet_controls.sh`; pinned flake)
+
+| cell | before | after |
+|---|---|---|
+| DFF (all flavours: DFF, DFFE, DFFP, DFFR, DFFRE, DFFS, DFFSE) | 4029 | 4029 |
+| block RAM (DPX9B + SDPX9B) | 24 + 11 | 24 + 11 |
+| RAM16SDP4 | 180 | 180 |
+| multiplier / DSP cells | 0 | 0 |
+| ALU | 4980 | 4971 |
+| LUT1 / LUT2 / LUT3 / LUT4 | 77 / 4337 / 13208 / 10052 | 77 / 4309 / 13261 / 10045 |
+| LUT total (LUT1..4) | 27,674 | 27,692 (+18, +0.07 %) |
+| cells total | 36,970 | 36,979 |
+
+Registers, block RAM and multipliers are identical; the logic-cell differences (LUT +18, ALU -9) are the logic optimiser's result on a different netlist text (other wire names and a different order of the same operators; the cause was not isolated further), not extra registers, memories or multipliers.
+Place-and-route was **not** re-run (long; nextpnr is seed-sensitive for this design, see `fit.md` / `board-top.md`): *estimate*: the fit is unchanged within the placement noise, because the registers, block RAMs and multipliers are identical and the LUT count changes by 0.07 %.
+
+### 4.4 I/O boundary (yosys, `fpga/tangNano20k/controls/run_bitnet_controls.sh` on the full netlist of the new top)
+
+Required rules C1, C2, C5, C6 PASS on the board top as committed; the stand-in passes the same rules; the 10 negative controls (synchronous press, release gate without LOCK / debounce / press-capture, one release stage, raw button as core reset, LOCK read directly, LOCK on an LED pin, one RX stage) all FAIL the rule they must fail: `bitnet controls: ALL PASS`.
+The stand-in generator (`scripts/bitnet/gen_stub.v`) has the input ports of the generated module and the output ports `bitnet_top.v` connects, by name.
+
+### 4.5 What is not done
+
+* Place-and-route and a bitstream were not re-run; nothing was flashed.
+* The internal register-state tuples of the units and the three small local loops of `LayerSeq` (section 3.6) are unchanged.
+* `bitnet-generate-real` was built, not run; no real model.
+* The individual commits do not build alone (section 4 header); the head is what was verified.
