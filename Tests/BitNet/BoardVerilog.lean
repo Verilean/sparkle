@@ -45,21 +45,26 @@ structure MemPathPins (dom : DomainConfig) where
 
 instance {dom : DomainConfig} : Sparkle.Core.HasDomain (MemPathPins dom) dom := ⟨⟩
 
+-- loop state of `bitnetMemPath`: the two unit bundles, by unit name
+declare_param_state MemPathUnits
+  | sdram : SdramOut
+  | bind : WeightBindOut
+
 /-- Weight binding + SDRAM controller + stream reader of `genTop` WITHOUT the sequencer: the sequencer's request/stream port is an input
     (for a place-and-route estimate of the memory path alone, `fpga/tangNano20k/bitnet_mem_top.v`).  Output: `MemPathPins`. -/
 def bitnetMemPath (sqValid : Signal defaultDomain Bool) (sqBase sqLen sqHdr : Signal defaultDomain (BitVec 24)) (sqHasHdr sqWReady : Signal defaultDomain Bool)
     (dqIn : Signal defaultDomain (BitVec 32)) : MemPathPins defaultDomain :=
-  let lp := Signal.loop (dom := defaultDomain) (α := SdramOut × WeightBindOut) fun self =>
-    let sdO := Signal.fst self
-    let bnO := Signal.snd self
+  let lp := Signal.loop (dom := defaultDomain) (α := MemPathUnits) fun self =>
+    let sdO := MemPathUnits.sdram self
+    let bnO := MemPathUnits.bind self
     let bnN := weightBind
       (WeightReq.mk (valid := sqValid) (base := sqBase) (len := sqLen) (hdr := sqHdr) (hasHdr := sqHasHdr) (wReady := sqWReady))
       (BindSdramIn.mk (reqReady := SdramOut.reqReady sdO) (sValid := SdramOut.sValid sdO) (sData := SdramOut.sData sdO))
     let sdN := sdramTop defaultParams (kk 3 cACT)
       (SdramReq.mk (valid := WeightBindOut.reqValid bnO) (write := Signal.pure false) (addr := WeightBindOut.addr bnO) (len := WeightBindOut.len bnO))
       (SdramWriteData.mk (valid := Signal.pure false) (data := Signal.pure 0#32)) (WeightBindOut.sReady bnO) dqIn (kk 1 0)
-    bundle2 sdN bnN
-  { bind := weightBindPins (Signal.snd lp), sdram := sdramPins (Signal.fst lp) }
+    MemPathUnits.mk (sdram := sdN) (bind := bnN)
+  { bind := weightBindPins (MemPathUnits.bind lp), sdram := sdramPins (MemPathUnits.sdram lp) }
 
 def bitnetUartRx (rxLine : Signal defaultDomain Bool) (bitDiv : Signal defaultDomain (BitVec 16)) :
     Sparkle.IP.Net.UART.RxOut defaultDomain :=
