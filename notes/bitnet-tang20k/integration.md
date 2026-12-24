@@ -170,7 +170,7 @@ All on the integrated head (the Lean tests ran at the merge commit `0bebf598b`; 
 | `controls` | baseline 9 + 31 checks pass; the five controls (inverted weights, corrupted expected response, tRCD 3, loader flip, loader drop) **all detected** |
 | `load` | **2,163 checks, 0 errors**, 6,169,849 cycles (image loaded in 8-word frames into an empty SDRAM model) |
 | `full` (board bit period) | 11 checks, 0 errors, 455,531 cycles |
-Not re-run on this head: `sdram-test`, `memmap/test_synth.py`, the I/O boundary controls (`run_bitnet_controls.sh`: they do not depend on the changed files except the link, whose ports are unchanged; **not verified**).
+Also re-run on this head: `sdram-test` (ALL SDRAM TESTS PASSED, 153 MB/s read stream), `memmap/test_synth.py` (ALL PASS, same synthetic image sha256 `a6a2f87f...`), I/O boundary controls `run_bitnet_controls.sh` on the new netlist (generator `32c2c9ff...`, new link): ALL PASS (positive checks and every negative control as required).
 
 What the tests do not show: the real model (no weights are in the repository; the local real-model comparison with fxref of `generate.md` was not repeated on this branch), the real clock / PLL, the SDRAM part, UART at 115,057 baud on a board.
 
