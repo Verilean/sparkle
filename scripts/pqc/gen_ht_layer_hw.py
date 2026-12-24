@@ -11,6 +11,7 @@ notes/pqc/signer-plan.md); the layer's own node hash is a fourth. Style of scrip
 Edit this generator, not its output.
 Run: python3 scripts/pqc/gen_ht_layer_hw.py > IP/PQC/HtLayerHW.lean"""
 import sys
+PORT = '--port' in sys.argv   # the four sponges (three sub-units + the layer's own) replaced by shared-sponge ports (notes/pqc/shared-sponge.md)
 
 
 def B(n): return f"Signal dom (BitVec {n})"
@@ -312,4 +313,37 @@ w(f"            , kRdIdx := {kix}")
 w(f"            , kRdByte := {kb} }} : HtLayerOut dom)")
 w("")
 w("end Sparkle.IP.PQC.HtLayerHW")
-print("\n".join(out))
+text = "\n".join(out)
+if PORT:
+    # four clients: e (WotsEncode), s (WotsSign), p (Wots public key), l (the layer's node-hash sponge).
+    def rep(a, b, n=1):
+        global text
+        assert text.count(a) == n, (a, text.count(a))
+        text = text.replace(a, b)
+    CL = [("e", "WotsEncodeHW", "wotsEncodeHW"), ("s", "WotsSignHW", "wotsSignHW"), ("p", "WotsHW", "wotsHW")]
+    k = text.index("scripts/pqc/gen_ht_layer_hw.py")
+    text = text[:k] + "scripts/pqc/gen_ht_layer_hw.py --port (the four sponges replaced by shared-sponge ports, notes/pqc/shared-sponge.md)" + text[k + len("scripts/pqc/gen_ht_layer_hw.py"):]
+    rep("import IP.PQC.SpongeHW\n", "import IP.PQC.SpPort\n")
+    for _, m, _f in CL:
+        rep(f"import IP.PQC.{m}\n", f"import IP.PQC.{m}Port\n")
+    rep("namespace Sparkle.IP.PQC.HtLayerHW\n", "namespace Sparkle.IP.PQC.HtLayerHWPort\n")
+    rep("end Sparkle.IP.PQC.HtLayerHW", "end Sparkle.IP.PQC.HtLayerHWPort")
+    rep("def htLayerHW {dom", "def htLayerHWPort {dom")
+    flds = "".join(f"\n  {c}Req : Signal dom Bool\n  {c}Ds : Signal dom (BitVec 8)\n  {c}Len : Signal dom (BitVec 16)\n  {c}InValid : Signal dom Bool\n  {c}InByte : Signal dom (BitVec 8)\n  {c}InLast : Signal dom Bool" for c in "espl")
+    rep("\n\ninstance {dom : DomainConfig} : Sparkle.Core.HasDomain (HtLayerOut dom) dom", flds + "\n\ninstance {dom : DomainConfig} : Sparkle.Core.HasDomain (HtLayerOut dom) dom")
+    resp = "".join(f" ({c}InReady : Signal dom Bool) ({c}OutValid : Signal dom Bool) ({c}OutByte : Signal dom (BitVec 8)) ({c}Done : Signal dom Bool)" for c in "espl")
+    rep(" : HtLayerOut dom :=\n  circuit do", resp + " : HtLayerOut dom :=\n  circuit do")
+    for c, m, f in CL:
+        import re
+        pat = re.compile(rf"(let {{}} := Sparkle\.IP\.PQC\.{m}\.{f} [^\n]*)\n".format({"e": "enc", "s": "sgn", "p": "wpk"}[c]))
+        assert len(pat.findall(text)) == 1, m
+        text = pat.sub(lambda mm: mm.group(1).replace(f"Sparkle.IP.PQC.{m}.{f} ", f"Sparkle.IP.PQC.{m}Port.{f}Port ") + f" {c}InReady {c}OutValid {c}OutByte {c}Done\n", text)
+    pat = re.compile(r"let sp := Sparkle\.IP\.PQC\.SpongeHW\.spongeHW (.*) \(Signal\.pure true : Signal dom Bool\)\n")
+    assert len(pat.findall(text)) == 1
+    text = pat.sub(lambda mm: f"let sp := Sparkle.IP.PQC.SpPort.spClient {mm.group(1)} lInReady lOutValid lOutByte lDone\n", text)
+    ext = ""
+    for c, u in (("e", "enc"), ("s", "sgn"), ("p", "wpk"), ("l", "sp")):
+        ext += f"\n            , {c}Req := {u}.spReq, {c}Ds := {u}.spDs, {c}Len := {u}.spLen, {c}InValid := {u}.spInValid, {c}InByte := {u}.spInByte, {c}InLast := {u}.spInLast".replace(f"{u}.spReq", f"{u}.req" if u == "sp" else f"{u}.spReq").replace(f"{u}.spDs", f"{u}.ds" if u == "sp" else f"{u}.spDs").replace(f"{u}.spLen", f"{u}.outLen" if u == "sp" else f"{u}.spLen").replace(f"{u}.spInValid", f"{u}.inValid" if u == "sp" else f"{u}.spInValid").replace(f"{u}.spInByte", f"{u}.inByte" if u == "sp" else f"{u}.spInByte").replace(f"{u}.spInLast", f"{u}.inLast" if u == "sp" else f"{u}.spInLast")
+    rep(f"            , kRdByte := {kb} }} : HtLayerOut dom)", f"            , kRdByte := {kb}" + ext + " } : HtLayerOut dom)")
+    assert "SpongeHW" not in text.replace("SpongeHW`", "")
+print(text)

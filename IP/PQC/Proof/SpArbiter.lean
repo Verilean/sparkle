@@ -422,6 +422,102 @@ theorem transparency (hA : A.Spec) (hS : A.S.OK) (g d : Nat) (hg : A.cg.val g = 
     simp [ov, this]
   rw [hco, hfun]
 
+/-! ### N clients (the 7-client top)
+
+`transparency` above is already stated for ANY owner width `w` and any family of clients (`req`, `cDs`, ... are
+functions of the client index): it is not specific to 2 or 3 clients. What `ArbSpec` leaves abstract is the select
+`sel` (which requesting client is granted). The generated arbiter (`sp_port_xform.py arb_tail`) builds `sel` as a
+fixed-priority mux chain over `n` clients: `mux req0 0 (mux req1 1 (... (n-1)))`. Below that chain is modelled as
+`prioAux` and proved to return a requesting client, the lowest one, when any of the clients `i .. i+k` requests.
+`transparency_N` then states the result for the `n`-client instance: the client that is served is a requesting client
+(the lowest-numbered one), and it receives `F ds len ins`. `n = 7`, `w = 3` is the signer top (`--shared-all`). -/
+
+/-- The priority chain: clients `i .. i+k`, the lowest requesting index, or `i + k` if none (the generated default). -/
+def prioAux (req : Nat → Bool) (i : Nat) : Nat → Nat
+  | 0 => i
+  | k + 1 => if req i = true then i else prioAux req (i + 1) k
+
+theorem prioAux_bounds (req : Nat → Bool) (k : Nat) : ∀ i, i ≤ prioAux req i k ∧ prioAux req i k ≤ i + k := by
+  induction k with
+  | zero => intro i; simp [prioAux]
+  | succ k ih =>
+    intro i
+    unfold prioAux
+    by_cases h : req i = true
+    · simp [h]
+    · rw [if_neg h]
+      have := ih (i + 1)
+      constructor <;> omega
+
+/-- If a client in `i .. i+k` requests, the chain returns a requesting client. -/
+theorem prioAux_req (req : Nat → Bool) (k : Nat) : ∀ i j, i ≤ j → j ≤ i + k → req j = true → req (prioAux req i k) = true := by
+  induction k with
+  | zero =>
+    intro i j h1 h2 hj
+    have : j = i := by omega
+    subst this; simpa [prioAux] using hj
+  | succ k ih =>
+    intro i j h1 h2 hj
+    unfold prioAux
+    by_cases h : req i = true
+    · simp [h]
+    · rw [if_neg h]
+      have hji : i + 1 ≤ j := by
+        by_cases e : j = i
+        · subst e; exact absurd hj h
+        · omega
+      exact ih (i + 1) j hji (by omega) hj
+
+/-- No client below the returned index requests. -/
+theorem prioAux_min (req : Nat → Bool) (k : Nat) : ∀ i j, i ≤ j → j < prioAux req i k → req j = false := by
+  induction k with
+  | zero => intro i j h1 h2; simp [prioAux] at h2; omega
+  | succ k ih =>
+    intro i j h1 h2
+    unfold prioAux at h2
+    by_cases h : req i = true
+    · simp [h] at h2; omega
+    · rw [if_neg h] at h2
+      by_cases e : j = i
+      · subst e; simpa using h
+      · exact ih (i + 1) j (by omega) h2
+
+/-- The `n`-client instance: the arbiter's select is the priority chain over the clients `0 .. n-1`, and no client
+    index `≥ n` ever requests (the owner register is `w` bits wide, `n ≤ 2^w`). Then at a grant the selected client
+    requests, no lower-numbered client requests, and `transparency` holds for it. -/
+theorem transparency_N (hA : A.Spec) (hS : A.S.OK) (n : Nat) (hn0 : 0 < n) (hn : n ≤ 2 ^ w)
+    (hnone : ∀ t (j : BitVec w), n ≤ j.toNat → (A.req j).val t = false)
+    (hsel : ∀ t, A.sel.val t = BitVec.ofNat w (prioAux (fun j => (A.req (BitVec.ofNat w j)).val t) 0 (n - 1)))
+    (g d : Nat) (hg : A.cg.val g = true)
+    (hclean : A.bufV.val g = false) (hge : g + 1 ≤ d) (hd : A.S.done.val d = true)
+    (hfirst : ∀ t, g + 1 ≤ t → t < d → A.S.done.val t = false)
+    (hwf : Svc.WF (A.cIns (A.sel.val g) (g + 1) (d - g))) :
+    (A.req (A.sel.val g)).val g = true ∧
+    (∀ j : BitVec w, j.toNat < (A.sel.val g).toNat → (A.req j).val g = false) ∧
+    A.cOuts (A.sel.val g) (g + 1) (d - g)
+        = A.S.F ((A.cDs (A.sel.val g)).val g) ((A.cLen (A.sel.val g)).val g) (A.cIns (A.sel.val g) (g + 1) (d - g)) ∧
+    A.S.ins (g + 1) (d - g) = A.cIns (A.sel.val g) (g + 1) (d - g) ∧
+    A.bufV.val (d + 1) = false := by
+  have htr := transparency hA hS g d hg hclean hge hd hfirst hwf
+  obtain ⟨i, hi⟩ := ((hA.cgDef g).1 hg).2
+  have hlt : i.toNat < n := by
+    by_cases h : i.toNat < n
+    · exact h
+    · have := hnone g i (by omega); rw [hi] at this; exact absurd this (by decide)
+  have hreqF : (fun j => (A.req (BitVec.ofNat w j)).val g) i.toNat = true := by
+    simp only [BitVec.ofNat_toNat, BitVec.setWidth_eq]; exact hi
+  have hpr := prioAux_req (fun j => (A.req (BitVec.ofNat w j)).val g) (n - 1) 0 i.toNat (by omega) (by omega) hreqF
+  have hb := prioAux_bounds (fun j => (A.req (BitVec.ofNat w j)).val g) (n - 1) 0
+  have hlt2 : 2 ^ w > prioAux (fun j => (A.req (BitVec.ofNat w j)).val g) 0 (n - 1) := by omega
+  have hsv : (A.sel.val g).toNat = prioAux (fun j => (A.req (BitVec.ofNat w j)).val g) 0 (n - 1) := by
+    rw [hsel g, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hlt2]
+  have hselv : A.sel.val g = BitVec.ofNat w (prioAux (fun j => (A.req (BitVec.ofNat w j)).val g) 0 (n - 1)) := hsel g
+  refine ⟨?_, ?_, htr⟩
+  · rw [hselv]; exact hpr
+  · intro j hj
+    have hmin := prioAux_min (fun j => (A.req (BitVec.ofNat w j)).val g) (n - 1) 0 j.toNat (by omega) (by omega)
+    simpa using hmin
+
 end Arb
 
 end Sparkle.IP.PQC.Proof.SpArbiter
@@ -431,3 +527,6 @@ end Sparkle.IP.PQC.Proof.SpArbiter
 #print axioms Sparkle.IP.PQC.Proof.SpArbiter.Arb.buffer_inv
 #print axioms Sparkle.IP.PQC.Proof.SpArbiter.Arb.window
 #print axioms Sparkle.IP.PQC.Proof.SpArbiter.Arb.excl_rdy
+#print axioms Sparkle.IP.PQC.Proof.SpArbiter.Arb.transparency_N
+#print axioms Sparkle.IP.PQC.Proof.SpArbiter.Arb.prioAux_req
+#print axioms Sparkle.IP.PQC.Proof.SpArbiter.Arb.prioAux_min

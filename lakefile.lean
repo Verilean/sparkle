@@ -2612,3 +2612,34 @@ lean_exe «pqc-digest-hw-port-jit-test» where
 lean_exe «pqc-fors-sign-hw-port-jit-test» where
   root := `Tests.Drivers.PqcForsSignHWPortJITMain
   supportInterpreter := true
+
+-- leanSPHINCS: the remaining sponge-owning units in their shared-sponge port form (one client on one narrow sponge; the layer: four clients), the same checks as the unit tests (JIT; generated).
+lean_exe «pqc-wots-hw-port-jit-test» where
+  root := `Tests.Drivers.PqcWotsHWPortJITMain
+  supportInterpreter := true
+
+lean_exe «pqc-wots-sign-hw-port-jit-test» where
+  root := `Tests.Drivers.PqcWotsSignHWPortJITMain
+  supportInterpreter := true
+
+lean_exe «pqc-wots-encode-hw-port-jit-test» where
+  root := `Tests.Drivers.PqcWotsEncodeHWPortJITMain
+  supportInterpreter := true
+
+lean_exe «pqc-keygen-hw-port-jit-test» where
+  root := `Tests.Drivers.PqcKeygenHWPortJITMain
+  supportInterpreter := true
+
+lean_exe «pqc-ht-layer-hw-port-jit-test» where
+  root := `Tests.Drivers.PqcHtLayerHWPortJITMain
+  supportInterpreter := true
+
+-- leanSPHINCS: the whole-signature top with ALL seven sponges on ONE shared narrow sponge (IP.PQC.SignerTopHWSharedAll), same checks as the unshared top (JIT).
+lean_exe «pqc-signer-top-hw-shared-all-jit-test» where
+  root := `Tests.Drivers.PqcSignerTopHWSharedAllJITMain
+  supportInterpreter := true
+
+-- control for notes/pqc/shared-sponge.md (digest cycle question): the digest port form on the BASELINE-core shared sponge.
+lean_exe «pqc-digest-hw-port-base-jit-test» where
+  root := `Tests.Drivers.PqcDigestHWPortBaseJITMain
+  supportInterpreter := true

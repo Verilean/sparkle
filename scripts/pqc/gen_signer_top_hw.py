@@ -10,7 +10,9 @@ Run: python3 scripts/pqc/gen_signer_top_hw.py > IP/PQC/SignerTopHW.lean"""
 
 
 import sys
-SHARED = "--shared" in sys.argv   # digest + FORS on ONE shared narrow sponge (notes/pqc/shared-sponge.md)
+ALL = "--shared-all" in sys.argv    # ALL seven sponges (keygen, digest, FORS, the layer's four) on ONE shared narrow sponge
+SHARED = "--shared" in sys.argv or ALL   # --shared: digest + FORS on ONE shared narrow sponge (notes/pqc/shared-sponge.md)
+CLN = ["K", "D", "F", "E", "S", "P", "L"] if ALL else ["D", "F"]   # arbiter clients, lowest number = highest priority
 
 
 def B(n): return f"Signal dom (BitVec {n})"
@@ -163,7 +165,7 @@ if SHARED:
     # arbiter registers (forward declared: the shared sponge is called before the units, from these registers only)
     sys.path.insert(0, __import__('os').path.dirname(__import__('os').path.abspath(__file__)))
     import sp_port_xform as SPX
-    for n, wd in SPX.arb_regs(2):
+    for n, wd in SPX.arb_regs(len(CLN)):
         w(f"    let {n} ← Signal.reg " + ("false" if wd == 0 else f"({0}#{wd})"))
 
 
@@ -203,7 +205,7 @@ w("    -- needs it, so the read latency seen by the layer is 3 edges (4 cycles p
 w(f"    let digByte := {NMUX(seg, 3, [top8(prf,256), top8(pp,160), top8(rt,160), top8(mm,320)], 8)}")
 if SHARED:
     w("    -- the ONE shared sponge (narrow core), driven only by the arbiter registers; see notes/pqc/shared-sponge.md")
-    for l in SPX.arb_head(2, ["D", "F"]): w(l)
+    for l in SPX.arb_head(len(CLN), CLN): w(l)
     w(f"    let dig := Sparkle.IP.PQC.DigestHWPort.digestHWPort (isD_S : Signal dom Bool) (isLD_D : Signal dom Bool) digByte {bd} {cap} rdyD ovD shByte dnD")
 else:
     w(f"    let dig := Sparkle.IP.PQC.DigestHW.digestHW (isD_S : Signal dom Bool) (isLD_D : Signal dom Bool) digByte {bd} {cap}")
@@ -221,12 +223,18 @@ w(f"    let maskB := {maskB}")
 w(f"    let treeL := {NMUX(ly, 2, [Z('dig.tree0',25,39), Z('dig.tree1',20,44), K(64,0)], 64)}")
 w(f"    let leafL := {NMUX(ly, 2, [f'({Z('dig.leaf0',5,27)} &&& mask5 : {B(32)})', f'({Z('dig.leaf1',5,27)} &&& mask5 : {B(32)})', f'({Z('dig.leaf2',20,12)} &&& maskB : {B(32)})'], 32)}")
 w(f"    let hL := {MUX(EQ(ly,2,2), Z(bk,4,1), hh, 5)}")
-w(f"    let lay := Sparkle.IP.PQC.HtLayerHW.htLayerHW (isL_S : Signal dom Bool) layLd layByte layMLd {Z(ly,2,6)} treeL leafL hL {cap} {SL(aa,0,11)} {kd}")
+if ALL:
+    w(f"    let lay := Sparkle.IP.PQC.HtLayerHWPort.htLayerHWPort (isL_S : Signal dom Bool) layLd layByte layMLd {Z(ly,2,6)} treeL leafL hL {cap} {SL(aa,0,11)} {kd}" + "".join(f" rdy{c} ov{c} shByte dn{c}" for c in "ESPL"))
+else:
+    w(f"    let lay := Sparkle.IP.PQC.HtLayerHW.htLayerHW (isL_S : Signal dom Bool) layLd layByte layMLd {Z(ly,2,6)} treeL leafL hL {cap} {SL(aa,0,11)} {kd}")
 w("    -- keygen: S load while idle; the read port belongs to the top while it reads P, root and prf, else to the layer")
 rdLv = MUX('isRD', NMUX(seg, 3, [K(5,12), K(5,14), K(5,13)], 5), 'lay.kRdLevel', 5)
 rdIx = MUX('isRD', K(10,0), 'lay.kRdIdx', 10)
 rdBy = MUX('isRD', SL(cc,0,5), 'lay.kRdByte', 5)
-w(f"    let kg := Sparkle.IP.PQC.KeygenHW.keygenHW (isKG_S : Signal dom Bool) {bk} ({AND('idle','loadEn')}) loadData {rdLv} {rdIx} {rdBy}")
+if ALL:
+    w(f"    let kg := Sparkle.IP.PQC.KeygenHWPort.keygenHWPort (isKG_S : Signal dom Bool) {bk} ({AND('idle','loadEn')}) loadData {rdLv} {rdIx} {rdBy} rdyK ovK shByte dnK")
+else:
+    w(f"    let kg := Sparkle.IP.PQC.KeygenHW.keygenHW (isKG_S : Signal dom Bool) {bk} ({AND('idle','loadEn')}) loadData {rdLv} {rdIx} {rdBy}")
 w("")
 # commands
 w(f"    let cmdClr := {AND('idle','clr')}")
@@ -336,8 +344,10 @@ w(f"    doneR <~ doneLast")
 w("")
 if SHARED:
     w("    -- ---- arbiter (one client at a time; the grant is held until the owner's response is done)")
-    cls = [dict(req=f"{u}.spReq", ds=f"{u}.spDs", len=f"{u}.spLen", inValid=f"{u}.spInValid", inByte=f"{u}.spInByte", inLast=f"{u}.spInLast") for u in ("dig", "fors")]
-    for l in SPX.arb_tail(2, ["D", "F"], cls): w(l)
+    cls = [dict(req=f"{u}.spReq", ds=f"{u}.spDs", len=f"{u}.spLen", inValid=f"{u}.spInValid", inByte=f"{u}.spInByte", inLast=f"{u}.spInLast") for u in ((["kg"] if ALL else []) + ["dig", "fors"])]
+    if ALL:
+        cls += [dict(req=f"lay.{c}Req", ds=f"lay.{c}Ds", len=f"lay.{c}Len", inValid=f"lay.{c}InValid", inByte=f"lay.{c}InByte", inLast=f"lay.{c}InLast") for c in "espl"]
+    for l in SPX.arb_tail(len(CLN), CLN, cls): w(l)
     w("")
 w(f"    return ({{ busy := {NOT('idle')}")
 w(f"            , keyValid := {kv}")
@@ -354,11 +364,14 @@ w("")
 w("end Sparkle.IP.PQC.SignerTopHW")
 text = "\n".join(out)
 if SHARED:
-    reps = [("scripts/pqc/gen_signer_top_hw.py; edit", "scripts/pqc/gen_signer_top_hw.py --shared; edit"),
+    SUF = "SharedAll" if ALL else "Shared"
+    reps = [("scripts/pqc/gen_signer_top_hw.py; edit", "scripts/pqc/gen_signer_top_hw.py --shared" + ("-all" if ALL else "") + "; edit"),
             ("import IP.PQC.DigestHW\nimport IP.PQC.ForsSignHW\n", "import IP.PQC.SpPort\nimport IP.PQC.SpongeHWNarrow\nimport IP.PQC.DigestHWPort\nimport IP.PQC.ForsSignHWPort\n"),
-            ("namespace Sparkle.IP.PQC.SignerTopHW\n", "namespace Sparkle.IP.PQC.SignerTopHWShared\n"),
-            ("def signerTopHW {dom", "def signerTopHWShared {dom"),
-            ("end Sparkle.IP.PQC.SignerTopHW", "end Sparkle.IP.PQC.SignerTopHWShared")]
+            ("namespace Sparkle.IP.PQC.SignerTopHW\n", f"namespace Sparkle.IP.PQC.SignerTopHW{SUF}\n"),
+            ("def signerTopHW {dom", f"def signerTopHW{SUF} {{dom"),
+            ("end Sparkle.IP.PQC.SignerTopHW", f"end Sparkle.IP.PQC.SignerTopHW{SUF}")]
+    if ALL:
+        reps += [("import IP.PQC.KeygenHW\n", "import IP.PQC.KeygenHWPort\n"), ("import IP.PQC.HtLayerHW\n", "import IP.PQC.HtLayerHWPort\n")]
     for a, b in reps:
         assert text.count(a) == 1, a
         text = text.replace(a, b)
