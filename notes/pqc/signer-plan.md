@@ -497,3 +497,7 @@ Nothing here is a signer fit, speed, 100 ms or board claim; VERIFY-only place-an
 - Not done (this unit): sharing of the seven sponges; the narrow core in the top; sweeping of the unit-internal and kept
   memories (gated only, table in item 3; a full clear is an open acceptance condition); the host frame of contract.md section 5 and the multi-key / counter-reservation rules; a pipelined copy (4
   cycles per byte); fit, timing, board; speed beyond the cycle counts above.
+
+## 13. Sharing the sponge (stage C, partial)
+
+See notes/pqc/shared-sponge.md: digest and FORS on one shared narrow sponge (JIT 37 checks, Icarus reduced run PASS, Lean transparency theorem of the arbiter, synthesis 67,098 LUT4 / 31,065 FF / 47 BSRAM against 77,607 / 32,503 / 47 unshared); the other five sponges are still private; not a fit.
