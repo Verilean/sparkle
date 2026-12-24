@@ -168,6 +168,22 @@ jobs:
               curve-mul-hw-jit-test secp256k1-jac-hw-jit-test
               p256-jac-hw-jit-test ed25519-point-hw-jit-test
 
+          # leanSPHINCS (notes/pqc/contract.md): SHAKE256 / Keccak-256 known answers and the
+          # reference transcription on the official vectors (lean-sphincs 8cc0d760).
+          - group: pqc
+            exes: >-
+              pqc-hash-kat-test pqc-leansphincs-ref-test pqc-foundry-vectors-test
+              pqc-sponge-hw-jit-test pqc-verifier-hw-jit-test pqc-verifier-hw-foundry-jit-test
+              pqc-verifier-frame-jit-test pqc-wots-hw-jit-test pqc-wots-sign-hw-jit-test pqc-wots-encode-hw-jit-test pqc-fors-sign-hw-jit-test pqc-digest-hw-jit-test pqc-ht-layer-hw-jit-test pqc-signer-top-hw-jit-test
+
+          # Narrow Keccak candidate (notes/pqc/keccak-narrow.md, 16 slices per cycle) and the sponge,
+          # verifier and framed verifier on it, against the same references.
+          - group: pqc-narrow
+            exes: >-
+              keccakf-narrow-jit-test pqc-sponge-hw-narrow-jit-test
+              pqc-verifier-hw-narrow-foundry-jit-test pqc-verifier-frame-narrow-jit-test
+              pqc-wots-hw-narrow-jit-test
+
           - group: zk
             exes: >-
               goldilocks-test merkle-test polynomial-test mini-stark-test
