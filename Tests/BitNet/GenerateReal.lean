@@ -40,15 +40,9 @@ def genReal (startTok : Signal defaultDomain Bool) (tokIn : Signal defaultDomain
 #sim genReal
 
 def mkDut : IO GenDut := do
-  let b := fun (x : Bool) => if x then 1#1 else 0#1
   let sim ← genReal.Sim.load
-  return { step := fun st tk sf rs dbg dq => do
-             Sparkle.Core.Sim.Sim.step sim
-               ({ _gen_startTok := b st, _gen_tokIn := BitVec.ofNat 16 tk, _gen_selfFeed := b sf, _gen_seqReset := b rs,
-                  _gen_dbgFault := BitVec.ofNat 3 dbg, _gen_dqIn := BitVec.ofNat 32 dq } : genReal.Sim.SimInput)
-             let o ← Sparkle.Core.Sim.Sim.read sim
-             return o.out.toNat
-         , destroy := sim.destroy }
+  return { step := fun i => genStep! sim i genReal.Sim.SimInput
+           , destroy := sim.destroy }
 
 def runOn (img : Array UInt32) (o0 : Opts) : IO Run := do
   let o := { o0 with maxPos := realMaxPos, vocab := realVocab }

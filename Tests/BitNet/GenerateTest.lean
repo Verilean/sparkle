@@ -48,24 +48,13 @@ def genStarve (startTok : Signal defaultDomain Bool) (tokIn : Signal defaultDoma
 #sim genStarve
 
 def mkDut (starve : Bool) : IO GenDut := do
-  let b := fun (x : Bool) => if x then 1#1 else 0#1
   if starve then
     let sim ← genStarve.Sim.load
-    return { step := fun st tk sf rs dbg dq => do
-               Sparkle.Core.Sim.Sim.step sim
-                 ({ _gen_startTok := b st, _gen_tokIn := BitVec.ofNat 16 tk, _gen_selfFeed := b sf, _gen_seqReset := b rs,
-                    _gen_dbgFault := BitVec.ofNat 3 dbg, _gen_dqIn := BitVec.ofNat 32 dq } : genStarve.Sim.SimInput)
-               let o ← Sparkle.Core.Sim.Sim.read sim
-               return o.out.toNat
+    return { step := fun i => genStep! sim i genStarve.Sim.SimInput
            , destroy := sim.destroy }
   else
     let sim ← genSmall.Sim.load
-    return { step := fun st tk sf rs dbg dq => do
-               Sparkle.Core.Sim.Sim.step sim
-                 ({ _gen_startTok := b st, _gen_tokIn := BitVec.ofNat 16 tk, _gen_selfFeed := b sf, _gen_seqReset := b rs,
-                    _gen_dbgFault := BitVec.ofNat 3 dbg, _gen_dqIn := BitVec.ofNat 32 dq } : genSmall.Sim.SimInput)
-               let o ← Sparkle.Core.Sim.Sim.read sim
-               return o.out.toNat
+    return { step := fun i => genStep! sim i genSmall.Sim.SimInput
            , destroy := sim.destroy }
 
 -- ---------------------------------------------------------------------------------------------
@@ -159,7 +148,7 @@ def accepts (expSegs : Array Seg) (expToks : Array Nat) (expWords : Nat) (r : Ru
   -- (`r.clean` includes the drain period after the last token: it ran, and nothing but the legitimate remaining transfers happened in it)
 
 /-- A top that must never be clocked (the run request has to be refused before the first cycle). -/
-def deadDut : GenDut := { step := fun _ _ _ _ _ _ => throw (IO.userError "clocked"), destroy := pure () }
+def deadDut : GenDut := { step := fun _ => throw (IO.userError "clocked"), destroy := pure () }
 
 /-- `true` iff `runGen` refuses the request without clocking the top. -/
 def refused (o : Opts) : IO Bool := do

@@ -43,15 +43,9 @@ def genKv (startTok : Signal defaultDomain Bool) (tokIn : Signal defaultDomain (
 #sim genKv
 
 def mkDut : IO GenDut := do
-  let b := fun (x : Bool) => if x then 1#1 else 0#1
   let sim ← genKv.Sim.load
-  return { step := fun st tk sf rs dbg dq => do
-             Sparkle.Core.Sim.Sim.step sim
-               ({ _gen_startTok := b st, _gen_tokIn := BitVec.ofNat 16 tk, _gen_selfFeed := b sf, _gen_seqReset := b rs,
-                  _gen_dbgFault := BitVec.ofNat 3 dbg, _gen_dqIn := BitVec.ofNat 32 dq } : genKv.Sim.SimInput)
-             let o ← Sparkle.Core.Sim.Sim.read sim
-             return o.out.toNat
-         , destroy := sim.destroy }
+  return { step := fun i => genStep! sim i genKv.Sim.SimInput
+           , destroy := sim.destroy }
 
 structure Golden where
   mt : List (String × List String)
@@ -114,7 +108,7 @@ def expectFor (g : Golden) (nSteps : Nat) : Array Seg × Array Nat :=
   (g.segs.filter (·.tok < nSteps), ((g.get "TOKENS_OUT").take nSteps).toArray)
 
 /-- A top that must never be clocked (the request has to be refused before the first cycle). -/
-def deadDut : GenDut := { step := fun _ _ _ _ _ _ => throw (IO.userError "clocked"), destroy := pure () }
+def deadDut : GenDut := { step := fun _ => throw (IO.userError "clocked"), destroy := pure () }
 
 def lcgNext (s : Nat) : Nat := (s * 1664525 + 1013904223) % 4294967296
 
@@ -150,10 +144,10 @@ def runOn (img : Array UInt32) (o0 : Opts) (prefill : Option Nat := none) (p : S
 
 def toU32 (a : Array Nat) : Array UInt32 := a.map UInt32.ofNat
 
-/-- Decode of the last cycle's packed output (stall diagnosis). -/
+/-- The last cycle's outputs, by name (stall diagnosis). -/
 def describe (r : Run) : String :=
   let o := r.lastOut
-  s!"pc {fld o 37 6} layer {fld o 33 4} busy {fld o 43 1} | arbiter ack {fld o 365 1} drive {fld o 366 1} owns {fld o 367 1} stat {fld o 368 2} | kv reqV {fld o 456 1} wr {fld o 455 1} addr {fld o 431 24 + 0} len {fld o 407 24} rRdy {fld o 406 1} wV {fld o 405 1} | binding idle {fld o 364 1} | sdram: reqReady {fld o (195+38) 1} wReady {fld o (195+37) 1} sValid {fld o (195+33) 1} done {fld o 195 1} | kvReqs {r.kvReqs} wr {r.kvWrWords} rd {r.kvRdWords}"
+  s!"pc {o.seq_pc} layer {o.seq_layer} busy {o.seq_busy} | arbiter ack {o.kvArb_ack} drive {o.kvArb_driveReq} owns {o.kvArb_owns} stat {o.kvArb_status} | kv reqV {o.seq_kvReqValid} wr {o.seq_kvReqWrite} addr {o.seq_kvAddr} len {o.seq_kvLen} rRdy {o.seq_kvRReady} wV {o.seq_kvWValid} | binding idle {o.bind_idle} | sdram: reqReady {o.sdram_reqReady} wReady {o.sdram_wReady} sValid {o.sdram_sValid} done {o.sdram_done} | kvReqs {r.kvReqs} wr {r.kvWrWords} rd {r.kvRdWords}"
 
 def main' (args : List String) : IO UInt32 := do
   if args.headD "" == "--debug" then

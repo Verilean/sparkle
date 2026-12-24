@@ -7,10 +7,7 @@ import IP.BitNet.SDRAM.Model
   controller, wired to the behavioural SDRAM model (`IP/BitNet/SDRAM/Model.lean`), one clock per loop iteration.  Shared by the
   CI test (`GenerateTest.lean`, seeded synthetic configuration) and the local real-configuration run (`GenerateReal.lean`).
 
-  Packed output of the top (LSB first): sequencer bundle bits 0..194 (offsets as in `LayerSeqTest`), SDRAM controller bundle at 195
-  (88 bits, offsets as in `SdramBench`), weight-binding bundle at 283 (82 bits, `WeightBind.lean`; status bits 79..80, idle bit 81), KV arbiter bundle at 365
-  (5 bits: ack 0, driveReq 1, owns 2, status 3..4, `KvPort.lean`) and the sequencer's KV port bundle at 370 (87 bits: status 0..2, wData 3..34, wValid 35, rReady 36,
-  len 37..60, addr 61..84, write 85, reqValid 86; `layerSeqKV`).
+  The top's outputs are read by port name (`GenObs`, one field per output port `<unit>_<field>`; see `GenTop.lean`), not by bit offset.
 -/
 
 open Sparkle.IP.BitNet.SDRAM
@@ -32,9 +29,107 @@ def hashStep (h idx : Nat) (v : Int) : Nat :=
 
 def fld (n lo w : Nat) : Nat := (n >>> lo) % 2 ^ w
 
-/-- A top under simulation: one call = one clock cycle.  Arguments: startTok, tokIn, selfFeed, seqReset, dbgFault, dqIn. -/
+/-- The inputs of one clock cycle of the generation top, by port name. -/
+structure GenIn where
+  startTok : Bool
+  tokIn : Nat
+  selfFeed : Bool
+  seqReset : Bool
+  dbgFault : Nat
+  dqIn : Nat
+
+/-- The outputs the drivers and tests read, one field per output port of the generation top (field = port name `<unit>_<field>`; flags are 0 / 1). -/
+structure GenObs where
+  seq_reqValid : Nat := 0
+  seq_wReady : Nat := 0
+  seq_trV : Nat := 0
+  seq_trLayer : Nat := 0
+  seq_trTag : Nat := 0
+  seq_trIdx : Nat := 0
+  seq_trVal : Nat := 0
+  seq_tokV : Nat := 0
+  seq_tokOut : Nat := 0
+  seq_busy : Nat := 0
+  seq_pc : Nat := 0
+  seq_layer : Nat := 0
+  seq_kvReqValid : Nat := 0
+  seq_kvReqWrite : Nat := 0
+  seq_kvAddr : Nat := 0
+  seq_kvLen : Nat := 0
+  seq_kvRReady : Nat := 0
+  seq_kvWValid : Nat := 0
+  seq_kvStatus : Nat := 0
+  sdram_cmd : Nat := 0
+  sdram_ba : Nat := 0
+  sdram_addr : Nat := 0
+  sdram_dqOe : Nat := 0
+  sdram_dqOut : Nat := 0
+  sdram_initDone : Nat := 0
+  sdram_wReady : Nat := 0
+  sdram_sValid : Nat := 0
+  sdram_done : Nat := 0
+  sdram_reqReady : Nat := 0
+  bind_status : Nat := 0
+  bind_wValid : Nat := 0
+  bind_idle : Nat := 0
+  kvArb_ack : Nat := 0
+  kvArb_driveReq : Nat := 0
+  kvArb_owns : Nat := 0
+  kvArb_status : Nat := 0
+  deriving Inhabited
+
+/-- The named output ports of a JIT simulation of the generation top as a `GenObs` (a macro: every simulated top has its own `SimOutput` type with the same port names). -/
+macro "genObs! " o:term:max : term =>
+  `(({ seq_reqValid := ($o).seq_reqValid.toNat,
+       seq_wReady := ($o).seq_wReady.toNat,
+       seq_trV := ($o).seq_trV.toNat,
+       seq_trLayer := ($o).seq_trLayer.toNat,
+       seq_trTag := ($o).seq_trTag.toNat,
+       seq_trIdx := ($o).seq_trIdx.toNat,
+       seq_trVal := ($o).seq_trVal.toNat,
+       seq_tokV := ($o).seq_tokV.toNat,
+       seq_tokOut := ($o).seq_tokOut.toNat,
+       seq_busy := ($o).seq_busy.toNat,
+       seq_pc := ($o).seq_pc.toNat,
+       seq_layer := ($o).seq_layer.toNat,
+       seq_kvReqValid := ($o).seq_kvReqValid.toNat,
+       seq_kvReqWrite := ($o).seq_kvReqWrite.toNat,
+       seq_kvAddr := ($o).seq_kvAddr.toNat,
+       seq_kvLen := ($o).seq_kvLen.toNat,
+       seq_kvRReady := ($o).seq_kvRReady.toNat,
+       seq_kvWValid := ($o).seq_kvWValid.toNat,
+       seq_kvStatus := ($o).seq_kvStatus.toNat,
+       sdram_cmd := ($o).sdram_cmd.toNat,
+       sdram_ba := ($o).sdram_ba.toNat,
+       sdram_addr := ($o).sdram_addr.toNat,
+       sdram_dqOe := ($o).sdram_dqOe.toNat,
+       sdram_dqOut := ($o).sdram_dqOut.toNat,
+       sdram_initDone := ($o).sdram_initDone.toNat,
+       sdram_wReady := ($o).sdram_wReady.toNat,
+       sdram_sValid := ($o).sdram_sValid.toNat,
+       sdram_done := ($o).sdram_done.toNat,
+       sdram_reqReady := ($o).sdram_reqReady.toNat,
+       bind_status := ($o).bind_status.toNat,
+       bind_wValid := ($o).bind_wValid.toNat,
+       bind_idle := ($o).bind_idle.toNat,
+       kvArb_ack := ($o).kvArb_ack.toNat,
+       kvArb_driveReq := ($o).kvArb_driveReq.toNat,
+       kvArb_owns := ($o).kvArb_owns.toNat,
+       kvArb_status := ($o).kvArb_status.toNat } : GenObs))
+
+/-- Drive one clock cycle of a simulated generation top (a macro, same reason): the `GenIn` fields go to the input ports of the same name. -/
+macro "genStep! " sim:term:max i:term:max ty:term:max : term =>
+  `(do
+      Sparkle.Core.Sim.Sim.step $sim
+        ({ _gen_startTok := (if ($i).startTok then 1#1 else 0#1), _gen_tokIn := BitVec.ofNat 16 ($i).tokIn,
+           _gen_selfFeed := (if ($i).selfFeed then 1#1 else 0#1), _gen_seqReset := (if ($i).seqReset then 1#1 else 0#1),
+           _gen_dbgFault := BitVec.ofNat 3 ($i).dbgFault, _gen_dqIn := BitVec.ofNat 32 ($i).dqIn } : $ty)
+      let o ← Sparkle.Core.Sim.Sim.read $sim
+      return genObs! o)
+
+/-- A top under simulation: one call = one clock cycle. -/
 structure GenDut where
-  step : Bool → Nat → Bool → Bool → Nat → Nat → IO Nat
+  step : GenIn → IO GenObs
   destroy : IO Unit
 
 structure Opts where
@@ -105,8 +200,8 @@ structure Run where
   kvRdWords : Nat := 0
   kvStat : Nat := 0
   arbStat : Nat := 0
-  /-- the packed output word of the last simulated cycle (for stall diagnosis) -/
-  lastOut : Nat := 0
+  /-- the outputs of the last simulated cycle (for stall diagnosis) -/
+  lastOut : GenObs := {}
   /-- observed after the last token (drain period): extra token pulses, extra trace records, new requests -/
   extraTok : Nat := 0
   extraTrace : Nat := 0
@@ -169,37 +264,34 @@ def runGen (dut : GenDut) (m : Model) (o : Opts) : IO Run := do
     let startNow := sawInit && !running && !draining && t ≥ nextStart
     let tokIn := if stepIdx < o.prompt.size then o.prompt[stepIdx]! else 0
     let dqv := (← m.dq).toNat
-    let out ← dut.step startNow tokIn (stepIdx ≥ o.prompt.size) (t == 0) o.fault dqv
-    -- SDRAM pins (controller bundle at bit 195)
-    let sd := fld out 195 88
-    m.step { cmd := fld sd 85 3, ba := fld sd 83 2, addr := fld sd 72 11, oe := fld sd 71 1 == 1, dq := fld sd 39 32 }
-    if fld sd 34 1 == 1 && !sawInit then
+    let out ← dut.step { startTok := startNow, tokIn, selfFeed := stepIdx ≥ o.prompt.size, seqReset := t == 0, dbgFault := o.fault, dqIn := dqv }
+    -- SDRAM pins
+    m.step { cmd := out.sdram_cmd, ba := out.sdram_ba, addr := out.sdram_addr, oe := out.sdram_dqOe == 1, dq := out.sdram_dqOut }
+    if out.sdram_initDone == 1 && !sawInit then
       sawInit := true
       r := { r with initDone := t }
       nextStart := t + o.settle
-    -- binding bundle at bit 283
-    let bn := fld out 283 81
-    r := { r with bindViol := r.bindViol ||| fld bn 79 2 }
-    if fld bn 32 1 == 1 && fld out 120 1 == 1 then r := { r with words := r.words + 1 }
-    -- KV port (sequencer bundle at 370) and arbiter (at 365)
-    let arb := fld out 365 5
-    if fld arb 0 1 == 1 then
-      r := { r with kvReqs := r.kvReqs + 1, kvWrReqs := r.kvWrReqs + (if fld out 455 1 == 1 then 1 else 0) }
-    if fld out 405 1 == 1 && fld sd 37 1 == 1 then r := { r with kvWrWords := r.kvWrWords + 1 }
-    if fld out 406 1 == 1 && fld sd 33 1 == 1 && fld arb 2 1 == 1 then r := { r with kvRdWords := r.kvRdWords + 1 }
-    r := { r with kvStat := r.kvStat ||| fld out 370 3, arbStat := r.arbStat ||| fld arb 3 2 }
-    let rq := fld out 169 1 == 1
+    -- weight binding
+    r := { r with bindViol := r.bindViol ||| out.bind_status }
+    if out.bind_wValid == 1 && out.seq_wReady == 1 then r := { r with words := r.words + 1 }
+    -- KV port (sequencer) and arbiter
+    if out.kvArb_ack == 1 then
+      r := { r with kvReqs := r.kvReqs + 1, kvWrReqs := r.kvWrReqs + (if out.seq_kvReqWrite == 1 then 1 else 0) }
+    if out.seq_kvWValid == 1 && out.sdram_wReady == 1 then r := { r with kvWrWords := r.kvWrWords + 1 }
+    if out.seq_kvRReady == 1 && out.sdram_sValid == 1 && out.kvArb_owns == 1 then r := { r with kvRdWords := r.kvRdWords + 1 }
+    r := { r with kvStat := r.kvStat ||| out.seq_kvStatus, arbStat := r.arbStat ||| out.kvArb_status }
+    let rq := out.seq_reqValid == 1
     if rq && !prevReq then
       r := { r with requests := r.requests + 1 }
       if draining then r := { r with extraReq := r.extraReq + 1 }
     prevReq := rq
     -- trace tap
-    if fld out 119 1 == 1 && draining then r := { r with extraTrace := r.extraTrace + 1 }
-    else if fld out 119 1 == 1 then
-      let layer := fld out 115 4
-      let tag := fld out 109 6
-      let idx := fld out 93 16
-      let v : Int := let u := fld out 61 32; if u ≥ 2 ^ 31 then (u : Int) - 2 ^ 32 else (u : Int)
+    if out.seq_trV == 1 && draining then r := { r with extraTrace := r.extraTrace + 1 }
+    else if out.seq_trV == 1 then
+      let layer := out.seq_trLayer
+      let tag := out.seq_trTag
+      let idx := out.seq_trIdx
+      let v : Int := let u := out.seq_trVal; if u ≥ 2 ^ 31 then (u : Int) - 2 ^ 32 else (u : Int)
       let isFull := o.fullTags.contains tag
       let keep := o.keepTags.isEmpty || o.keepTags.contains tag
       if keep then
@@ -214,13 +306,13 @@ def runGen (dut : GenDut) (m : Model) (o : Opts) : IO Run := do
           cur := some { tok := tokCount, layer, tag, count := 1, hash := hashStep 0 idx v, full := if isFull then #[(idx, v)] else #[] }
     if startNow then
       running := true; startCyc := t
-    if fld out 60 1 == 1 && draining then r := { r with extraTok := r.extraTok + 1 }
-    else if fld out 60 1 == 1 then
-      r := { r with toks := r.toks.push (fld out 44 16), tokCycles := r.tokCycles.push (t - startCyc) }
+    if out.seq_tokV == 1 && draining then r := { r with extraTok := r.extraTok + 1 }
+    else if out.seq_tokV == 1 then
+      r := { r with toks := r.toks.push out.seq_tokOut, tokCycles := r.tokCycles.push (t - startCyc) }
       o.afterToken tokCount m
       tokCount := tokCount + 1
       running := false; stepIdx := stepIdx + 1; nextStart := t + 3
-      if o.verbose then IO.println s!"    token {stepIdx - 1}: out {fld out 44 16}, {t - startCyc} cycles (at cycle {t})"
+      if o.verbose then IO.println s!"    token {stepIdx - 1}: out {out.seq_tokOut}, {t - startCyc} cycles (at cycle {t})"
     r := { r with lastOut := out }
     t := t + 1
   if let some s := cur then r := { r with segs := r.segs.push s }
@@ -392,21 +484,21 @@ def serveOnce (generate : Array Nat → Nat → IO (Except String (Array Nat))) 
 def injectDut (dut : GenDut) (nTok delay kind : Nat) : IO GenDut := do
   let cnt ← IO.mkRef 0
   let since ← IO.mkRef (none : Option Nat)
-  return { step := fun st tk sf rs dbg dq => do
-             let out ← dut.step st tk sf rs dbg dq
+  return { step := fun i => do
+             let out ← dut.step i
              match ← since.get with
              | some d =>
                since.set (some (d + 1))
                let hit := d == delay || (kind == 4 && d == delay + 1)
                if !hit then return out
                return match kind with
-                 | 0 => out ||| (1 <<< 60) ||| (7 <<< 44)
-                 | 1 => out ||| (1 <<< 119)
-                 | 2 => out ||| (1 <<< 169)
-                 | 3 => out ||| (1 <<< (283 + 79))
-                 | _ => out - (fld out 280 3) * 2 ^ 280 + 3 * 2 ^ 280
+                 | 0 => { out with seq_tokV := 1, seq_tokOut := 7 }
+                 | 1 => { out with seq_trV := 1 }
+                 | 2 => { out with seq_reqValid := 1 }
+                 | 3 => { out with bind_status := out.bind_status ||| 1 }
+                 | _ => { out with sdram_cmd := 3 }
              | none =>
-               if fld out 60 1 == 1 then
+               if out.seq_tokV == 1 then
                  cnt.modify (· + 1)
                  if (← cnt.get) == nTok then since.set (some 0)
                return out

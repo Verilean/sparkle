@@ -38,24 +38,28 @@ def bitnetGenRealKv (startTok : Signal defaultDomain Bool) (tokIn : Signal defau
     (ldWValid : Signal defaultDomain Bool) (ldWData : Signal defaultDomain (BitVec 32)) (ldSReady : Signal defaultDomain Bool) :=
   genTopL realKvCfg boardParams startTok tokIn selfFeed seqReset dbgFault dqIn ldSel ldReqV ldWrite ldAddr ldLen ldWValid ldWData ldSReady
 
+/-- The memory path as module ports: the binding's and the controller's bundles by name (`bind_*`, `sdram_*`). -/
+structure MemPathPins (dom : DomainConfig) where
+  bind : WeightBindPins dom
+  sdram : SdramPins dom
+
+instance {dom : DomainConfig} : Sparkle.Core.HasDomain (MemPathPins dom) dom := ⟨⟩
+
 /-- Weight binding + SDRAM controller + stream reader of `genTop` WITHOUT the sequencer: the sequencer's request/stream port is an input
-    (for a place-and-route estimate of the memory path alone, `fpga/tangNano20k/bitnet_mem_top.v`).  Output: (sdram bundle 88, binding bundle 82). -/
+    (for a place-and-route estimate of the memory path alone, `fpga/tangNano20k/bitnet_mem_top.v`).  Output: `MemPathPins`. -/
 def bitnetMemPath (sqValid : Signal defaultDomain Bool) (sqBase sqLen sqHdr : Signal defaultDomain (BitVec 24)) (sqHasHdr sqWReady : Signal defaultDomain Bool)
-    (dqIn : Signal defaultDomain (BitVec 32)) : Signal defaultDomain (BitVec 82 × BitVec 88) :=
-  let lp := Signal.loop (dom := defaultDomain) (α := BitVec 88 × BitVec 82) fun self =>
+    (dqIn : Signal defaultDomain (BitVec 32)) : MemPathPins defaultDomain :=
+  let lp := Signal.loop (dom := defaultDomain) (α := SdramOut × WeightBindOut) fun self =>
     let sdO := Signal.fst self
     let bnO := Signal.snd self
-    let bSReady : Signal defaultDomain Bool := (Signal.map (BitVec.extractLsb' 34 1 ·) bnO === (Signal.pure 1#1 : Signal defaultDomain (BitVec 1)))
-    let bReqV : Signal defaultDomain Bool := (Signal.map (BitVec.extractLsb' 35 1 ·) bnO === (Signal.pure 1#1 : Signal defaultDomain (BitVec 1)))
-    let bAddr : Signal defaultDomain (BitVec 21) := Signal.map (BitVec.extractLsb' 36 21 ·) bnO
-    let bLen : Signal defaultDomain (BitVec 22) := Signal.map (BitVec.extractLsb' 57 22 ·) bnO
-    let sdReqReady : Signal defaultDomain Bool := (Signal.map (BitVec.extractLsb' 38 1 ·) sdO === (Signal.pure 1#1 : Signal defaultDomain (BitVec 1)))
-    let sdValid : Signal defaultDomain Bool := (Signal.map (BitVec.extractLsb' 33 1 ·) sdO === (Signal.pure 1#1 : Signal defaultDomain (BitVec 1)))
-    let sdData : Signal defaultDomain (BitVec 32) := Signal.map (BitVec.extractLsb' 1 32 ·) sdO
-    let bnN := weightBind sqValid sqBase sqLen sqHdr sqHasHdr sqWReady sdReqReady sdValid sdData
-    let sdN := sdramTop defaultParams (kk 3 cACT) bReqV (Signal.pure false) bAddr bLen (Signal.pure false) (Signal.pure 0#32) bSReady dqIn (kk 1 0)
+    let bnN := weightBind
+      (WeightReq.mk (valid := sqValid) (base := sqBase) (len := sqLen) (hdr := sqHdr) (hasHdr := sqHasHdr) (wReady := sqWReady))
+      (BindSdramIn.mk (reqReady := SdramOut.reqReady sdO) (sValid := SdramOut.sValid sdO) (sData := SdramOut.sData sdO))
+    let sdN := sdramTop defaultParams (kk 3 cACT)
+      (SdramReq.mk (valid := WeightBindOut.reqValid bnO) (write := Signal.pure false) (addr := WeightBindOut.addr bnO) (len := WeightBindOut.len bnO))
+      (SdramWriteData.mk (valid := Signal.pure false) (data := Signal.pure 0#32)) (WeightBindOut.sReady bnO) dqIn (kk 1 0)
     bundle2 sdN bnN
-  bundle2 (Signal.snd lp) (Signal.fst lp)
+  { bind := weightBindPins (Signal.snd lp), sdram := sdramPins (Signal.fst lp) }
 
 def bitnetUartRx (rxLine : Signal defaultDomain Bool) (bitDiv : Signal defaultDomain (BitVec 16)) :
     Sparkle.IP.Net.UART.RxOut defaultDomain :=

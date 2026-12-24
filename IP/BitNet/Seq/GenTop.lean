@@ -8,100 +8,123 @@ import IP.BitNet.Seq.KvPort
 import IP.BitNet.SDRAM.Controller
 
 /-!
-  Generation top (simulation): layer sequencer + weight binding + SDRAM controller / stream reader, one module.
+  Generation top (simulation and board): layer sequencer + weight binding + SDRAM controller / stream reader, one module.
 
-  Inputs : startTok tokIn selfFeed seqReset dbgFault (sequencer), dqIn (SDRAM data pins, driven by the behavioural model).
-  Output (LSB first): the sequencer bundle (195 bits, see `layerSeq`), then the `sdramTop` bundle (88 bits, see `Controller.lean`),
-  then the binding bundle (82 bits, see `WeightBind.lean`), the KV arbiter bundle (5 bits, `KvPort.lean`) and the sequencer's KV port bundle
-  (87 bits, `layerSeqKV`).  Offsets: sequencer 0, SDRAM 195, binding 283, KV arbiter 365, KV port 370.
+  Every connection between the four units is a named bundle (`SeqOut`, `WeightReq`, `BindSdramIn`, `WeightBindOut`, `KvArbReq`, `KvArbWatch`, `KvArbOut`, `SdramReq`,
+  `SdramWriteData`, `SdramOut`); the module's own ports are named too:
+    inputs  `startTok tokIn selfFeed seqReset dbgFault` (host command, `HostCmd`), `dqIn` (SDRAM data pins, driven by the behavioural model or the board),
+            the loader port `ldSel ldReqV ldWrite ldAddr ldLen ldWValid ldWData ldSReady` (`LoaderReq`);
+    outputs `GenPins`: `seq_*` (the sequencer: weight port, trace, token, status, KV port), `sdram_*` (controller: stream, handshakes, SDRAM pins), `bind_*` (weight binding),
+            `kvArb_*` (KV arbiter); one Verilog port per field, named `<unit>_<field>`.
   With `cfg.kvExt` the KV cache goes through the SDRAM: the KV port requests are multiplexed onto the controller by `kvPort` (the SDRAM
   controller must be built with `wFifo := true`); without it the SDRAM is only read and the KV cache is internal.  The image is placed in the
   model by the test bench.
+
+  The four units feed each other (`Signal.loop`), and a loop carries ONE signal: `genTopCore` packs the four unit bundles into one `Signal` for the loop and unpacks
+  them again right at the loop (two local lets, the only place where the order of the four bundles matters; the types of the four are all different, so a mix-up
+  does not type-check).  Nothing inside the bundles is addressed by position or bit offset.
 -/
 
 namespace Sparkle.IP.BitNet.Seq
 
 open Sparkle.Core.Domain Sparkle.Core.Signal Sparkle.Core
+open Sparkle.Core.StateMacro
 open Sparkle.IP.BitNet.SDRAM
 
-abbrev SeqOutT := Bool × (BitVec 24 × (Bool × (BitVec 24 × (BitVec 24 × (Bool × (Bool × (BitVec 4 × (BitVec 6 × (BitVec 16 × (BitVec 32 ×
-        (Bool × (BitVec 16 × (Bool × (BitVec 6 × (BitVec 4 × (BitVec 32 × Bool))))))))))))))))
+/- The host's command to the sequencer. -/
+declare_signal_state HostCmd
+  | startTok : Bool := false
+  | tokIn : BitVec 16 := 0#16
+  | selfFeed : Bool := false
+  | seqReset : Bool := false
+  | dbgFault : BitVec 3 := 0#3
+
+/- The loader port of the SDRAM controller (model loader of the board link; LOAD / CHECK / READBACK frames): while `sel` is high the controller's request / write-data /
+   stream-ready inputs come from the loader instead of the weight binding and the KV port (both are idle then: the link selects the loader only while no generation is running).
+   In `wFifo` mode the loader pushes a word into the write FIFO on `wValid && SdramOut.wReady` (the link gates `wValid` to the words of the burst sequence); in the legacy
+   mode the word is taken on `wReady`. -/
+declare_signal_state LoaderReq
+  | sel : Bool := false
+  | reqValid : Bool := false
+  | write : Bool := false
+  | addr : BitVec 21 := 0#21
+  | len : BitVec 22 := 0#22
+  | wValid : Bool := false
+  | wData : BitVec 32 := 0#32
+  | sReady : Bool := false
+
+/-- The module ports of the generation top: the unit bundles by name (port `<unit>_<field>`). -/
+structure GenPins (dom : DomainConfig) where
+  seq : SeqPins dom
+  sdram : SdramPins dom
+  bind : WeightBindPins dom
+  kvArb : KvArbPins dom
+
+instance {dom : DomainConfig} : Sparkle.Core.HasDomain (GenPins dom) dom := ⟨⟩
 
 set_option linter.unusedVariables false in
-/-- `genTop` with a LOADER port on the SDRAM controller (model loader of the board link, LOAD / CHECK / READBACK frames): while `ldSel` is high the
-controller's request / write data / stream-ready inputs come from `ldReqV ldWrite ldAddr ldLen ldWValid ldWData ldSReady` instead of the weight binding
-and the KV port (both are idle then: the link selects the loader only while no generation is running).  In `wFifo` mode the loader pushes a word
-into the write FIFO on `ldWValid && wReady` (the link gates `ldWValid` to the words of the burst sequence); in the legacy mode the word is taken on
-`wReady`.  The controller's `wReady` output is bundle bit 195 + 37. -/
+/-- The four units wired by name.  Returns the four unit bundles packed in one signal (see the module comment). -/
+def genTopCore (cfg : SeqCfg) (p : SdramParams)
+    (host : Signal defaultDomain HostCmd) (ld : Signal defaultDomain LoaderReq) (dqIn : Signal defaultDomain (BitVec 32))
+    : Signal defaultDomain (SeqOut × (SdramOut × (WeightBindOut × KvArbOut))) :=
+  Signal.loop (dom := defaultDomain) (α := SeqOut × (SdramOut × (WeightBindOut × KvArbOut))) fun self =>
+    -- the one place where the loop's single signal is split into the four unit bundles
+    let seqO := Signal.fst self
+    let sdO := Signal.fst (Signal.snd self)
+    let bnO := Signal.fst (Signal.snd (Signal.snd self))
+    let kpO := Signal.snd (Signal.snd (Signal.snd self))
+    -- sequencer -> binding (weight request) and -> KV arbiter (KV request)
+    let kOwns := KvArbOut.owns kpO
+    let kDrive := KvArbOut.driveReq kpO
+    let sdValid := SdramOut.sValid sdO
+    let sdReqReady := SdramOut.reqReady sdO
+    let sdData := SdramOut.sData sdO
+    let seqN := layerSeqKV cfg (HostCmd.startTok host) (HostCmd.tokIn host) (HostCmd.selfFeed host) (HostCmd.seqReset host)
+      (WeightBindOut.ack bnO) (WeightBindOut.wValid bnO) (WeightBindOut.wData bnO) (HostCmd.dbgFault host)
+      (KvArbOut.ack kpO) (sdValid &&& kOwns) sdData (SdramOut.wReady sdO)
+    -- weight binding: sees no request / no stream while the KV port owns the controller
+    let bnN := weightBind
+      (WeightReq.mk (valid := SeqOut.reqValid seqO &&& (~~~kOwns)) (base := SeqOut.reqBase seqO) (len := SeqOut.reqLen seqO)
+        (hdr := SeqOut.reqHdr seqO) (hasHdr := SeqOut.reqHasHdr seqO) (wReady := SeqOut.wReady seqO))
+      (BindSdramIn.mk (reqReady := sdReqReady &&& (~~~kOwns)) (sValid := sdValid &&& (~~~kOwns)) (sData := sdData))
+    let kpN := kvPort
+      (KvArbReq.mk (valid := SeqOut.kvReqValid seqO) (addr := SeqOut.kvAddr seqO) (len := SeqOut.kvLen seqO))
+      (KvArbWatch.mk (weightReq := SeqOut.reqValid seqO) (wbIdle := WeightBindOut.idle bnO) (sdReqReady := sdReqReady) (sdDone := SdramOut.done sdO))
+    -- controller request: the KV port's while it drives, else the weight binding's; the loader overrides both while `sel`
+    let sel := LoaderReq.sel ld
+    let rqV := Signal.mux kDrive (SeqOut.kvReqValid seqO) (WeightBindOut.reqValid bnO)
+    let rqW := Signal.mux kDrive (SeqOut.kvReqWrite seqO) (Signal.pure false)
+    let rqA : Signal defaultDomain (BitVec 21) := Signal.mux kDrive (Signal.map (BitVec.extractLsb' 0 21 ·) (SeqOut.kvAddr seqO)) (WeightBindOut.addr bnO)
+    let rqL : Signal defaultDomain (BitVec 22) := Signal.mux kDrive (Signal.map (BitVec.extractLsb' 0 22 ·) (SeqOut.kvLen seqO)) (WeightBindOut.len bnO)
+    let rqS := Signal.mux kOwns (SeqOut.kvRReady seqO) (WeightBindOut.sReady bnO)
+    let sdReq := SdramReq.mk (valid := Signal.mux sel (LoaderReq.reqValid ld) rqV) (write := Signal.mux sel (LoaderReq.write ld) rqW)
+      (addr := Signal.mux sel (LoaderReq.addr ld) rqA) (len := Signal.mux sel (LoaderReq.len ld) rqL)
+    let sdWr := SdramWriteData.mk (valid := Signal.mux sel (LoaderReq.wValid ld) (SeqOut.kvWValid seqO))
+      (data := Signal.mux sel (LoaderReq.wData ld) (SeqOut.kvWData seqO))
+    let sdN := sdramTop p (kk 3 cACT) sdReq sdWr (Signal.mux sel (LoaderReq.sReady ld) rqS) dqIn (kk 1 0)
+    bundle2 seqN (bundle2 sdN (bundle2 bnN kpN))
+
+/-- `genTopCore` as a Verilog top, ports named by unit and field (the external-ABI adapter: bundles -> `GenPins`). -/
 def genTopL (cfg : SeqCfg) (p : SdramParams)
     (startTok : Signal defaultDomain Bool) (tokIn : Signal defaultDomain (BitVec 16)) (selfFeed : Signal defaultDomain Bool)
     (seqReset : Signal defaultDomain Bool) (dbgFault : Signal defaultDomain (BitVec 3)) (dqIn : Signal defaultDomain (BitVec 32))
     (ldSel : Signal defaultDomain Bool) (ldReqV : Signal defaultDomain Bool) (ldWrite : Signal defaultDomain Bool)
     (ldAddr : Signal defaultDomain (BitVec 21)) (ldLen : Signal defaultDomain (BitVec 22)) (ldWValid : Signal defaultDomain Bool)
     (ldWData : Signal defaultDomain (BitVec 32)) (ldSReady : Signal defaultDomain Bool)
-    : Signal defaultDomain (BitVec 87 × (BitVec 5 × (BitVec 82 × (BitVec 88 × SeqOutT)))) :=
-  let lp := Signal.loop (dom := defaultDomain) (α := (BitVec 87 × SeqOutT) × (BitVec 88 × (BitVec 82 × BitVec 5))) fun self =>
-    let seqAll := Signal.fst self
-    let kvO := Signal.fst seqAll
-    let seqO := Signal.snd seqAll
-    let sdO := Signal.fst (Signal.snd self)
-    let bnO := Signal.fst (Signal.snd (Signal.snd self))
-    let kpO := Signal.snd (Signal.snd (Signal.snd self))
-    -- binding outputs
-    let bWData : Signal defaultDomain (BitVec 32) := Signal.map (BitVec.extractLsb' 0 32 ·) bnO
-    let bWValid : Signal defaultDomain Bool := (Signal.map (BitVec.extractLsb' 32 1 ·) bnO === (Signal.pure 1#1 : Signal defaultDomain (BitVec 1)))
-    let bAck : Signal defaultDomain Bool := (Signal.map (BitVec.extractLsb' 33 1 ·) bnO === (Signal.pure 1#1 : Signal defaultDomain (BitVec 1)))
-    let bSReady : Signal defaultDomain Bool := (Signal.map (BitVec.extractLsb' 34 1 ·) bnO === (Signal.pure 1#1 : Signal defaultDomain (BitVec 1)))
-    let bReqV : Signal defaultDomain Bool := (Signal.map (BitVec.extractLsb' 35 1 ·) bnO === (Signal.pure 1#1 : Signal defaultDomain (BitVec 1)))
-    let bAddr : Signal defaultDomain (BitVec 21) := Signal.map (BitVec.extractLsb' 36 21 ·) bnO
-    let bLen : Signal defaultDomain (BitVec 22) := Signal.map (BitVec.extractLsb' 57 22 ·) bnO
-    let bIdle : Signal defaultDomain Bool := (Signal.map (BitVec.extractLsb' 81 1 ·) bnO === (Signal.pure 1#1 : Signal defaultDomain (BitVec 1)))
-    -- KV arbiter outputs: ack bit 0, driveReq bit 1, owns bit 2
-    let kAck : Signal defaultDomain Bool := (Signal.map (BitVec.extractLsb' 0 1 ·) kpO === (Signal.pure 1#1 : Signal defaultDomain (BitVec 1)))
-    let kDrive : Signal defaultDomain Bool := (Signal.map (BitVec.extractLsb' 1 1 ·) kpO === (Signal.pure 1#1 : Signal defaultDomain (BitVec 1)))
-    let kOwns : Signal defaultDomain Bool := (Signal.map (BitVec.extractLsb' 2 1 ·) kpO === (Signal.pure 1#1 : Signal defaultDomain (BitVec 1)))
-    -- sequencer KV port fields (see `layerSeqKV`): reqValid 86, reqWrite 85, addr 61..84, len 37..60, rReady 36, wValid 35, wData 3..34, status 0..2
-    let kReqV : Signal defaultDomain Bool := (Signal.map (BitVec.extractLsb' 86 1 ·) kvO === (Signal.pure 1#1 : Signal defaultDomain (BitVec 1)))
-    let kReqW : Signal defaultDomain Bool := (Signal.map (BitVec.extractLsb' 85 1 ·) kvO === (Signal.pure 1#1 : Signal defaultDomain (BitVec 1)))
-    let kAddr : Signal defaultDomain (BitVec 24) := Signal.map (BitVec.extractLsb' 61 24 ·) kvO
-    let kLen : Signal defaultDomain (BitVec 24) := Signal.map (BitVec.extractLsb' 37 24 ·) kvO
-    let kRRdy : Signal defaultDomain Bool := (Signal.map (BitVec.extractLsb' 36 1 ·) kvO === (Signal.pure 1#1 : Signal defaultDomain (BitVec 1)))
-    let kWV : Signal defaultDomain Bool := (Signal.map (BitVec.extractLsb' 35 1 ·) kvO === (Signal.pure 1#1 : Signal defaultDomain (BitVec 1)))
-    let kWD : Signal defaultDomain (BitVec 32) := Signal.map (BitVec.extractLsb' 3 32 ·) kvO
-    -- sequencer port fields (see the output bundle of `layerSeq`)
-    let sqHasHdr := Signal.fst seqO
-    let sqHdr := Signal.fst (Signal.snd seqO)
-    let sqValid := Signal.fst (Signal.snd (Signal.snd seqO))
-    let sqBase := Signal.fst (Signal.snd (Signal.snd (Signal.snd seqO)))
-    let sqLen := Signal.fst (Signal.snd (Signal.snd (Signal.snd (Signal.snd seqO))))
-    let sqWReady := Signal.fst (Signal.snd (Signal.snd (Signal.snd (Signal.snd (Signal.snd seqO)))))
-    -- SDRAM controller outputs: reqReady bit 38 (of its 88), sValid bit 33, sData bits 1..32, wReady bit 37, done bit 0
-    let sdReqReady : Signal defaultDomain Bool := (Signal.map (BitVec.extractLsb' 38 1 ·) sdO === (Signal.pure 1#1 : Signal defaultDomain (BitVec 1)))
-    let sdValid : Signal defaultDomain Bool := (Signal.map (BitVec.extractLsb' 33 1 ·) sdO === (Signal.pure 1#1 : Signal defaultDomain (BitVec 1)))
-    let sdWReady : Signal defaultDomain Bool := (Signal.map (BitVec.extractLsb' 37 1 ·) sdO === (Signal.pure 1#1 : Signal defaultDomain (BitVec 1)))
-    let sdDone : Signal defaultDomain Bool := (Signal.map (BitVec.extractLsb' 0 1 ·) sdO === (Signal.pure 1#1 : Signal defaultDomain (BitVec 1)))
-    let sdData : Signal defaultDomain (BitVec 32) := Signal.map (BitVec.extractLsb' 1 32 ·) sdO
-    -- sequencer (weight port + KV port)
-    let seqN := layerSeqKV cfg startTok tokIn selfFeed seqReset bAck bWValid bWData dbgFault kAck (sdValid &&& kOwns) sdData sdWReady
-    -- weight binding: sees no request / no stream while the KV port owns the controller
-    let bnN := weightBind (sqValid &&& (~~~kOwns)) sqBase sqLen sqHdr sqHasHdr sqWReady (sdReqReady &&& (~~~kOwns)) (sdValid &&& (~~~kOwns)) sdData
-    let kpN := kvPort kReqV kAddr kLen sqValid bIdle sdReqReady sdDone
-    -- controller request: the KV port's while it drives, else the weight binding's
-    let rqV : Signal defaultDomain Bool := Signal.mux kDrive kReqV bReqV
-    let rqW : Signal defaultDomain Bool := Signal.mux kDrive kReqW (Signal.pure false)
-    let rqA : Signal defaultDomain (BitVec 21) := Signal.mux kDrive (Signal.map (BitVec.extractLsb' 0 21 ·) kAddr) bAddr
-    let rqL : Signal defaultDomain (BitVec 22) := Signal.mux kDrive (Signal.map (BitVec.extractLsb' 0 22 ·) kLen) bLen
-    let rqS : Signal defaultDomain Bool := Signal.mux kOwns kRRdy bSReady
-    let sdN := sdramTop p (kk 3 cACT) (Signal.mux ldSel ldReqV rqV) (Signal.mux ldSel ldWrite rqW) (Signal.mux ldSel ldAddr rqA)
-      (Signal.mux ldSel ldLen rqL) (Signal.mux ldSel ldWValid kWV) (Signal.mux ldSel ldWData kWD) (Signal.mux ldSel ldSReady rqS) dqIn (kk 1 0)
-    bundle2 seqN (bundle2 sdN (bundle2 bnN kpN))
-  bundle2 (Signal.fst (Signal.fst lp)) (bundle2 (Signal.snd (Signal.snd (Signal.snd lp))) (bundle2 (Signal.fst (Signal.snd (Signal.snd lp))) (bundle2 (Signal.fst (Signal.snd lp)) (Signal.snd (Signal.fst lp)))))
+    : GenPins defaultDomain :=
+  let u := genTopCore cfg p
+    (HostCmd.mk (startTok := startTok) (tokIn := tokIn) (selfFeed := selfFeed) (seqReset := seqReset) (dbgFault := dbgFault))
+    (LoaderReq.mk (sel := ldSel) (reqValid := ldReqV) (write := ldWrite) (addr := ldAddr) (len := ldLen) (wValid := ldWValid)
+      (wData := ldWData) (sReady := ldSReady))
+    dqIn
+  { seq := seqPins (Signal.fst u), sdram := sdramPins (Signal.fst (Signal.snd u)),
+    bind := weightBindPins (Signal.fst (Signal.snd (Signal.snd u))), kvArb := kvArbPins (Signal.snd (Signal.snd (Signal.snd u))) }
 
 /-- The generation top without a loader (the loader inputs tied off): the simulation tests' top. -/
 def genTop (cfg : SeqCfg) (p : SdramParams)
     (startTok : Signal defaultDomain Bool) (tokIn : Signal defaultDomain (BitVec 16)) (selfFeed : Signal defaultDomain Bool)
     (seqReset : Signal defaultDomain Bool) (dbgFault : Signal defaultDomain (BitVec 3)) (dqIn : Signal defaultDomain (BitVec 32))
-    : Signal defaultDomain (BitVec 87 × (BitVec 5 × (BitVec 82 × (BitVec 88 × SeqOutT)))) :=
+    : GenPins defaultDomain :=
   genTopL cfg p startTok tokIn selfFeed seqReset dbgFault dqIn (Signal.pure false) (Signal.pure false) (Signal.pure false)
     (Signal.pure 0#21) (Signal.pure 0#22) (Signal.pure false) (Signal.pure 0#32) (Signal.pure false)
 
