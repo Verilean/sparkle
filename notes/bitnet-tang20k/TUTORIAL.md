@@ -80,10 +80,15 @@ Exact commands, netlist hashes and expected outputs: `integration.md` sections 5
 
 - [pnr] 81 % of logic slots (LUT4 + ALU 16,873 / 20,736), BSRAM 46/46, MULT18X18 47/48, Fmax 51.24 MHz after routing at the
   40.5 MHz target (a tool estimate).
-- The pinned nextpnr 0.9 cannot place the board top (its legaliser stalls above roughly 73–75 % of the slots); 0.11.1 placed
-  it with seed 1 of 6 (`integration.md` 4.5–4.7). Adopting 0.11.1 is a toolchain change pending the user's decision.
+- The pinned nextpnr 0.9 cannot place the board top (its legaliser stalls above roughly 73–75 % of the slots); 0.11.1 places
+  it, but only for some seeds: **seeds 1, 8, 10 of 1–12 place and route** (Fmax 51.24 / 54.51 / 55.64 MHz [pnr]); the other
+  nine fail with "Unable to find legal placement", and two nextpnr option variants on seeds 2–7 did not help (0 of 12).
+  Adopting 0.11.1 is a toolchain change pending the user's decision.
+- The second tool set is locked: `fpga/tangNano20k/nix-pnr011/flake.lock` (nixpkgs-new = nixos-unstable `23bf3288d87f`,
+  nextpnr 0.11.1, apycula 0.35, yosys 0.55). From the sources of design head `dad8418e1`, seed 1, it reproduces the
+  recorded bitstream sha256 exactly. Use `nix develop path:fpga/tangNano20k/nix-pnr011 -c scripts/bitnet/pnr_top.sh GEN OUT 40.5 1`.
 - Bitstream `bitnet_top.fs`, 7,261,470 bytes, sha256 `3576286a4983fe06cfc2504b1223e3c7314adf95db4d51cfa34be399e21e7a8f`
-  (reproduced twice). It is not committed; rebuild with `scripts/bitnet/pnr_top.sh` (`integration.md` section 7).
+  (seed 1; reproduced three times, also with the locked tool set). It is not committed; rebuild with `scripts/bitnet/pnr_top.sh` (`integration.md` section 7).
 - Not done: gate-level simulation of the netlist, timing of the SDRAM / UART pins.
 
 ## 6. On the Mac (prepared, not yet run on a board)
