@@ -33,22 +33,22 @@ def eng16 (start : Signal D Bool) (wValid : Signal D Bool) (wData : Signal D (Bi
     (actData : Signal D (BitVec 128)) (aIn : Signal D (BitVec 20)) (mIn : Signal D (BitVec 16))
     (kIn : Signal D (BitVec 6)) (nM1 : Signal D (BitVec 16)) (kwM1 : Signal D (BitVec 16))
     (totalW : Signal D (BitVec 24)) (hiB : Signal D (BitVec 32)) :=
-  tiledLinear 16 start wValid wData actData aIn mIn kIn nM1 kwM1 totalW hiB
+  linPins (tiledLinear 16 start wValid wData actData aIn mIn kIn nM1 kwM1 totalW hiB)
 def eng8 (start : Signal D Bool) (wValid : Signal D Bool) (wData : Signal D (BitVec 32))
     (actData : Signal D (BitVec 64)) (aIn : Signal D (BitVec 20)) (mIn : Signal D (BitVec 16))
     (kIn : Signal D (BitVec 6)) (nM1 : Signal D (BitVec 16)) (kwM1 : Signal D (BitVec 16))
     (totalW : Signal D (BitVec 24)) (hiB : Signal D (BitVec 32)) :=
-  tiledLinear 8 start wValid wData actData aIn mIn kIn nM1 kwM1 totalW hiB
+  linPins (tiledLinear 8 start wValid wData actData aIn mIn kIn nM1 kwM1 totalW hiB)
 def eng4 (start : Signal D Bool) (wValid : Signal D Bool) (wData : Signal D (BitVec 32))
     (actData : Signal D (BitVec 32)) (aIn : Signal D (BitVec 20)) (mIn : Signal D (BitVec 16))
     (kIn : Signal D (BitVec 6)) (nM1 : Signal D (BitVec 16)) (kwM1 : Signal D (BitVec 16))
     (totalW : Signal D (BitVec 24)) (hiB : Signal D (BitVec 32)) :=
-  tiledLinear 4 start wValid wData actData aIn mIn kIn nM1 kwM1 totalW hiB
+  linPins (tiledLinear 4 start wValid wData actData aIn mIn kIn nM1 kwM1 totalW hiB)
 def eng1 (start : Signal D Bool) (wValid : Signal D Bool) (wData : Signal D (BitVec 32))
     (actData : Signal D (BitVec 8)) (aIn : Signal D (BitVec 20)) (mIn : Signal D (BitVec 16))
     (kIn : Signal D (BitVec 6)) (nM1 : Signal D (BitVec 16)) (kwM1 : Signal D (BitVec 16))
     (totalW : Signal D (BitVec 24)) (hiB : Signal D (BitVec 32)) :=
-  tiledLinear 1 start wValid wData actData aIn mIn kIn nM1 kwM1 totalW hiB
+  linPins (tiledLinear 1 start wValid wData actData aIn mIn kIn nM1 kwM1 totalW hiB)
 
 -- Verilog synthesis check (fails the build if the engine stops being synthesizable)
 #synthesizeVerilog eng16
@@ -58,8 +58,21 @@ def eng1 (start : Signal D Bool) (wValid : Signal D Bool) (wData : Signal D (Bit
 #sim eng4
 #sim eng1
 
-/-- One engine step (inputs as Nat), returns the packed 99-bit output
-    [98]=wReady [97:82]=actAddr [81]=outValid [80:49]=outData [48:33]=outRow [32]=busy [31:0]=cycles. -/
+/-- The engine's output ports of one cycle, by name (a macro: every simulated engine has its own `SimOutput` type with the same port names). -/
+structure LinObs where
+  wReady : Bool
+  actAddr : Nat
+  outValid : Bool
+  outData : Nat
+  outRow : Nat
+  busy : Bool
+  cycles : Nat
+
+macro "linObs! " o:term:max : term =>
+  `(({ wReady := ($o).wReady == 1#1, actAddr := ($o).actAddr.toNat, outValid := ($o).outValid == 1#1, outData := ($o).outData.toNat,
+       outRow := ($o).outRow.toNat, busy := ($o).busy == 1#1, cycles := ($o).cycles.toNat } : LinObs))
+
+/-- One engine step (inputs as Nat), returns the output ports by name. -/
 structure Cfg where
   a : Nat
   m : Nat
@@ -69,7 +82,7 @@ structure Cfg where
   total : Nat
   hi : Nat
 
-abbrev StepFn := Bool → Bool → Nat → Nat → Cfg → IO (BitVec 99)
+abbrev StepFn := Bool → Bool → Nat → Nat → Cfg → IO LinObs
 
 def mkStep16 : IO StepFn := do
   let sim ← eng16.Sim.load
@@ -82,7 +95,7 @@ def mkStep16 : IO StepFn := do
         _gen_totalW := BitVec.ofNat 24 c.total, _gen_hiB := BitVec.ofNat 32 c.hi }
     Sparkle.Core.Sim.Sim.step sim inp
     let o ← Sparkle.Core.Sim.Sim.read sim
-    pure (BitVec.ofNat 99 o.out.toNat)
+    pure (linObs! o)
 def mkStep8 : IO StepFn := do
   let sim ← eng8.Sim.load
   pure fun st wv wd act c => do
@@ -94,7 +107,7 @@ def mkStep8 : IO StepFn := do
         _gen_totalW := BitVec.ofNat 24 c.total, _gen_hiB := BitVec.ofNat 32 c.hi }
     Sparkle.Core.Sim.Sim.step sim inp
     let o ← Sparkle.Core.Sim.Sim.read sim
-    pure (BitVec.ofNat 99 o.out.toNat)
+    pure (linObs! o)
 def mkStep4 : IO StepFn := do
   let sim ← eng4.Sim.load
   pure fun st wv wd act c => do
@@ -106,7 +119,7 @@ def mkStep4 : IO StepFn := do
         _gen_totalW := BitVec.ofNat 24 c.total, _gen_hiB := BitVec.ofNat 32 c.hi }
     Sparkle.Core.Sim.Sim.step sim inp
     let o ← Sparkle.Core.Sim.Sim.read sim
-    pure (BitVec.ofNat 99 o.out.toNat)
+    pure (linObs! o)
 def mkStep1 : IO StepFn := do
   let sim ← eng1.Sim.load
   pure fun st wv wd act c => do
@@ -118,7 +131,7 @@ def mkStep1 : IO StepFn := do
         _gen_totalW := BitVec.ofNat 24 c.total, _gen_hiB := BitVec.ofNat 32 c.hi }
     Sparkle.Core.Sim.Sim.step sim inp
     let o ← Sparkle.Core.Sim.Sim.read sim
-    pure (BitVec.ofNat 99 o.out.toNat)
+    pure (linObs! o)
 
 def mkStep (L : Nat) : IO StepFn :=
   match L with
@@ -224,7 +237,7 @@ def runLayer (step : StepFn) (L : Nat) (l : Layer) (words : Array Nat) (kUsed ou
                      total := l.N * (l.K/16), hi := 2^(outW-1) - 1 }
   let startT := 2
   let mut wptr := 0
-  let mut r1 : BitVec 99 := 0#99      -- read after step j-1  (outputs of cycle j-1)
+  let mut r1 : LinObs := { wReady := false, actAddr := 0, outValid := false, outData := 0, outRow := 0, busy := false, cycles := 0 }      -- read after step j-1  (outputs of cycle j-1)
   let mut outs : Array (Nat × Int) := #[]
   let mut cyc := 0
   let mut lastT := 0
@@ -236,7 +249,7 @@ def runLayer (step : StepFn) (L : Nat) (l : Layer) (words : Array Nat) (kUsed ou
     let wv := mem t && wptr < words.size
     let wd := if wptr < words.size then words[wptr]! else 0
     -- BSRAM model: data of the address presented one cycle earlier
-    let addr := (r1.extractLsb' 82 16).toNat
+    let addr := r1.actAddr
     let act := Id.run do
       let mut v := 0
       for i in [0:L] do
@@ -246,13 +259,13 @@ def runLayer (step : StepFn) (L : Nat) (l : Layer) (words : Array Nat) (kUsed ou
     let o ← step (t == startT) wv wd act cfg
     -- `read` after a step shows the outputs of that very cycle (registers before the edge);
     -- wReady depends on registers only, so the handshake is evaluated on it
-    if wv && (o.extractLsb' 98 1) == 1#1 then wptr := wptr + 1
-    if (o.extractLsb' 81 1) == 1#1 then
-      outs := outs.push ((o.extractLsb' 33 16).toNat, s32 (o.extractLsb' 49 32).toNat)
+    if wv && o.wReady then wptr := wptr + 1
+    if o.outValid then
+      outs := outs.push (o.outRow, s32 o.outData)
       lastT := t
-    let busy := (o.extractLsb' 32 1) == 1#1
+    let busy := o.busy
     if busy then everBusy := true
-    cyc := (o.extractLsb' 0 32).toNat
+    cyc := o.cycles
     r1 := o
     t := t + 1
     if everBusy && !busy then

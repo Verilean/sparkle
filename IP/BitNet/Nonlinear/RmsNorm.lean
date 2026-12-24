@@ -21,20 +21,31 @@ import Sparkle.Core.Signal
 import Sparkle.Core.Domain
 import IP.BitNet.SignalHelpers
 import IP.BitNet.Nonlinear.Common
+import Sparkle.Core.StateMacro
+import Sparkle.Core.CircuitMonad
 import IP.BitNet.Nonlinear.Units
 
 namespace Sparkle.IP.BitNet.Nonlinear
 
 open Sparkle.Core.Signal
 open Sparkle.Core.Domain
+open Sparkle.Core.StateMacro
 open Sparkle.IP.BitNet.SignalHelpers
 
 variable {dom : DomainConfig}
 
+/- What `rmsNormUnit` drives: `ready` (accepts input), `wAddr` = index of the weight word `wq` it wants, the normalised stream (`outValid`, `outY`, `outLast`). -/
+declare_signal_state RmsOut
+  | ready : Bool := false
+  | wAddr : BitVec 11 := 0#11
+  | outValid : Bool := false
+  | outY : BitVec 18 := 0#18
+  | outLast : Bool := false
+
 def rmsNormUnit (inW ssW : Nat)
     (inV : Signal dom Bool) (x : Signal dom (BitVec inW)) (inLast : Signal dom Bool)
     (eps : Signal dom (BitVec 24)) (wq : Signal dom (BitVec 19)) (idxOff shDelta : Nat := 0)
-    : Signal dom (Bool × (BitVec 11 × (Bool × (BitVec 18 × Bool)))) :=
+    : Signal dom RmsOut :=
   let st := Signal.loop (dom := dom)
     (α := BitVec 2 × (BitVec 11 × (BitVec 11 × (BitVec ssW × (BitVec 13 × (BitVec 5 × (BitVec 11 × (Bool × (Bool × (BitVec 40 × (Bool × (Bool × (BitVec 19 × (BitVec 18 × (Bool × (Bool × (BitVec 19 × (Bool × (BitVec 18 × Bool)))))))))))))))))))
     fun self =>
@@ -94,9 +105,9 @@ def rmsNormUnit (inW ssW : Nat)
     let nLast' : Signal dom (BitVec 11) := Signal.mux lastAcc cnt nLast
     -- rsqrt
     let rs := rsqrtUnit lastAcc (zx 48 ssTot) idxOff shDelta
-    let rv : Signal dom Bool := Signal.fst rs
-    let re : Signal dom (BitVec 6) := Signal.fst (Signal.snd rs)
-    let rrv : Signal dom (BitVec 13) := Signal.snd (Signal.snd rs)
+    let rv : Signal dom Bool := NormInterpOut.valid rs
+    let re : Signal dom (BitVec 6) := NormInterpOut.n rs
+    let rrv : Signal dom (BitVec 13) := NormInterpOut.r rs
     let rr' : Signal dom (BitVec 13) := Signal.mux rv rrv rr
     let e2n : Signal dom (BitVec 5) := Signal.map (BitVec.extractLsb' 1 5 ·) re
     let e2' : Signal dom (BitVec 5) := Signal.mux rv e2n e2
@@ -180,6 +191,19 @@ def rmsNormUnit (inW ssW : Nat)
   let _rest18 := Signal.snd _rest17
   let ol := _rest18
   let ph0 : Signal dom Bool := ph === (Signal.pure 0#2 : Signal dom (BitVec 2))
-  bundle2 ph0 (bundle2 eIdx (bundle2 ov (bundle2 oy ol)))
+  RmsOut.mk (ready := ph0) (wAddr := eIdx) (outValid := ov) (outY := oy) (outLast := ol)
+
+/-- `RmsOut` as module ports. -/
+structure RmsPins (dom : DomainConfig) where
+  ready : Signal dom Bool
+  wAddr : Signal dom (BitVec 11)
+  outValid : Signal dom Bool
+  outY : Signal dom (BitVec 18)
+  outLast : Signal dom Bool
+
+instance {dom : DomainConfig} : Sparkle.Core.HasDomain (RmsPins dom) dom := ⟨⟩
+
+def rmsPins {dom : DomainConfig} (o : Signal dom RmsOut) : RmsPins dom :=
+  { ready := RmsOut.ready o, wAddr := RmsOut.wAddr o, outValid := RmsOut.outValid o, outY := RmsOut.outY o, outLast := RmsOut.outLast o }
 
 end Sparkle.IP.BitNet.Nonlinear

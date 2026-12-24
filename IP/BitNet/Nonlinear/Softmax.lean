@@ -21,21 +21,34 @@ import Sparkle.Core.Signal
 import Sparkle.Core.Domain
 import IP.BitNet.SignalHelpers
 import IP.BitNet.Nonlinear.Common
+import Sparkle.Core.StateMacro
+import Sparkle.Core.CircuitMonad
 import IP.BitNet.Nonlinear.Units
 
 namespace Sparkle.IP.BitNet.Nonlinear
 
 open Sparkle.Core.Signal
 open Sparkle.Core.Domain
+open Sparkle.Core.StateMacro
 open Sparkle.IP.BitNet.SignalHelpers
 
 variable {dom : DomainConfig}
+
+/- What `softmaxPVUnit` drives: `ready` (accepts input), `kvT` / `kvD` = the V-cache position / dimension it reads next (`vq` / `va` are the data for them),
+the normalised result stream (`outValid`, `outY`, `outLast`). -/
+declare_signal_state SmOut
+  | ready : Bool := false
+  | kvT : BitVec 8 := 0#8
+  | kvD : BitVec 6 := 0#6
+  | outValid : Bool := false
+  | outY : BitVec 16 := 0#16
+  | outLast : Bool := false
 
 def softmaxPVUnit
     (inV : Signal dom Bool) (score : Signal dom (BitVec 15)) (inLast : Signal dom Bool)
     (nD1 : Signal dom (BitVec 6))
     (vq : Signal dom (BitVec 8)) (va : Signal dom (BitVec 15)) (idxOff shDelta : Nat := 0)
-    : Signal dom (Bool × (BitVec 8 × (BitVec 6 × (Bool × (BitVec 16 × Bool))))) :=
+    : Signal dom SmOut :=
   let st := Signal.loop (dom := dom)
     (α := BitVec 3 × (BitVec 8 × (BitVec 8 × (BitVec 15 × (BitVec 8 × (Bool × (BitVec 8 × (BitVec 22 × (BitVec 13 × (BitVec 6 × (BitVec 8 × (BitVec 6 × (Bool × (Bool × (Bool × (Bool × (BitVec 16 × (BitVec 8 × (Bool × (Bool × (Bool × (Bool × (BitVec 30 × (Bool × (Bool × (BitVec 32 × (Bool × (Bool × (Bool × (BitVec 16 × Bool))))))))))))))))))))))))))))))
     fun self =>
@@ -124,8 +137,8 @@ def softmaxPVUnit
     let d16 : Signal dom (BitVec 16) := sx 16 mx - sx 16 memS
     let d15 : Signal dom (BitVec 15) := Signal.map (BitVec.extractLsb' 0 15 ·) d16
     let ex := expUnit x1v d15 idxOff shDelta
-    let ev : Signal dom Bool := Signal.fst ex
-    let e : Signal dom (BitVec 14) := Signal.snd ex
+    let ev : Signal dom Bool := ExpOut.valid ex
+    let e : Signal dom (BitVec 14) := ExpOut.e ex
     let lastE : Signal dom Bool := ev &&& (wcnt === tLast)
     let wcnt' : Signal dom (BitVec 8) :=
       Signal.mux ev (Signal.mux lastE (Signal.pure 0#8 : Signal dom (BitVec 8)) (wcnt + (Signal.pure 1#8 : Signal dom (BitVec 8)))) wcnt
@@ -135,9 +148,9 @@ def softmaxPVUnit
     let memE : Signal dom (BitVec 14) := Signal.memory (addrWidth := 8) (dataWidth := 14) wcnt e ev pt
     -- reciprocal of Z
     let rc := recipUnit lastE zNext
-    let cv : Signal dom Bool := Signal.fst rc
-    let rnv : Signal dom (BitVec 6) := Signal.fst (Signal.snd rc)
-    let rrv : Signal dom (BitVec 13) := Signal.snd (Signal.snd rc)
+    let cv : Signal dom Bool := NormInterpOut.valid rc
+    let rnv : Signal dom (BitVec 6) := NormInterpOut.n rc
+    let rrv : Signal dom (BitVec 13) := NormInterpOut.r rc
     let rcp' : Signal dom (BitVec 13) := Signal.mux cv rrv rcp
     let rn' : Signal dom (BitVec 6) := Signal.mux cv rnv rn
     -- pv pass issue
@@ -253,6 +266,20 @@ def softmaxPVUnit
   let _rest29 := Signal.snd _rest28
   let ol := _rest29
   let ph0 : Signal dom Bool := ph === (Signal.pure 0#3 : Signal dom (BitVec 3))
-  bundle2 ph0 (bundle2 pt (bundle2 pd (bundle2 ov (bundle2 oy ol))))
+  SmOut.mk (ready := ph0) (kvT := pt) (kvD := pd) (outValid := ov) (outY := oy) (outLast := ol)
+
+/-- `SmOut` as module ports. -/
+structure SmPins (dom : DomainConfig) where
+  ready : Signal dom Bool
+  kvT : Signal dom (BitVec 8)
+  kvD : Signal dom (BitVec 6)
+  outValid : Signal dom Bool
+  outY : Signal dom (BitVec 16)
+  outLast : Signal dom Bool
+
+instance {dom : DomainConfig} : Sparkle.Core.HasDomain (SmPins dom) dom := ⟨⟩
+
+def smPins {dom : DomainConfig} (o : Signal dom SmOut) : SmPins dom :=
+  { ready := SmOut.ready o, kvT := SmOut.kvT o, kvD := SmOut.kvD o, outValid := SmOut.outValid o, outY := SmOut.outY o, outLast := SmOut.outLast o }
 
 end Sparkle.IP.BitNet.Nonlinear

@@ -6,6 +6,8 @@
 
 import Sparkle.Core.Signal
 import Sparkle.Core.Domain
+import Sparkle.Core.StateMacro
+import Sparkle.Core.CircuitMonad
 import IP.BitNet.SignalHelpers
 import IP.BitNet.Nonlinear.Common
 import IP.BitNet.Nonlinear.Tables
@@ -14,9 +16,32 @@ namespace Sparkle.IP.BitNet.Nonlinear
 
 open Sparkle.Core.Signal
 open Sparkle.Core.Domain
+open Sparkle.Core.StateMacro
 open Sparkle.IP.BitNet.SignalHelpers
 
 variable {dom : DomainConfig}
+
+/- Outputs of the nonlinear units, by name (`valid` = the output registers hold a result). -/
+/- `normInterp` / `recipUnit` / `rsqrtUnit`: `n` = exponent (recip: n 0..21; rsqrt: e = n &&& ~1, even), `r` = 13-bit table interpolation. -/
+declare_signal_state NormInterpOut
+  | valid : Bool := false
+  | n : BitVec 6 := 0#6
+  | r : BitVec 13 := 0#13
+
+declare_signal_state ExpOut
+  | valid : Bool := false
+  | e : BitVec 14 := 0#14
+
+declare_signal_state ReluOut
+  | valid : Bool := false
+  | y : BitVec 19 := 0#19
+
+/- RoPE pair rotation result: the rotated pair `o1` / `o2` (15 bit signed). -/
+declare_signal_state RopeOut
+  | valid : Bool := false
+  | o1 : BitVec 15 := 0#15
+  | o2 : BitVec 15 := 0#15
+
 
 /-- Normalise + interpolate core shared by `recip` (nmask 63) and `rsqrt` (nmask 62).
 
@@ -26,7 +51,7 @@ variable {dom : DomainConfig}
     Two register stages: (ne, i, low, fb) then (r).  Outputs `ne` (6 bit) and `r` (13 bit). -/
 def normInterp (W : Nat) (nmask : Nat) (tab : List Nat) (idxOff shDelta : Nat)
     (inV : Signal dom Bool) (x : Signal dom (BitVec W))
-    : Signal dom (Bool × (BitVec 6 × BitVec 13)) :=
+    : Signal dom NormInterpOut :=
   let n : Signal dom (BitVec 6) := hiBit 6 W x
   let ne : Signal dom (BitVec 6) := n &&& (c6 nmask : Signal dom (BitVec 6))
   let ne64 : Signal dom (BitVec 64) := zx 64 ne
@@ -58,18 +83,18 @@ def normInterp (W : Nat) (nmask : Nat) (tab : List Nat) (idxOff shDelta : Nat)
   let sub : Signal dom (BitVec 64) := rshr64 prod (fb1 + (c64 shDelta : Signal dom (BitVec 64)))
   let r : Signal dom (BitVec 64) := t064 - sub
   let r13 : Signal dom (BitVec 13) := Signal.map (BitVec.extractLsb' 0 13 ·) r
-  bundle2 (Signal.register false v1) (bundle2 (Signal.register 0#6 ne1) (Signal.register 0#13 r13))
+  NormInterpOut.mk (valid := Signal.register false v1) (n := Signal.register 0#6 ne1) (r := Signal.register 0#13 r13)
 
 /-- Reciprocal unit: input a (22 bit unsigned, 1 <= a < 2^22); output (valid, n, r) with
     1/a ~ r * 2^-(12+n), r 13 bit (<= 4096), n 6 bit (0..21).  Latency 2 cycles (input -> output valid). -/
 def recipUnit (inV : Signal dom Bool) (a : Signal dom (BitVec 22)) (idxOff shDelta : Nat := 0)
-    : Signal dom (Bool × (BitVec 6 × BitVec 13)) :=
+    : Signal dom NormInterpOut :=
   normInterp 22 63 Tables.recipL.toList idxOff shDelta inV a
 
 /-- rsqrt unit: input ss (48 bit unsigned, 1 <= ss < 2^48); output (valid, e, r) with e = n & ~1 (6 bit, even, <= 46):
     1/sqrt(ss) ~ r * 2^-(12 + e/2), r 13 bit (<= 4096).  Latency 2 cycles. -/
 def rsqrtUnit (inV : Signal dom Bool) (ss : Signal dom (BitVec 48)) (idxOff shDelta : Nat := 0)
-    : Signal dom (Bool × (BitVec 6 × BitVec 13)) :=
+    : Signal dom NormInterpOut :=
   normInterp 48 62 Tables.rsqrtL.toList idxOff shDelta inV ss
 
 /-- exp unit: input d = max - score (15 bit unsigned, 0 <= d < 2^15); output (valid, e), e 14 bit (<= 2^12):
@@ -77,7 +102,7 @@ def rsqrtUnit (inV : Signal dom Bool) (ss : Signal dom (BitVec 48)) (idxOff shDe
     e0 = t0 - rshr((t0 - t1) * low, 19) with t0 = expL[idx], t1 = expL[idx+1], e = 0 if n > 13 else rshr(e0, n).
     Two register stages: latency 2. -/
 def expUnit (inV : Signal dom Bool) (d : Signal dom (BitVec 15)) (idxOff shDelta : Nat := 0)
-    : Signal dom (Bool × BitVec 14) :=
+    : Signal dom ExpOut :=
   let d64 : Signal dom (BitVec 64) := zx 64 d
   let x2 : Signal dom (BitVec 64) := d64 * (c64 Tables.l2e : Signal dom (BitVec 64))
   let nn : Signal dom (BitVec 64) := x2 >>> (c64 23 : Signal dom (BitVec 64))
@@ -99,12 +124,12 @@ def expUnit (inV : Signal dom Bool) (d : Signal dom (BitVec 15)) (idxOff shDelta
   let e : Signal dom (BitVec 64) :=
     Signal.mux big (c64 0 : Signal dom (BitVec 64)) (rshr64 e0 nn1)
   let e14 : Signal dom (BitVec 14) := Signal.map (BitVec.extractLsb' 0 14 ·) e
-  bundle2 (Signal.register false v1) (Signal.register 0#14 e14)
+  ExpOut.mk (valid := Signal.register false v1) (e := Signal.register 0#14 e14)
 
 /-- Squared ReLU: input u (17 bit signed); output (valid, u2), u2 19 bit signed = clamp19(rshr(max(u,0)^2, 12)).
     One register stage: latency 1. -/
 def reluSqUnit (inV : Signal dom Bool) (u : Signal dom (BitVec 17)) (shDelta : Nat := 0)
-    : Signal dom (Bool × BitVec 19) :=
+    : Signal dom ReluOut :=
   let u64 : Signal dom (BitVec 64) := sx 64 u
   let neg : Signal dom Bool := Signal.slt u64 (c64 0 : Signal dom (BitVec 64))
   let up : Signal dom (BitVec 64) := Signal.mux neg (c64 0 : Signal dom (BitVec 64)) u64
@@ -112,7 +137,7 @@ def reluSqUnit (inV : Signal dom Bool) (u : Signal dom (BitVec 17)) (shDelta : N
   let r : Signal dom (BitVec 64) := rshr64 sq (c64 (12 + shDelta) : Signal dom (BitVec 64))
   let c : Signal dom (BitVec 64) := clamp64 19 r
   let c19 : Signal dom (BitVec 19) := Signal.map (BitVec.extractLsb' 0 19 ·) c
-  bundle2 (Signal.register false inV) (Signal.register 0#19 c19)
+  ReluOut.mk (valid := Signal.register false inV) (y := Signal.register 0#19 c19)
 
 /-- RoPE cos from the internal ROM (mux tree), registered: value of ROM[t*20 + j] one cycle later. -/
 def ropeRomCos (t : Signal dom (BitVec 8)) (j : Signal dom (BitVec 5)) : Signal dom (BitVec 14) :=
@@ -132,7 +157,7 @@ def ropeRomSin (t : Signal dom (BitVec 8)) (j : Signal dom (BitVec 5)) : Signal 
     Two register stages from `inV` / `a1` / `a2`: latency 2.  Shared by `ropeUnit` (internal ROM) and the sequencer's RAM-row mode. -/
 def ropeCore (inV : Signal dom Bool) (a1 : Signal dom (BitVec 15)) (a2 : Signal dom (BitVec 15))
     (co1 sn1 : Signal dom (BitVec 14)) (shDelta : Nat := 0)
-    : Signal dom (Bool × (BitVec 15 × BitVec 15)) :=
+    : Signal dom RopeOut :=
   let v1 := Signal.register false inV
   let a11 := Signal.register 0#15 a1
   let a21 := Signal.register 0#15 a2
@@ -142,16 +167,15 @@ def ropeCore (inV : Signal dom Bool) (a1 : Signal dom (BitVec 15)) (a2 : Signal 
   let x2 : Signal dom (BitVec 64) := sx 64 a21
   let o1 : Signal dom (BitVec 64) := clamp64 15 (rshr64 (x1 * c64s - x2 * s64s) (c64 (12 + shDelta) : Signal dom (BitVec 64)))
   let o2 : Signal dom (BitVec 64) := clamp64 15 (rshr64 (x2 * c64s + x1 * s64s) (c64 (12 + shDelta) : Signal dom (BitVec 64)))
-  bundle2 (Signal.register false v1)
-    (bundle2 (Signal.register 0#15 (Signal.map (BitVec.extractLsb' 0 15 ·) o1))
-             (Signal.register 0#15 (Signal.map (BitVec.extractLsb' 0 15 ·) o2)))
+  RopeOut.mk (valid := Signal.register false v1) (o1 := Signal.register 0#15 (Signal.map (BitVec.extractLsb' 0 15 ·) o1))
+    (o2 := Signal.register 0#15 (Signal.map (BitVec.extractLsb' 0 15 ·) o2))
 
 /-- RoPE pair rotation.  Inputs: position t (8 bit, < 256), pair index j (5 bit, < 20), a1 = a[j], a2 = a[j+20] (15 bit signed).
     cos/sin = ROM[t*20 + j] (14 bit signed, CB = 12).  Outputs (valid, o1, o2), 15 bit signed:
     o1 = clamp15(rshr(a1*cos - a2*sin, 12)), o2 = clamp15(rshr(a2*cos + a1*sin, 12)).  Two register stages: latency 2. -/
 def ropeUnit (inV : Signal dom Bool) (t : Signal dom (BitVec 8)) (j : Signal dom (BitVec 5))
     (a1 : Signal dom (BitVec 15)) (a2 : Signal dom (BitVec 15)) (idxOff shDelta : Nat := 0)
-    : Signal dom (Bool × (BitVec 15 × BitVec 15)) :=
+    : Signal dom RopeOut :=
   let t16 : Signal dom (BitVec 16) := zx 16 t
   let addr : Signal dom (BitVec 16) := t16 * (Signal.pure 20#16 : Signal dom (BitVec 16)) + zx 16 j + (Signal.pure (BitVec.ofNat 16 idxOff) : Signal dom (BitVec 16))
   let cosF : Nat → Nat := fun i => (Tables.cosPack >>> (Tables.ropeBits * i)) % (2 ^ Tables.ropeBits)
@@ -169,8 +193,49 @@ def ropeUnit (inV : Signal dom Bool) (t : Signal dom (BitVec 8)) (j : Signal dom
   let x2 : Signal dom (BitVec 64) := sx 64 a21
   let o1 : Signal dom (BitVec 64) := clamp64 15 (rshr64 (x1 * c64s - x2 * s64s) (c64 (12 + shDelta) : Signal dom (BitVec 64)))
   let o2 : Signal dom (BitVec 64) := clamp64 15 (rshr64 (x2 * c64s + x1 * s64s) (c64 (12 + shDelta) : Signal dom (BitVec 64)))
-  bundle2 (Signal.register false v1)
-    (bundle2 (Signal.register 0#15 (Signal.map (BitVec.extractLsb' 0 15 ·) o1))
-             (Signal.register 0#15 (Signal.map (BitVec.extractLsb' 0 15 ·) o2)))
+  RopeOut.mk (valid := Signal.register false v1) (o1 := Signal.register 0#15 (Signal.map (BitVec.extractLsb' 0 15 ·) o1))
+    (o2 := Signal.register 0#15 (Signal.map (BitVec.extractLsb' 0 15 ·) o2))
+
+/-- `NormInterpOut` as module ports. -/
+structure NormInterpPins (dom : DomainConfig) where
+  valid : Signal dom Bool
+  n : Signal dom (BitVec 6)
+  r : Signal dom (BitVec 13)
+
+instance {dom : DomainConfig} : Sparkle.Core.HasDomain (NormInterpPins dom) dom := ⟨⟩
+
+def normInterpPins {dom : DomainConfig} (o : Signal dom NormInterpOut) : NormInterpPins dom :=
+  { valid := NormInterpOut.valid o, n := NormInterpOut.n o, r := NormInterpOut.r o }
+
+/-- `ExpOut` as module ports. -/
+structure ExpPins (dom : DomainConfig) where
+  valid : Signal dom Bool
+  e : Signal dom (BitVec 14)
+
+instance {dom : DomainConfig} : Sparkle.Core.HasDomain (ExpPins dom) dom := ⟨⟩
+
+def expPins {dom : DomainConfig} (o : Signal dom ExpOut) : ExpPins dom :=
+  { valid := ExpOut.valid o, e := ExpOut.e o }
+
+/-- `ReluOut` as module ports. -/
+structure ReluPins (dom : DomainConfig) where
+  valid : Signal dom Bool
+  y : Signal dom (BitVec 19)
+
+instance {dom : DomainConfig} : Sparkle.Core.HasDomain (ReluPins dom) dom := ⟨⟩
+
+def reluPins {dom : DomainConfig} (o : Signal dom ReluOut) : ReluPins dom :=
+  { valid := ReluOut.valid o, y := ReluOut.y o }
+
+/-- `RopeOut` as module ports. -/
+structure RopePins (dom : DomainConfig) where
+  valid : Signal dom Bool
+  o1 : Signal dom (BitVec 15)
+  o2 : Signal dom (BitVec 15)
+
+instance {dom : DomainConfig} : Sparkle.Core.HasDomain (RopePins dom) dom := ⟨⟩
+
+def ropePins {dom : DomainConfig} (o : Signal dom RopeOut) : RopePins dom :=
+  { valid := RopeOut.valid o, o1 := RopeOut.o1 o, o2 := RopeOut.o2 o }
 
 end Sparkle.IP.BitNet.Nonlinear

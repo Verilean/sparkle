@@ -46,12 +46,15 @@
 
 import Sparkle.Core.Signal
 import Sparkle.Core.Domain
+import Sparkle.Core.StateMacro
+import Sparkle.Core.CircuitMonad
 import IP.BitNet.SignalHelpers
 
 namespace Sparkle.IP.BitNet.BitLinear
 
 open Sparkle.Core.Signal
 open Sparkle.Core.Domain
+open Sparkle.Core.StateMacro
 open Sparkle.IP.BitNet.SignalHelpers
 
 variable {dom : DomainConfig}
@@ -71,6 +74,17 @@ def tiledLanes (L : Nat) (w : Signal dom (BitVec (2 * L))) (x : Signal dom (BitV
     tiledLane (Signal.map (BitVec.extractLsb' (2 * i) 2 ·) w)
               (Signal.map (BitVec.extractLsb' (8 * i) 8 ·) x)
 
+/- What `tiledLinear` / `headLinear` drive, by name: `wReady` (a weight word is taken this cycle), `actAddr` (activation read address, half rows), the result stream
+(`outValid`, `outData`, `outRow`), `busy` (a layer is running) and `cycles` (since start). -/
+declare_signal_state LinOut
+  | wReady : Bool := false
+  | actAddr : BitVec 16 := 0#16
+  | outValid : Bool := false
+  | outData : BitVec 32 := 0#32
+  | outRow : BitVec 16 := 0#16
+  | busy : Bool := false
+  | cycles : BitVec 32 := 0#32
+
 /-- Tiled ternary linear engine.
 
     * `L` lanes (divides 16) is the only elaboration-time parameter.
@@ -79,8 +93,7 @@ def tiledLanes (L : Nat) (w : Signal dom (BitVec (2 * L))) (x : Signal dom (BitV
       `hiB` = 2^(outW-1)-1 (positive saturation bound; lower bound is -hiB-1),
       `aIn`/`mIn`/`kIn` = absmax, 16-bit mantissa, shift of the layer (fxref `blin`).
 
-    Output bundle (nested pairs, MSB-first as listed):
-      wReady × actAddr × outValid × outData × outRow × busy × cycles -/
+    Output: the named bundle `LinOut` (`wReady actAddr outValid outData outRow busy cycles`). -/
 def tiledLinear (L : Nat)
     (start : Signal dom Bool)
     (wValid : Signal dom Bool) (wData : Signal dom (BitVec 32))
@@ -88,7 +101,7 @@ def tiledLinear (L : Nat)
     (aIn : Signal dom (BitVec 20)) (mIn : Signal dom (BitVec 16)) (kIn : Signal dom (BitVec 6))
     (nM1 : Signal dom (BitVec 16)) (kwM1 : Signal dom (BitVec 16))
     (totalW : Signal dom (BitVec 24)) (hiB : Signal dom (BitVec 32))
-    : Signal dom (Bool × (BitVec 16 × (Bool × (BitVec 32 × (BitVec 16 × (Bool × BitVec 32)))))) :=
+    : Signal dom LinOut :=
   let SUBS : Nat := 16 / L          -- chunks per word
   let lgSubs : Nat := Nat.log2 SUBS
   -- state: run × hv × wreg × wIn × sub × acnt × s2v × s2w × s2first × s2last × acc × d1v × P × d2v × ovalid × odata × orow × cyc
@@ -251,6 +264,21 @@ def tiledLinear (L : Nat)
   let wInS : Signal dom (BitVec 16) := wIn <<< (Signal.pure (BitVec.ofNat 16 lgSubs) : Signal dom (BitVec 16))
   let actAddr : Signal dom (BitVec 16) :=
     wInS + (Signal.map (BitVec.zeroExtend 16 ·) sub : Signal dom (BitVec 16))
-  bundle2 ready (bundle2 actAddr (bundle2 ovalid (bundle2 odata (bundle2 orow (bundle2 run cyc)))))
+  LinOut.mk (wReady := ready) (actAddr := actAddr) (outValid := ovalid) (outData := odata) (outRow := orow) (busy := run) (cycles := cyc)
+
+/-- `LinOut` as module ports (one port per field). -/
+structure LinPins (dom : DomainConfig) where
+  wReady : Signal dom Bool
+  actAddr : Signal dom (BitVec 16)
+  outValid : Signal dom Bool
+  outData : Signal dom (BitVec 32)
+  outRow : Signal dom (BitVec 16)
+  busy : Signal dom Bool
+  cycles : Signal dom (BitVec 32)
+
+instance {dom : DomainConfig} : Sparkle.Core.HasDomain (LinPins dom) dom := ⟨⟩
+
+def linPins {dom : DomainConfig} (o : Signal dom LinOut) : LinPins dom :=
+  { wReady := LinOut.wReady o, actAddr := LinOut.actAddr o, outValid := LinOut.outValid o, outData := LinOut.outData o, outRow := LinOut.outRow o, busy := LinOut.busy o, cycles := LinOut.cycles o }
 
 end Sparkle.IP.BitNet.BitLinear

@@ -31,13 +31,41 @@ namespace Sparkle.Tests.BitNet.NonlinearTest
 
 abbrev D := defaultDomain
 
-/-- One simulation step: inputs as Nat (BitVec-encoded, in parameter order), returns the packed output. -/
-abbrev StepFn := Array Nat → IO Nat
+/-- The output ports of one cycle of a unit, by name (union over the units; a unit fills the fields it has, flags are 0 / 1). -/
+structure NlObs where
+  valid : Nat := 0
+  n : Nat := 0
+  r : Nat := 0
+  e : Nat := 0
+  y : Nat := 0
+  o1 : Nat := 0
+  o2 : Nat := 0
+  ready : Nat := 0
+  wAddr : Nat := 0
+  outValid : Nat := 0
+  outY : Nat := 0
+  outLast : Nat := 0
+  kvT : Nat := 0
+  kvD : Nat := 0
+
+/-- Per unit kind: the named ports of the JIT `SimOutput` as an `NlObs` (macros: every simulated unit has its own `SimOutput` type). -/
+macro "nlNorm! " o:term:max : term => `(({ valid := ($o).valid.toNat, n := ($o).n.toNat, r := ($o).r.toNat } : NlObs))
+macro "nlExp! " o:term:max : term => `(({ valid := ($o).valid.toNat, e := ($o).e.toNat } : NlObs))
+macro "nlRelu! " o:term:max : term => `(({ valid := ($o).valid.toNat, y := ($o).y.toNat } : NlObs))
+macro "nlRope! " o:term:max : term => `(({ valid := ($o).valid.toNat, o1 := ($o).o1.toNat, o2 := ($o).o2.toNat } : NlObs))
+macro "nlRms! " o:term:max : term =>
+  `(({ ready := ($o).ready.toNat, wAddr := ($o).wAddr.toNat, outValid := ($o).outValid.toNat, outY := ($o).outY.toNat, outLast := ($o).outLast.toNat } : NlObs))
+macro "nlSm! " o:term:max : term =>
+  `(({ ready := ($o).ready.toNat, kvT := ($o).kvT.toNat, kvD := ($o).kvD.toNat, outValid := ($o).outValid.toNat, outY := ($o).outY.toNat,
+       outLast := ($o).outLast.toNat } : NlObs))
+
+/-- One simulation step: inputs as Nat (BitVec-encoded, in parameter order), returns the named output ports. -/
+abbrev StepFn := Array Nat → IO NlObs
 
 -- ---------------------------------------------------------------------------------------------
 -- DUT wrappers (generated: unit variants; `I` = table index off by one, `S` = wrong shift)
 -- ---------------------------------------------------------------------------------------------
-def recip0 (v : Signal D Bool) (a : Signal D (BitVec 22)) := recipUnit v a
+def recip0 (v : Signal D Bool) (a : Signal D (BitVec 22)) := normInterpPins (recipUnit v a)
 #synthesizeVerilog recip0
 #sim recip0
 def mk_recip0 : IO StepFn := do
@@ -46,9 +74,9 @@ def mk_recip0 : IO StepFn := do
     let inp : recip0.Sim.SimInput := { _gen_v := BitVec.ofNat 1 ins[0]!, _gen_a := BitVec.ofNat 22 ins[1]! }
     Sparkle.Core.Sim.Sim.step sim inp
     let o ← Sparkle.Core.Sim.Sim.read sim
-    pure o.out.toNat
+    pure (nlNorm! o)
 
-def recipI (v : Signal D Bool) (a : Signal D (BitVec 22)) := recipUnit v a 1 0
+def recipI (v : Signal D Bool) (a : Signal D (BitVec 22)) := normInterpPins (recipUnit v a 1 0)
 #sim recipI
 def mk_recipI : IO StepFn := do
   let sim ← recipI.Sim.load
@@ -56,9 +84,9 @@ def mk_recipI : IO StepFn := do
     let inp : recipI.Sim.SimInput := { _gen_v := BitVec.ofNat 1 ins[0]!, _gen_a := BitVec.ofNat 22 ins[1]! }
     Sparkle.Core.Sim.Sim.step sim inp
     let o ← Sparkle.Core.Sim.Sim.read sim
-    pure o.out.toNat
+    pure (nlNorm! o)
 
-def recipS (v : Signal D Bool) (a : Signal D (BitVec 22)) := recipUnit v a 0 1
+def recipS (v : Signal D Bool) (a : Signal D (BitVec 22)) := normInterpPins (recipUnit v a 0 1)
 #sim recipS
 def mk_recipS : IO StepFn := do
   let sim ← recipS.Sim.load
@@ -66,9 +94,9 @@ def mk_recipS : IO StepFn := do
     let inp : recipS.Sim.SimInput := { _gen_v := BitVec.ofNat 1 ins[0]!, _gen_a := BitVec.ofNat 22 ins[1]! }
     Sparkle.Core.Sim.Sim.step sim inp
     let o ← Sparkle.Core.Sim.Sim.read sim
-    pure o.out.toNat
+    pure (nlNorm! o)
 
-def rsqrt0 (v : Signal D Bool) (a : Signal D (BitVec 48)) := rsqrtUnit v a
+def rsqrt0 (v : Signal D Bool) (a : Signal D (BitVec 48)) := normInterpPins (rsqrtUnit v a)
 #synthesizeVerilog rsqrt0
 #sim rsqrt0
 def mk_rsqrt0 : IO StepFn := do
@@ -77,9 +105,9 @@ def mk_rsqrt0 : IO StepFn := do
     let inp : rsqrt0.Sim.SimInput := { _gen_v := BitVec.ofNat 1 ins[0]!, _gen_a := BitVec.ofNat 48 ins[1]! }
     Sparkle.Core.Sim.Sim.step sim inp
     let o ← Sparkle.Core.Sim.Sim.read sim
-    pure o.out.toNat
+    pure (nlNorm! o)
 
-def rsqrtI (v : Signal D Bool) (a : Signal D (BitVec 48)) := rsqrtUnit v a 1 0
+def rsqrtI (v : Signal D Bool) (a : Signal D (BitVec 48)) := normInterpPins (rsqrtUnit v a 1 0)
 #sim rsqrtI
 def mk_rsqrtI : IO StepFn := do
   let sim ← rsqrtI.Sim.load
@@ -87,9 +115,9 @@ def mk_rsqrtI : IO StepFn := do
     let inp : rsqrtI.Sim.SimInput := { _gen_v := BitVec.ofNat 1 ins[0]!, _gen_a := BitVec.ofNat 48 ins[1]! }
     Sparkle.Core.Sim.Sim.step sim inp
     let o ← Sparkle.Core.Sim.Sim.read sim
-    pure o.out.toNat
+    pure (nlNorm! o)
 
-def rsqrtS (v : Signal D Bool) (a : Signal D (BitVec 48)) := rsqrtUnit v a 0 1
+def rsqrtS (v : Signal D Bool) (a : Signal D (BitVec 48)) := normInterpPins (rsqrtUnit v a 0 1)
 #sim rsqrtS
 def mk_rsqrtS : IO StepFn := do
   let sim ← rsqrtS.Sim.load
@@ -97,9 +125,9 @@ def mk_rsqrtS : IO StepFn := do
     let inp : rsqrtS.Sim.SimInput := { _gen_v := BitVec.ofNat 1 ins[0]!, _gen_a := BitVec.ofNat 48 ins[1]! }
     Sparkle.Core.Sim.Sim.step sim inp
     let o ← Sparkle.Core.Sim.Sim.read sim
-    pure o.out.toNat
+    pure (nlNorm! o)
 
-def exp0 (v : Signal D Bool) (a : Signal D (BitVec 15)) := expUnit v a
+def exp0 (v : Signal D Bool) (a : Signal D (BitVec 15)) := expPins (expUnit v a)
 #synthesizeVerilog exp0
 #sim exp0
 def mk_exp0 : IO StepFn := do
@@ -108,9 +136,9 @@ def mk_exp0 : IO StepFn := do
     let inp : exp0.Sim.SimInput := { _gen_v := BitVec.ofNat 1 ins[0]!, _gen_a := BitVec.ofNat 15 ins[1]! }
     Sparkle.Core.Sim.Sim.step sim inp
     let o ← Sparkle.Core.Sim.Sim.read sim
-    pure o.out.toNat
+    pure (nlExp! o)
 
-def expI (v : Signal D Bool) (a : Signal D (BitVec 15)) := expUnit v a 1 0
+def expI (v : Signal D Bool) (a : Signal D (BitVec 15)) := expPins (expUnit v a 1 0)
 #sim expI
 def mk_expI : IO StepFn := do
   let sim ← expI.Sim.load
@@ -118,9 +146,9 @@ def mk_expI : IO StepFn := do
     let inp : expI.Sim.SimInput := { _gen_v := BitVec.ofNat 1 ins[0]!, _gen_a := BitVec.ofNat 15 ins[1]! }
     Sparkle.Core.Sim.Sim.step sim inp
     let o ← Sparkle.Core.Sim.Sim.read sim
-    pure o.out.toNat
+    pure (nlExp! o)
 
-def expS (v : Signal D Bool) (a : Signal D (BitVec 15)) := expUnit v a 0 1
+def expS (v : Signal D Bool) (a : Signal D (BitVec 15)) := expPins (expUnit v a 0 1)
 #sim expS
 def mk_expS : IO StepFn := do
   let sim ← expS.Sim.load
@@ -128,9 +156,9 @@ def mk_expS : IO StepFn := do
     let inp : expS.Sim.SimInput := { _gen_v := BitVec.ofNat 1 ins[0]!, _gen_a := BitVec.ofNat 15 ins[1]! }
     Sparkle.Core.Sim.Sim.step sim inp
     let o ← Sparkle.Core.Sim.Sim.read sim
-    pure o.out.toNat
+    pure (nlExp! o)
 
-def relu0 (v : Signal D Bool) (a : Signal D (BitVec 17)) := reluSqUnit v a
+def relu0 (v : Signal D Bool) (a : Signal D (BitVec 17)) := reluPins (reluSqUnit v a)
 #synthesizeVerilog relu0
 #sim relu0
 def mk_relu0 : IO StepFn := do
@@ -139,9 +167,9 @@ def mk_relu0 : IO StepFn := do
     let inp : relu0.Sim.SimInput := { _gen_v := BitVec.ofNat 1 ins[0]!, _gen_a := BitVec.ofNat 17 ins[1]! }
     Sparkle.Core.Sim.Sim.step sim inp
     let o ← Sparkle.Core.Sim.Sim.read sim
-    pure o.out.toNat
+    pure (nlRelu! o)
 
-def reluS (v : Signal D Bool) (a : Signal D (BitVec 17)) := reluSqUnit v a 1
+def reluS (v : Signal D Bool) (a : Signal D (BitVec 17)) := reluPins (reluSqUnit v a 1)
 #sim reluS
 def mk_reluS : IO StepFn := do
   let sim ← reluS.Sim.load
@@ -149,9 +177,9 @@ def mk_reluS : IO StepFn := do
     let inp : reluS.Sim.SimInput := { _gen_v := BitVec.ofNat 1 ins[0]!, _gen_a := BitVec.ofNat 17 ins[1]! }
     Sparkle.Core.Sim.Sim.step sim inp
     let o ← Sparkle.Core.Sim.Sim.read sim
-    pure o.out.toNat
+    pure (nlRelu! o)
 
-def rope0 (v : Signal D Bool) (t : Signal D (BitVec 8)) (j : Signal D (BitVec 5)) (a : Signal D (BitVec 15)) (b : Signal D (BitVec 15)) := ropeUnit v t j a b
+def rope0 (v : Signal D Bool) (t : Signal D (BitVec 8)) (j : Signal D (BitVec 5)) (a : Signal D (BitVec 15)) (b : Signal D (BitVec 15)) := ropePins (ropeUnit v t j a b)
 #synthesizeVerilog rope0
 #sim rope0
 def mk_rope0 : IO StepFn := do
@@ -160,9 +188,9 @@ def mk_rope0 : IO StepFn := do
     let inp : rope0.Sim.SimInput := { _gen_v := BitVec.ofNat 1 ins[0]!, _gen_t := BitVec.ofNat 8 ins[1]!, _gen_j := BitVec.ofNat 5 ins[2]!, _gen_a := BitVec.ofNat 15 ins[3]!, _gen_b := BitVec.ofNat 15 ins[4]! }
     Sparkle.Core.Sim.Sim.step sim inp
     let o ← Sparkle.Core.Sim.Sim.read sim
-    pure o.out.toNat
+    pure (nlRope! o)
 
-def ropeI (v : Signal D Bool) (t : Signal D (BitVec 8)) (j : Signal D (BitVec 5)) (a : Signal D (BitVec 15)) (b : Signal D (BitVec 15)) := ropeUnit v t j a b 1 0
+def ropeI (v : Signal D Bool) (t : Signal D (BitVec 8)) (j : Signal D (BitVec 5)) (a : Signal D (BitVec 15)) (b : Signal D (BitVec 15)) := ropePins (ropeUnit v t j a b 1 0)
 #sim ropeI
 def mk_ropeI : IO StepFn := do
   let sim ← ropeI.Sim.load
@@ -170,9 +198,9 @@ def mk_ropeI : IO StepFn := do
     let inp : ropeI.Sim.SimInput := { _gen_v := BitVec.ofNat 1 ins[0]!, _gen_t := BitVec.ofNat 8 ins[1]!, _gen_j := BitVec.ofNat 5 ins[2]!, _gen_a := BitVec.ofNat 15 ins[3]!, _gen_b := BitVec.ofNat 15 ins[4]! }
     Sparkle.Core.Sim.Sim.step sim inp
     let o ← Sparkle.Core.Sim.Sim.read sim
-    pure o.out.toNat
+    pure (nlRope! o)
 
-def ropeS (v : Signal D Bool) (t : Signal D (BitVec 8)) (j : Signal D (BitVec 5)) (a : Signal D (BitVec 15)) (b : Signal D (BitVec 15)) := ropeUnit v t j a b 0 1
+def ropeS (v : Signal D Bool) (t : Signal D (BitVec 8)) (j : Signal D (BitVec 5)) (a : Signal D (BitVec 15)) (b : Signal D (BitVec 15)) := ropePins (ropeUnit v t j a b 0 1)
 #sim ropeS
 def mk_ropeS : IO StepFn := do
   let sim ← ropeS.Sim.load
@@ -180,9 +208,9 @@ def mk_ropeS : IO StepFn := do
     let inp : ropeS.Sim.SimInput := { _gen_v := BitVec.ofNat 1 ins[0]!, _gen_t := BitVec.ofNat 8 ins[1]!, _gen_j := BitVec.ofNat 5 ins[2]!, _gen_a := BitVec.ofNat 15 ins[3]!, _gen_b := BitVec.ofNat 15 ins[4]! }
     Sparkle.Core.Sim.Sim.step sim inp
     let o ← Sparkle.Core.Sim.Sim.read sim
-    pure o.out.toNat
+    pure (nlRope! o)
 
-def rmsA0 (v : Signal D Bool) (x : Signal D (BitVec 19)) (l : Signal D Bool) (e : Signal D (BitVec 24)) (w : Signal D (BitVec 19)) := rmsNormUnit 19 46 v x l e w
+def rmsA0 (v : Signal D Bool) (x : Signal D (BitVec 19)) (l : Signal D Bool) (e : Signal D (BitVec 24)) (w : Signal D (BitVec 19)) := rmsPins (rmsNormUnit 19 46 v x l e w)
 #synthesizeVerilog rmsA0
 #sim rmsA0
 def mk_rmsA0 : IO StepFn := do
@@ -191,9 +219,9 @@ def mk_rmsA0 : IO StepFn := do
     let inp : rmsA0.Sim.SimInput := { _gen_v := BitVec.ofNat 1 ins[0]!, _gen_x := BitVec.ofNat 19 ins[1]!, _gen_l := BitVec.ofNat 1 ins[2]!, _gen_e := BitVec.ofNat 24 ins[3]!, _gen_w := BitVec.ofNat 19 ins[4]! }
     Sparkle.Core.Sim.Sim.step sim inp
     let o ← Sparkle.Core.Sim.Sim.read sim
-    pure o.out.toNat
+    pure (nlRms! o)
 
-def rmsB0 (v : Signal D Bool) (x : Signal D (BitVec 16)) (l : Signal D Bool) (e : Signal D (BitVec 24)) (w : Signal D (BitVec 19)) := rmsNormUnit 16 40 v x l e w
+def rmsB0 (v : Signal D Bool) (x : Signal D (BitVec 16)) (l : Signal D Bool) (e : Signal D (BitVec 24)) (w : Signal D (BitVec 19)) := rmsPins (rmsNormUnit 16 40 v x l e w)
 #synthesizeVerilog rmsB0
 #sim rmsB0
 def mk_rmsB0 : IO StepFn := do
@@ -202,9 +230,9 @@ def mk_rmsB0 : IO StepFn := do
     let inp : rmsB0.Sim.SimInput := { _gen_v := BitVec.ofNat 1 ins[0]!, _gen_x := BitVec.ofNat 16 ins[1]!, _gen_l := BitVec.ofNat 1 ins[2]!, _gen_e := BitVec.ofNat 24 ins[3]!, _gen_w := BitVec.ofNat 19 ins[4]! }
     Sparkle.Core.Sim.Sim.step sim inp
     let o ← Sparkle.Core.Sim.Sim.read sim
-    pure o.out.toNat
+    pure (nlRms! o)
 
-def rmsC0 (v : Signal D Bool) (x : Signal D (BitVec 19)) (l : Signal D Bool) (e : Signal D (BitVec 24)) (w : Signal D (BitVec 19)) := rmsNormUnit 19 48 v x l e w
+def rmsC0 (v : Signal D Bool) (x : Signal D (BitVec 19)) (l : Signal D Bool) (e : Signal D (BitVec 24)) (w : Signal D (BitVec 19)) := rmsPins (rmsNormUnit 19 48 v x l e w)
 #synthesizeVerilog rmsC0
 #sim rmsC0
 def mk_rmsC0 : IO StepFn := do
@@ -213,9 +241,9 @@ def mk_rmsC0 : IO StepFn := do
     let inp : rmsC0.Sim.SimInput := { _gen_v := BitVec.ofNat 1 ins[0]!, _gen_x := BitVec.ofNat 19 ins[1]!, _gen_l := BitVec.ofNat 1 ins[2]!, _gen_e := BitVec.ofNat 24 ins[3]!, _gen_w := BitVec.ofNat 19 ins[4]! }
     Sparkle.Core.Sim.Sim.step sim inp
     let o ← Sparkle.Core.Sim.Sim.read sim
-    pure o.out.toNat
+    pure (nlRms! o)
 
-def rmsAI (v : Signal D Bool) (x : Signal D (BitVec 19)) (l : Signal D Bool) (e : Signal D (BitVec 24)) (w : Signal D (BitVec 19)) := rmsNormUnit 19 46 v x l e w 1 0
+def rmsAI (v : Signal D Bool) (x : Signal D (BitVec 19)) (l : Signal D Bool) (e : Signal D (BitVec 24)) (w : Signal D (BitVec 19)) := rmsPins (rmsNormUnit 19 46 v x l e w 1 0)
 #sim rmsAI
 def mk_rmsAI : IO StepFn := do
   let sim ← rmsAI.Sim.load
@@ -223,9 +251,9 @@ def mk_rmsAI : IO StepFn := do
     let inp : rmsAI.Sim.SimInput := { _gen_v := BitVec.ofNat 1 ins[0]!, _gen_x := BitVec.ofNat 19 ins[1]!, _gen_l := BitVec.ofNat 1 ins[2]!, _gen_e := BitVec.ofNat 24 ins[3]!, _gen_w := BitVec.ofNat 19 ins[4]! }
     Sparkle.Core.Sim.Sim.step sim inp
     let o ← Sparkle.Core.Sim.Sim.read sim
-    pure o.out.toNat
+    pure (nlRms! o)
 
-def rmsAS (v : Signal D Bool) (x : Signal D (BitVec 19)) (l : Signal D Bool) (e : Signal D (BitVec 24)) (w : Signal D (BitVec 19)) := rmsNormUnit 19 46 v x l e w 0 1
+def rmsAS (v : Signal D Bool) (x : Signal D (BitVec 19)) (l : Signal D Bool) (e : Signal D (BitVec 24)) (w : Signal D (BitVec 19)) := rmsPins (rmsNormUnit 19 46 v x l e w 0 1)
 #sim rmsAS
 def mk_rmsAS : IO StepFn := do
   let sim ← rmsAS.Sim.load
@@ -233,9 +261,9 @@ def mk_rmsAS : IO StepFn := do
     let inp : rmsAS.Sim.SimInput := { _gen_v := BitVec.ofNat 1 ins[0]!, _gen_x := BitVec.ofNat 19 ins[1]!, _gen_l := BitVec.ofNat 1 ins[2]!, _gen_e := BitVec.ofNat 24 ins[3]!, _gen_w := BitVec.ofNat 19 ins[4]! }
     Sparkle.Core.Sim.Sim.step sim inp
     let o ← Sparkle.Core.Sim.Sim.read sim
-    pure o.out.toNat
+    pure (nlRms! o)
 
-def sm0 (v : Signal D Bool) (s : Signal D (BitVec 15)) (l : Signal D Bool) (n : Signal D (BitVec 6)) (q : Signal D (BitVec 8)) (a : Signal D (BitVec 15)) := softmaxPVUnit v s l n q a
+def sm0 (v : Signal D Bool) (s : Signal D (BitVec 15)) (l : Signal D Bool) (n : Signal D (BitVec 6)) (q : Signal D (BitVec 8)) (a : Signal D (BitVec 15)) := smPins (softmaxPVUnit v s l n q a)
 #synthesizeVerilog sm0
 #sim sm0
 def mk_sm0 : IO StepFn := do
@@ -244,9 +272,9 @@ def mk_sm0 : IO StepFn := do
     let inp : sm0.Sim.SimInput := { _gen_v := BitVec.ofNat 1 ins[0]!, _gen_s := BitVec.ofNat 15 ins[1]!, _gen_l := BitVec.ofNat 1 ins[2]!, _gen_n := BitVec.ofNat 6 ins[3]!, _gen_q := BitVec.ofNat 8 ins[4]!, _gen_a := BitVec.ofNat 15 ins[5]! }
     Sparkle.Core.Sim.Sim.step sim inp
     let o ← Sparkle.Core.Sim.Sim.read sim
-    pure o.out.toNat
+    pure (nlSm! o)
 
-def smI (v : Signal D Bool) (s : Signal D (BitVec 15)) (l : Signal D Bool) (n : Signal D (BitVec 6)) (q : Signal D (BitVec 8)) (a : Signal D (BitVec 15)) := softmaxPVUnit v s l n q a 1 0
+def smI (v : Signal D Bool) (s : Signal D (BitVec 15)) (l : Signal D Bool) (n : Signal D (BitVec 6)) (q : Signal D (BitVec 8)) (a : Signal D (BitVec 15)) := smPins (softmaxPVUnit v s l n q a 1 0)
 #sim smI
 def mk_smI : IO StepFn := do
   let sim ← smI.Sim.load
@@ -254,9 +282,9 @@ def mk_smI : IO StepFn := do
     let inp : smI.Sim.SimInput := { _gen_v := BitVec.ofNat 1 ins[0]!, _gen_s := BitVec.ofNat 15 ins[1]!, _gen_l := BitVec.ofNat 1 ins[2]!, _gen_n := BitVec.ofNat 6 ins[3]!, _gen_q := BitVec.ofNat 8 ins[4]!, _gen_a := BitVec.ofNat 15 ins[5]! }
     Sparkle.Core.Sim.Sim.step sim inp
     let o ← Sparkle.Core.Sim.Sim.read sim
-    pure o.out.toNat
+    pure (nlSm! o)
 
-def smS (v : Signal D Bool) (s : Signal D (BitVec 15)) (l : Signal D Bool) (n : Signal D (BitVec 6)) (q : Signal D (BitVec 8)) (a : Signal D (BitVec 15)) := softmaxPVUnit v s l n q a 0 1
+def smS (v : Signal D Bool) (s : Signal D (BitVec 15)) (l : Signal D Bool) (n : Signal D (BitVec 6)) (q : Signal D (BitVec 8)) (a : Signal D (BitVec 15)) := smPins (softmaxPVUnit v s l n q a 0 1)
 #sim smS
 def mk_smS : IO StepFn := do
   let sim ← smS.Sim.load
@@ -264,14 +292,13 @@ def mk_smS : IO StepFn := do
     let inp : smS.Sim.SimInput := { _gen_v := BitVec.ofNat 1 ins[0]!, _gen_s := BitVec.ofNat 15 ins[1]!, _gen_l := BitVec.ofNat 1 ins[2]!, _gen_n := BitVec.ofNat 6 ins[3]!, _gen_q := BitVec.ofNat 8 ins[4]!, _gen_a := BitVec.ofNat 15 ins[5]! }
     Sparkle.Core.Sim.Sim.step sim inp
     let o ← Sparkle.Core.Sim.Sim.read sim
-    pure o.out.toNat
+    pure (nlSm! o)
 
 
 
 -- ---------------------------------------------------------------------------------------------
 -- helpers
 -- ---------------------------------------------------------------------------------------------
-def bitsN (x lo len : Nat) : Nat := (x / 2 ^ lo) % 2 ^ len
 def sgn (w v : Nat) : Int := if v ≥ 2 ^ (w - 1) then (v : Int) - 2 ^ w else (v : Int)
 def enc (w : Nat) (v : Int) : Nat := (BitVec.ofInt w v).toNat
 
@@ -413,10 +440,10 @@ def orThrow (what : String) (errs : List String) : IO Unit :=
 -- drivers
 -- ---------------------------------------------------------------------------------------------
 /-- Streaming unit: items (first element = valid flag 1) are issued with a bubble after every third one, the rest of
-    the time the inputs are idle (valid 0).  `vOut`/`dec` decode the packed output.  Every cycle is recorded; the schedule
+    the time the inputs are idle (valid 0).  `vOut`/`dec` read the named output ports.  Every cycle is recorded; the schedule
     (output for input i at cycle slot(i) + lat) is judged by `collectStream`.  Also returns the measured latency (first
     valid output cycle, the first input being at cycle 0). -/
-def runStream (step : StepFn) (nIn : Nat) (items : Array (Array Nat)) (vOut : Nat → Bool) (dec : Nat → Array Int)
+def runStream (step : StepFn) (nIn : Nat) (items : Array (Array Nat)) (vOut : NlObs → Bool) (dec : NlObs → Array Int)
     (lat : Nat) : IO (SCap × Nat) := do
   let idle : Array Nat := Array.replicate nIn 0
   let slot (i : Nat) : Nat := i + i / 3
@@ -481,13 +508,13 @@ def runRms (step : StepFn) (inW : Nat) (wq : Array Int) (cases : Array RmsCase) 
         ei := 0
         ci := ci + 1
         mode := 1
-    else if mode == 1 ∧ bitsN o 31 1 == 0 then
+    else if mode == 1 ∧ o.ready == 0 then
       mode := 2
-    else if mode == 2 ∧ bitsN o 31 1 == 1 then
+    else if mode == 2 ∧ o.ready == 1 then
       mode := 0
-    prevAddr := bitsN o 20 11
-    trace := trace.push { v := bitsN o 19 1 == 1, last := bitsN o 0 1 == 1, val := sgn 18 (bitsN o 1 18) }
-    if bitsN o 0 1 == 1 ∧ olCount < cases.size then
+    prevAddr := o.wAddr
+    trace := trace.push { v := o.outValid == 1, last := o.outLast == 1, val := sgn 18 o.outY }
+    if o.outLast == 1 ∧ olCount < cases.size then
       cyc := cyc.push (cases[olCount]!.name, t - starts[olCount]!)
       olCount := olCount + 1
     if draining then drainLeft := drainLeft - 1
@@ -543,14 +570,14 @@ def runSoftmax (step : StepFn) (cases : Array SmCase) : IO (Capture × Array (St
         ei := 0
         ci := ci + 1
         mode := 1
-    else if mode == 1 ∧ bitsN o 32 1 == 0 then
+    else if mode == 1 ∧ o.ready == 0 then
       mode := 2
-    else if mode == 2 ∧ bitsN o 32 1 == 1 then
+    else if mode == 2 ∧ o.ready == 1 then
       mode := 0
-    pT := bitsN o 24 8
-    pD := bitsN o 18 6
-    trace := trace.push { v := bitsN o 17 1 == 1, last := bitsN o 0 1 == 1, val := sgn 16 (bitsN o 1 16) }
-    if bitsN o 0 1 == 1 ∧ olCount < cases.size then
+    pT := o.kvT
+    pD := o.kvD
+    trace := trace.push { v := o.outValid == 1, last := o.outLast == 1, val := sgn 16 o.outY }
+    if o.outLast == 1 ∧ olCount < cases.size then
       cyc := cyc.push (cases[olCount]!.name, t - starts[olCount]!)
       olCount := olCount + 1
     if draining then drainLeft := drainLeft - 1
@@ -575,7 +602,7 @@ def runRecipLikeCap (file : String) (w : Nat) (dom : Int → List String) (swap 
     exp := exp.push r[2]!      -- n (recip) / e (rsqrt)
     exp := exp.push r[1]!      -- r
   let step ← mk
-  let (run, lat) ← runStream step 2 items (fun o => bitsN o 19 1 == 1) (fun o => #[(bitsN o 13 6 : Int), (bitsN o 0 13 : Int)]) 2
+  let (run, lat) ← runStream step 2 items (fun o => o.valid == 1) (fun o => #[(o.n : Int), (o.r : Int)]) 2
   if !swap then IO.println s!"    {file}: {recs.size} vectors, latency {lat} cycles (schedule checked: output for input at slot+2)"
   pure (run, exp)
 
@@ -593,7 +620,7 @@ def runExp (dir : String) (mk : IO StepFn) : IO (Run × Array Int) := do
     items := items.push #[1, enc 15 r[0]!]
     exp := exp.push r[1]!
   let step ← mk
-  let (run, lat) ← runStream step 2 items (fun o => bitsN o 14 1 == 1) (fun o => #[(bitsN o 0 14 : Int)]) 2
+  let (run, lat) ← runStream step 2 items (fun o => o.valid == 1) (fun o => #[(o.e : Int)]) 2
   IO.println s!"    exp.txt: {recs.size} vectors, latency {lat} cycles"
   pure (collectStream run, exp)
 
@@ -606,7 +633,7 @@ def runRelu (dir : String) (mk : IO StepFn) : IO (Run × Array Int) := do
     items := items.push #[1, enc 17 r[0]!]
     exp := exp.push r[1]!
   let step ← mk
-  let (run, lat) ← runStream step 2 items (fun o => bitsN o 19 1 == 1) (fun o => #[sgn 19 (bitsN o 0 19)]) 1
+  let (run, lat) ← runStream step 2 items (fun o => o.valid == 1) (fun o => #[sgn 19 o.y]) 1
   IO.println s!"    relu.txt: {recs.size} vectors, latency {lat} cycles"
   pure (collectStream run, exp)
 
@@ -620,7 +647,7 @@ def runRope (dir : String) (mk : IO StepFn) : IO (Run × Array Int) := do
     exp := exp.push r[4]!
     exp := exp.push r[5]!
   let step ← mk
-  let (run, lat) ← runStream step 5 items (fun o => bitsN o 30 1 == 1) (fun o => #[sgn 15 (bitsN o 15 15), sgn 15 (bitsN o 0 15)]) 2
+  let (run, lat) ← runStream step 5 items (fun o => o.valid == 1) (fun o => #[sgn 15 o.o1, sgn 15 o.o2]) 2
   IO.println s!"    rope.txt: {recs.size} pairs, latency {lat} cycles"
   pure (collectStream run, exp)
 

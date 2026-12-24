@@ -17,6 +17,8 @@
 
 import Sparkle.Core.Signal
 import Sparkle.Core.Domain
+import Sparkle.Core.StateMacro
+import IP.BitNet.BitLinear.TiledLinear
 import IP.BitNet.SignalHelpers
 
 namespace Sparkle.IP.BitNet.BitLinear
@@ -50,8 +52,7 @@ def headLanes (L AW : Nat) (w : Signal dom (BitVec (2 * L))) (x : Signal dom (Bi
       `hiB` = 2^(outW-1)-1 (positive saturation bound; lower bound is -hiB-1),
       `mIn`/`kIn` = 16-bit mantissa and shift of the head (fxref `HEADM`).
 
-    Output bundle (nested pairs, MSB-first as listed):
-      wReady × actAddr × outValid × outData × outRow × busy × cycles -/
+    Output: the named bundle `LinOut` (`wReady actAddr outValid outData outRow busy cycles`). -/
 def headLinear (L AW : Nat)
     (start : Signal dom Bool)
     (wValid : Signal dom Bool) (wData : Signal dom (BitVec 32))
@@ -59,7 +60,7 @@ def headLinear (L AW : Nat)
     (mIn : Signal dom (BitVec 16)) (kIn : Signal dom (BitVec 6))
     (nM1 : Signal dom (BitVec 16)) (kwM1 : Signal dom (BitVec 16))
     (totalW : Signal dom (BitVec 24)) (hiB : Signal dom (BitVec 32))
-    : Signal dom (Bool × (BitVec 16 × (Bool × (BitVec 32 × (BitVec 16 × (Bool × BitVec 32)))))) :=
+    : Signal dom LinOut :=
   let SUBS : Nat := 16 / L          -- chunks per word
   let lgSubs : Nat := Nat.log2 SUBS
   -- state: run × hv × wreg × wIn × sub × acnt × s2v × s2w × s2first × s2last × acc × d1v × P × d2v × ovalid × odata × orow × cyc
@@ -225,6 +226,6 @@ def headLinear (L AW : Nat)
   let wInS : Signal dom (BitVec 16) := wIn <<< (Signal.pure (BitVec.ofNat 16 lgSubs) : Signal dom (BitVec 16))
   let actAddr : Signal dom (BitVec 16) :=
     wInS + (Signal.map (BitVec.zeroExtend 16 ·) sub : Signal dom (BitVec 16))
-  bundle2 ready (bundle2 actAddr (bundle2 ovalid (bundle2 odata (bundle2 orow (bundle2 run cyc)))))
+  LinOut.mk (wReady := ready) (actAddr := actAddr) (outValid := ovalid) (outData := odata) (outRow := orow) (busy := run) (cycles := cyc)
 
 end Sparkle.IP.BitNet.BitLinear
