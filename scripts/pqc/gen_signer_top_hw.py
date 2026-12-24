@@ -10,6 +10,7 @@ Run: python3 scripts/pqc/gen_signer_top_hw.py > IP/PQC/SignerTopHW.lean"""
 
 
 import sys
+K3 = "--kept3" in sys.argv    # (with --shared-all) the keygen kept memory as three 16,384 x 8 banks, 8 BSRAM fewer
 ALL = "--shared-all" in sys.argv    # ALL seven sponges (keygen, digest, FORS, the layer's four) on ONE shared narrow sponge
 SHARED = "--shared" in sys.argv or ALL   # --shared: digest + FORS on ONE shared narrow sponge (notes/pqc/shared-sponge.md)
 CLN = ["K", "D", "F", "E", "S", "P", "L"] if ALL else ["D", "F"]   # arbiter clients, lowest number = highest priority
@@ -232,7 +233,7 @@ rdLv = MUX('isRD', NMUX(seg, 3, [K(5,12), K(5,14), K(5,13)], 5), 'lay.kRdLevel',
 rdIx = MUX('isRD', K(10,0), 'lay.kRdIdx', 10)
 rdBy = MUX('isRD', SL(cc,0,5), 'lay.kRdByte', 5)
 if ALL:
-    w(f"    let kg := Sparkle.IP.PQC.KeygenHWPort.keygenHWPort (isKG_S : Signal dom Bool) {bk} ({AND('idle','loadEn')}) loadData {rdLv} {rdIx} {rdBy} rdyK ovK shByte dnK")
+    w(f"    let kg := Sparkle.IP.PQC.{'KeygenHWKept3Port.keygenHWKept3Port' if K3 else 'KeygenHWPort.keygenHWPort'} (isKG_S : Signal dom Bool) {bk} ({AND('idle','loadEn')}) loadData {rdLv} {rdIx} {rdBy} rdyK ovK shByte dnK")
 else:
     w(f"    let kg := Sparkle.IP.PQC.KeygenHW.keygenHW (isKG_S : Signal dom Bool) {bk} ({AND('idle','loadEn')}) loadData {rdLv} {rdIx} {rdBy}")
 w("")
@@ -364,14 +365,14 @@ w("")
 w("end Sparkle.IP.PQC.SignerTopHW")
 text = "\n".join(out)
 if SHARED:
-    SUF = "SharedAll" if ALL else "Shared"
-    reps = [("scripts/pqc/gen_signer_top_hw.py; edit", "scripts/pqc/gen_signer_top_hw.py --shared" + ("-all" if ALL else "") + "; edit"),
+    SUF = ("SharedAllKept3" if K3 else "SharedAll") if ALL else "Shared"
+    reps = [("scripts/pqc/gen_signer_top_hw.py; edit", "scripts/pqc/gen_signer_top_hw.py --shared" + (("-all" + (" --kept3" if K3 else "")) if ALL else "") + "; edit"),
             ("import IP.PQC.DigestHW\nimport IP.PQC.ForsSignHW\n", "import IP.PQC.SpPort\nimport IP.PQC.SpongeHWNarrow\nimport IP.PQC.DigestHWPort\nimport IP.PQC.ForsSignHWPort\n"),
             ("namespace Sparkle.IP.PQC.SignerTopHW\n", f"namespace Sparkle.IP.PQC.SignerTopHW{SUF}\n"),
             ("def signerTopHW {dom", f"def signerTopHW{SUF} {{dom"),
             ("end Sparkle.IP.PQC.SignerTopHW", f"end Sparkle.IP.PQC.SignerTopHW{SUF}")]
     if ALL:
-        reps += [("import IP.PQC.KeygenHW\n", "import IP.PQC.KeygenHWPort\n"), ("import IP.PQC.HtLayerHW\n", "import IP.PQC.HtLayerHWPort\n")]
+        reps += [("import IP.PQC.KeygenHW\n", "import IP.PQC.KeygenHWKept3Port\n" if K3 else "import IP.PQC.KeygenHWPort\n"), ("import IP.PQC.HtLayerHW\n", "import IP.PQC.HtLayerHWPort\n")]
     for a, b in reps:
         assert text.count(a) == 1, a
         text = text.replace(a, b)

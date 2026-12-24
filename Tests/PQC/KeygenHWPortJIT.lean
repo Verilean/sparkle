@@ -194,8 +194,8 @@ def main : IO UInt32 := do
   IO.println s!"  {if ok2 then "✓" else "✗"} control (b): 32 bytes of the new S loaded, no start: pk outputs and kept P/root/node unchanged"
   let r ← run h 2 100000000
   let (good, msg) ← checkAll h S2 2 r
-  let ok3 := good && r.cycles == 297433 && (keygen S2 2).1 != (keygen S' 2).1
-  IO.println s!"  {if ok3 then "✓" else "✗"} control (c): start after the loads, new S, b=2: {r.cycles} cycles (expected 297433); {msg}"
+  let ok3 := good && r.cycles == 492954 && (keygen S2 2).1 != (keygen S' 2).1
+  IO.println s!"  {if ok3 then "✓" else "✗"} control (c): start after the loads, new S, b=2: {r.cycles} cycles (expected 492954 = the b = 2 run of this form; private baseline unit: 297433); {msg}"
   ok := ok && ok1 && ok2 && ok3
   -- reset in the middle of a run, then a clean run
   load h S

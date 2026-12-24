@@ -2643,3 +2643,17 @@ lean_exe «pqc-signer-top-hw-shared-all-jit-test» where
 lean_exe «pqc-digest-hw-port-base-jit-test» where
   root := `Tests.Drivers.PqcDigestHWPortBaseJITMain
   supportInterpreter := true
+
+-- leanSPHINCS: the keygen kept memory as three 16,384 x 8 banks (BSRAM re-pack, gen_keygen_hw.py --kept3): a direct address test of the banks, and the keygen unit test in port form on that memory.
+lean_exe «pqc-kept-banks-jit-test» where
+  root := `Tests.Drivers.PqcKeptBanksJITMain
+  supportInterpreter := true
+
+lean_exe «pqc-keygen-hw-kept3-port-jit-test» where
+  root := `Tests.Drivers.PqcKeygenHWKept3PortJITMain
+  supportInterpreter := true
+
+-- leanSPHINCS: the whole-signature top with all seven sponges on ONE shared narrow sponge AND the keygen kept memory as three 16,384 x 8 banks (IP.PQC.SignerTopHWSharedAllKept3), same checks (JIT).
+lean_exe «pqc-signer-top-hw-shared-all-kept3-jit-test» where
+  root := `Tests.Drivers.PqcSignerTopHWSharedAllKept3JITMain
+  supportInterpreter := true
