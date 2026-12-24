@@ -207,3 +207,79 @@ The stand-in generator (`scripts/bitnet/gen_stub.v`) has the input ports of the 
 * The internal register-state tuples of the units and the three small local loops of `LayerSeq` (section 3.6) are unchanged.
 * `bitnet-generate-real` was built, not run; no real model.
 * The individual commits do not build alone (section 4 header); the head is what was verified.
+
+## 5. Phase 2: state and loop tuples on the board path
+
+User instruction: BitNet code must not depend on positional order; inputs, outputs and state must be named. Phase 1 (sections 1-4) named the unit-to-unit I/O; section 3.6 left the unit-internal register-state tuples and the three local loops of `LayerSeq`. Phase 2 removes them on the board path (the files reached from `genTopL`).
+Base = `413181d31` (head of phase 1), after = the head of this branch. All numbers are *measured* (tool output).
+
+### 5.1 Mechanism
+
+`declare_signal_state` (`Sparkle/Core/StateMacro.lean`) cannot be used where a field type depends on a unit parameter (`BitVec ssW`, `BitVec (2 * L)`) or is itself a bundle (`LinOut`, `RmsOut`): its default value and `fromWires` need a literal `BitVec n` / `Bool`. A second macro with the same generated surface (`Name p`, `Name.field s`, `Name.mk (field := sig) ...`, accessors via `projN!`) is added in `IP/BitNet/ParamState.lean` (`declare_param_state Name (p : Nat)* | field : T ...`, 60 lines, no defaults/wire names because these states are not module ports). `Sparkle/*` is untouched. The tuple shape of every state is exactly the old nested tuple (the macro builds the same `T0 × (T1 × ...)` and the same `bundle2` chain), which is why the generated RTL is the same.
+
+### 5.2 Before / after
+
+`Nonlinear/RmsNorm.lean` (19 registers; `Softmax.lean` 31, `TiledLinear.lean` / `HeadLinear.lean` 18 are done the same way):
+```lean
+-- before
+let st := Signal.loop (dom := dom)
+  (α := BitVec 2 × (BitVec 11 × (BitVec 11 × (BitVec ssW × (BitVec 13 × ... × (Bool × (BitVec 18 × Bool))...))))
+  fun self =>
+  let ph := Signal.fst self
+  let _rest0 := Signal.snd self
+  let cnt := Signal.fst _rest0
+  let _rest1 := Signal.snd _rest0 ...                -- 38 lines of fst/snd
+  bundle2 (Signal.register 0#2 ph') (bundle2 (Signal.register 0#11 cnt') (bundle2 ... ))   -- 19 nested bundle2
+let eIdx := Signal.fst _rest5 ; let ov := Signal.fst _rest16 ; let oy := Signal.fst _rest17 ...  -- after the loop, 6 deep
+-- after
+declare_param_state RmsState (ssW : Nat)
+  | ph : BitVec 2 | cnt : BitVec 11 | nLast : BitVec 11 | ss : BitVec ssW | rr : BitVec 13 | ... | ov : Bool | oy : BitVec 18 | ol : Bool
+let st := Signal.loop (dom := dom) (α := RmsState ssW) fun self =>
+  let ph := RmsState.ph self
+  let cnt := RmsState.cnt self ...
+  RmsState.mk (ph := Signal.register 0#2 ph') (cnt := Signal.register 0#11 cnt') ... (ol := Signal.register false ol')
+RmsOut.mk (ready := ph0) (wAddr := RmsState.eIdx st) (outValid := RmsState.ov st) (outY := RmsState.oy st) (outLast := RmsState.ol st)
+```
+`LayerSeq.lean` local loops and `GenTop.lean` loop:
+```lean
+-- before
+Signal.loop (α := BitVec 288 × (LinOut × (LinOut × Bool))) fun bself => ... Signal.snd (Signal.snd (Signal.snd bself)) ... bundle2 (catAt ..) (bundle2 tl (bundle2 hd selNext))
+let tl := Signal.fst (Signal.snd banksLoop) ; let hd := Signal.fst (Signal.snd (Signal.snd banksLoop))
+Signal.loop (α := SeqOut × (SdramOut × (WeightBindOut × KvArbOut))) ... bundle2 seqN (bundle2 sdN (bundle2 bnN kpN))
+{ seq := seqPins (Signal.fst u), sdram := sdramPins (Signal.fst (Signal.snd u)), bind := weightBindPins (Signal.fst (Signal.snd (Signal.snd u))), ... }
+-- after
+declare_param_state BanksLoop | bankData : BitVec 288 | tl : LinOut | hd : LinOut | selHi : Bool
+BanksLoop.mk (bankData := catAt 288 18 0 banks) (tl := tl) (hd := hd) (selHi := selNext) ; BanksLoop.tl banksLoop ; BanksLoop.selHi bself
+declare_param_state GenUnits | seq : SeqOut | sdram : SdramOut | bind : WeightBindOut | kvArb : KvArbOut
+GenUnits.mk (seq := seqN) (sdram := sdN) (bind := bnN) (kvArb := kpN) ;  { seq := seqPins (GenUnits.seq u), sdram := sdramPins (GenUnits.sdram u), ... }
+```
+Also `RmsLoop` (wq, unit), `SmLoop` (vq, va, unit), `MemPathUnits` (sdram, bind; `Tests/BitNet/BoardVerilog.lean`, the memory-path top of `bitnet_mem_top.v`). No unit is called twice: each loop body is the same expression with the same `Signal.register`s, only the tuple access is by name.
+
+### 5.3 Verification
+
+| check | base `413181d31` | after |
+|---|---|---|
+| nine Lean tests (`sdram-test`, `bitnet-sdram-write-test`, `bitnet-weightbind-test`, `bitnet-memmap-test`, `layer-seq-test`, `tiled-linear-test`, `bitnet-nonlinear-test`, `bitnet-generate-test`, `bitnet-kv-test`) | all pass | all pass; the last 25 output lines of every test (per-token cycle lists, request and command counts: kv-test 1427099 cycles, 1125 weight / 720 KV requests, ACT 6615 PRE 6616 REF 4958 RD 60093) are byte-identical (`diff` empty, 225 lines) |
+| whole-top RTL `short` (Icarus 12.0, `run_top.sh`) | 120 checks, 0 errors, 2,326,591 cycles | 120 checks, 0 errors, 2,326,591 cycles |
+| whole-top RTL `controls` | 31 checks, 0 errors, 129,343 cycles, ALL DETECTED | same |
+| whole-top RTL `load` | 2163 checks, 0 errors, 6,169,849 cycles | same |
+| generated RTL (`bitnetGenSmall`, `SmallKv`, `Real`, `RealKv`), one module each | `always_ff` 329 / 333 / 329 / 333, non-blocking assignments 661 / 670 / 661 / 670, register signals 288 / 292 / 288 / 292, memory arrays 41 (bits 148,794 / 244,058 / 1,282,120 / 17,632,360), lines containing a `*` operator 40 / 38 / 40 / 38, `assign` 1414 / 1408 / 1415 / 1413, output ports 52 | all equal |
+| yosys 0.55 `synth_gowin -nowidelut`, board top (RealKv) | DFF 4029, BRAM 24+11, RAM16SDP4 180, multiplier/DSP 0, ALU 4971, LUT1-4 27,692 (77/4309/13261/10045), cells 37,082 | DFF 4029, BRAM 24+11, RAM16SDP4 180, multiplier/DSP 0, ALU 4978, LUT1-4 27,718 (78/4300/13270/10070, +26 = +0.09 %), cells 37,115 |
+| I/O boundary checker `run_bitnet_controls.sh` | (phase 1: ALL PASS) | C1, C2, C5, C6 PASS on the board top; 10 negative controls fail as required; `bitnet controls: ALL PASS` |
+
+Registers, block RAM, multipliers and the memory path are identical; only the LUT/ALU totals move by the optimiser's noise on a netlist with different temporary names (as in 4.3; not isolated further). The DRC001 "combinational loop" warnings of the generator (5 per run) are the same before and after. Place-and-route not re-run (*estimate*: fit unchanged within placement noise, LUT +0.09 %).
+
+### 5.4 Remaining positional tuples (file:line at the head of this branch)
+
+On the board path none of `Signal.fst`, `Signal.snd`, `.1`, `.2`, `bundle2`, `Prod` (` × `) remains in `Seq/GenTop.lean`, `Seq/LayerSeq.lean`, `Seq/KvPort.lean`, `Seq/WeightBind.lean`, `SDRAM/Controller.lean`, `BitLinear/TiledLinear.lean`, `BitLinear/HeadLinear.lean`, `Nonlinear/RmsNorm.lean`, `Nonlinear/Softmax.lean`, `Nonlinear/Units.lean`, except:
+
+* The macros generate the nested tuple type and `bundle2` chain internally (`Sparkle/Core/StateMacro.lean`, `IP/BitNet/ParamState.lean`): the encoding is hidden behind named fields, nobody writes or reads it by position. It is also what the synthesis elaborator needs.
+* `IP/BitNet/BitLinear/TimeMux.lean` (9 lines with `Signal.fst/snd`, `:37-42,101-113`), `WeightStreamer.lean` (11: `:53-56,100-103,128-140`), `Parallel.lean` (6: `:54-55,92-104`): **not on the board path** — nothing imported by `genTopL`, `layerSeqKV`, `GenTop` reaches them (they are used by `SoC/*`, `Attention/TimeMux`, other tests), and the brief says not to touch code off the board path. Left unchanged.
+* Doc comments containing the character `×` (`TiledLinear.lean:63,128`, `HeadLinear.lean:33,87`) are text, not code.
+* Tests (`Tests/BitNet/*`) outside `BoardVerilog.lean` were not edited; they read results by name since phase 1.
+
+### 5.5 What is not done
+
+* Place-and-route / bitstream not re-run.
+* `TimeMux`, `WeightStreamer`, `Parallel` (off the board path, above).
+* `bitnet-generate-real` not run (no real model).
