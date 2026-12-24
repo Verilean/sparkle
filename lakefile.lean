@@ -2667,3 +2667,9 @@ lean_exe «pqc-signer-top-hw-shared-all-kept3-tm-jit-test» where
 lean_exe «pqc-digest-hw-port-mem-jit-test» where
   root := `Tests.Drivers.PqcDigestHWPortMemJITMain
   supportInterpreter := true
+
+-- leanSPHINCS: the WOTS, WOTS-sign and FORS units with P || S as a byte memory, the keygen unit (three-bank kept memory) with S as a byte memory (gen_*_hw.py --port --psmem / --smem, scripts/pqc/ps_mem.py), the same checks as the port forms (JIT; gen_port_unit_test.py UNIT --mem).
+lean_exe «pqc-wots-hw-port-mem-jit-test» where
+  root := `Tests.Drivers.PqcWotsHWPortMemJITMain
+  supportInterpreter := true
+
