@@ -76,7 +76,21 @@ for r in regs:
 print(hits[0] if len(hits) == 1 else "")
 ')
 [ -n "$KGB" ] || die "keygen b register not found uniquely in $SV"
-printf '`define KEPT %s\n`define KVALID %s\n`define KGB %s\n' "$KEPT" "$KV" "$KGB" > "$O/warm_names.svh"
+# the top's own b register (bkR: latched at kgStart only, read by layer 2): the 4-bit register whose next value is
+# (cond ? bIn-port-or-constant : itself); a warm run has to set it as the keygen start would
+KGB2=$(tail -n +"$TOP" "$SV" | python3 -I -c '
+import re, sys
+t = sys.stdin.read()
+hits = []
+for r in re.findall(r"logic \[3:0\] (_tmp_a_\d+) = 4.h0;", t):
+    m = re.search(re.escape(r) + r" <= (_tmp_reg_input_\d+);", t)
+    if not m: continue
+    d = re.search(r"assign " + m.group(1) + r" = \(\w+ \? (_gen_bIn|4.d\d+) : (\w+)\);", t)
+    if d: hits.append(r)
+print(hits[0] if len(hits) == 1 else "")
+')
+[ -n "$KGB2" ] || die "top b register not found uniquely in $SV"
+printf '`define KEPT %s\n`define KVALID %s\n`define KGB %s\n`define KGB2 %s\n' "$KEPT" "$KV" "$KGB" "$KGB2" > "$O/warm_names.svh"
 { sha256sum "$SV"; ( cd "$REF" && sha256sum *.hex ); } > "$O/sha256.txt"
 { iverilog -V 2>&1 || true; } | head -1 > "$O/iverilog.txt"
 DEF=; [ $PROFILE = 1 ] && DEF=-DPROFILE

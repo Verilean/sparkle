@@ -95,6 +95,7 @@ module tb_signer;
       $readmemh(fKept, dut.`KEPT);
       dut.`KVALID = 1'b1;
       dut.`KGB = b;                         // the keygen's latched b (the kept address map depends on it)
+      dut.`KGB2 = b;                        // the top's b register (latched at kgStart only; layer 2 reads it)
       @(posedge clk); #1;
       if (!keyValid) begin $display("ERROR: warm: keyValid not set"); bad = bad + 1; end
       $display("WARM: kept memory loaded from %0s by $readmemh and keyValid forced (keygen not run in this simulation)", fKept);

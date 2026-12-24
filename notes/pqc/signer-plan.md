@@ -474,6 +474,15 @@ Nothing here is a signer fit, speed, 100 ms or board claim; VERIFY-only place-an
     after done -> FAIL (stream length 3,095, output after the last byte); 6 stale key after a seed load -> FAIL (keyValid
     still 1, sign not refused); 7 data flip while stalled -> FAIL (valid/data/last changed while stalled, 950 cycles).
     All seven exit with RESULT FAIL.
+  - Icarus 12.0, official profile, **warm** run of this revision (generated Verilog sha256
+    `deb9b0b6f84782fa2db928598b826b8f673b3296d22772b33df29b3f279b7bc9`, stall pattern, `--seedcheck`): all 6,772 bytes equal
+    the reference stream, verifier reference `verify pk m sig` true; commit 11,804,281 cycles and last byte 11,840,738
+    (identical to the earlier Verilog: the change adds no cycles to a sign); sweep 8,192; then the seed-change check
+    (keyValid dropped, sign refused with code 3, no byte); wall 1,960 s (about 33 min). The kept memory and the key flag are
+    set by backdoor (the keygen is not run in this simulation). Because `bIn` is no longer latched at sign, the warm
+    backdoor now also sets the top's own b register (found by `run_signer.sh` as `KGB2`); a first warm attempt without it
+    gave 1,195 wrong bytes in layer 2 (b = 0 in the top), a bench error, not a design fault. The profile cold run (about 4 h)
+    was not repeated; the cold keygen path of this revision is covered by the reduced-parameter runs above.
 - Measured vs estimate: the last whole-signer estimate (section 11) was about 12.3 M cycles (estimate); measured
   11.80 M at commit (0.96 of the estimate). The terms: digest 156,270 (estimate 0.16-0.18 M), FORS 6,535,950 (6.54 M),
   layers 0 and 1 2.61 M and 2.41 M (estimate 2.63 M each: the difference is the data-dependent encoding search, about
