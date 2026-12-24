@@ -449,6 +449,31 @@ Nothing here is a signer fit, speed, 100 ms or board claim; VERIFY-only place-an
     the keygen equals the reference image at every address the keygen wrote (41,212 bytes); the other addresses stay
     undefined in the simulation and are zero padding in the reference file (never read by the sign). The phase cycles
     equal the warm run. Logs are outside the source tree.
+- **Review follow-up (P2-1, P2-2, P2-3), measured after the change to the top (this revision).** The RTL changed (seed
+  generation, `bIn` latched at keygen only, P/root cleared by the sweep), so the numbers of the profile runs above belong to
+  the earlier Verilog (sha256 above), not to this revision; the profile warm run is listed below as not repeated if no
+  result is given there.
+  - JIT, reduced parameters, `pqc-signer-top-hw-jit-test`: ALL PASS. New: acceptance `streamOk` (done seen, no err, bytes equal,
+    outLast on the final handshake only, valid/data/last stable while stalled, no output after the last byte, idle again
+    within the sweep bound); 11 injections into the observed record rejected (done suppressed, outLast early / missing /
+    on a wrong valid cycle, sweep stall, late output, instability under stall, err with the right bytes, not finished,
+    output before commit, data while not valid); seed controls: keygen after `clr` without a seed -> code 4; a changed
+    seed byte drops keyValid, the sign is refused (code 3, no byte), keygen again, the stream equals the reference of the
+    new seed, and again for the original seed; a second keygen without a new seed -> code 4 with the key kept; load and
+    sign in the same cycle -> code 3; keygen after 5 seed bytes -> code 4; the warm signs no longer reload the seed.
+    Whole signature 3,092 bytes, commit 1,455,824 cycles, last byte 1,480,660 with the stall pattern (measured).
+  - Icarus 12.0 RTL, same reduced parameters, `run_signer.sh --stall --seedcheck`: PASS, keygen 150,521 cycles, 3,092
+    bytes equal the reference, commit 1,455,825, last byte 1,472,467, sweep 8,192 cycles back to idle, one done, no late
+    output; after the stream a changed seed byte dropped keyValid and the sign was refused (code 3, no byte); 280 s wall.
+    The bench now requires done (timeout is a failure), checks outLast only on the final handshake, stall stability of
+    valid/data/last, a bounded return to idle after the stream, and no output after the last byte.
+  - Icarus negative controls (same Verilog, same reference via `--ref`, `--inject N`; the injection changes the signals the
+    bench observes, so it shows that the acceptance of the bench rejects the fault, not that the DUT has it): 1 done
+    suppressed -> FAIL (done seen 0 times); 2 outLast early -> FAIL (outLast wrong, 2 cycles); 3 outLast never -> FAIL;
+    4 busy stuck after the stream (sweep stall) -> FAIL (busy 20,000 cycles after the stream); 5 three late valid bytes
+    after done -> FAIL (stream length 3,095, output after the last byte); 6 stale key after a seed load -> FAIL (keyValid
+    still 1, sign not refused); 7 data flip while stalled -> FAIL (valid/data/last changed while stalled, 950 cycles).
+    All seven exit with RESULT FAIL.
 - Measured vs estimate: the last whole-signer estimate (section 11) was about 12.3 M cycles (estimate); measured
   11.80 M at commit (0.96 of the estimate). The terms: digest 156,270 (estimate 0.16-0.18 M), FORS 6,535,950 (6.54 M),
   layers 0 and 1 2.61 M and 2.41 M (estimate 2.63 M each: the difference is the data-dependent encoding search, about
@@ -461,5 +486,5 @@ Nothing here is a signer fit, speed, 100 ms or board claim; VERIFY-only place-an
 - Warm and cold are kept separate: warm = the sign above; cold adds the keygen (75,309,890 cycles at b = 10, baseline core,
   keygen-report) once per key.
 - Not done (this unit): sharing of the seven sponges; the narrow core in the top; sweeping of the unit-internal and kept
-  memories; the host frame of contract.md section 5 and the multi-key / counter-reservation rules; a pipelined copy (4
+  memories (gated only, table in item 3; a full clear is an open acceptance condition); the host frame of contract.md section 5 and the multi-key / counter-reservation rules; a pipelined copy (4
   cycles per byte); fit, timing, board; speed beyond the cycle counts above.
