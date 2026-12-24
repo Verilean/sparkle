@@ -2494,3 +2494,8 @@ lean_exe «let-cache-collision-test» where
 -- well-formedness after every phase, optimized-vs-unoptimized simulation.
 lean_exe «opt-fuzz-test» where
   root := `Tests.Drivers.OptFuzzTestMain
+
+-- Regression (PR #266 review): extra memory ports are reachability roots; the
+-- equivalence check is a common-clock model; instance drivers use child port directions.
+lean_exe «audit-soundness-test» where
+  root := `Tests.Drivers.AuditSoundnessTestMain

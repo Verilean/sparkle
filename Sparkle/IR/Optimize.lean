@@ -492,7 +492,8 @@ def inlineSingleUseWires (m : Module) (body : List Stmt)
   ) ({} : HashMap String Bool)
   let memoryReadData := body.foldl (fun s stmt =>
     match stmt with
-    | .memory _ _ _ _ _ _ _ _ rd _ .. => s.insert rd true
+    | .memory _ _ _ _ _ _ _ _ rd _ _ er =>
+      er.foldl (fun acc (_, r) => acc.insert r true) (s.insert rd true)
     | _ => s
   ) ({} : HashMap String Bool)
   -- Wires feeding a memory PORT must survive too, not just the read-data
@@ -513,8 +514,9 @@ def inlineSingleUseWires (m : Module) (body : List Stmt)
       | _ => m) {}
     let seeds := body.foldl (fun acc stmt =>
       match stmt with
-      | .memory _ _ _ _ wa wd we ra _ _ .. =>
-        acc ++ [wa, wd, we, ra].flatMap collectExprRefs
+      | .memory _ _ _ _ wa wd we ra _ _ ew er =>
+        acc ++ ([wa, wd, we, ra] ++ ew.flatMap (fun (a, d, e) => [a, d, e])
+                  ++ er.map (·.1)).flatMap collectExprRefs
       | _ => acc) []
     reachClosure (fun w => (assignDefs.get? w |>.map collectExprRefs).getD []) seeds
 
@@ -891,7 +893,9 @@ def cseAndMergeInstances (m : Module) (body0 : List Stmt)
         match s with
         | .assign lhs _ => drivenElsewhere := drivenElsewhere.insert lhs true
         | .register out _ _ _ _ => drivenElsewhere := drivenElsewhere.insert out true
-        | .memory _ _ _ _ _ _ _ _ rd _ .. => drivenElsewhere := drivenElsewhere.insert rd true
+        | .memory _ _ _ _ _ _ _ _ rd _ _ er =>
+          drivenElsewhere := er.foldl (fun acc (_, r) => acc.insert r true)
+            (drivenElsewhere.insert rd true)
         | .inst _ _ _ => pure ()
       -- A wire connected to MORE THAN ONE instance cannot be treated as
       -- "this instance's output": it may be another instance's output
@@ -1174,8 +1178,9 @@ def optimizeModuleM {M : Type → Type} [Monad M] (hook : String → Module → 
       finalBody.foldl (fun acc stmt =>
         match stmt with
         -- memory writes and instance ports are observable side effects
-        | .memory _ _ _ clk wa wd we ra _ _ .. =>
-          acc ++ clk :: [wa, wd, we, ra].flatMap collectExprRefs
+        | .memory _ _ _ clk wa wd we ra _ _ ew er =>
+          acc ++ clk :: ([wa, wd, we, ra] ++ ew.flatMap (fun (a, d, e) => [a, d, e])
+                          ++ er.map (·.1)).flatMap collectExprRefs
         | .inst _ _ conns => acc ++ conns.flatMap (fun (_, e) => collectExprRefs e)
         | _ => acc) []
     let liveSet := reachClosure (fun w =>
@@ -1209,7 +1214,8 @@ def optimizeModuleM {M : Type → Type} [Monad M] (hook : String → Module → 
       match stmt with
       | .assign lhs _ => s.insert lhs true
       | .register out .. => s.insert out true
-      | .memory _ _ _ _ _ _ _ _ rd _ .. => s.insert rd true
+      | .memory _ _ _ _ _ _ _ _ rd _ _ er =>
+          er.foldl (fun acc (_, r) => acc.insert r true) (s.insert rd true)
       | .inst _ _ conns => conns.foldl (fun acc (_, e) =>
           match e with | .ref r => acc.insert r true | _ => acc) s) {}
     let allOutputsDriven := m.outputs.all fun p => drivenAfter.contains p.name

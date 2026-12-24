@@ -212,6 +212,11 @@ def main : IO UInt32 := do
       IO.println s!"  - seed {seed}: skipped ({why})"
     | none, .equal .. => checked := checked + 1
   IO.println s!"  modules {400}: equivalent {checked}, skipped {skipped}, failing {bad}"
+  -- every generated module must be checked: an unexpected skip means the
+  -- simulator no longer covers the generator's fragment
+  if checked != 400 || skipped != 0 then
+    IO.println s!"  ✗ expected checked=400 skipped=0, got checked={checked} skipped={skipped}"
+    bad := bad + 1
   IO.println (if bad == 0 then "ALL PASS" else "FAIL")
   return (if bad == 0 then 0 else 1)
 

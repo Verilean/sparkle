@@ -18,6 +18,20 @@
   registers (the combinational + sequential core).  A module containing a
   sub-module instance, a memory, `sliceDim` or `index` is reported as
   SKIPPED with the reason — its well-formedness is still checked.
+
+  Clock model.  The simulator is a COMMON-CLOCK SYNCHRONOUS CYCLE model: one
+  cycle = evaluate the combinational assigns, record the outputs, then update
+  EVERY register once, with a synchronous reset.  That is only meaningful when
+  every register is clocked by the same top-level clock input.  A module whose
+  registers are clocked by anything else (a derived/constant clock wire, several
+  clocks, a negedge domain) or that uses an asynchronous reset is reported as
+  UNSUPPORTED (skipped), never as equivalent.  Two modules whose clock/reset
+  contract differs are reported as a mismatch.
+
+  Instance checks.  Whether an instance connection drives a wire or reads it
+  depends on the child's port directions.  `wellFormed` takes the `Design` for
+  that; without it (or when the child is not in it) instance driver checks are
+  PARTIAL and `wellFormed` says so with a `partial:` entry (see `isPartial`).
 -/
 import Sparkle.IR.AST
 import Sparkle.IR.Optimize
@@ -34,6 +48,40 @@ open Std (HashMap)
 -- ---------------------------------------------------------------------------
 -- Well-formedness
 -- ---------------------------------------------------------------------------
+
+/-- Resolve a child module by name (`none` = direction unknown). -/
+abbrev Resolver := String → Option Module
+
+/-- Output-port connections of a resolved instance: the wires the instance drives. -/
+def instOutputConns (child : Module) (conns : List (String × Expr)) : List (String × Expr) :=
+  conns.filter fun (p, _) => child.outputs.any (·.name == p)
+
+/-- The expressions a statement READS.  With a resolver, an instance reads
+    only what is connected to the child's input ports; an unresolved
+    instance is treated as reading every connection (the old behaviour). -/
+def stmtReads (res : Resolver) : Stmt → List Expr
+  | .inst mn _ conns =>
+    match res mn with
+    | some child => (conns.filter fun (p, _) => !child.outputs.any (·.name == p)).map (·.2)
+    | none => conns.map (·.2)
+  | s => match s with
+    | .assign _ rhs => [rhs]
+    | .register _ _ _ input _ => [input]
+    | .memory _ _ _ _ wa wd we ra _ _ ew er =>
+      [wa, wd, we, ra] ++ ew.flatMap (fun (a, d, e) => [a, d, e]) ++ er.map (·.1)
+    | .inst .. => []
+
+/-- Names a statement drives; for a resolved instance, the wires connected
+    to the child's output ports. -/
+def stmtDrivesWith (res : Resolver) : Stmt → List String
+  | .assign lhs _ => [lhs]
+  | .register out .. => [out]
+  | .memory _ _ _ _ _ _ _ _ rd _ _ er => rd :: er.map (·.2)
+  | .inst mn _ conns =>
+    match res mn with
+    | some child => (instOutputConns child conns).flatMap (fun (_, e) =>
+        match e with | .ref w => [w] | _ => [])
+    | none => []
 
 /-- The expressions embedded in a statement. -/
 def stmtExprs : Stmt → List Expr
@@ -111,10 +159,28 @@ def assignOrder (body : List Stmt) : Array (String × Expr) × List String := Id
 
 /-- All well-formedness violations of one module (empty = well-formed).
     Primitive (black-box) modules have no body and are not checked. -/
-def wellFormed (m : Module) : List String := Id.run do
+def wellFormed (m : Module) (dsn : Option Design := none) : List String := Id.run do
   if m.isPrimitive then return []
   let n := m.name
+  let res : Resolver := fun mn => dsn.bind (fun d => d.modules.find? (·.name == mn))
   let mut errs : List String := []
+  -- Instances: with the child's port directions the connections are checked
+  -- exactly; otherwise the driver checks below are only PARTIAL.
+  for s in m.body do
+    match s with
+    | .inst mn inst conns =>
+      match res mn with
+      | none =>
+        errs := s!"{n}: partial: instance `{inst}` of `{mn}`: child ports unknown, instance driver checks not done" :: errs
+      | some child =>
+        for (p, e) in conns do
+          if child.outputs.any (·.name == p) then
+            match e with
+            | .ref _ => pure ()
+            | _ => errs := s!"{n}: instance `{inst}` output port `{p}` is not connected to a plain wire" :: errs
+          else if !child.inputs.any (·.name == p) then
+            errs := s!"{n}: instance `{inst}` connects unknown port `{p}` of `{mn}`" :: errs
+    | _ => pure ()
   let ports := m.inputs ++ m.outputs ++ m.wires
   let declared : Std.HashSet String := ports.foldl (fun s p => s.insert p.name) {}
   let wm : HashMap String Nat := ports.foldl (fun acc p => acc.insert p.name p.ty.bitWidth) {}
@@ -122,22 +188,26 @@ def wellFormed (m : Module) : List String := Id.run do
   -- every referenced name is declared
   let mut undeclared : HashMap String Bool := {}
   for s in m.body do
-    for r in stmtDrives s ++ stmtNameFields s ++ (stmtExprs s).flatMap collectExprRefs do
+    for r in stmtDrivesWith res s ++ stmtNameFields s ++ (stmtReads res s).flatMap collectExprRefs do
       if !declared.contains r && !undeclared.contains r then
         undeclared := undeclared.insert r true
         errs := s!"{n}: undeclared name `{r}`" :: errs
   -- exactly one driver per name; inputs are not driven
   let mut drivers : HashMap String Nat := {}
   for s in m.body do
-    for d in stmtDrives s do
+    for d in stmtDrivesWith res s do
       drivers := drivers.insert d (drivers.getD d 0 + 1)
   for (d, c) in drivers.toList do
     if c > 1 then errs := s!"{n}: `{d}` has {c} drivers" :: errs
     if inputSet.contains d then errs := s!"{n}: input `{d}` is driven inside the module" :: errs
-  -- an instance connection that names a wire counts as a driver of it
+  -- Only an instance whose child is UNKNOWN exempts its connected names (we
+  -- cannot tell its outputs from its inputs; reported as `partial:` above).
+  -- With the child known, instance outputs are ordinary drivers.
   let instWires : Std.HashSet String := m.body.foldl (fun s st =>
     match st with
-    | .inst _ _ conns => conns.foldl (fun s (_, e) => (collectExprRefs e).foldl (·.insert ·) s) s
+    | .inst mn _ conns =>
+      if (res mn).isSome then s
+      else conns.foldl (fun s (_, e) => (collectExprRefs e).foldl (·.insert ·) s) s
     | _ => s) {}
   for p in m.outputs do
     if !drivers.contains p.name && !instWires.contains p.name && !inputSet.contains p.name then
@@ -146,7 +216,7 @@ def wellFormed (m : Module) : List String := Id.run do
   let hasInst := m.body.any (fun | .inst .. => true | _ => false)
   let mut noDriver : HashMap String Bool := {}
   for s in m.body do
-    for r in (stmtExprs s).flatMap collectExprRefs ++ stmtNameFields s do
+    for r in (stmtReads res s).flatMap collectExprRefs ++ stmtNameFields s do
       if declared.contains r && !inputSet.contains r && !drivers.contains r
           && !instWires.contains r && !noDriver.contains r then
         noDriver := noDriver.insert r true
@@ -154,7 +224,7 @@ def wellFormed (m : Module) : List String := Id.run do
   let _ := hasInst
   -- widths / arities inside expressions
   for s in m.body do
-    for e in stmtExprs s do
+    for e in stmtReads res s do
       errs := exprChecks n wm e ++ errs
   for s in m.body do
     match s with
@@ -166,6 +236,13 @@ def wellFormed (m : Module) : List String := Id.run do
   unless stuck.isEmpty do
     errs := s!"{n}: combinational cycle through {stuck.take 4}" :: errs
   return errs.eraseDups.reverse
+
+/-- Is this entry a `partial:` note (a check that could not be done) rather
+    than a violation? -/
+def isPartial (e : String) : Bool := (e.splitOn ": partial: ").length > 1
+
+/-- Violations only (without the `partial:` notes). -/
+def hardErrors (es : List String) : List String := es.filter (!isPartial ·)
 
 -- ---------------------------------------------------------------------------
 -- Simulation
@@ -182,7 +259,15 @@ partial def exprHasDim : Expr → Bool
 
 /-- Why a module cannot be simulated here (`none` = it can). -/
 def simUnsupported (m : Module) : Option String :=
+  let inputNames := m.inputs.map (·.name)
+  let regClocks := m.body.filterMap fun | .register _ c .. => some c | _ => none
+  let clocks := regClocks.eraseDups
   if m.body.any (fun | .inst .. => true | _ => false) then some "sub-module instance"
+  else if clocks.length > 1 then some s!"registers on several clocks {clocks}"
+  else if clocks.any (fun c => !inputNames.contains c) then
+    some s!"register clock {clocks} is not a top-level clock input"
+  else if m.body.any (fun | .register _ _ (_, .asynchronous) .. => true | _ => false) then
+    some "asynchronous reset (the cycle model is synchronous-reset only)"
   else if m.body.any (fun | .memory .. => true | _ => false) then some "memory"
   else if m.body.any (fun s => (stmtExprs s).any exprHasDim) then some "sliceDim/index"
   else none
@@ -205,6 +290,13 @@ def stimulus (seed cycle : Nat) (name : String) (width : Nat) : Nat := Id.run do
     h := splitmix (h + UInt64.ofNat i)
     v := v ||| (h.toNat <<< (64 * i))
   return Semantics.mask width v
+
+/-- The clock/reset contract of a module: the distinct (clock, reset kind)
+    pairs its registers use. -/
+def clockContract (m : Module) : List (String × String) :=
+  (m.body.filterMap fun
+    | .register _ c (_, k) .. => some (c, match k with | .synchronous => "sync" | .asynchronous => "async")
+    | _ => none).eraseDups
 
 /-- Names of the input ports that reset a register of `m`.  The stimulus
     holds them high for the first cycles and rarely afterwards; they must be
@@ -272,9 +364,15 @@ def EqResult.render : EqResult → String
 /-- Compare two modules with the same ports on `runs` seeded runs. -/
 def checkEquivalent (a b : Module) (runs : Nat := 4) (cycles : Nat := 48)
     (seed0 : Nat := 1) : EqResult := Id.run do
-  if let some why := simUnsupported a then return .skipped why
   if a.outputs.map (·.name) != b.outputs.map (·.name) then
     return .mismatch "output port lists differ"
+  -- the optimizer may remove registers but must not change what clocks them
+  let ca := clockContract a
+  let extra := (clockContract b).filter (!ca.contains ·)
+  unless extra.isEmpty do
+    return .mismatch s!"clock/reset contract differs: `{b.name}` has {extra}, `{a.name}` has {ca}"
+  if let some why := simUnsupported a then return .skipped why
+  if let some why := simUnsupported b then return .skipped s!"second module: {why}"
   let resets := resetInputsOf a
   for r in [0:runs] do
     let seed := seed0 + r
@@ -295,11 +393,11 @@ def checkEquivalent (a b : Module) (runs : Nat := 4) (cycles : Nat := 48)
 
 /-- Optimize `m` re-checking well-formedness after every phase.  A violation
     that the input module did not already have aborts with the phase name. -/
-def optimizeChecked (m : Module) (observableWires : Option (List String) := none) :
-    Except String Module :=
-  let baseline := wellFormed m
+def optimizeChecked (m : Module) (observableWires : Option (List String) := none)
+    (dsn : Option Design := none) : Except String Module :=
+  let baseline := wellFormed m dsn
   let hook : String → Module → Except String Unit := fun phase m' =>
-    let fresh := (wellFormed m').filter (fun e => !baseline.contains e)
+    let fresh := (wellFormed m' dsn).filter (fun e => !baseline.contains e)
     if fresh.isEmpty then pure ()
     else throw s!"phase `{phase}` of `{m.name}` broke well-formedness: {fresh.take 5}"
   Optimize.optimizeModuleM hook m observableWires
@@ -311,19 +409,19 @@ structure ModuleAudit where
   eq : EqResult
 
 def auditModule (m : Module) (observableWires : Option (List String) := none)
-    (runs : Nat := 4) (cycles : Nat := 48) : ModuleAudit :=
-  match optimizeChecked m observableWires with
-  | .error e => { name := m.name, preexisting := wellFormed m, failure := some e, eq := .skipped "ill-formed" }
+    (runs : Nat := 4) (cycles : Nat := 48) (dsn : Option Design := none) : ModuleAudit :=
+  match optimizeChecked m observableWires dsn with
+  | .error e => { name := m.name, preexisting := wellFormed m dsn, failure := some e, eq := .skipped "ill-formed" }
   | .ok o =>
     let eq := if m.isPrimitive then .skipped "primitive" else checkEquivalent m o runs cycles
-    { name := m.name, preexisting := wellFormed m, failure := none, eq := eq }
+    { name := m.name, preexisting := wellFormed m dsn, failure := none, eq := eq }
 
 def ModuleAudit.failed (a : ModuleAudit) : Bool :=
   a.failure.isSome || a.eq.isFailure
 
 /-- Audit every module of a design. -/
 def auditDesign (d : Design) (observableWires : Option (List String) := none) : List ModuleAudit :=
-  d.modules.map (auditModule · observableWires)
+  d.modules.map (auditModule · observableWires (dsn := some d))
 
 /-- The hook the elaborator commands call: when `SPARKLE_IR_AUDIT` is set,
     audit the design, print one line per module to stderr, and fail on any
@@ -333,7 +431,10 @@ def auditDesignIfEnabled (d : Design) (observableWires : Option (List String) :=
   if (← IO.getEnv "SPARKLE_IR_AUDIT").isNone then return
   let mut bad := 0
   for a in auditDesign d observableWires do
-    let pre := if a.preexisting.isEmpty then "" else s!" [input already ill-formed: {a.preexisting.length}]"
+    let hard := (hardErrors a.preexisting).length
+    let part := a.preexisting.length - hard
+    let pre := (if hard == 0 then "" else s!" [input already ill-formed: {hard}]") ++
+      (if part == 0 then "" else s!" [instance driver checks partial: {part}]")
     let line :=
       match a.failure with
       | some e => s!"FAIL {e}"
