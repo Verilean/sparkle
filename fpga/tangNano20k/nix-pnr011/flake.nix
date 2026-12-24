@@ -2,14 +2,13 @@
   # SECOND pinned tool set, only for place and route + bitstream of the full BitNet board top (notes/bitnet-tang20k/integration.md section 4.7).
   # A toolchain change on purpose: yosys / iverilog / openFPGALoader stay those of the pinned flake (nixos-25.11, yosys 0.55: the netlist is the same),
   # nextpnr-himbaechel and apycula (gowin_pack) come from a newer nixpkgs.  The pinned nextpnr-himbaechel 0.9 does not place the board top; 0.11.1 does.
-  # The revision below is the nixpkgs of the machine the experiment ran on (NixOS 26.05.20261102); [assumed] it provides nextpnr 0.11.1 and apycula 0.35 -
-  # the experiment itself used those store paths directly (integration.md 4.7), because the build machine had no network.
-  # NOT locked yet: run `nix flake lock path:fpga/tangNano20k/nix-pnr011` once with network access and commit flake.lock, then
+  # nixpkgs-new = nixos-unstable at 23bf3288d87f (provides nextpnr 0.11.1 and apycula 0.35; store paths are those of the original experiment, integration.md 4.7).
+  # (The revision first written here, 7dcdd873, provides nextpnr 0.10 / apycula 0.32 - not usable.)  Locked by flake.lock:
   #   nix develop path:fpga/tangNano20k/nix-pnr011 -c scripts/bitnet/pnr_top.sh GEN SCRATCH/pnr 40.5
-  # (the shell exports NEXTPNR / GOWIN_PACK, which scripts/bitnet/pnr_top.sh honours).  Check `nextpnr-himbaechel --version` (0.11.1) and `gowin_pack` (apycula 0.35) before relying on it.
+  # (the shell exports NEXTPNR / GOWIN_PACK, which scripts/bitnet/pnr_top.sh honours).
   description = "Sparkle FPGA tools: pinned yosys, newer nextpnr-himbaechel + apycula";
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-25.11";
-  inputs.nixpkgs-new.url = "github:NixOS/nixpkgs/7dcdd87373d72e7a2173e4db02e20d3d7f495cfd";
+  inputs.nixpkgs-new.url = "github:NixOS/nixpkgs/23bf3288d87fd6d46b0f2ef6e7050b770839f5d6";
   outputs = { self, nixpkgs, nixpkgs-new }:
     let
       systems = [ "x86_64-linux" "aarch64-linux" ];
