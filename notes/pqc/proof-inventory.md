@@ -35,7 +35,15 @@ Summary of the result (details below):
   repository deliberately does not pay for (compare the sidecar package `proofs/`, whose README says the same about
   Mathlib).
 
-### 1.2 What upstream proves (read from upstream files at the pinned commit; upstream's build was NOT run here)
+### 1.2 What upstream proves (read from upstream files at the pinned commit)
+
+**Reproduced build (added after the first version of this note):** upstream `formal/` at
+`8cc0d76056d9a102bb08fd245d96bb08e77b3e0a` was cloned outside this tree and built on the cluster with Lean v4.36.0
+(`lake exe cache get` for Mathlib, then `lake build` of the default targets `leanSphincs`, `Checks`, `Tests`):
+"Build completed successfully (11441 jobs)", 79 min wall (first build, no cache for VCVio and upstream `Proof/`).
+`Checks` = `AxiomsCheck` + `StatementsCheck` with `warningAsError` (a `sorry` fails them), so the axiom sets in the
+table below (`#guard_msgs` of `#print axioms`) and the headline statements are confirmed by our build of upstream, not
+only read. `lake comparator` (`Challenge.lean`) was not run. This is a one-off reproduction; our CI does not build upstream.
 
 Sources read: upstream `formal/README.md`, `formal/lakefile.toml`, `formal/Statements/{Correctness,Costs,Security}.lean`,
 `formal/AxiomsCheck.lean`, `formal/Challenge.lean`, `formal/Scheme/Spec.lean` (306 lines).
