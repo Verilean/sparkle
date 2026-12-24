@@ -19,12 +19,15 @@ the pinned one (section 5).
 | SDRAM controller, weight stream, KV cache in SDRAM, weight/KV arbiter | FPGA, `IP/BitNet/SDRAM/*`, `IP/BitNet/Seq/{WeightBind,KvPort,Placed,GenTop}.lean` | `sdram.md`, `kv-sdram.md` |
 | layer sequencer: RMSNorm, Q/K/V, RoPE, attention, O, FFN, residuals, final norm, head, argmax, token loop | FPGA, `IP/BitNet/Seq/LayerSeq.lean`, `IP/BitNet/BitLinear/*`, `IP/BitNet/Nonlinear/*` | `layer-seq.md`, `tiled-linear.md`, `nonlinear.md` |
 | memory layout (one source of addresses) | generator `notes/bitnet-tang20k/memmap/memmap.py` → `IP/BitNet/Placement/*.lean` | `memmap.md` |
+| unit I/O and state as named structures; board ports named `<unit>_<field>` | all of the above | `named-io.md` |
 | fixed-point reference the hardware must equal bit for bit | `notes/bitnet-tang20k/fixedpoint/fxref.py` | `fixedpoint.md` |
 
 ## 2. Fixed versions
 
-- Source: branch `bitnet/integration`; the bitstream below was built from design head `dad8418e1` (later commits on the
-  branch are notes, scripts and the tutorial).
+- Source: branch `bitnet/integration`; the bitstream below was built from design head `dad8418e1`. The later named-I/O
+  refactor (`named-io.md`: unit I/O and loop state as named structures, same registers, memories, multipliers and cycle counts,
+  synthesis +44 LUT) changes the netlist, so that bitstream is from the design before the refactor; place-and-route of the
+  refactored design has not been re-run.
 - Lean toolchain: `lean-toolchain` of the repository (v4.36.0); Lean builds and tests with `lake build` / `lake exe`.
 - FPGA tools, pinned flake `fpga/tangNano20k/nix` (nixpkgs 25.11): yosys 0.55, nextpnr-himbaechel 0.9, Icarus Verilog 12.0.
 - Place-and-route of the full board top: **nextpnr-himbaechel 0.11.1 + apycula 0.35** (second tool set
@@ -57,8 +60,10 @@ negative controls are part of each test.
 fxref token by token, every layer output and the logits of every step:
 - 16 steps of "Once upon a time" (16 weight lanes, internal KV, design `8acf6869`): all equal.
 - 40 steps through the SDRAM KV path (16 lanes, `4e59c2a7`): all equal.
-- On the final 8-lane design only the real **configuration** with a seeded synthetic image was run
-  (`--synth`: 1,522,334 cycles per token, 0 violations); the real-weight comparison on this head is pending.
+- Final 8-lane design (`--synth`, seeded synthetic image): 1,522,334 cycles per token, 0 violations.
+- Final 8-lane design, real weights: 12 steps of "Once upon a time", tokens and the logits of every step equal to fxref
+  (run twice; image sha256 `1b0d2acc43ca917e5ec07e7926798325abdf16def7d804b7cfa74235f2d4cf4b`), 1.52–1.61 M cycles per token,
+  0 SDRAM and 0 binding violations (`integration.md` section 8).
 
 Cycles per token on the final design: about 1.52 M = **about 38 ms at 40.5 MHz** (arithmetic from simulated cycles).
 
@@ -84,7 +89,10 @@ Exact commands, netlist hashes and expected outputs: `integration.md` sections 5
   it with seed 1 of 6 (`integration.md` 4.5–4.7). Adopting 0.11.1 is a toolchain change pending the user's decision.
 - Bitstream `bitnet_top.fs`, 7,261,470 bytes, sha256 `3576286a4983fe06cfc2504b1223e3c7314adf95db4d51cfa34be399e21e7a8f`
   (reproduced twice). It is not committed; rebuild with `scripts/bitnet/pnr_top.sh` (`integration.md` section 7).
-- Not done: gate-level simulation of the netlist, timing of the SDRAM / UART pins.
+- Gate-level simulation (synthesised netlist, small synthetic configuration, `scripts/bitnet/rtl_sim/run_top_gl.sh`): `controls`
+  passes and detects both faults; `short` matched the RTL log line for line until the 2 h cap, without its summary line
+  (`integration.md` section 8). The block-RAM model used there is written for this check, not a vendor model.
+- Not done: gate-level `short` to the end and `load`, the board configuration at gate level, timing of the SDRAM / UART pins.
 
 ## 6. On the Mac (prepared, not yet run on a board)
 
@@ -105,7 +113,7 @@ The image upload takes about 8 minutes of line time (8-word frames). Write the f
 
 ## 7. What is not done
 
-Board run; SDRAM part timing, clock phase, PLL and I/O timing confirmation; the UART on real hardware; gate-level
-simulation; the real-weight comparison on the final 8-lane design; locking the newer place-and-route tool set; pipelining
+Board run; SDRAM part timing, clock phase, PLL and I/O timing confirmation; the UART on real hardware; complete gate-level
+simulation (section 5); locking the newer place-and-route tool set; pipelining
 (the design runs at 40.5 MHz without it); non-greedy sampling. Detailed notes: `integration.md`, `board-bringup.md`,
 `fit.md`, `clock.md`.
