@@ -180,7 +180,7 @@ path, cold (keygen in the run), no stall pattern; the reference stream from `pqc
 |---|---|
 | normal | `RESULT PASS`: cold stream of 3,092 bytes equal to the reference, 0 mismatches; keygen 150,521 cycles; first valid byte 1,646,515, last byte 1,661,970 cycles (the JIT run with back-pressure: 1,646,514 / 1,671,351; the first byte agrees); 630 s wall |
 | `--mutate` (first expected byte corrupted) | `RESULT FAIL`, 1 mismatch (as it must) |
-| `--inject 8` (done delayed beyond 200 cycles after the last byte; the new bench injection of step 0) | `RESULT FAIL` with "timeout ... or done later than 200 cycles after the last byte" (as it must). The first version of the injection delivered the delayed `done` as a two-cycle pulse (the bench also reported "done seen 2 times"); fixed to one cycle, re-run result below |
+| `--inject 8` (done delayed beyond 200 cycles after the last byte; the new bench injection of step 0) | `RESULT FAIL` with "timeout ... or done later than 200 cycles after the last byte" (as it must). The first version of the injection delivered the delayed `done` as a two-cycle pulse (the bench also reported "done seen 2 times"); fixed to one cycle and re-run: `RESULT FAIL 1 problems` (the timeout/late-done error only; mismatches 0, bytes 3,092) |
 
 Not run: the official-profile warm run (about 35 min for the unshared top; the shared top is slower per permutation) and the
 seven bench injections 1 to 7 on the shared top. They are not needed for what this revision claims (the stream equals
