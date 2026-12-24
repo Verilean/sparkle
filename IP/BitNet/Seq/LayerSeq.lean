@@ -21,6 +21,7 @@
 import Sparkle.Core.Signal
 import Sparkle.Core.Domain
 import Sparkle.Core.StateMacro
+import Sparkle.Core.CircuitMonad
 import IP.BitNet.SignalHelpers
 import IP.BitNet.Nonlinear.Common
 import IP.BitNet.Nonlinear.Units
@@ -43,9 +44,6 @@ open Sparkle.IP.BitNet.BitLinear
 
 variable {dom : DomainConfig}
 
-abbrev LinOut := Bool × (BitVec 16 × (Bool × (BitVec 32 × (BitVec 16 × (Bool × BitVec 32)))))
-abbrev RmsOut := Bool × (BitVec 11 × (Bool × (BitVec 18 × Bool)))
-abbrev SmOut := Bool × (BitVec 8 × (BitVec 6 × (Bool × (BitVec 16 × Bool))))
 
 def K (w n : Nat) : Signal dom (BitVec w) := Signal.pure (BitVec.ofNat w n)
 def sl (lo w : Nat) (x : Signal dom (BitVec n)) : Signal dom (BitVec w) := Signal.map (BitVec.extractLsb' lo w ·) x
@@ -81,11 +79,6 @@ def laneSel (w : Signal dom (BitVec 32)) (lane : Signal dom (BitVec 2)) : Signal
   | [] => Signal.pure false
   | c :: cs => c ||| orL cs
 
-def linReady (o : Signal dom LinOut) : Signal dom Bool := Signal.fst o
-def linAddr (o : Signal dom LinOut) : Signal dom (BitVec 16) := Signal.fst (Signal.snd o)
-def linV (o : Signal dom LinOut) : Signal dom Bool := Signal.fst (Signal.snd (Signal.snd o))
-def linData (o : Signal dom LinOut) : Signal dom (BitVec 32) := Signal.fst (Signal.snd (Signal.snd (Signal.snd o)))
-def linRow (o : Signal dom LinOut) : Signal dom (BitVec 16) := Signal.fst (Signal.snd (Signal.snd (Signal.snd (Signal.snd o))))
 
 declare_signal_state SeqState
   | pc : BitVec 6 := 0#6
@@ -213,19 +206,50 @@ declare_signal_state SeqState
   | kvWVO : Bool := false
   | kvWDO : BitVec 32 := 0#32
 
+/- Everything the layer sequencer drives, by name.
+   Weight port (to `weightBind`): `reqValid` with `reqBase` / `reqLen` (32-bit words) and for a matrix-vector tensor `reqHasHdr` / `reqHdr` (the scale-record word of the
+   header); `wReady` = the sequencer takes a stream word.
+   Trace port: `trV` with `trLayer trTag trIdx trVal`; token port: `tokV` with `tokOut`; `busy`, `pc`, `layer`, `cycles` (since the token start), `rmsReady`.
+   KV port (to `kvPort`; idle when `cfg.kvExt = false`): `kvReqValid` / `kvReqWrite` with `kvAddr` / `kvLen` (words), `kvRReady` (read stream accepted), `kvWValid` / `kvWData`
+   (write word, taken when `kvWReady`), `kvStatus` (3 bit; bit 0: context full, the KV write was skipped). -/
+declare_signal_state SeqOut
+  | reqHasHdr : Bool := false
+  | reqHdr : BitVec 24 := 0#24
+  | reqValid : Bool := false
+  | reqBase : BitVec 24 := 0#24
+  | reqLen : BitVec 24 := 0#24
+  | wReady : Bool := false
+  | trV : Bool := false
+  | trLayer : BitVec 4 := 0#4
+  | trTag : BitVec 6 := 0#6
+  | trIdx : BitVec 16 := 0#16
+  | trVal : BitVec 32 := 0#32
+  | tokV : Bool := false
+  | tokOut : BitVec 16 := 0#16
+  | busy : Bool := false
+  | pc : BitVec 6 := 0#6
+  | layer : BitVec 4 := 0#4
+  | cycles : BitVec 32 := 0#32
+  | rmsReady : Bool := false
+  | kvReqValid : Bool := false
+  | kvReqWrite : Bool := false
+  | kvAddr : BitVec 24 := 0#24
+  | kvLen : BitVec 24 := 0#24
+  | kvRReady : Bool := false
+  | kvWValid : Bool := false
+  | kvWData : BitVec 32 := 0#32
+  | kvStatus : BitVec 3 := 0#3
+
 set_option maxRecDepth 100000 in
-/-- The layer sequencer with the KV port.  Output: (KV port bundle, sequencer bundle).  KV port bundle (MSB first, 87 bits): reqValid(1) reqWrite(1)
-    reqAddr(24 words) reqLen(24 words) rReady(1) wValid(1) wData(32) status(3: bit0 context full, the KV write was skipped).  Inputs: `kvAck` (request taken),
-    `kvRValid/kvRData` (read stream, accepted when `rReady`), `kvWReady` (write FIFO space; a word is taken when `wValid && kvWReady`).
-    With `cfg.kvExt = false` the port is idle and the KV cache is the sequencer's internal memory (the old behaviour).
-    Sequencer bundle (MSB first): reqHasHdr(1) reqHdr(24) reqValid(1) reqBase(24) reqLen(24) wReady(1) trV(1) trLayer(4) trTag(6)
-    trIdx(16) trVal(32) tokV(1) tokOut(16) busy(1) pc(6) layer(4) cycles(32) rmsReady(1). -/
+/-- The layer sequencer with the KV port.  Output: the named bundle `SeqOut` (weight port, trace / token / status, KV port).
+    Inputs: `reqAck wValid wData` = the weight stream (request acknowledged, word valid, word); `kvAck` (KV request taken),
+    `kvRValid/kvRData` (KV read stream, accepted when `kvRReady`), `kvWReady` (write FIFO space; a word is taken when `kvWValid && kvWReady`).
+    With `cfg.kvExt = false` the KV port is idle and the KV cache is the sequencer's internal memory (the old behaviour). -/
 def layerSeqKV (cfg : SeqCfg)
     (startTok : Signal dom Bool) (tokIn : Signal dom (BitVec 16)) (selfFeed : Signal dom Bool) (seqReset : Signal dom Bool)
     (reqAck : Signal dom Bool) (wValid : Signal dom Bool) (wData : Signal dom (BitVec 32)) (dbgFault : Signal dom (BitVec 3))
     (kvAck : Signal dom Bool) (kvRValid : Signal dom Bool) (kvRData : Signal dom (BitVec 32)) (kvWReady : Signal dom Bool)
-    : Signal dom (BitVec 87 × (Bool × (BitVec 24 × (Bool × (BitVec 24 × (BitVec 24 × (Bool × (Bool × (BitVec 4 × (BitVec 6 × (BitVec 16 × (BitVec 32 ×
-        (Bool × (BitVec 16 × (Bool × (BitVec 6 × (BitVec 4 × (BitVec 32 × Bool)))))))))))))))))) :=
+    : Signal dom SeqOut :=
   let ops := mkOps cfg
   let st := Signal.loop (dom := dom) (α := SeqState) fun self =>
     let pc := SeqState.pc self
@@ -579,7 +603,7 @@ def layerSeqKV (cfg : SeqCfg)
           (catAt 144 18 0 ((List.range 8).map fun i => (sl (18 * i) 18 bd : Signal dom (BitVec 18))))
       let tl := tiledLinear 8 mvStart tlWValid wData act64 aX mReg kReg opNM1 opKwM1 opTotalW opHiB
       let hd := headLinear 8 18 hdStart headWValid wData hAct headM headK opNM1 opKwM1 opTotalW opHiB
-      let raRaw : Signal dom (BitVec 16) := Signal.mux (isK kHEAD) (linAddr hd) (linAddr tl)
+      let raRaw : Signal dom (BitVec 16) := Signal.mux (isK kHEAD) (LinOut.actAddr hd) (LinOut.actAddr tl)
       let selNext : Signal dom Bool := Signal.register false ((sl 0 1 raRaw) === (K 1 1 : Signal dom (BitVec 1)))
       let ra : Signal dom (BitVec 16) := Signal.map (BitVec.zeroExtend 16 ·) (sl 1 15 raRaw)
       -- 8 memories of 36 bit, each holding the two lanes 2j (bits 0..17) and 2j+1 (bits 18..35): the elements of a vector are written in
@@ -591,14 +615,14 @@ def layerSeqKV (cfg : SeqCfg)
       bundle2 (catAt 288 18 0 banks) (bundle2 tl (bundle2 hd selNext))
     let tl := Signal.fst (Signal.snd banksLoop)
     let hd := Signal.fst (Signal.snd (Signal.snd banksLoop))
-    let tlReady := linReady tl
-    let tlV := linV tl
-    let tlRow := linRow tl
-    let tlData := linData tl
-    let hV := linV hd
-    let hRow := linRow hd
-    let hData := linData hd
-    let headReady := linReady hd
+    let tlReady := LinOut.wReady tl
+    let tlV := LinOut.outValid tl
+    let tlRow := LinOut.outRow tl
+    let tlData := LinOut.outData tl
+    let hV := LinOut.outValid hd
+    let hRow := LinOut.outRow hd
+    let hData := LinOut.outData hd
+    let headReady := LinOut.wReady hd
     let wReadyC : Signal dom Bool :=
       nwReady ||| gReady ||| eReady ||| (dataPhase &&& isMV &&& (hdrPend ||| tlReady)) ||| (dataPhase &&& isK kHEAD &&& headReady) ||| rdReady
     -- MV destinations
@@ -612,8 +636,8 @@ def layerSeqKV (cfg : SeqCfg)
     let resV : Signal dom Bool := tlV &&& destRes
     -- squared ReLU on the up output, streamed into the RMSNorm
     let rl := reluSqUnit (tlV &&& destRelu) (sl 0 17 tlData)
-    let rlV : Signal dom Bool := Signal.fst rl
-    let rlU2 : Signal dom (BitVec 19) := Signal.snd rl
+    let rlV : Signal dom Bool := ReluOut.valid rl
+    let rlU2 : Signal dom (BitVec 19) := ReluOut.y rl
     let rlLast : Signal dom Bool := rlV &&& (rcnt === opNM1)
     let rcnt' := Signal.mux (go &&& destRelu) ((K 16 0 : Signal dom (BitVec 16))) (Signal.mux rlV (rcnt + (K 16 1 : Signal dom (BitVec 16))) rcnt)
     -- ---------------------------------------------------------------------------------------------
@@ -648,15 +672,15 @@ def layerSeqKV (cfg : SeqCfg)
     let rmsLoop := Signal.loop (dom := dom) (α := BitVec 19 × RmsOut) fun rs =>
       let wq := Signal.fst rs
       let r := rmsNormUnit 19 48 rmsInV rmsXin rmsLastIn opEps wq
-      let wAddr : Signal dom (BitVec 16) := zx 16 (Signal.fst (Signal.snd r))
+      let wAddr : Signal dom (BitVec 16) := zx 16 (RmsOut.wAddr r)
       let rd : Signal dom (BitVec 19) :=
         Signal.memory (addrWidth := cfg.awDF) (dataWidth := 19) (sl 0 cfg.awDF wlCnt) (sl 0 19 wData) nwAcc (sl 0 cfg.awDF wAddr)
       bundle2 rd r
     let rmsO := Signal.snd rmsLoop
-    let rmsReady : Signal dom Bool := Signal.fst rmsO
-    let ov : Signal dom Bool := Signal.fst (Signal.snd (Signal.snd rmsO))
-    let oy : Signal dom (BitVec 18) := Signal.fst (Signal.snd (Signal.snd (Signal.snd rmsO)))
-    let ol : Signal dom Bool := Signal.snd (Signal.snd (Signal.snd (Signal.snd rmsO)))
+    let rmsReady : Signal dom Bool := RmsOut.ready rmsO
+    let ov : Signal dom Bool := RmsOut.outValid rmsO
+    let oy : Signal dom (BitVec 18) := RmsOut.outY rmsO
+    let ol : Signal dom Bool := RmsOut.outLast rmsO
     let rmsBufWr : Signal dom Bool := ov &&& (~~~rmsToX)
     let rmsXqWr : Signal dom Bool := ov &&& rmsToX
     let rmsOi' := Signal.mux ov (Signal.mux ol ((K 16 0 : Signal dom (BitVec 16))) (rmsOi + (K 16 1 : Signal dom (BitVec 16)))) rmsOi
@@ -685,9 +709,9 @@ def layerSeqKV (cfg : SeqCfg)
     let maxNew : Signal dom (BitVec 20) := Signal.mux (Signal.ult qMax absRd) absRd qMax
     let aVal : Signal dom (BitVec 20) := Signal.mux (qMax === (K 20 0 : Signal dom (BitVec 20))) ((K 20 1 : Signal dom (BitVec 20))) qMax
     let rc := recipUnit (qs 3) (zx 22 aVal)
-    let rcV : Signal dom Bool := Signal.fst rc
-    let rcN : Signal dom (BitVec 6) := Signal.fst (Signal.snd rc)
-    let rcR : Signal dom (BitVec 13) := Signal.snd (Signal.snd rc)
+    let rcV : Signal dom Bool := NormInterpOut.valid rc
+    let rcN : Signal dom (BitVec 6) := NormInterpOut.n rc
+    let rcR : Signal dom (BitVec 13) := NormInterpOut.r rc
     let qSt' :=
       Signal.mux goQ ((K 3 1 : Signal dom (BitVec 3)))
         (Signal.mux (qs 1 &&& gLastI) ((K 3 2 : Signal dom (BitVec 3)))
@@ -749,9 +773,9 @@ def layerSeqKV (cfg : SeqCfg)
     let ropeCo : Signal dom (BitVec 14) := Signal.mux ropeExtC (ropeHalf cosWd) (ropeRomCos (sl 0 8 pos) (sl 0 5 rpJ))
     let ropeSn : Signal dom (BitVec 14) := Signal.mux ropeExtC (ropeHalf sinWd) (ropeRomSin (sl 0 8 pos) (sl 0 5 rpJ))
     let ru := ropeCore (rs 3) ra1 (sl 0 15 bufRd) ropeCo ropeSn
-    let ropeOv : Signal dom Bool := Signal.fst ru
-    let ropeO1 : Signal dom (BitVec 15) := Signal.fst (Signal.snd ru)
-    let ropeO2 : Signal dom (BitVec 15) := Signal.snd (Signal.snd ru)
+    let ropeOv : Signal dom Bool := RopeOut.valid ru
+    let ropeO1 : Signal dom (BitVec 15) := RopeOut.o1 ru
+    let ropeO2 : Signal dom (BitVec 15) := RopeOut.o2 ru
     let ropeW1 : Signal dom Bool := rs 4 &&& ropeOv
     let ropeW2 : Signal dom Bool := rs 5
     let lastJ : Signal dom Bool := rpJ === (K 8 (half - 1) : Signal dom (BitVec 8))
@@ -805,8 +829,8 @@ def layerSeqKV (cfg : SeqCfg)
       let vq := Signal.fst sm
       let va := Signal.fst (Signal.snd sm)
       let r := softmaxPVUnit smInV score15 smLastIn ((K 6 (HD - 1) : Signal dom (BitVec 6))) vq va
-      let kvT : Signal dom (BitVec 8) := Signal.fst (Signal.snd r)
-      let kvDd : Signal dom (BitVec 6) := Signal.fst (Signal.snd (Signal.snd r))
+      let kvT : Signal dom (BitVec 8) := SmOut.kvT r
+      let kvDd : Signal dom (BitVec 6) := SmOut.kvD r
       let vRow : Signal dom (BitVec 16) := zx 16 layer * (K 16 cfg.MAXPOS : Signal dom (BitVec 16)) + zx 16 kvT
       let vqRdOld : Signal dom (BitVec 8) :=
         Signal.memory (addrWidth := cfg.awKV) (dataWidth := 8) (sl 0 cfg.awKV kvA) kvD vqE (sl 0 cfg.awKV (vRow * (K 16 cfg.D : Signal dom (BitVec 16)) + atHB + zx 16 kvDd))
@@ -821,9 +845,9 @@ def layerSeqKV (cfg : SeqCfg)
         Signal.mux extC (Signal.memory (addrWidth := cfg.awMP) (dataWidth := 15) (sl 0 cfg.awMP ldSA) ldSD vaBE (sl 0 cfg.awMP kvT)) vaRdOld
       bundle2 vqRd (bundle2 vaRd r)
     let smO := Signal.snd (Signal.snd smLoop)
-    let smOv : Signal dom Bool := Signal.fst (Signal.snd (Signal.snd (Signal.snd smO)))
-    let smY : Signal dom (BitVec 16) := Signal.fst (Signal.snd (Signal.snd (Signal.snd (Signal.snd smO))))
-    let smOl : Signal dom Bool := Signal.snd (Signal.snd (Signal.snd (Signal.snd (Signal.snd smO))))
+    let smOv : Signal dom Bool := SmOut.outValid smO
+    let smY : Signal dom (BitVec 16) := SmOut.outY smO
+    let smOl : Signal dom Bool := SmOut.outLast smO
     let smDoneEv : Signal dom Bool := smOv &&& smOl
     let atFirst : Signal dom (BitVec 4) := Signal.mux extC (K 4 8 : Signal dom (BitVec 4)) (K 4 1 : Signal dom (BitVec 4))
     let atSt' :=
@@ -1098,35 +1122,78 @@ def layerSeqKV (cfg : SeqCfg)
   -- request itself (`reqBase`, `reqLen`) still counts that header word in `reqLen`, and the stream still delivers it first
   let opHasHdrO : Signal dom Bool := (lutList 1 (SeqState.pc st) 0 (ops.map (·.hasHdr))) === (K 1 1 : Signal dom (BitVec 1))
   let reqHdrO : Signal dom (BitVec 24) := lutList 24 (SeqState.pc st) 0 (ops.map (·.hdr)) + SeqState.lwb st
-  let bit1 : Signal dom Bool → Signal dom (BitVec 1) := fun c => Signal.mux c (K 1 1 : Signal dom (BitVec 1)) (K 1 0 : Signal dom (BitVec 1))
-  let kvOut : Signal dom (BitVec 87) :=
-    bit1 (SeqState.kvReqVO st) ++ (bit1 (SeqState.kvReqWO st) ++ (SeqState.kvReqAO st ++ (SeqState.kvReqLO st ++
-      (bit1 (SeqState.kvRRdyO st) ++ (bit1 (SeqState.kvWVO st) ++ (SeqState.kvWDO st ++ SeqState.kvStat st))))))
-  let seqOut :=
-  bundle2 opHasHdrO (bundle2 reqHdrO
-  (bundle2 (SeqState.wlSt st === (K 2 1 : Signal dom (BitVec 2)))
-   (bundle2 (SeqState.wlBase st)
-    (bundle2 (SeqState.wlLen st)
-     (bundle2 (SeqState.wReadyO st)
-      (bundle2 (SeqState.trV st)
-       (bundle2 (SeqState.trLayer st)
-        (bundle2 (SeqState.trTag st)
-         (bundle2 (SeqState.trIdx st)
-          (bundle2 (SeqState.trVal st)
-           (bundle2 (SeqState.tokV st)
-            (bundle2 (SeqState.tokOutR st)
-             (bundle2 (SeqState.busy st)
-              (bundle2 (SeqState.pc st)
-               (bundle2 (SeqState.layer st)
-                (bundle2 (SeqState.cyc st) (SeqState.rmsReadyO st)))))))))))))))))
-  bundle2 kvOut seqOut
+  SeqOut.mk (reqHasHdr := opHasHdrO) (reqHdr := reqHdrO) (reqValid := SeqState.wlSt st === (K 2 1 : Signal dom (BitVec 2)))
+    (reqBase := SeqState.wlBase st) (reqLen := SeqState.wlLen st) (wReady := SeqState.wReadyO st)
+    (trV := SeqState.trV st) (trLayer := SeqState.trLayer st) (trTag := SeqState.trTag st) (trIdx := SeqState.trIdx st) (trVal := SeqState.trVal st)
+    (tokV := SeqState.tokV st) (tokOut := SeqState.tokOutR st) (busy := SeqState.busy st) (pc := SeqState.pc st) (layer := SeqState.layer st)
+    (cycles := SeqState.cyc st) (rmsReady := SeqState.rmsReadyO st)
+    (kvReqValid := SeqState.kvReqVO st) (kvReqWrite := SeqState.kvReqWO st) (kvAddr := SeqState.kvReqAO st) (kvLen := SeqState.kvReqLO st)
+    (kvRReady := SeqState.kvRRdyO st) (kvWValid := SeqState.kvWVO st) (kvWData := SeqState.kvWDO st) (kvStatus := SeqState.kvStat st)
 
 /-- The layer sequencer with the internal KV cache and no KV port (the interface of the earlier tests). -/
 def layerSeq (cfg : SeqCfg)
     (startTok : Signal dom Bool) (tokIn : Signal dom (BitVec 16)) (selfFeed : Signal dom Bool) (seqReset : Signal dom Bool)
     (reqAck : Signal dom Bool) (wValid : Signal dom Bool) (wData : Signal dom (BitVec 32)) (dbgFault : Signal dom (BitVec 3))
-    : Signal dom (Bool × (BitVec 24 × (Bool × (BitVec 24 × (BitVec 24 × (Bool × (Bool × (BitVec 4 × (BitVec 6 × (BitVec 16 × (BitVec 32 ×
-        (Bool × (BitVec 16 × (Bool × (BitVec 6 × (BitVec 4 × (BitVec 32 × Bool))))))))))))))))) :=
-  Signal.snd (layerSeqKV cfg startTok tokIn selfFeed seqReset reqAck wValid wData dbgFault (Signal.pure false) (Signal.pure false) (Signal.pure 0#32) (Signal.pure false))
+    : Signal dom SeqOut :=
+  layerSeqKV cfg startTok tokIn selfFeed seqReset reqAck wValid wData dbgFault (Signal.pure false) (Signal.pure false) (Signal.pure 0#32) (Signal.pure false)
+
+/-- The sequencer as module ports: one port per `SeqOut` field (name = field name); the module-port adapter of `SeqOut`. -/
+structure SeqPins (dom : DomainConfig) where
+  reqHasHdr : Signal dom Bool
+  reqHdr : Signal dom (BitVec 24)
+  reqValid : Signal dom Bool
+  reqBase : Signal dom (BitVec 24)
+  reqLen : Signal dom (BitVec 24)
+  wReady : Signal dom Bool
+  trV : Signal dom Bool
+  trLayer : Signal dom (BitVec 4)
+  trTag : Signal dom (BitVec 6)
+  trIdx : Signal dom (BitVec 16)
+  trVal : Signal dom (BitVec 32)
+  tokV : Signal dom Bool
+  tokOut : Signal dom (BitVec 16)
+  busy : Signal dom Bool
+  pc : Signal dom (BitVec 6)
+  layer : Signal dom (BitVec 4)
+  cycles : Signal dom (BitVec 32)
+  rmsReady : Signal dom Bool
+  kvReqValid : Signal dom Bool
+  kvReqWrite : Signal dom Bool
+  kvAddr : Signal dom (BitVec 24)
+  kvLen : Signal dom (BitVec 24)
+  kvRReady : Signal dom Bool
+  kvWValid : Signal dom Bool
+  kvWData : Signal dom (BitVec 32)
+  kvStatus : Signal dom (BitVec 3)
+
+instance {dom : DomainConfig} : Sparkle.Core.HasDomain (SeqPins dom) dom := ⟨⟩
+
+def seqPins {dom : DomainConfig} (o : Signal dom SeqOut) : SeqPins dom :=
+  { reqHasHdr := SeqOut.reqHasHdr o,
+    reqHdr := SeqOut.reqHdr o,
+    reqValid := SeqOut.reqValid o,
+    reqBase := SeqOut.reqBase o,
+    reqLen := SeqOut.reqLen o,
+    wReady := SeqOut.wReady o,
+    trV := SeqOut.trV o,
+    trLayer := SeqOut.trLayer o,
+    trTag := SeqOut.trTag o,
+    trIdx := SeqOut.trIdx o,
+    trVal := SeqOut.trVal o,
+    tokV := SeqOut.tokV o,
+    tokOut := SeqOut.tokOut o,
+    busy := SeqOut.busy o,
+    pc := SeqOut.pc o,
+    layer := SeqOut.layer o,
+    cycles := SeqOut.cycles o,
+    rmsReady := SeqOut.rmsReady o,
+    kvReqValid := SeqOut.kvReqValid o,
+    kvReqWrite := SeqOut.kvReqWrite o,
+    kvAddr := SeqOut.kvAddr o,
+    kvLen := SeqOut.kvLen o,
+    kvRReady := SeqOut.kvRReady o,
+    kvWValid := SeqOut.kvWValid o,
+    kvWData := SeqOut.kvWData o,
+    kvStatus := SeqOut.kvStatus o }
 
 end Sparkle.IP.BitNet.Seq

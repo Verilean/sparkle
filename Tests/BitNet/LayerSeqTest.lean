@@ -33,7 +33,7 @@ abbrev D := defaultDomain
 
 def seqTop (startTok : Signal D Bool) (tokIn : Signal D (BitVec 16)) (selfFeed : Signal D Bool) (seqReset : Signal D Bool)
     (reqAck : Signal D Bool) (wValid : Signal D Bool) (wData : Signal D (BitVec 32)) (dbgFault : Signal D (BitVec 3)) :=
-  layerSeq smallCfg startTok tokIn selfFeed seqReset reqAck wValid wData dbgFault
+  seqPins (layerSeq smallCfg startTok tokIn selfFeed seqReset reqAck wValid wData dbgFault)
 #synthesizeVerilog seqTop
 #sim seqTop
 
@@ -135,10 +135,6 @@ structure Run where
   steps : Nat
   extra : Nat          -- token / trace / weight-request events observed after the last token (drain phase)
 
-def fld (n lo w : Nat) : Nat := (n >>> lo) % 2 ^ w
-
-/-- Output layout (LSB first): rmsReady 0, cyc 1..32, layer 33..36, pc 37..42, busy 43, tokOut 44..59, tokV 60, trVal 61..92,
-    trIdx 93..108, trTag 109..114, trLayer 115..118, trV 119, wReady 120, reqLen 121..144, reqBase 145..168, reqValid 169. -/
 structure Opts where
   nSteps : Nat
   prompt : Array Nat
@@ -218,32 +214,34 @@ def runSeq (words : Array Nat) (o : Opts) : IO Run := do
         _gen_wData := BitVec.ofNat 32 wd, _gen_dbgFault := BitVec.ofNat 3 o.fault }
     Sparkle.Core.Sim.Sim.step sim inp
     let r ← Sparkle.Core.Sim.Sim.read sim
-    let mut n := r.out.toNat
+    -- outputs by port name (`SeqPins`); the collector control forces one extra event in a drain cycle
+    let inj := draining && o.inject != 0 && drainIdx == o.injectAt
+    let tokV := r.tokV == 1#1 || (inj && o.inject == 1)
+    let trV := r.trV == 1#1 || (inj && o.inject == 2)
+    let reqV := r.reqValid == 1#1 || (inj && o.inject != 1 && o.inject != 2)
     if draining then
       -- drain phase: no start pulse; the collector must see no further token, trace segment or weight request
-      if o.inject != 0 && drainIdx == o.injectAt then
-        n := n ||| (1 <<< (if o.inject == 1 then 60 else if o.inject == 2 then 119 else 169))
-      if fld n 60 1 == 1 then extra := extra + 1
-      if fld n 119 1 == 1 then extra := extra + 1
-      if fld n 169 1 == 1 then extra := extra + 1
+      if tokV then extra := extra + 1
+      if trV then extra := extra + 1
+      if reqV then extra := extra + 1
       drainLeft := drainLeft - 1; drainIdx := drainIdx + 1; t := t + 1
       continue
     -- weight port handshake (outputs of this cycle are functions of registers)
-    if wv && fld n 120 1 == 1 then
+    if wv && r.wReady == 1#1 then
       ptr := ptr + 1; remain := remain - 1; served := served + 1
     if ackPending then
       ackPending := false; handling := false
       ptr := reqBase; remain := reqLen
-    else if fld n 169 1 == 1 && !handling then
+    else if reqV && !handling then
       if remain != 0 then viol := viol + 1
-      reqBase := fld n 145 24; reqLen := fld n 121 24
+      reqBase := r.reqBase.toNat; reqLen := r.reqLen.toNat
       handling := true; ackPending := true
     -- trace tap
-    if fld n 119 1 == 1 then
-      let layer := fld n 115 4
-      let tag := fld n 109 6
-      let idx := fld n 93 16
-      let v : Int := let u := fld n 61 32; if u ≥ 2 ^ 31 then (u : Int) - 2 ^ 32 else (u : Int)
+    if trV then
+      let layer := r.trLayer.toNat
+      let tag := r.trTag.toNat
+      let idx := r.trIdx.toNat
+      let v : Int := let u := r.trVal.toNat; if u ≥ 2 ^ 31 then (u : Int) - 2 ^ 32 else (u : Int)
       let isFull := fullTags.contains tag
       match cur with
       | some s =>
@@ -255,13 +253,13 @@ def runSeq (words : Array Nat) (o : Opts) : IO Run := do
       | none =>
         cur := some { tok := toks.size, layer, tag, count := 1, hash := hashStep 0 idx v, full := if isFull then #[(idx, v)] else #[] }
     -- op boundaries
-    let pc := fld n 37 6
+    let pc := r.pc.toNat
     if running && pc != prevPc then curOps := curOps.push (pc, t - startCyc)
     prevPc := pc
     if startNow then
       running := true; startCyc := t; curOps := #[(0, 0)]; prevPc := 0
-    if fld n 60 1 == 1 then
-      toks := toks.push (fld n 44 16)
+    if tokV then
+      toks := toks.push r.tokOut.toNat
       tokCycles := tokCycles.push (t - startCyc)
       ops := ops.push curOps
       running := false; stepIdx := stepIdx + 1; nextStart := t + 3
