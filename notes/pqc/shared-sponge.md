@@ -421,3 +421,11 @@ nextpnr 0.9 `/nix/store/s1jkwvgqls3inb5hzskp65h8rkzap05i-nextpnr-0.9`; apycula 0
 iverilog 12.0 `/nix/store/49sr1m6qw81ja2hzlva163qlvj5vqmnq-iverilog-12.0`.
 Board top: overlay the sign-demo branch files (UART, BoardTop, board Verilog, `.cst`) on this tree, generate the signer Verilog from
 `Tests/PQC/SignerTopHWSharedAllKept3Verilog.lean`, synthesize `pqc_sign_top`.
+
+### 11.8 Tests on the final state (measured)
+
+All nine port-form tests ALL PASS on the final generators: digest, fors-sign, wots-encode, wots, wots-sign, keygen (kept3), ht-layer
+(h = 2 and the full h = 5 layers 0 and 1), sp-arbiter, and the 7-client signer top (37 checks, 3,092 bytes equal to the reference;
+keygen 249,186 cycles, first byte 2,350,124, last byte 2,374,961: the same as before this revision).
+RTL (Icarus 12.0, reduced b = 1, bDig = 14, h = 1, nT = 1, Verilog `signerTop` of `SignerTopHWSharedAllKept3`, sha256 `6d528121bb43...7c44`):
+normal run PASS (3,092 bytes equal, keygen 249,187 cycles, commit 2,350,207, last byte 2,365,662); `--mutate` FAIL as required.
