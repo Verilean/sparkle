@@ -89,6 +89,7 @@ Exact commands, netlist hashes and expected outputs: `integration.md` sections 5
 ## 6. On the Mac (prepared, not yet run on a board)
 
 ```sh
+# run from the repository root (a checkout of branch bitnet/integration)
 brew install openfpgaloader
 openFPGALoader --detect                     # must name the GW2AR-18 device
 ls /dev/cu.usbserial-*                      # two ports: one JTAG, one UART
@@ -96,9 +97,9 @@ shasum -a 256 bitnet_top.fs                 # must equal the sha256 above
 openFPGALoader -b tangnano20k bitnet_top.fs # volatile SRAM load (lost at power-off); only after the person at the board confirms
 # SDRAM image from the pinned model file (needs numpy), then upload over the UART:
 python3 -I notes/bitnet-tang20k/memmap/memmap.py pack MODEL_PACKED_BIN --out sdram_image.bin
-python3 pc_host.py --port /dev/cu.usbserial-XXXX --timeout 900 --load sdram_image.bin      # length + FPGA CRC-32 checked
-python3 pc_host.py --port /dev/cu.usbserial-XXXX --ids 5 17 33 --max-new 2                  # link check
-python3 pc_host.py --port /dev/cu.usbserial-XXXX --tok tokenizer.json --prompt "Once upon a time" --max-new 8
+python3 -I notes/bitnet-tang20k/generate/pc_host.py --port /dev/cu.usbserial-XXXX --timeout 900 --load sdram_image.bin      # length + FPGA CRC-32 checked
+python3 -I notes/bitnet-tang20k/generate/pc_host.py --port /dev/cu.usbserial-XXXX --ids 5 17 33 --max-new 2                  # link check
+python3 -I notes/bitnet-tang20k/generate/pc_host.py --port /dev/cu.usbserial-XXXX --tok tokenizer.json --prompt "Once upon a time" --max-new 8
 ```
 The image upload takes about 8 minutes of line time (8-word frames). Write the flash (`-f`) only after the SRAM run works.
 
