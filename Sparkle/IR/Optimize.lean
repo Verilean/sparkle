@@ -756,6 +756,36 @@ def eliminateZeroBits (m : Module) : Module :=
   let wires' := m.wires.filter (·.ty.bitWidth > 0)
   { m with body := body', wires := wires' }
 
+/-- Structural hash of an IR expression.  Only a hash BUCKET: every cache keyed
+    by it (`VNKey`, `InstKey`) compares the full expression with `BEq` on a
+    hit, so a collision costs a comparison and can never merge two different
+    expressions (the failure mode of issue #228's `Expr.hash`-keyed caches). -/
+partial def hashExpr : Expr → UInt64
+  | .const v w => mixHash 1 (mixHash (hash v) (hash w))
+  | .ref n => mixHash 2 (hash n)
+  | .op o args => args.foldl (fun h a => mixHash h (hashExpr a)) (mixHash 3 (hash (toString o)))
+  | .concat args => args.foldl (fun h a => mixHash h (hashExpr a)) 4
+  | .slice e hi lo => mixHash (mixHash (mixHash 5 (hashExpr e)) (hash hi)) (hash lo)
+  | .sliceDim e _ _ => mixHash 6 (hashExpr e)
+  | .index a i => mixHash (mixHash 7 (hashExpr a)) (hashExpr i)
+
+/-- Value-numbering key of an assign: destination width and the full rhs. -/
+structure VNKey where
+  width : Nat
+  rhs : Expr
+  deriving BEq
+
+instance : Hashable VNKey := ⟨fun k => mixHash (hash k.width) (hashExpr k.rhs)⟩
+
+/-- Key of an instance for duplicate merging: module and input connections. -/
+structure InstKey where
+  modName : String
+  conns : List (String × Expr)
+  deriving BEq
+
+instance : Hashable InstKey where
+  hash k := k.conns.foldl (fun h (p, e) => mixHash (mixHash h (hash p)) (hashExpr e)) (hash k.modName)
+
 /-- Resolve a wire name through the CSE substitution map, following
     chains (`w2 → w1 → w0`).  Chains are acyclic by construction —
     a wire only enters the map when its defining statement is
@@ -873,8 +903,8 @@ def cseAndMergeInstances (m : Module) (body0 : List Stmt)
             !drivenElsewhere.contains w' && instConnCount.getD w 0 ≤ 1
           | _ => false
       let mut subst : HashMap String String := {}
-      let mut assignVN : HashMap String String := {}
-      let mut instVN : HashMap String (List (String × Expr)) := {}
+      let mut assignVN : HashMap VNKey String := {}
+      let mut instVN : HashMap InstKey (List (String × Expr)) := {}
       let mut kept : List Stmt := []
       let mut dropped := 0
       for s0 in body do
@@ -890,7 +920,7 @@ def cseAndMergeInstances (m : Module) (body0 : List Stmt)
           -- their RHS shape with wider datapath adds), and every reader of
           -- the narrow wire then saw the unmasked value: the emitted
           -- bitstream had bitPos 73 where the reference said 32.
-          let vnKey := s!"{wireW.getD lhs 0}|{toString rhs}"
+          let vnKey : VNKey := ⟨wireW.getD lhs 0, rhs⟩
           match assignVN.get? vnKey with
           | some rep =>
             if rep != lhs && !protectedWire lhs then
@@ -903,9 +933,7 @@ def cseAndMergeInstances (m : Module) (body0 : List Stmt)
             kept := s :: kept
         | .inst modName _ conns =>
           let inputConns := conns.filter (fun c => !isInstOutput subst c)
-          let inKey := String.intercalate ";"
-            (inputConns.map (fun (p, e) => s!"{p}={e}"))
-          let key := s!"{modName}|{inKey}"
+          let key : InstKey := ⟨modName, inputConns⟩
           match instVN.get? key with
           | some repConns =>
             -- Alias every output wire to the representative's; bail

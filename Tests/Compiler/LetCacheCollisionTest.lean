@@ -16,6 +16,7 @@
 -/
 import Sparkle
 import Sparkle.Compiler.Elab
+import Sparkle.IR.Optimize
 
 namespace Sparkle.Tests.Compiler.LetCacheCollision
 
@@ -131,10 +132,34 @@ def keyChecks : IO Bool := do
   ok := ok && k1 == k2
   return ok
 
+/-- The IR-level value-numbering (CSE) used to key on `toString rhs`, whose
+    text is not injective: the operation `and(a, b)` and a reference to a wire
+    NAMED `and(a, b)` print the same.  Keyed structurally they must stay
+    apart (the second reads the input, not the first assign). -/
+def cseKeyCheck : Bool :=
+  let w8 := Sparkle.IR.Type.HWType.bitVector 8
+  let m : Sparkle.IR.AST.Module :=
+    { name := "cse_text"
+      inputs := [⟨"a", w8⟩, ⟨"b", w8⟩, ⟨"and(a, b)", w8⟩, ⟨"x", w8⟩]
+      outputs := [⟨"o1", w8⟩, ⟨"o2", w8⟩]
+      wires := [⟨"p", w8⟩, ⟨"q", w8⟩]
+      body := [ .assign "p" (.op .and [.ref "a", .ref "b"])
+              , .assign "q" (.ref "and(a, b)")
+              , .assign "o1" (.op .xor [.ref "p", .ref "x"])
+              , .assign "o2" (.op .add [.ref "q", .ref "x"]) ] }
+  let r := Sparkle.IR.Optimize.optimizeModule m
+  let names := r.body.flatMap fun
+    | .assign _ e => Sparkle.IR.Optimize.collectExprRefs e
+    | _ => []
+  names.contains "and(a, b)"
+
 def main : IO UInt32 := do
   IO.println "=== #228: hash-colliding lets keep separate wires ==="
   IO.println "  ✓ elaboration-time design checks passed (see #check_let_collisions)"
   let ok ← keyChecks
+  let cse := cseKeyCheck
+  IO.println s!"  {if cse then "✓" else "✗"} IR value numbering: `and(a, b)` (op) vs wire named `and(a, b)` stay apart"
+  let ok := ok && cse
   IO.println (if ok then "ALL PASS" else "FAIL")
   return (if ok then 0 else 1)
 
