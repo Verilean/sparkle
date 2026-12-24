@@ -10,10 +10,15 @@
 //   +DUMPKEPT=<file> (cold) write the kept memory after the keygen ($writememh; reusable as +KEPT)
 //   +OUT=<file> the captured stream, one byte per line   +STALL=1 a back-pressure pattern on outReady
 //   +LIM=<cycle limit of the sign>   +CAPN=<attemptCap, default 2^32>
-// Checks: the public key output after the keygen (cold), every stream byte equals EXP, the stream length, outData = 0
-// whenever outValid = 0 (no byte before the commit), the byte held while valid and not ready, no err, and the
-// stage at the first outValid is the stream stage (18). Prints the keygen cycles (cold), the sign cycles up to the first
-// valid byte (the commit) and up to the last byte, a PHASE line per stage change, and one RESULT line.
+//   +INJ=<1..7> an injection into the observed signals (negative controls, each must give RESULT FAIL; see the wires below)
+//   +SEEDCHK=1 after the stream: load one changed seed byte, keyValid must drop and a sign must be refused (err code 3)
+// Checks: the public key output after the keygen (cold), every stream byte equals EXP, the stream length, outData = 0 and
+// outLast = 0 whenever outValid = 0 (no byte before the commit), valid/data/last unchanged from a stalled cycle to the
+// accepting edge, outLast = 1 exactly on the final handshake, no output after the last byte, exactly one done within 200
+// cycles of the last byte (else timeout), busy low again within 20,000 cycles of the end of the stream (the sweep), no err,
+// and the stage at the valid bytes is the stream stage (18). The monitor keeps watching through the sweep and 64 cycles
+// after it. Prints the keygen cycles (cold), the sign cycles up to the first valid byte (the commit) and up to the last
+// byte, a PHASE line per stage change, and one RESULT line.
 module tb_signer;
   reg clk = 0, rst = 1, kgStart = 0, signStart = 0, clr = 0, loadEn = 0, mLoadEn = 0, outReady = 1;
   reg [7:0] loadData = 0; reg [3:0] bIn = 0; reg [4:0] bDig = 0, hIn = 0, nTIn = 0; reg [32:0] capIn = 33'h100000000;
@@ -37,6 +42,17 @@ module tb_signer;
   integer commitBad, errSeen, lenExp, signCyc, fd, prevStage, mism, ready_i, stCount, waitc, idleN;
   reg [7:0] held; reg haveHeld;
   reg [319:0] pkGot, pkWant;
+  integer inj = 0, seedchk = 0, errMon = 0, doneCnt = 0, lateCnt = 0, lateBad = 0, lastBad = 0, sinceFinal = 0, seedBad = 0;
+  reg afterSign = 0, heldPrev = 0, finalSeen = 0, timeoutBad = 0, sweepBad = 0, heldL = 0; reg [7:0] heldD = 0;
+  // observed signals: the DUT's, with the injections of +INJ (negative controls of the bench: each must make RESULT FAIL)
+  //   1 done suppressed   2 outLast early (byte 3)   3 outLast never   4 busy stuck after the stream (sweep stall)
+  //   5 late valid bytes after done   6 stale key after a seed load (with +SEEDCHK)   7 data flips while stalled
+  wire doneO = done & ~(inj == 1);
+  wire outLastO = (inj == 3) ? 1'b0 : (outLast | (inj == 2 && outValid && n == 3));
+  wire busyO = busy | (inj == 4 && afterSign);
+  wire lateW = (inj == 5 && lateCnt >= 1 && lateCnt <= 3);
+  wire outValidO = outValid | lateW;
+  wire [7:0] outDataO = lateW ? 8'h55 : (outData ^ ((inj == 7 && heldPrev && outValid) ? 8'h01 : 8'h00));
   task pushByte(input [7:0] v); begin loadData <= v; @(posedge clk); end endtask
   initial begin
     if (!$value$plusargs("SEED=%s", fSeed)) $fatal(1, "no +SEED");
@@ -45,6 +61,8 @@ module tb_signer;
     havePk = $value$plusargs("PK=%s", fPk);
     warm = $value$plusargs("KEPT=%s", fKept);
     haveOut = $value$plusargs("OUT=%s", fOut);
+    if (!$value$plusargs("INJ=%d", inj)) inj = 0;
+    if (!$value$plusargs("SEEDCHK=%d", seedchk)) seedchk = 0;
     if (!$value$plusargs("B=%d", b)) b = 10;
     if (!$value$plusargs("BD=%d", bd)) bd = 10;
     if (!$value$plusargs("H=%d", h)) h = 5;
@@ -100,29 +118,51 @@ module tb_signer;
     mLoadEn <= 0; @(posedge clk);
     signStart <= 1; @(posedge clk); signStart <= 0; #1;
     cyc = 1; prevStage = -1; haveHeld = 0; mon = 1; mcyc = 1;
-    while (!done && !err && cyc < lim) begin
+    while (!doneO && !err && cyc < lim && sinceFinal <= 200) begin
       outReady <= (stall == 0) ? 1'b1 : ((cyc % 5 != 3) && (cyc % 7 != 0));
       @(posedge clk); #1; cyc = cyc + 1;
     end
-    mon = 0;
     signCyc = cyc;
     errSeen = err;
-    // the sweep after the stream
-    waitc = 0; while (busy && waitc < 20000) begin @(posedge clk); #1; waitc = waitc + 1; end
+    timeoutBad = (cyc >= lim);
+    afterSign = 1;
+    outReady <= 1;
+    // the sweep after the stream: bounded return to idle, the monitor keeps watching (no more output, one done)
+    waitc = 0; while (busyO && waitc < 20000) begin @(posedge clk); #1; waitc = waitc + 1; end
+    sweepBad = busyO;
+    repeat (64) @(posedge clk);
+    #1; mon = 0;
     $display("SIGN cycles: first valid byte (commit) %0d, last byte %0d, bytes %0d, sweep afterwards %0d", first, last, n, waitc);
     mism = 0;
     if (haveExp) for (i = 0; i < lenExp && i < 8192; i = i + 1) if (got[i] !== exp[i]) mism = mism + 1;
     if (n != lenExp) begin $display("ERROR: stream length %0d, expected %0d", n, lenExp); bad = bad + 1; end
     if (haveExp && mism != 0) begin $display("ERROR: %0d stream bytes differ from the reference", mism); bad = bad + 1; end
     if (!haveExp) begin $display("ERROR: no +EXP"); bad = bad + 1; end
-    if (errSeen) begin $display("ERROR: err code %0d", errCode); bad = bad + 1; end
+    if (timeoutBad) begin $display("ERROR: timeout (sign limit %0d cycles)", lim); bad = bad + 1; end
+    if (errSeen || errMon != 0) begin $display("ERROR: err code %0d", errCode); bad = bad + 1; end
+    if (doneCnt != 1) begin $display("ERROR: done seen %0d times (must be exactly 1, within 200 cycles of the last byte)", doneCnt); bad = bad + 1; end
+    if (sweepBad) begin $display("ERROR: busy still high %0d cycles after the stream (the sweep did not return to idle)", waitc); bad = bad + 1; end
+    if (lastBad != 0) begin $display("ERROR: outLast wrong (must be 1 exactly on the final handshake): %0d cycles", lastBad); bad = bad + 1; end
+    if (lateBad != 0) begin $display("ERROR: outValid after the last byte or outside the stream: %0d cycles", lateBad); bad = bad + 1; end
     if (gateBad != 0) begin $display("ERROR: outData nonzero while outValid = 0 (%0d cycles)", gateBad); bad = bad + 1; end
-    if (holdBad != 0) begin $display("ERROR: byte changed while valid and not ready (%0d)", holdBad); bad = bad + 1; end
+    if (holdBad != 0) begin $display("ERROR: valid/data/last changed while stalled (%0d)", holdBad); bad = bad + 1; end
     if (commitBad != 0) begin $display("ERROR: outValid outside the stream stage (%0d)", commitBad); bad = bad + 1; end
     if (haveOut) begin
       fd = $fopen(fOut, "w");
       for (i = 0; i < n && i < 8192; i = i + 1) $fwrite(fd, "%02x\n", got[i]);
       $fclose(fd);
+    end
+    // seed generation: a loaded byte of a new seed drops keyValid and a sign is refused (err code 3, no byte)
+    if (seedchk) begin
+      loadEn <= 1; pushByte(seed[0] ^ 8'h01); loadEn <= 0; @(posedge clk);
+      if (inj == 6) begin #1; dut.`KVALID = 1'b1; end    // injection: the stale key stays valid
+      @(posedge clk); #1;
+      if (keyValid) begin $display("ERROR: seed byte loaded but keyValid still 1"); bad = bad + 1; end
+      signStart <= 1; @(posedge clk); signStart <= 0; #1;
+      seedBad = 0;
+      repeat (12) begin @(posedge clk); #1; if (outValid) seedBad = 1; end
+      if (!(err && errCode == 3) || seedBad) begin $display("ERROR: sign after a changed seed was not refused (err %0d code %0d valid %0d)", err, errCode, seedBad); bad = bad + 1; end
+      else $display("seed change: keyValid dropped, sign refused (err code 3, no byte)");
     end
     if (bad == 0) $display("RESULT PASS %0s stream %0d bytes equal the reference, mismatches %0d, keygen cycles %0d, sign cycles to commit %0d, to last byte %0d", warm ? "warm" : "cold", n, mism, kgCyc, first, last);
     else begin $display("RESULT FAIL %0d problems, mismatches %0d, bytes %0d", bad, mism, n); $fatal(1, "FAIL"); end
@@ -133,13 +173,20 @@ module tb_signer;
   always @(posedge clk) if (mon) begin
     mcyc = mcyc + 1;
     if (stage != prevStage) begin $display("PHASE stage %0d at cycle %0d", stage, mcyc); prevStage = stage; end
-    if (!outValid && outData !== 8'h00) gateBad = gateBad + 1;
-    if (outValid && stage != 18) commitBad = commitBad + 1;
-    if (outValid && first < 0) first = mcyc;
-    if (haveHeld && outValid && outData !== held) holdBad = holdBad + 1;
-    if (outValid && !outReady) begin held = outData; haveHeld = 1; end
-    if (outValid && outReady) begin
-      if (n < 8192) got[n] = outData; n = n + 1; last = mcyc; haveHeld = 0;
+    if (!outValidO && (outDataO !== 8'h00 || outLastO)) gateBad = gateBad + 1;
+    if (outValidO && stage != 18) commitBad = commitBad + 1;
+    if (outValidO && n >= lenExp) lateBad = lateBad + 1;
+    if (outLastO !== (outValidO && n == lenExp - 1)) lastBad = lastBad + 1;
+    if (outValidO && first < 0) first = mcyc;
+    if (heldPrev && !(outValidO && outDataO === heldD && outLastO === heldL)) holdBad = holdBad + 1;
+    if (doneO) doneCnt = doneCnt + 1;
+    if (doneCnt > 0) lateCnt = lateCnt + 1;
+    if (err) errMon = errMon + 1;
+    heldPrev = outValidO && !outReady; heldD = outDataO; heldL = outLastO;
+    if (outValidO && outReady) begin
+      if (n < 8192) got[n] = outDataO; n = n + 1; last = mcyc;
+      if (n == lenExp) finalSeen = 1;
     end
+    if (finalSeen) sinceFinal = sinceFinal + 1;
   end
 endmodule

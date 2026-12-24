@@ -32,7 +32,7 @@ step is done on the CPU. The host only moves bytes (frame of contract.md section
 
 ## 2. Hardware units
 
-All units share ONE sponge (one Keccak-f); a controller serialises them. Costs below use the measured
+**Plan at the time of writing (old estimate basis, not the implementation):** all units share ONE sponge (one Keccak-f); a controller serialises them. **Current implementation:** the units are not sharing a sponge; the whole top has seven Keccak-f sponges (section 12). The costs below are per-unit measurements and arithmetic and do not depend on the sharing. Costs below use the measured
 unit costs: `wotsPk` 73,371 cycles for 614 permutations (about 119.5 cycles per permutation including
 byte feeding, baseline core, measured, keygen-report) and the WOTS sign unit measured here
 (3,722 cycles fixed + 113 cycles per chain step; section 4). The narrow core would be about 1.6x of
@@ -169,7 +169,7 @@ Full-signer JIT is long; the whole signature is compared in the RTL bench (Icaru
    still hold secrets. So (a) every read port of such a memory is gated by a completion flag that a
    reset clears (done in unit 1), and (b) the frame's Clear phase (contract 5.1) must sweep the scratch
    and signature memories to 0 before Idle; this sweep (about 800 + 6,772 writes) is a unit-6 item and
-   is **not done**. The kept memory keeps public-by-derivation values (P, nodes, surrogates, root) and
+   was **not done** when this section was written (old statement); the current state is the table in section 12 item 3: the top sweeps its signature buffer and some registers, and the unit-internal memories and the kept memory are only gated. The kept memory keeps public-by-derivation values (P, nodes, surrogates, root) and
    the long-term `prf` and `S`; it is cleared only by the reset sweep of unit 6 and by `KEYGEN` (contract
    5.4). `prf` and `S` are secret; their handling in the kept map is part of unit 6 (read-port gating).
 3. **Retry and error.** The attempt caps (randomizer and each WOTS counter, 2^32) end in status
@@ -326,7 +326,7 @@ rest in the controls), the `full` 17-tree run about 8.5 minutes. Most of it is t
   about 0.23 M (encoding, about 2,000 attempts expected) + 5 k = about 2.63 M cycles, layer 2 about 0.28 M
   (46 k sign + 0.23 M encoding + 2 k reads). With the measured FORS (6.54 M) and digest (about 0.16-0.18 M) the
   whole signer is about 0.18 + 6.54 + 2 x 2.63 + 0.28 = about 12.3 M cycles (estimate, as the last plan
-  figure of 12.2-13.0 M); no whole-signature run exists yet, and this is not a speed or 100 ms claim.
+  figure of 12.2-13.0 M); at the time of this unit no whole-signature run existed (old statement; the whole-signature runs are in section 12), and this is not a speed or 100 ms claim.
 - Controls: acceptance predicate with 9 meta-controls on the layer-2 signature (accepts; rejects first,
   middle, last byte flipped, short, long, two path nodes swapped, wrong root, rdOk = false); negative controls
   (another message, one bit of S, another leaf at layer 0, another leaf at layer 2: the output differs and
@@ -337,7 +337,7 @@ rest in the controls), the `full` 17-tree run about 8.5 minutes. Most of it is t
   the `full` run (two h = 5 layers) about 6.5 minutes in this environment.
 - Secret handling: S is inside the sub-units only (no output); the layer signature memory and the root are
   read only through `rdOk`, which a reset and a start clear; the sub-units' own secret memories have no read
-  path from the layer. The reset sweep of the memories is still unit 6.
+  path from the layer. The reset sweep of the memories was left to unit 6 (old statement; what unit 6 actually clears and what it only gates is the table in section 12 item 3).
 
 ## 12. Unit 6: whole-signature top (implemented)
 
@@ -361,8 +361,8 @@ Nothing here is a signer fit, speed, 100 ms or board claim; VERIFY-only place-an
   the stream state only then) -> byte stream with ready/valid (`outValid`, `outData`, `outLast`, 4 cycles per byte) ->
   sweep. Output order: R (20) || FORS (220 nT) || layer 0 || layer 1 || layer 2 = 6,772 bytes at the profile.
 - Host commands (only while `busy` = 0): S bytes through `loadEn`, message bytes through `mLoadEn`, `kgStart` (cold
-  keygen at `bIn`), `signStart`, `clr`. Errors: `err` with code 1 (digest cap), 2 (layer encoding cap), 3 (sign without a
-  valid key); no byte is sent after an error, the buffer is swept.
+  keygen at `bIn`), `signStart`, `clr`. Errors: `err` with code 1 (digest cap), 2 (layer encoding cap), 3 (sign refused: no valid key, or a seed byte in the same
+  cycle), 4 (keygen refused: no complete new seed); no byte is sent after an error, the buffer is swept.
 - Reduction ports for tests (the profile top ties them): `bIn` (key b), `bDig` (randomizer b), `hIn` (height of layers 0/1),
   `nTIn` (FORS trees), `attemptCap`. When they are reduced the top masks the layer leaf to `hIn` / `bIn` bits so that the
   reduced trees exist; at the profile the mask is the identity. The reference `refSign` applies the same moduli and
@@ -374,15 +374,39 @@ Nothing here is a signer fit, speed, 100 ms or board claim; VERIFY-only place-an
   2. Read gating and commit before output: `outValid` is 0 and `outData` is 0 in every state except the stream state, which
      is entered only after the layer-2 copy is complete (checked every cycle in the JIT and RTL runs: no valid outside the
      stream state, data 0 when not valid, the byte held while valid and not ready).
-  3. Clear: S, the message, the prf copy, the root, R and the FORS/layer public-value copies are registers cleared by reset
-     and by the sweep; **the signature buffer (8,192 B, inferred RAM without reset) is swept to 0 after reset, after an
-     error, after the stream and on `clr`** (8,192 cycles, measured in JIT and RTL). `clr` also clears S and the key-valid
-     flag. **Not swept: the unit-internal memories** (WOTS scratch, FORS secret buffer and signature part, layer signature
-     memory) **and the keygen kept memory (it holds prf and S-derived nodes)**: this top has no write path into them.
-     They are covered by documented gating only: every one is reachable only through a port gated by a completion flag
-     that reset and the next start clear, and no such port is visible outside this module. A sweep of these memories is
-     a unit change (not done); the contract's "clear before idle" is therefore met for the signature buffer and the
-     registers, and by gating for the rest.
+  3. Clear, retain, sweep, gate (as implemented; this is the full statement, no wider claim is made). "Cleared" = the
+     register or memory content is written with 0 by the design. "Gate" = the content stays but is readable only through
+     a port behind a flag, with no path to a top-level output. A gate is not a clear and is not reported as one.
+
+     | item | reset | normal end (stream, then sweep) | error (then sweep) | `clr` (then sweep) |
+     |---|---|---|---|---|
+     | signature buffer (8,192 B inferred RAM) | gate (no reset; swept right after reset) | **swept** (8,192 cycles) | **swept** | **swept** |
+     | S (`sR`) | cleared (register reset) | **retained** (warm key) | **retained** | **cleared** (wipe flag, at the sweep) |
+     | prf copy (`prfR`), message, `mCur`, R (`rR`), index shift | cleared (reset) | cleared by the sweep | cleared by the sweep | cleared by the sweep |
+     | P and root copies (`pR`, `rootR`) | cleared (reset) | cleared by the sweep (added in this revision) | cleared by the sweep | cleared by the sweep |
+     | `keyValid` | cleared (reset) | stays 1 | stays 1 | cleared; also cleared by every loaded seed byte, by `kgStart` |
+     | seed-byte counter (`seedCntR`) | cleared | unchanged | unchanged | cleared (a new keygen needs 32 new bytes) |
+     | keygen kept memory (P, nodes, surrogates, root, prf, S-derived) | **not cleared** (no reset); gate: read only by this top | retained (warm key) | retained | **not cleared**; gate; `keyValid` = 0 so no sign reads it |
+     | keygen-internal copy of S | not cleared | retained | retained | **not cleared**; never reused as a seed, because a keygen after `clr` needs a complete new seed load (error code 4 otherwise) |
+     | unit-internal memories (WOTS scratch, FORS secret buffer and signature part, layer signature memory) | not cleared; gate (completion flag cleared by reset and the next start) | not cleared; gate | not cleared; gate | **not cleared**: `clr` does not reach the sub-units; gate |
+     | sub-unit registers and sponge states | cleared (reset) | not cleared by the top; restart at their own `start` | same | same (no propagation of `clr`) |
+     | public key outputs (`pHi`..`rootLo`, keygen outputs) | cleared (reset) | unchanged | unchanged | unchanged (public values; not a secret leak by themselves) |
+
+     So the contract's "clear before idle" is met for the signature buffer and the top's registers (S only by `clr`), and
+     **is not met** for the unit-internal memories and the kept memory: they are gated, not cleared. Accepting this
+     unit as a simulation signer core is limited to that statement. **Follow-up acceptance conditions that remain open**
+     (not claimed here): (a) a clear of the unit-internal memories and of the kept memory (a unit change, or a clear
+     command into the sub-units), including `clr` reaching the sub-units; (b) the host frame and the counter
+     reservation of contract.md section 5 around the top; (c) no secret-bearing public-port exposure in the single unit
+     `ForsSignHW` (the FORS public-key ports show the working register; being fixed on a separate branch, not part of
+     this top).
+  3a. Seed and key generation (review P2-1, this revision). The loaded seed, the kept memory and the key flag now share a
+     generation: the first seed byte loaded while idle drops `keyValid` (the kept memory and the old root, P, prf belong
+     to the old seed). A sign needs `keyValid` and no `loadEn` in the same cycle (else error code 3, no byte); a warm
+     sign needs no seed reload. A new seed needs a new `kgStart`, which needs 32 bytes loaded since reset, `clr` or the
+     last `kgStart` and no `loadEn` in its cycle, else error code 4 (nothing started, the old key flag unchanged). The b of
+     the key is latched at `kgStart` only; `signStart` does not latch `bIn` again, so the b of layer 2 is the b of the
+     keygen that filled the kept memory. After `clr` the keygen-internal seed is never reused (above).
   4. Retry and error: a new request starts from clean unit state (each unit restarts at its own `start`); the caps make a
      run end in `err` without a byte.
   5. No CPU involvement in signing: the host loads S and the message and reads bytes; the digest, indices, positions, all

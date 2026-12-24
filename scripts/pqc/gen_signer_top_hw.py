@@ -67,11 +67,17 @@ w('''/-
   not shared.
 
   Host protocol (all inputs registered by the caller, one clock; commands only while `busy` = 0):
-    loadEn / loadData     shift one byte of the seed S (32 bytes, first byte first); also forwarded to keygen
+    loadEn / loadData     shift one byte of the seed S (32 bytes, first byte first); also forwarded to keygen.
+                          The first loaded byte drops `keyValid` (the kept memory belongs to the old seed). A
+                          new seed always needs a new kgStart before a sign; a warm sign needs no seed reload.
     mLoadEn / loadData    shift one byte of the message (40 bytes) into the message register
-    kgStart               cold start: run KeygenHW at b = bIn, then `keyValid` = 1
-    signStart             sign: needs `keyValid` (else `err`, code 3). Latches bIn, bDig, hIn, nTIn, attemptCap
-    clr                   wipe: sweeps the signature buffer, clears S, the message and every seed-derived copy
+    kgStart               cold start: run KeygenHW at b = bIn (latched here, only here), then `keyValid` = 1.
+                          Needs a complete seed (32 bytes loaded since reset / clr / the last kgStart) and no
+                          loadEn in the same cycle, else `err`, code 4, nothing started, `keyValid` unchanged
+    signStart             sign: needs `keyValid` and no loadEn in the same cycle (else `err`, code 3, no byte).
+                          Uses the b of the keygen (bIn is NOT re-latched); latches bDig, hIn, nTIn, attemptCap
+    clr                   wipe: see "Secret handling"; `keyValid` = 0 and the seed count = 0, so a new keygen
+                          needs a new complete seed load (the seed copy inside the keygen is not reused)
     outReady              consumer ready for the byte stream
   Test-reduction ports (the product ties them: bIn = bDig = 10, hIn = 5, nTIn = 17, attemptCap = 2^32):
     bIn (4)   b of the key (keygen and layer 2); bDig (5) the b of the randomizer search; hIn (5) the tree
@@ -86,14 +92,19 @@ w('''/-
   stream out (outValid / outData / outLast, 4 cycles per byte plus stalls) -> sweep (clears the buffer) -> idle.
   Output order (official): R (20) || FORS (220 nT) || layer 0 || layer 1 || layer 2 = 6,772 bytes at the profile.
 
-  Secret handling (notes/pqc/signer-plan.md section 5): no output carries S, prf, a secret or a state; `stage`
-  is only the FSM state; the kept-memory read port and the unit memories are not reachable by the host; the
-  host byte stream starts only after the commit (outValid = outData = 0 before). S, the message and the P/root
-  copies are cleared by reset and `clr` (sweep); the signature buffer is swept after reset, after an error,
-  after the stream and on `clr` (8,192 cycles). The unit-internal memories (WOTS scratch, FORS secret
-  buffer, layer signature memory, keygen kept memory incl. prf) cannot be written from here: they are
-  documented as gated, not swept: each is readable only through a port gated by a flag that reset and the
-  next start clear, and none of those ports is visible outside this module.
+  Secret handling (notes/pqc/signer-plan.md section 5, table "clear / retain / sweep / gate"): no output carries
+  S, prf, a secret or a state; `stage` is only the FSM state; the kept-memory read port and the unit memories
+  are not reachable by the host; the host byte stream starts only after the commit (outValid = outData = 0
+  before). What is actually cleared (this is what the code does, no more):
+    sweep (state SWP: after reset, after an error, after the stream, on clr; 8,192 cycles): the signature
+      buffer is written with zero; prf, message, mCur, R, idxSh, P and root registers are cleared. S is cleared
+      only when the sweep was started by `clr` (wipeR); after reset every register is 0.
+    S and the keygen kept memory are RETAINED over a normal end and over an error (warm key: keyValid stays 1).
+    `clr` does not reset the sub-units: the unit-internal memories (WOTS scratch, FORS secret buffer, layer
+      signature memory, keygen kept memory incl. prf and the keygen-internal copy of S) are not swept; they are
+      only gated (read through ports behind flags that reset and the next start clear; no port is visible
+      outside this module). That is a gate, not a clear.
+    The public key outputs (pHi.. rootLo) are the keygen outputs and are not cleared by `clr`.
 -/
 import Sparkle
 import IP.PQC.KeygenHW
@@ -139,7 +150,7 @@ regs = [("stR", SW), ("segR", 3), ("cR", 8), ("kphR", 2), ("aR", 12), ("dR", 13)
         ("oaR", 13), ("totR", 13), ("swR", 13),
         ("sR", 256), ("prfR", 256), ("pR", 160), ("rootR", 160), ("mR", 320), ("mCur", 160), ("rR", 160),
         ("idxSh", 176), ("kdR", 8),
-        ("bkR", 4), ("bdR", 5), ("hR", 5), ("nTR", 5), ("capR", 33),
+        ("seedCntR", 6), ("bkR", 4), ("bdR", 5), ("hR", 5), ("nTR", 5), ("capR", 33),
         ("keyValidR", 0), ("errR", 0), ("errCodeR", 3), ("wipeR", 0), ("outValidR", 0), ("doneR", 0)]
 for n, wd in regs:
     w(f"    let {n} ← Signal.reg " + ("false" if wd == 0 else f"({0}#{wd})"))
@@ -151,6 +162,7 @@ def R(n):
 st, seg, cc, kph, aa, dd, ln, ly = R("stR"), R("segR"), R("cR"), R("kphR"), R("aR"), R("dR"), R("lenR"), R("lyR")
 oa, tot, sw_ = R("oaR"), R("totR"), R("swR")
 sS, prf, pp, rt, mm, mc, rr, ish, kd = R("sR"), R("prfR"), R("pR"), R("rootR"), R("mR"), R("mCur"), R("rR"), R("idxSh"), R("kdR")
+sc = R("seedCntR")
 bk, bd, hh, nt, cap = R("bkR"), R("bdR"), R("hR"), R("nTR"), R("capR")
 kv, er, ec, wp, ov, dn = R("keyValidR"), R("errR"), R("errCodeR"), R("wipeR"), R("outValidR"), R("doneR")
 
@@ -202,10 +214,13 @@ w(f"    let kg := Sparkle.IP.PQC.KeygenHW.keygenHW (isKG_S : Signal dom Bool) {b
 w("")
 # commands
 w(f"    let cmdClr := {AND('idle','clr')}")
-w(f"    let cmdKg := {AND('idle', NOT('cmdClr'), 'kgStart')}")
-w(f"    let cmdSign := {AND('idle', NOT('cmdClr'), NOT('cmdKg'), 'signStart')}")
-w(f"    let cmdSignOk := {AND('cmdSign', kv)}")
-w(f"    let cmdSignNo := {AND('cmdSign', NOT(kv))}")
+w(f"    let cmdKgAny := {AND('idle', NOT('cmdClr'), 'kgStart')}")
+w(f"    let seedFull := {EQ(sc,6,32)}")
+w(f"    let cmdKg := {AND('cmdKgAny', 'seedFull', NOT('loadEn'))}")
+w(f"    let cmdKgNo := {AND('cmdKgAny', NOT('cmdKg'))}")
+w(f"    let cmdSign := {AND('idle', NOT('cmdClr'), NOT('cmdKgAny'), 'signStart')}")
+w(f"    let cmdSignOk := {AND('cmdSign', kv, NOT('loadEn'))}")
+w(f"    let cmdSignNo := {AND('cmdSign', NOT('cmdSignOk'))}")
 w("    -- lengths")
 w(f"    let fLen := {NMUX(nt, 5, [K(12, 220 * i) for i in range(18)], 12)}")
 w(f"    let lLen := {MUX(EQ(ly,2,2), K(12,1204), NMUX(hh, 5, [K(12, 804 + 20 * i) for i in range(6)], 12), 12)}")
@@ -230,6 +245,7 @@ nxt = [
   ('cmdKg', K(SW, SN["KG_S"])),
   ('cmdSignOk', K(SW, SN["RD"])),
   ('cmdSignNo', K(SW, SN["ERR"])),
+  ('cmdKgNo', K(SW, SN["ERR"])),
   goto("KG_S", "KG_W"),
   (AND('isKG_W','kg.done'), K(SW, SN["IDLE"])),
   (AND('isRD','stEnd'), K(SW, SN["LD_D"])),
@@ -275,8 +291,8 @@ sUps = [(AND('idle','loadEn'), shl_in(sS,256,'loadData')),
         (AND('isSWP', wp), K(256,0))]
 w(f"    sR <~ {UPD(sS, [sUps[3]] + sUps[:3], 256)}")
 w(f"    prfR <~ {UPD(prf, [('isSWP', K(256,0)), (AND('isLD_D','stEnd'), K(256,0)), (AND('isRD','kph3', EQ(seg,3,2)), shl_in(prf,256,kd)), (AND('isLD_D', EQ(seg,3,0)), rotl8(prf,256))], 256)}")
-w(f"    pR <~ {UPD(pp, [(AND('isRD','kph3', EQ(seg,3,0)), shl_in(pp,160,kd)), (AND('isLD_D', EQ(seg,3,1)), rotl8(pp,160)), (AND('isLD_F', EQ(seg,3,0)), rotl8(pp,160)), (AND('isLD_L', EQ(seg,3,0)), rotl8(pp,160))], 160)}")
-w(f"    rootR <~ {UPD(rt, [(AND('isRD','kph3', EQ(seg,3,1)), shl_in(rt,160,kd)), (AND('isLD_D', EQ(seg,3,2)), rotl8(rt,160))], 160)}")
+w(f"    pR <~ {UPD(pp, [('isSWP', K(160,0)), (AND('isRD','kph3', EQ(seg,3,0)), shl_in(pp,160,kd)), (AND('isLD_D', EQ(seg,3,1)), rotl8(pp,160)), (AND('isLD_F', EQ(seg,3,0)), rotl8(pp,160)), (AND('isLD_L', EQ(seg,3,0)), rotl8(pp,160))], 160)}")
+w(f"    rootR <~ {UPD(rt, [('isSWP', K(160,0)), (AND('isRD','kph3', EQ(seg,3,1)), shl_in(rt,160,kd)), (AND('isLD_D', EQ(seg,3,2)), rotl8(rt,160))], 160)}")
 w(f"    mR <~ {UPD(mm, [('isSWP', K(320,0)), (AND('idle','mLoadEn'), shl_in(mm,320,'loadData')), (AND('isLD_D', EQ(seg,3,3)), rotl8(mm,320))], 320)}")
 mcUps = [('isSWP', K(160,0)),
          (AND('isF_W','fors.done'), CAT(CAT('fors.pkHi',32,'fors.pkMid',64),96,'fors.pkLo',64)),
@@ -286,15 +302,16 @@ w(f"    mCur <~ {UPD(mc, mcUps, 160)}")
 w(f"    rR <~ {UPD(rr, [('isSWP', K(160,0)), (AND('isD_W','dig.found'), CAT(CAT('dig.rHi',32,'dig.rMid',64),96,'dig.rLo',64)), ('isCP_R', rotl8(rr,160))], 160)}")
 w(f"    idxSh <~ {UPD(ish, [('isSWP', K(176,0)), (AND('isD_W','dig.found'), CAT(CAT('dig.bitHi',64,'dig.bitMid',64),128,'dig.bitLo',48)), ('isLD_I', CAT(SL(ish,0,166),166,K(10,0),10))], 176)}")
 w(f"    kdR <~ kg.rdData")
-w(f"    bkR <~ {UPD(bk, [(OR('cmdKg','cmdSign'), 'bIn')], 4)}")
+w(f"    seedCntR <~ {UPD(sc, [(OR('cmdClr','cmdKgAny'), K(6,0)), (AND('idle','loadEn', NOT('seedFull')), ADDC(sc,6,1))], 6)}")
+w(f"    bkR <~ {UPD(bk, [('cmdKg', 'bIn')], 4)}")
 w(f"    bdR <~ {UPD(bd, [('cmdSign', 'bDig')], 5)}")
 w(f"    hR <~ {UPD(hh, [('cmdSign', 'hIn')], 5)}")
 w(f"    nTR <~ {UPD(nt, [('cmdSign', 'nTIn')], 5)}")
 w(f"    capR <~ {UPD(cap, [('cmdSign', 'attemptCap')], 33)}")
-w(f"    keyValidR <~ {UPD(kv, [('cmdClr', FALSE), (OR('cmdKg'), FALSE), (AND('isKG_W','kg.done'), TRUE)], 0)}")
-errTo = [('cmdSign', FALSE), ('cmdKg', FALSE), ('isERR', TRUE)]
+w(f"    keyValidR <~ {UPD(kv, [('cmdClr', FALSE), (AND('idle','loadEn'), FALSE), ('cmdKg', FALSE), (AND('isKG_W','kg.done'), TRUE)], 0)}")
+errTo = [('cmdSign', FALSE), ('cmdKgAny', FALSE), ('isERR', TRUE)]
 w(f"    errR <~ {UPD(er, errTo, 0)}")
-code = [('cmdSignNo', K(3,3)), (AND('isD_W','dig.fail'), K(3,1)), (AND('isL_W','lay.fail'), K(3,2))]
+code = [('cmdSignNo', K(3,3)), ('cmdKgNo', K(3,4)), (AND('isD_W','dig.fail'), K(3,1)), (AND('isL_W','lay.fail'), K(3,2))]
 w(f"    errCodeR <~ {UPD(ec, code, 3)}")
 w(f"    wipeR <~ {UPD(wp, [('cmdClr', TRUE), (AND('isSWP','sweepEnd'), FALSE)], 0)}")
 ovN = MUX('outAcc', FALSE, MUX(OR(ov, AND('isOUT','kph3')), TRUE, FALSE, 0), 0)

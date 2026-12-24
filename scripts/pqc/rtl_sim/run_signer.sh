@@ -11,6 +11,9 @@
 #   otherwise   the reduction top (default b 1, bd 14, h 1, nt 1), default SV /tmp/pqc_signer_hw.sv
 #   --warm      load the kept memory from ref/kept.hex (b = 10 only) by $readmemh and force keyValid (no keygen)
 #   --stall     a back-pressure pattern on the stream      --mutate   corrupt the first expected byte: must FAIL
+#   --seedcheck after the stream: a changed seed byte drops keyValid and a sign is refused (err code 3)
+#   --inject N  negative control N of the bench (1 done suppressed, 2 outLast early, 3 outLast never, 4 sweep stall, 5 late
+#               output, 6 stale key after a seed load (needs --seedcheck), 7 data flip under stall (needs --stall)): must FAIL
 #   --msgflip K flips one bit of message byte K in the reference and the bench input (negative control, with --mutate absent)
 #   --dumpkept F  (cold) write the kept memory after the keygen to F (reusable as ref/kept.hex of a warm run)
 #   --ref DIR   reuse a reference directory made by `pqc-signer-ref dump` (default: made in OUTDIR/ref)
@@ -19,14 +22,15 @@ set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../../.." && pwd)
 die() { echo "run_signer: $*" >&2; exit 1; }
-[ $# -ge 1 ] || { sed -n '2,16p' "$0"; exit 2; }
+[ $# -ge 1 ] || { sed -n '2,20p' "$0"; exit 2; }
 O=$1; shift
-SV=; PROFILE=0; B=1; BD=14; H=1; NT=1; WARM=0; STALL=0; MUT=0; FLIP=; REF=; DUMPKEPT=; LAKE=${LAKE:-"kjob lake"}
+INJ=0; SEEDCHK=0; SV=; PROFILE=0; B=1; BD=14; H=1; NT=1; WARM=0; STALL=0; MUT=0; FLIP=; REF=; DUMPKEPT=; LAKE=${LAKE:-"kjob lake"}
 while [ $# -gt 0 ]; do
   case "$1" in
     --sv) SV=$2; shift 2 ;; --profile) PROFILE=1; shift ;;
     --b) B=$2; shift 2 ;; --bd) BD=$2; shift 2 ;; --h) H=$2; shift 2 ;; --nt) NT=$2; shift 2 ;;
     --warm) WARM=1; shift ;; --stall) STALL=1; shift ;; --mutate) MUT=1; shift ;;
+    --inject) INJ=$2; shift 2 ;; --seedcheck) SEEDCHK=1; shift ;;
     --msgflip) FLIP=$2; shift 2 ;; --ref) REF=$2; shift 2 ;; --dumpkept) DUMPKEPT=$2; shift 2 ;; --lake) LAKE=$2; shift 2 ;;
     *) die "unknown argument $1" ;;
   esac
@@ -77,7 +81,7 @@ printf '`define KEPT %s\n`define KVALID %s\n`define KGB %s\n' "$KEPT" "$KV" "$KG
 { iverilog -V 2>&1 || true; } | head -1 > "$O/iverilog.txt"
 DEF=; [ $PROFILE = 1 ] && DEF=-DPROFILE
 iverilog -g2012 $DEF -I "$O" -o "$O/tb.vvp" "$HERE/tb_signer.sv" "$SV" > "$O/iverilog.log" 2>&1 || die "iverilog failed ($O/iverilog.log)"
-args=(+SEED="$REF/seed.hex" +MSG="$REF/msg.hex" +EXP="$EXP" +PK="$REF/pk.hex" +B=$B +BD=$BD +H=$H +NT=$NT +OUT="$O/got.hex" +STALL=$STALL +LIM=60000000)
+args=(+SEED="$REF/seed.hex" +MSG="$REF/msg.hex" +EXP="$EXP" +PK="$REF/pk.hex" +B=$B +BD=$BD +H=$H +NT=$NT +OUT="$O/got.hex" +STALL=$STALL +LIM=60000000 +INJ=$INJ +SEEDCHK=$SEEDCHK)
 [ $WARM = 1 ] && args+=(+KEPT="$REF/kept.hex")
 [ -n "$DUMPKEPT" ] && args+=(+DUMPKEPT="$DUMPKEPT")
 cp "$REF/pk.hex" "$O/pk.hex" 2>/dev/null || true

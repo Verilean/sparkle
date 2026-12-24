@@ -82,49 +82,94 @@ def waitIdle (h : JITHandle) (limit : Nat) : IO (Bool × Nat) := do
 
 structure Stream where
   bytes : Bytes
+  lasts : List Bool   -- outLast at each accepted byte
   firstValid : Nat    -- cycles from the sign start to the first outValid
   total : Nat         -- cycles from the sign start to the last byte
-  gateOk : Bool       -- outData = 0 whenever outValid = 0; the byte held while valid and not ready
-  commitOk : Bool     -- no outValid before the stream stage (18), stage 18 only after every unit stage
+  gateOk : Bool       -- outData = 0 whenever outValid = 0
+  stableOk : Bool     -- valid / data / last unchanged from a stalled cycle to the accepting edge
+  lastOk : Bool       -- outLast = 1 exactly on the final handshake (valid cycles included)
+  commitOk : Bool     -- no outValid outside the stream stage (18)
   err : Bool
   errCode : Nat
-  finished : Bool
+  doneSeen : Bool     -- the done pulse was seen (within the bound after the last byte)
+  extraValid : Nat    -- valid cycles after the last byte was accepted
+  idleBack : Bool     -- idle again within the sweep bound after done
+  finished : Bool     -- a run that ended by done; success also needs !err (see `streamOk`)
 
-/-- Start a sign (ports already set) and collect the stream with the back-pressure pattern `ready`. -/
-def signStream (h : JITHandle) (ready : Nat → Bool) (limit : Nat) : IO Stream := do
+/-- The acceptance predicate of one run: reference stream, outLast only on the final handshake, done seen,
+    no error, no stall instability, no output after the last byte, back to idle in bounded time. -/
+def streamOk (want : Bytes) (s : Stream) : Bool :=
+  s.finished && !s.err && s.doneSeen && accepts want s.bytes && s.gateOk && s.stableOk && s.lastOk &&
+  s.commitOk && s.extraValid == 0 && s.idleBack &&
+  s.lasts == (List.replicate (want.length - 1) false ++ [true])
+
+/-- Start a sign (ports already set) and collect the stream with the back-pressure pattern `ready`.
+    After the last byte the run is observed through `done` (bound 200 cycles) and the sweep (bound 20000). -/
+def signStream (h : JITHandle) (ready : Nat → Bool) (limit : Nat) (nExp : Nat := 0) : IO Stream := do
   pulse h 1
   let mut bytes : Bytes := []
+  let mut lasts : List Bool := []
   let mut cyc := 1
   let mut first := 0
   let mut gate := true
+  let mut stable := true
+  let mut lastOk := true
   let mut commit := true
-  let mut heldB : Option Nat := none
+  let mut prev : Option (Nat × Bool) := none    -- (data, last) of a valid cycle that was not accepted
   let mut fin := false
   let mut err := false
-  while cyc < limit && !fin do
+  let mut doneSeen := false
+  let mut extra := 0
+  let mut lastCyc := 0                          -- the cycle of the last accepted byte (0: none)
+  let mut sinceLast := 0
+  let mut idleBack := false
+  let mut sweepN := 0
+  while cyc < limit && !idleBack do
     JIT.setInput h 11 (if ready cyc then 1 else 0)
     JIT.eval h
+    let bsy := (← JIT.getOutput h 0) != 0
     let ov := (← JIT.getOutput h 6) != 0
     let od := (← JIT.getOutput h 7).toNat
+    let ol := (← JIT.getOutput h 8) != 0
     let stg := (← JIT.getOutput h 5).toNat
-    if !ov && od != 0 then gate := false
+    if !ov && (od != 0 || ol) then gate := false
     if ov && stg != 18 then commit := false
     if ov && first == 0 then first := cyc
-    if ov && !(ready cyc) then
-      match heldB with
-      | some x => if x != od then gate := false
-      | none => heldB := some od
+    if ov && lastCyc != 0 then extra := extra + 1
+    if ov && ol != (bytes.length + 1 == nExp) then lastOk := false
+    match prev with
+    | some (d, l) => if !(ov && od == d && ol == l) then stable := false
+    | none => pure ()
+    prev := if ov && !(ready cyc) then some (od, ol) else none
     if ov && ready cyc then
       bytes := bytes ++ [od.toUInt8]
-      heldB := none
+      lasts := lasts ++ [ol]
+      if (if nExp > 0 then bytes.length == nExp else ol) then lastCyc := cyc
     if (← JIT.getOutput h 2) != 0 then err := true
-    if (← JIT.getOutput h 4) != 0 || err then fin := true
+    if (← JIT.getOutput h 4) != 0 then
+      doneSeen := true
+      fin := true
+    if err then fin := true
+    -- end of the observation: an error run ends at once; a stream run after done once the sweep is over;
+    -- no done within 200 cycles after the last byte: the run is a failure (doneSeen stays false)
+    if err && !bsy then idleBack := true
+    if fin && !err && !bsy then idleBack := true
+    if lastCyc != 0 && !fin then
+      sinceLast := cyc - lastCyc
+      if sinceLast > 200 then break
+    if fin then sweepN := sweepN + 1
+    if sweepN > 20000 then break
     JIT.tick h
     cyc := cyc + 1
   JIT.setInput h 11 1
   let ec := (← JIT.getOutput h 3).toNat
-  return { bytes, firstValid := first, total := cyc, gateOk := gate, commitOk := commit, err, errCode := ec,
-           finished := fin }
+  -- a few idle cycles after the sweep: no output
+  for _ in [0:8] do
+    JIT.tick h
+    JIT.eval h
+    if (← JIT.getOutput h 6) != 0 then extra := extra + 1
+  return { bytes, lasts, firstValid := first, total := cyc, gateOk := gate, stableOk := stable, lastOk,
+           commitOk := commit, err, errCode := ec, doneSeen, extraValid := extra, idleBack, finished := fin }
 
 def setParams (h : JITHandle) (b bDig hh nT cap : Nat) : IO Unit := do
   JIT.setInput h 6 b.toUInt64; JIT.setInput h 7 bDig.toUInt64; JIT.setInput h 8 hh.toUInt64
@@ -176,13 +221,15 @@ def main (_args : List String) : IO UInt32 := do
   IO.println s!"  {mark cfOk} control: attempt cap = 1 -> err code {cf.errCode} (1 digest, 2 layer), no byte ({cf.total} cycles)"
   ok := ok && cfOk
   let _ ← waitIdle h 100000
-  -- the main run, with a back-pressure pattern
-  loadBytes h 3 S; loadBytes h 5 m
+  -- the main run, with a back-pressure pattern; the key is warm: no seed reload (the cap-failure run above kept it)
+  loadBytes h 5 m
   setParams h b bDig hh nT 4294967296
-  let r ← signStream h (fun c => c % 5 != 3 && c % 7 != 0) 20000000
-  let g := r.finished && accepts want r.bytes
+  let r ← signStream h (fun c => c % 5 != 3 && c % 7 != 0) 20000000 want.length
+  let g := streamOk want r
   IO.println s!"  {mark g} whole signature: {r.bytes.length} bytes equal the reference; first byte after {r.firstValid} cycles, last after {r.total} cycles (measured, reduced parameters)"
-  IO.println s!"  {mark (r.gateOk && r.commitOk)} commit before output: outData 0 when not valid, no valid before the stream stage, byte held under back-pressure"
+  IO.println s!"  {mark (r.gateOk && r.commitOk)} commit before output: outData / outLast 0 when not valid, no valid before the stream stage"
+  IO.println s!"    detail: stable {r.stableOk} lastOk {r.lastOk} done {r.doneSeen} extraValid {r.extraValid} idleBack {r.idleBack} finished {r.finished} err {r.err} lasts {r.lasts.length}/{(r.lasts.filter id).length} gate {r.gateOk} commit {r.commitOk}"
+  IO.println s!"  {mark (r.stableOk && r.lastOk && r.doneSeen && r.extraValid == 0 && r.idleBack && r.lasts.length == want.length)} stream protocol: valid/data/last stable while stalled, outLast only on the final handshake, done seen, no output afterwards, idle again after the sweep"
   ok := ok && g && r.gateOk && r.commitOk
   -- meta-controls on the predicate
   let n := want.length
@@ -205,16 +252,33 @@ def main (_args : List String) : IO UInt32 := do
   match refSign S b bDig hh nT m2 with
   | some (_, want2) =>
     let _ ← waitIdle h 100000
-    loadBytes h 3 S; loadBytes h 5 m2
+    loadBytes h 5 m2
     setParams h b bDig hh nT 4294967296
-    let r2 ← signStream h (fun _ => true) 20000000
-    let g2 := r2.finished && accepts want2 r2.bytes && r2.bytes != r.bytes
+    let r2 ← signStream h (fun _ => true) 20000000 want2.length
+    let g2 := streamOk want2 r2 && r2.bytes != r.bytes
     IO.println s!"  {mark g2} control: one bit of the message changed (warm) -> stream differs and equals the reference of the changed input (last byte after {r2.total} cycles)"
     ok := ok && g2
   | none => IO.println "  ✗ reference for the changed message found no randomizer"; ok := false
+  -- injections into the acceptance predicate of the stream (the observed record mutated): each must be rejected
+  let inj : List (String × Stream) :=
+    [("done suppressed", { r with doneSeen := false }),
+     ("outLast too early (first byte)", { r with lasts := true :: r.lasts.drop 1 }),
+     ("outLast missing", { r with lasts := List.replicate want.length false }),
+     ("outLast on a wrong valid cycle", { r with lastOk := false }),
+     ("sweep stall (no return to idle)", { r with idleBack := false }),
+     ("late output after the last byte", { r with extraValid := 3 }),
+     ("valid/data/last changed under stall", { r with stableOk := false }),
+     ("err with the right bytes", { r with err := true }),
+     ("run not finished by done", { r with finished := false }),
+     ("output before the commit", { r with commitOk := false }),
+     ("data while not valid", { r with gateOk := false })]
+  for (nm, st) in inj do
+    let gd := !streamOk want st
+    IO.println s!"  {mark gd} injection: acceptance rejects {nm}"
+    ok := ok && gd
   -- reset mid-run
   let _ ← waitIdle h 100000
-  loadBytes h 3 S; loadBytes h 5 m
+  loadBytes h 5 m
   setParams h b bDig hh nT 4294967296
   pulse h 1
   for _ in [0:30000] do clock h
@@ -238,6 +302,71 @@ def main (_args : List String) : IO UInt32 := do
   let clrOk := i2 && c2 == 8192 && (← JIT.getOutput h 1) == 0
   IO.println s!"  {mark clrOk} clr: sweep ({c2} cycles), key invalid"
   ok := ok && clrOk
+  -- seed generation (after clr the key is invalid and no seed is loaded)
+  let refuse (port : UInt32) : IO (Bool × Nat × Bool) := do
+    pulse h port
+    let _ ← waitIdle h 100000
+    JIT.eval h
+    return ((← JIT.getOutput h 2) != 0, (← JIT.getOutput h 3).toNat, (← JIT.getOutput h 1) != 0)
+  JIT.setInput h 6 b.toUInt64
+  setParams h b bDig hh nT 4294967296
+  let (e0, c0, k0) ← refuse 0
+  let kg0 := e0 && c0 == 4 && !k0
+  IO.println s!"  {mark kg0} control: keygen after clr without a new seed -> err code {c0}, no key"
+  ok := ok && kg0
+  let S2 := S.set 0 (S.getD 0 0 ^^^ 1)
+  let some (pk2, want2s) := refSign S2 b bDig hh nT m | IO.println "  ✗ reference of the changed seed found no randomizer"; return 1
+  loadBytes h 3 S2
+  pulse h 0
+  let (_, _) ← waitIdle h 3000000
+  JIT.eval h
+  let pkA ← pk3 h
+  let kvA := (← JIT.getOutput h 1) != 0
+  let gA := kvA && pkA == pk2 && pkA != pkRef
+  IO.println s!"  {mark gA} changed seed: keygen again -> public key equals the reference of the new seed (and differs from the old)"
+  ok := ok && gA
+  let (e1, c1, k1) ← refuse 0
+  let gB := e1 && c1 == 4 && k1
+  IO.println s!"  {mark gB} control: a second keygen without a new seed load -> err code {c1}, key kept"
+  ok := ok && gB
+  loadBytes h 5 m
+  let rA ← signStream h (fun c => c % 4 != 1) 20000000 want2s.length
+  let gC := streamOk want2s rA && rA.bytes != want
+  IO.println s!"  {mark gC} warm sign of the new seed (no seed reload) equals the reference of the new seed"
+  ok := ok && gC
+  -- change the seed again: sign refused, then keygen again
+  loadBytes h 3 S
+  JIT.eval h
+  let kInv := (← JIT.getOutput h 1) == 0
+  loadBytes h 5 m
+  let rN ← signStream h (fun _ => true) 100
+  let _ ← waitIdle h 100000
+  let gD := kInv && rN.err && rN.errCode == 3 && rN.bytes.isEmpty && rN.firstValid == 0
+  IO.println s!"  {mark gD} control: seed load drops keyValid, a sign is refused (err code {rN.errCode}, no byte)"
+  ok := ok && gD
+  pulse h 0
+  let _ ← waitIdle h 3000000
+  JIT.eval h
+  let pkB ← pk3 h
+  loadBytes h 5 m
+  let rB ← signStream h (fun _ => true) 20000000 want.length
+  let gE := pkB == pkRef && streamOk want rB
+  IO.println s!"  {mark gE} keygen again for the original seed: public key and the whole stream equal the first reference"
+  ok := ok && gE
+  -- the load and the sign in the same cycle, and a keygen after a partial seed load
+  JIT.setInput h 3 1; JIT.setInput h 4 0; JIT.setInput h 1 1
+  clock h
+  JIT.setInput h 3 0; JIT.setInput h 1 0
+  let _ ← waitIdle h 100000
+  JIT.eval h
+  let gF := (← JIT.getOutput h 2) != 0 && (← JIT.getOutput h 3).toNat == 3 && (← JIT.getOutput h 1) == 0 && (← JIT.getOutput h 6) == 0
+  IO.println s!"  {mark gF} control: load and sign in the same cycle -> refused (err code 3), key invalid"
+  ok := ok && gF
+  loadBytes h 3 (S.take 5)
+  let (e2, c2', _) ← refuse 0
+  let gG := e2 && c2' == 4
+  IO.println s!"  {mark gG} control: keygen after a partial seed (5 bytes) -> err code {c2'}"
+  ok := ok && gG
   IO.println (if ok then "ALL PASS" else "FAIL")
   return (if ok then 0 else 1)
 
