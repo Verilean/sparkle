@@ -336,7 +336,9 @@ def auditDesignIfEnabled (d : Design) (observableWires : Option (List String) :=
       | none => a.eq.render
     IO.eprintln s!"[ir-audit] {a.name}: {line}{pre}"
     if a.failed then bad := bad + 1
-  if bad > 0 then
+  -- `SPARKLE_IR_AUDIT=warn` reports without aborting (survey runs over many
+  -- designs); any other value aborts on the first failing design.
+  if bad > 0 && (← IO.getEnv "SPARKLE_IR_AUDIT") != some "warn" then
     throw (IO.userError s!"ir-audit: {bad} module(s) failed (see [ir-audit] lines)")
 
 end Sparkle.IR.Audit
