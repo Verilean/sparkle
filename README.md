@@ -69,6 +69,7 @@ available from a native `lake exe` build.
 | You want to | Read |
 |---|---|
 | Try Sparkle for the first time | the [tutorial](docs/tutorial/README.md): [setup](docs/tutorial/md/Ch00_Setup.md), then chapters 1–5 |
+| Know how long setup, an edit and Verilog generation take, and how much memory, as designs grow | [Compiler_Performance.md](docs/reference/Compiler_Performance.md) (measured baseline, proposed budgets, what is not covered) |
 | Look up DSL syntax or a synthesis error | [SignalDSL_Syntax.md](docs/reference/SignalDSL_Syntax.md), [Troubleshooting_Synthesis.md](docs/reference/Troubleshooting_Synthesis.md) |
 | Depend on Sparkle and use a generated proof from another project | [How_To_Use.md](docs/reference/How_To_Use.md), then [PublicAPI.md](docs/reference/PublicAPI.md) |
 | Get a machine-checked proof that a synthesised circuit matches its Lean source, where supported (VED) | tutorial [chapter 7c](docs/tutorial/md/Ch07c_VerifiedSynthesis.md), then [docs/VED.md](docs/VED.md) (current support) and [PublicAPI.md](docs/reference/PublicAPI.md) (what the theorem says). The [research pages](docs/research/README.md) are a snapshot of one revision, for readers who want the measurements and the reasoning |
