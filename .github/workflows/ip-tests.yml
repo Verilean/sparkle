@@ -26,6 +26,7 @@ on:
       - 'Tests/**'
       - 'Examples/**'
       - 'c_src/**'
+      - 'host/tang20k/**'
       - 'lakefile.lean'
       - 'lake-manifest.json'
       - 'lean-toolchain'
@@ -38,6 +39,7 @@ on:
       - 'Tests/**'
       - 'Examples/**'
       - 'c_src/**'
+      - 'host/tang20k/**'
       - 'lakefile.lean'
       - 'lake-manifest.json'
       - 'lean-toolchain'
@@ -184,6 +186,14 @@ jobs:
               pqc-verifier-hw-narrow-foundry-jit-test pqc-verifier-frame-narrow-jit-test
               pqc-wots-hw-narrow-jit-test
 
+          # Shared narrow sponge (notes/pqc/shared-sponge.md): arbiter with three clients, the banked kept
+          # memory, and the signer top with all units on one shared sponge, against the same references.
+          - group: pqc-shared
+            exes: >-
+              pqc-sp-arbiter-jit-test pqc-kept-banks-jit-test pqc-keygen-hw-kept3-port-jit-test
+              pqc-signer-top-hw-shared-jit-test pqc-signer-top-hw-shared-all-jit-test
+              pqc-signer-top-hw-shared-all-kept3-jit-test
+
           - group: zk
             exes: >-
               goldilocks-test merkle-test polynomial-test mini-stark-test
@@ -218,7 +228,7 @@ jobs:
               rv32-jit-boot-oracle-test rv32-jit-cycle-skip-test
               rv32-jit-dynamic-warp-test rv32-jit-speculative-warp-test
               rv32-lean-sim-runner mext-rv32i-test mul-oracle-test
-              oracle-accuracy-test timemux-sim-test
+              oracle-accuracy-test timemux-sim-test tang20k-matvec-core-test tang20k-matvec-proto-test
               toplevel-sim-jit-test verilog-sim-le
 
           - group: bitnet
@@ -303,6 +313,15 @@ jobs:
           key: lake-build-${{ runner.os }}-${{ hashFiles('lake-manifest.json', 'lean-toolchain') }}-${{ github.sha }}
           restore-keys: |
             lake-build-${{ runner.os }}-${{ hashFiles('lake-manifest.json', 'lean-toolchain') }}-
+
+      - name: Tang20K host reference vs Lean reference (bitnet group only)
+        # The Python reference of host/tang20k/matvec.py must agree with the
+        # Lean `matvecList` on the vectors the Lean side prints.
+        if: matrix.group == 'bitnet'
+        run: |
+          lake build tang20k-matvec-vectors
+          lake exe tang20k-matvec-vectors > tang20k-vectors.txt
+          python3 -I host/tang20k/matvec.py selftest tang20k-vectors.txt
 
       - name: Build + run group ${{ matrix.group }}
         # Disable GitHub Actions' default `-eo pipefail` so that
