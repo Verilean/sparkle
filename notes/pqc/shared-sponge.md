@@ -340,7 +340,7 @@ Not run: the official-profile warm run (it needs the single 65,536-line kept arr
 
 Proved: the arbiter's transparency for any number of clients (the 7-client top is an instance), the priority select returns the
 lowest requesting client, exclusivity, no byte lost/added/reordered, buffer empty after the response; axioms `propext`,
-`Quot.sound`; no `sorry`. NOT proved: (1) that the generated circuit text satisfies `Spec` / `hsel` (the bridge from the
+`Quot.sound`; no `sorry`. NOT proved: (1) that the generated circuit text satisfies `Spec` / `hsel` (later proved for the 3-client harness only: section 13; for the 7-client top it is still open) (the bridge from the
 generated Lean circuit, now the 7-client `signerTopHWSharedAllKept3` and its units, to the equations; the Verilog is not related to
 the Lean text by a theorem either); (2) liveness (a request is eventually granted and answered; the proof is about requests that
 are granted and answered; in the tests no unit hung, the monitor of the arbiter test found no violation); (3) Keccak/SHAKE correctness
@@ -358,7 +358,7 @@ the seed and message and reads the stream, as before. The arbiter adds no softwa
 - Place and route (section 10.5): no placed design, no Fmax, no bitstream. Reducing the FFs and re-running is the next step.
 - The official-profile warm RTL run; the bench injections 1 to 7 on the shared top; a b >= 9 JIT/RTL run exercising bank 1 of the
   kept memory.
-- The Lean bridge from the generated circuit to `Spec`; liveness.
+- The Lean bridge from the generated circuit to `Spec` (3-client harness: done in section 13; 7-client signer top: open); liveness.
 - Merging the sign-demo branch into this one (see 10.5).
 - Board flashing: not done, no bitstream.
 
