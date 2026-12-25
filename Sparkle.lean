@@ -29,6 +29,8 @@ import Sparkle.IR.Semantics
 import Sparkle.IR.ReorderInvariance
 import Sparkle.IR.Builder
 import Sparkle.IR.Optimize
+import Sparkle.IR.DumpHook
+import Sparkle.IR.Audit
 import Sparkle.IR.Specialize
 import Sparkle.Compiler.Elab
 import Sparkle.Compiler.SynthAttrCommands

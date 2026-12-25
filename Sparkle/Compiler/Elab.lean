@@ -16,6 +16,8 @@ import Sparkle.Backend.CSim
 import Sparkle.Backend.CudaSim
 import Sparkle.Backend.CudaIntra
 import Sparkle.IR.Optimize
+import Sparkle.IR.Audit
+import Sparkle.IR.DumpHook
 import Sparkle.IR.Semantics
 import Sparkle.IR.ZeroWidth
 import Sparkle.IR.RegDedup
@@ -77,6 +79,17 @@ structure CompilerState where
   -- pointer identity.  Switching to `ExprStructMap` collapses
   -- those duplicates onto the same wire.
   exprCache : Option (IO.Ref (Lean.ExprStructMap String)) := none
+
+/-- Optional per-design audit and dump (environment-variable driven; both are
+    no-ops when their variable is unset).  `SPARKLE_IR_AUDIT=1` re-checks IR
+    well-formedness after every optimizer phase and compares optimized with
+    unoptimized behaviour by simulation (`Sparkle.IR.Audit`); a violation
+    aborts the command.  `SPARKLE_IR_DUMP_DIR=dir` writes the optimized
+    SystemVerilog of every module (`Sparkle.IR.DumpHook`). -/
+def auditOptimized {m : Type → Type} [Monad m] [MonadLiftT IO m]
+    (d : Sparkle.IR.AST.Design) (observableWires : Option (List String)) : m Unit := do
+  liftM (m := IO) (Sparkle.IR.Audit.auditDesignIfEnabled d observableWires)
+  liftM (m := IO) (Sparkle.IR.DumpHook.dumpDesignIfEnabled d observableWires)
 
 /-- Compiler monad: combines CircuitM builder with MetaM -/
 abbrev CompilerM := ReaderT CompilerState (StateT CircuitState MetaM)
@@ -858,12 +871,28 @@ private initialize sparkleFvarZetaVisited : IO.Ref (Std.HashSet Lean.Name) ← I
     call and instantiate it as a sub-module. -/
 private initialize sparkleFvarValueMap : IO.Ref (Std.HashMap Lean.Name Lean.Expr) ← IO.mkRef {}
 
+/-- Key of the canonical-expression caches below.
+
+    The key IS the canonical expression (`canonHardwareExpr`): equality is
+    alpha-equivalence of the whole expression (`Expr.eqv`), and `Expr.hash`
+    only selects the hash bucket.  The caches used to be keyed by
+    `toString (Expr.hash e)`, i.e. by the 32-bit hash alone, so two different
+    hardware expressions whose hashes collide were treated as one and the
+    second let/loop/instance silently reused the first one's wire
+    (issue #228).  Now a bucket collision costs a comparison, never a wrong
+    merge. -/
+structure CanonKey where
+  expr : Lean.Expr
+
+instance : BEq CanonKey := ⟨fun a b => a.expr.eqv b.expr⟩
+instance : Hashable CanonKey := ⟨fun k => k.expr.hash⟩
+
 /-- Hardware-`let` wire cache, keyed by the value's structure PLUS the wires its
     free variables denote.  See the `.letE` handler for why the plain
     expression cache is insufficient (intermediate bindings are re-instantiated
     with fresh fvars once per consumer of a `circuit do` body).  Reset per
     top-level synth alongside the other caches. -/
-private initialize sparkleLetWireCache : IO.Ref (Std.HashMap String String) ← IO.mkRef {}
+private initialize sparkleLetWireCache : IO.Ref (Std.HashMap CanonKey String) ← IO.mkRef {}
 
 /-- `Signal.loop` expression cache, keyed like `sparkleLetWireCache` (the loop
     lambda's structure plus the wires its free variables denote).
@@ -880,7 +909,7 @@ private initialize sparkleLetWireCache : IO.Ref (Std.HashMap String String) ← 
     `let stateLoop := Signal.loop …` binder — which `sparkleWireCanon`
     identifies, so the canonical keys coincide and the second pass reuses
     the first pass's wire.  Reset per synth alongside the other caches. -/
-private initialize sparkleLoopWireCache : IO.Ref (Std.HashMap String String) ← IO.mkRef {}
+private initialize sparkleLoopWireCache : IO.Ref (Std.HashMap CanonKey String) ← IO.mkRef {}
 
 /-- Wire aliases for canonical-key purposes: a `Signal.loop`'s result wire
     is the same hardware as the loop wire its body binder denotes
@@ -914,17 +943,19 @@ private initialize sparkleSubModuleCache :
     IO.mkRef {}
 
 /-- Per-call output port wire mapping.  Keyed by
-    `(call-expression hash, field name)`, returns the wire bound
+    `(canonical call expression, field name)`, returns the wire bound
     to that field of the sub-module instance.  Populated by the
     multi-output sub-module instance emitter (handleDefinitionUnfold
     line 2249); consumed by the projection handler when a struct-
     typed sub-module call result is projected (`engine.replyValid`).
 
-    Hash key (UInt64) is used instead of full Expr identity
-    because Lean re-elaborates structurally equal expressions
-    into objects that fail pointer equality but share `Expr.hash`. -/
+    The key is the canonical expression itself (`CanonKey`: alpha-
+    equivalence, hash only as bucket) rather than pointer identity — Lean
+    re-elaborates structurally equal expressions into distinct objects — and
+    rather than the bare 32-bit hash, which can merge different calls
+    (issue #228). -/
 private initialize sparkleSubInstanceOutputs :
-    IO.Ref (Std.HashMap (UInt64 × String) String) ← IO.mkRef {}
+    IO.Ref (Std.HashMap (CanonKey × String) String) ← IO.mkRef {}
 
 /-- Idempotency cache for SINGLE-output sub-module instances
     (Issue #107).  The synth elaborator walks a `circuit do` body
@@ -1046,10 +1077,11 @@ private def profHandler {α} (_idx : Nat) (k : CompilerM α) : CompilerM α := d
 /-- Canonical, pass-stable key for a hardware-denoting expression: abstract
     every free variable to a constant named after the WIRE it denotes (wire
     names are stable within a module synth — they are what the emitted
-    Verilog/C refers to), then hash the abstracted expression.
+    Verilog/C refers to).  The abstracted expression itself is the cache key
+    (`CanonKey`; `canonHardwareKey`) — never its bare hash (issue #228).
 
-    Hashing the expression directly does not work: fvars are fresh per
-    traversal, so two occurrences denoting the same hardware hash differently
+    Using the raw expression does not work: fvars are fresh per
+    traversal, so two occurrences denoting the same hardware differ
     (measured 2079038327 vs 1490760256 for two `let num` occurrences whose
     fvars both mapped to `_gen_pS`, `_gen_y`).  After abstraction the key is
     equal exactly when the denoted hardware is the same — which also makes it
@@ -1117,7 +1149,7 @@ partial def canonHardwareExpr (value : Lean.Expr) : CompilerM Lean.Expr := do
     let cache ← CompilerM.liftMetaM (sparkleLoopWireCache.get : IO _)
     let mut loopRepl : Std.HashMap Lean.Expr Lean.Expr := {}
     for l in loops do
-      let k := toString (← canonHardwareExpr l).hash
+      let k : CanonKey := ⟨← canonHardwareExpr l⟩
       if let some w := cache.get? k then
         loopRepl := loopRepl.insert l
           (Lean.mkConst (Lean.Name.mkSimple s!"«wire:{canonOf w}»"))
@@ -1369,8 +1401,8 @@ def lowerNonExactLam2 (e f : Lean.Expr) (wa wb hint : String) (isNamed : Bool) :
          wire lowering cannot translate (supported: parameters, BitVec literals, \
          ++, &&&, |||, ^^^, +, -, *, ==, ~~~, unary -). Lambda: {f}"
 
-def canonHardwareKey (value : Lean.Expr) : CompilerM String := do
-  return toString (← canonHardwareExpr value).hash
+def canonHardwareKey (value : Lean.Expr) : CompilerM CanonKey := do
+  return ⟨← canonHardwareExpr value⟩
 
 /-- The Sparkle `Signal` primitives the lowering recognises by name.  Matching
     the exact constant (not a `.mux` / `.register` suffix) keeps a user def such
@@ -1390,7 +1422,8 @@ def instancePortOfCall (call : Lean.Expr) (port : String) : CompilerM (Option St
   let mut cur := call
   for _ in [0:8] do
     let portMap ← CompilerM.liftMetaM (sparkleSubInstanceOutputs.get : IO _)
-    if let some w := portMap.get? (hash (← canonHardwareKey cur), port) then return some w
+    let key ← canonHardwareKey cur
+    if let some w := portMap.get? (key, port) then return some w
     match ← CompilerM.liftMetaM (Lean.Meta.unfoldDefinition? cur) with
     | some next => cur := next.headBeta
     | none => break
@@ -3528,7 +3561,7 @@ mutual
             -- instance (issue #120).  The fvar→wire abstraction
             -- distinguishes argument wires while staying stable
             -- within the pass.
-            let callKey : UInt64 := hash (← canonHardwareKey recordArg)
+            let callKey : CanonKey ← canonHardwareKey recordArg
             let portMap ← CompilerM.liftMetaM (sparkleSubInstanceOutputs.get : IO _)
             if let some w := portMap.get? (callKey, fieldName) then
               trace[sparkle.compiler] "→ projection: cached wire {w} for {fieldName}"
@@ -3541,7 +3574,7 @@ mutual
             if let some w := portMap'.get? (callKey, fieldName) then
               trace[sparkle.compiler] "→ projection: wired sub-call, returning {w} for {fieldName}"
               return some w
-            trace[sparkle.compiler] "→ projection: sub-call did not register {fieldName} (call hash {callKey})"
+            trace[sparkle.compiler] "→ projection: sub-call did not register {fieldName} (call key {callKey.expr.hash})"
       -- Standard path (no multi-output shortcut): reduce the
       -- record arg until a `.mk` constructor appears, then pull
       -- the field directly.  Same as the original implementation.
@@ -3776,7 +3809,7 @@ mutual
         -- the same emitted instance (issue #71) while calls with
         -- different argument wires get their own instances
         -- (issue #120).
-        let keyHash : UInt64 := hash (← canonHardwareKey e)
+        let keyHash : CanonKey ← canonHardwareKey e
         -- Idempotency check.  If we've already emitted this
         -- `(keyHash, _)` instance in the current synth, return
         -- the cached first-output wire and skip the emit step.
@@ -4328,10 +4361,10 @@ mutual
     -- with the CHILD's entries and could reuse a child wire name that, in
     -- the parent module, is another wire (or none).
     let savedLetWireCache ←
-      if depth == 0 then pure ({} : Std.HashMap String String)
+      if depth == 0 then pure ({} : Std.HashMap CanonKey String)
       else sparkleLetWireCache.get
     let savedLoopWireCache ←
-      if depth == 0 then pure ({} : Std.HashMap String String)
+      if depth == 0 then pure ({} : Std.HashMap CanonKey String)
       else sparkleLoopWireCache.get
     let savedWireCanon ←
       if depth == 0 then pure ({} : Std.HashMap String String)
@@ -4675,6 +4708,7 @@ elab "#synthesizeVerilog" id:ident : command => do
     -- without this we'd output `assign x = 0'd0;`, an invalid
     -- 0-width SystemVerilog literal that yosys/iverilog reject.
     let optimized := Sparkle.IR.Optimize.optimizeModule module
+    auditOptimized { topModule := module.name, modules := [module] } none
     let verilog := toVerilog optimized
     -- NB: `IO.println`, not `logInfo`.  This command's primary role
     -- is CLI / `lake build` smoke-testing — the synthesis check is
@@ -4730,6 +4764,7 @@ elab "#showVerilog" id:ident : command => do
     runModuleDRC module
     -- Optimize before emission — same rationale as #synthesizeVerilog.
     let optimized := Sparkle.IR.Optimize.optimizeModule module
+    auditOptimized { topModule := module.name, modules := [module] } none
     let src := toVerilog optimized
     let escSrc := src
       |>.replace "&" "&amp;"
@@ -4815,6 +4850,7 @@ elab "#writeCppSimDesign" id:ident str:str : command => do
     let design ← synthesizeHierarchical declName
     runDesignDRC design
     let optimized := Sparkle.IR.Optimize.optimizeDesign design
+    auditOptimized design none
     let cSrc := Sparkle.Backend.CSim.toCDesign optimized
     let path := str.getString
     if let some dir := (System.FilePath.mk path).parent then
@@ -4847,6 +4883,7 @@ elab_rules : command
       -- CSim has a fixed ABI.  Optimize only after every symbolic dimension
       -- has become concrete because the optimizer itself queries bit widths.
       let optimized := Sparkle.IR.Optimize.optimizeDesign concrete
+      auditOptimized concrete none
       let cSrc := Sparkle.Backend.CSim.toCDesign optimized
       let outputPath := path.getString
       if let some dir := (System.FilePath.mk outputPath).parent then
@@ -4865,6 +4902,7 @@ elab "#writeCudaDesign" id:ident str:str : command => do
     let design ← synthesizeHierarchical declName
     runDesignDRC design
     let optimized := Sparkle.IR.Optimize.optimizeDesign design
+    auditOptimized design none
     let cu := Sparkle.Backend.CudaSim.toCudaSimDesign optimized
     let path := str.getString
     if let some dir := (System.FilePath.mk path).parent then
@@ -4898,6 +4936,7 @@ elab_rules : command
         | .ok specialized => pure specialized
         | .error message => throwError message
       let optimized := Sparkle.IR.Optimize.optimizeDesign concrete
+      auditOptimized concrete none
       let cu := Sparkle.Backend.CudaSim.toCudaSimDesign optimized
       let outputPath := path.getString
       if let some dir := (System.FilePath.mk outputPath).parent then
@@ -4918,6 +4957,7 @@ elab "#writeCudaIntraDesign" id:ident str:str : command => do
     let design ← synthesizeHierarchical declName
     runDesignDRC design
     let optimized := Sparkle.IR.Optimize.optimizeDesign design
+    auditOptimized design none
     match Sparkle.Backend.CudaIntra.toCudaIntraDesign optimized with
     | .error e => throwError "CUDA intra backend: {e}"
     | .ok cu =>
@@ -4952,11 +4992,13 @@ private def writeDesignCore (declName : Name) (svPath cppPath : String)
   IO.println s!"Written {design.modules.length} modules to {svPath}"
   -- CSim (optimized, no observableWires — keep all _gen_ as members for header)
   let optimized := Sparkle.IR.Optimize.optimizeDesign design
+  auditOptimized design none
   let cSrc := Sparkle.Backend.CSim.toCDesign optimized
   IO.FS.writeFile cppPath cSrc
   IO.println s!"Written C simulation ({optimized.modules.length} modules) to {cppPath}"
   -- JIT wrapper (optimized with observableWires — demote non-observable to locals)
   let jitOptimized := Sparkle.IR.Optimize.optimizeDesign design observableWires
+  auditOptimized design observableWires
   let jitC := Sparkle.Backend.CSim.toCJIT jitOptimized observableWires
   let jitPath :=
     (cppPath.replace "_cppsim.h" "_jit.c").replace "_jit.c" "_jit.c"
@@ -5011,6 +5053,7 @@ elab "#sim" id:ident : command => do
   let (ns, jitPath, svPath, topName, userInputs, outputs) ← Lean.Elab.Command.liftTermElabM do
     let design ← synthesizeHierarchical declName
     let optimized := Sparkle.IR.Optimize.optimizeDesign design
+    auditOptimized design none
     let jitC := Sparkle.Backend.CSim.toCJIT optimized
     let verilog := Sparkle.Backend.Verilog.toVerilogDesign optimized
     let ns := simLeanIdent (toString declName.components.getLast!)
