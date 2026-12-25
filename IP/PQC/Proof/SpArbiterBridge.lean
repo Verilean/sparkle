@@ -1,7 +1,26 @@
 /-
-  IP.PQC.Proof.SpArbiterBridge — the bridge from the generated 3-client arbiter harness
-  (Tests/PQC/SpArbiterHarness.lean, `spHarness`) to the register equations `Arb.Spec` of IP/PQC/Proof/SpArbiter.lean
-  (notes/pqc/shared-sponge.md, section 13). Work in progress.
+  IP.PQC.Proof.SpArbiterBridge — the bridge from the GENERATED 3-client arbiter harness
+  (Tests/PQC/SpArbiterHarness.lean, `spHarness`, scripts/pqc/gen_sp_harness.py with the arbiter text of
+  scripts/pqc/sp_port_xform.py `arb_head`/`arb_tail`) to the register equations `Arb.Spec` and the priority-select
+  hypothesis of IP/PQC/Proof/SpArbiter.lean (notes/pqc/shared-sponge.md, section 13).
+
+  WHAT IS PROVED (kernel-checked, no `sorry`, no new axiom; see the `#print axioms` lines at the end):
+  * `hArb_spec`: for all harness inputs with `mutGrant` low at every cycle, the `Arb dom 2` built from the harness's
+    own registers, its sponge ports, its three client adapters, `selIdx` and `canGrant` (`hArb`) satisfies `Arb.Spec`.
+  * `hArb_sel`, `hArb_none`: the `hsel` / `hnone` hypotheses of `Arb.transparency_N` for `n = 3`.
+  * `harness_transparency`: `Arb.transparency_N` instantiated for the harness.
+  * `hArb_ports`, `hArb_req`, `hArb_sponge`: the `Arb`'s client views are the harness's output ports (with `mutFlip`
+    low), the request registers are the clients' `spClient` registers, and `S` is `spongeHWNarrow` fed by the arbiter.
+  How: `circuit do` is `Signal.loop` of a register next-state function (`nextOf`/`viewOf`, definitional); every
+  next-state equation is checked against the generated text by `rfl` (`kshape`, `spshape`, `clshape`, `hshape`); the
+  harness loop's fixpoint equation needs its body to be strictly causal, which is proved from the causality of the
+  narrow Keccak core's `done` (`kdone_agree`, through its control registers only), of the narrow sponge
+  (`sp_agree`) and of the client adapter (`cl_agree`).
+
+  WHAT STAYS A HYPOTHESIS: `hS : (hArb x busy F).S.OK` — the abstract sponge contract (Keccak/SHAKE correctness,
+  the handshake discipline of the narrow sponge, the ghost `busy` and the result function `F`); the per-request
+  premises of `transparency` (grant at `g`, empty buffer at `g`, first `done` at `d`, well-formed input).
+  NOT PROVED: anything about the 7-client signer top or its units; Keccak correctness; liveness; the signature.
 -/
 import IP.PQC.SpongeHWNarrow
 import IP.PQC.SpPort
@@ -667,6 +686,289 @@ theorem hfacts (x : HIn dom) : HFacts x (hInt x) := by
   · intro t
     rw [hst, hst, hfix, hS]
 
+/-! ## 6. The `Arb` of the harness and its `Spec` -/
+
+open Sparkle.IP.PQC.Proof.SpArbiter
+
+/-- Client index `i` (`0#2` = A, `1#2` = B, `2#2` = C); index 3 has no client. -/
+def pick {α : Type} (i : BitVec 2) (a b c d : α) : α :=
+  if i = 0#2 then a else if i = 1#2 then b else if i = 2#2 then c else d
+
+theorem pick_val {α : Type} (i : BitVec 2) (a b c d : Signal dom α) (t : Nat) :
+    (pick i a b c d).val t = pick i (a.val t) (b.val t) (c.val t) (d.val t) := by
+  unfold pick; split <;> (try split) <;> (try split) <;> rfl
+
+theorem pick0 {α : Type} (a b c d : α) : pick 0#2 a b c d = a := by simp [pick]
+theorem pick1 {α : Type} (a b c d : α) : pick 1#2 a b c d = b := by simp [pick]
+theorem pick2 {α : Type} (a b c d : α) : pick 2#2 a b c d = c := by simp [pick]
+
+theorem bv2_cases (o : BitVec 2) : o = 0#2 ∨ o = 1#2 ∨ o = 2#2 ∨ o = 3#2 := by
+  revert o; decide
+
+/-- The arbiter of the harness at inputs `x`, as an `Arb dom 2`: its ten registers, the sponge ports (`S`), the three
+    clients (index 0, 1, 2 = A, B, C; index 3 never requests), `sel = selIdx`, `cg = canGrant`. `busy` and `F` are the
+    ghost parts of the abstract sponge contract `Svc` (not signals of the circuit). -/
+def hArb (x : HIn dom) (busy : Nat → Bool) (F : BitVec 8 → BitVec 16 → List (BitVec 8 × Bool) → List (BitVec 8)) :
+    Arb dom 2 :=
+  let h := hInt x
+  { S := { start := h.stR, ds := h.aDs, len := h.aLen, inV := h.bufV, inB := h.bufB, inL := h.bufL,
+           inReady := h.sp.inReady, outValid := h.sp.outValid, outByte := h.sp.outByte, done := h.sp.done,
+           busy := busy, F := F }
+    act := h.act, own := h.own, stR := h.stR, std := h.std, aDs := h.aDs, aLen := h.aLen,
+    bufV := h.bufV, bufB := h.bufB, bufL := h.bufL, endR := h.endR
+    req := fun i => pick i h.cA.req h.cB.req h.cC.req (Signal.pure false)
+    cDs := fun i => pick i h.cA.ds h.cB.ds h.cC.ds (Signal.pure 0#8)
+    cLen := fun i => pick i h.cA.outLen h.cB.outLen h.cC.outLen (Signal.pure 0#16)
+    cInValid := fun i => pick i h.cA.inValid h.cB.inValid h.cC.inValid (Signal.pure false)
+    cInByte := fun i => pick i h.cA.inByte h.cB.inByte h.cC.inByte (Signal.pure 0#8)
+    cInLast := fun i => pick i h.cA.inLast h.cB.inLast h.cC.inLast (Signal.pure false)
+    sel := h.selIdx
+    cg := h.canGrant }
+
+/-- The sponge driven by the arbiter IS the generated narrow sponge fed by the arbiter's registers. -/
+theorem hArb_sponge (x : HIn dom) busy F :
+    (hArb x busy F).S.inReady = (spongeHWNarrow (hInt x).stR (hInt x).aDs (hInt x).aLen (hInt x).bufV (hInt x).bufB (hInt x).bufL (Signal.pure true)).inReady ∧
+    (hArb x busy F).S.outValid = (spongeHWNarrow (hInt x).stR (hInt x).aDs (hInt x).aLen (hInt x).bufV (hInt x).bufB (hInt x).bufL (Signal.pure true)).outValid ∧
+    (hArb x busy F).S.outByte = (spongeHWNarrow (hInt x).stR (hInt x).aDs (hInt x).aLen (hInt x).bufV (hInt x).bufB (hInt x).bufL (Signal.pure true)).outByte ∧
+    (hArb x busy F).S.done = (spongeHWNarrow (hInt x).stR (hInt x).aDs (hInt x).aLen (hInt x).bufV (hInt x).bufB (hInt x).bufL (Signal.pure true)).done := by
+  have e := (hfacts x).sp
+  simp only [hArb]
+  rw [e]
+  exact ⟨rfl, rfl, rfl, rfl⟩
+
+/-- Value-level form of `Arb.pushV` for the 3-client index. -/
+theorem push_eq (o : BitVec 2) (act std e bv r va vb vc : Bool) :
+    ((((act && pick o va vb vc false) && std) && !e) && (!bv || r)) =
+      (((((((act && (o == 0#2)) && va) || ((act && (o == 1#2)) && vb)) || ((act && (o == 2#2)) && vc)) && std) && !e) && (!bv || r)) := by
+  revert o act std e bv r va vb vc; decide
+
+theorem sel_eq {α : Type} (o : BitVec 2) (act p : Bool) (a b c d z : α)
+    (hp : p = true → act = true ∧ o ≠ 3#2) :
+    (if p = true then pick o a b c d else z) =
+      (if p = true then (if (act && (o == 0#2)) = true then a else if (act && (o == 1#2)) = true then b else c) else z) := by
+  by_cases h : p = true
+  · obtain ⟨ha, ho⟩ := hp h
+    rw [if_pos h, if_pos h, ha]
+    rcases bv2_cases o with rfl | rfl | rfl | rfl <;> simp [pick] at ho ⊢
+  · rw [if_neg h, if_neg h]
+
+/-- THE BRIDGE: the generated 3-client harness, in its normal configuration (`mutGrant` low at every cycle), satisfies
+    the register equations `Arb.Spec` of the arbiter proof. Proved from the definitions (no hypothesis on the circuit). -/
+theorem hArb_spec (x : HIn dom) (busy : Nat → Bool) (F : BitVec 8 → BitVec 16 → List (BitVec 8 × Bool) → List (BitVec 8))
+    (hmg : ∀ t, x.mutGrant.val t = false) : (hArb x busy F).Spec := by
+  have hf := hfacts x
+  have hpush : ∀ t, (hArb x busy F).pushV t =
+      ((((((((hInt x).act.val t && ((hInt x).own.val t == 0#2)) && (hInt x).cA.inValid.val t) ||
+        (((hInt x).act.val t && ((hInt x).own.val t == 1#2)) && (hInt x).cB.inValid.val t)) ||
+        (((hInt x).act.val t && ((hInt x).own.val t == 2#2)) && (hInt x).cC.inValid.val t)) && (hInt x).std.val t) &&
+        !(hInt x).endR.val t) && (!(hInt x).bufV.val t || (hInt x).sp.inReady.val t)) := by
+    intro t
+    simp only [Arb.pushV, Arb.shRdy, hArb, pick_val]
+    exact push_eq _ _ _ _ _ _ _ _ _
+  have hpush' : ∀ t, (hArb x busy F).pushV t = true → (hInt x).act.val t = true ∧ (hInt x).own.val t ≠ 3#2 := by
+    intro t hp
+    simp only [Arb.pushV, Arb.shRdy, hArb, pick_val, Bool.and_eq_true] at hp
+    obtain ⟨⟨⟨⟨ha, hv⟩, _⟩, _⟩, _⟩ := hp
+    refine ⟨ha, fun ho => ?_⟩
+    rw [ho] at hv
+    simp [pick] at hv
+  refine
+    { wStart := fun t => rfl, wDs := fun t => rfl, wLen := fun t => rfl, wInV := fun t => rfl, wInB := fun t => rfl,
+      wInL := fun t => rfl, cgDef := ?_, act0 := ?_, stR0 := ?_, std0 := ?_, bufV0 := ?_, actS := ?_, ownS := ?_,
+      stRS := ?_, stdS := ?_, dsS := ?_, lenS := ?_, bufVS := ?_, bufBS := ?_, bufLS := ?_, endS := ?_ }
+  · intro t
+    show (hInt x).canGrant.val t = true ↔ ((hInt x).act.val t = false ∧ ∃ i, (pick i (hInt x).cA.req (hInt x).cB.req (hInt x).cC.req (Signal.pure false)).val t = true)
+    simp only [hf.cg t, hmg t, pick_val]
+    generalize (hInt x).act.val t = a
+    generalize (hInt x).cA.req.val t = ra
+    generalize (hInt x).cB.req.val t = rb
+    generalize (hInt x).cC.req.val t = rc
+    constructor
+    · intro hc
+      cases a <;> cases ra <;> cases rb <;> cases rc <;> simp at hc ⊢ <;>
+        first | exact ⟨0#2, by decide⟩ | exact ⟨1#2, by decide⟩ | exact ⟨2#2, by decide⟩
+    · rintro ⟨ha, i, hi⟩
+      rcases bv2_cases i with rfl | rfl | rfl | rfl <;> simp [pick, Signal.pure] at hi <;> simp [ha, hi]
+  · exact congrArg (fun s : HList HS => s.1) hf.init
+  · exact congrArg (fun s : HList HS => s.2.2.1) hf.init
+  · exact congrArg (fun s : HList HS => s.2.2.2.1) hf.init
+  · exact congrArg (fun s : HList HS => s.2.2.2.2.2.2.1) hf.init
+  · intro t; exact congrArg (fun s : HList HS => s.1) (hf.step t)
+  · intro t
+    have e := congrArg (fun s : HList HS => s.2.1) (hf.step t)
+    dsimp only [hStateOf] at e
+    show (hInt x).own.val (t + 1) = (if (hInt x).canGrant.val t = true then (hInt x).selIdx.val t else (hInt x).own.val t)
+    rw [hf.sel t]; exact e
+  · intro t; exact congrArg (fun s : HList HS => s.2.2.1) (hf.step t)
+  · intro t; exact congrArg (fun s : HList HS => s.2.2.2.1) (hf.step t)
+  · intro t
+    have e := congrArg (fun s : HList HS => s.2.2.2.2.1) (hf.step t)
+    dsimp only [hStateOf] at e
+    show (hInt x).aDs.val (t + 1) = (if (hInt x).canGrant.val t = true then (pick ((hInt x).selIdx.val t) (hInt x).cA.ds (hInt x).cB.ds (hInt x).cC.ds (Signal.pure 0#8)).val t else (hInt x).aDs.val t)
+    rw [e, hf.sel t, pick_val]
+    dsimp only [hNext]
+    cases (hInt x).cA.req.val t <;> cases (hInt x).cB.req.val t <;> simp [pick]
+  · intro t
+    have e := congrArg (fun s : HList HS => s.2.2.2.2.2.1) (hf.step t)
+    dsimp only [hStateOf] at e
+    show (hInt x).aLen.val (t + 1) = (if (hInt x).canGrant.val t = true then (pick ((hInt x).selIdx.val t) (hInt x).cA.outLen (hInt x).cB.outLen (hInt x).cC.outLen (Signal.pure 0#16)).val t else (hInt x).aLen.val t)
+    rw [e, hf.sel t, pick_val]
+    dsimp only [hNext]
+    cases (hInt x).cA.req.val t <;> cases (hInt x).cB.req.val t <;> simp [pick]
+  · intro t
+    have e := congrArg (fun s : HList HS => s.2.2.2.2.2.2.1) (hf.step t)
+    dsimp only [hStateOf] at e
+    show (hInt x).bufV.val (t + 1) = (if (hArb x busy F).pushV t = true then true else ((hInt x).bufV.val t && !(hInt x).sp.inReady.val t))
+    rw [hpush t, e]
+    rfl
+  · intro t
+    have e := congrArg (fun s : HList HS => s.2.2.2.2.2.2.2.1) (hf.step t)
+    dsimp only [hStateOf] at e
+    show (hInt x).bufB.val (t + 1) = (if (hArb x busy F).pushV t = true then (pick ((hInt x).own.val t) (hInt x).cA.inByte (hInt x).cB.inByte (hInt x).cC.inByte (Signal.pure 0#8)).val t else (hInt x).bufB.val t)
+    rw [pick_val, sel_eq _ ((hInt x).act.val t) _ _ _ _ _ _ (hpush' t), hpush t, e]
+    rfl
+  · intro t
+    have e := congrArg (fun s : HList HS => s.2.2.2.2.2.2.2.2.1) (hf.step t)
+    dsimp only [hStateOf] at e
+    show (hInt x).bufL.val (t + 1) = (if (hArb x busy F).pushV t = true then (pick ((hInt x).own.val t) (hInt x).cA.inLast (hInt x).cB.inLast (hInt x).cC.inLast (Signal.pure false)).val t else (hInt x).bufL.val t)
+    rw [pick_val, sel_eq _ ((hInt x).act.val t) _ _ _ _ _ _ (hpush' t), hpush t, e]
+    rfl
+  · intro t
+    have e := congrArg (fun s : HList HS => s.2.2.2.2.2.2.2.2.2.1) (hf.step t)
+    dsimp only [hStateOf] at e
+    show (hInt x).endR.val (t + 1) = (if (hInt x).canGrant.val t = true then false else if ((hArb x busy F).pushV t && (pick ((hInt x).own.val t) (hInt x).cA.inLast (hInt x).cB.inLast (hInt x).cC.inLast (Signal.pure false)).val t) = true then true else (hInt x).endR.val t)
+    have hl : ((hArb x busy F).pushV t && (pick ((hInt x).own.val t) (hInt x).cA.inLast (hInt x).cB.inLast (hInt x).cC.inLast (Signal.pure false)).val t) =
+        ((hArb x busy F).pushV t && (if ((hInt x).act.val t && ((hInt x).own.val t == 0#2)) = true then (hInt x).cA.inLast.val t
+          else if ((hInt x).act.val t && ((hInt x).own.val t == 1#2)) = true then (hInt x).cB.inLast.val t else (hInt x).cC.inLast.val t)) := by
+      have := sel_eq ((hInt x).own.val t) ((hInt x).act.val t) ((hArb x busy F).pushV t) ((hInt x).cA.inLast.val t)
+        ((hInt x).cB.inLast.val t) ((hInt x).cC.inLast.val t) false false (hpush' t)
+      rw [pick_val]
+      cases hp : (hArb x busy F).pushV t
+      · rfl
+      · rw [hp] at this; simpa using this
+    rw [hl, hpush t, e]
+    rfl
+
+
+/-- The `hsel` hypothesis of `Arb.transparency_N` for `n = 3`: the generated select is the priority chain. -/
+theorem hArb_sel (x : HIn dom) busy F (t : Nat) :
+    (hArb x busy F).sel.val t =
+      BitVec.ofNat 2 (Arb.prioAux (fun j => ((hArb x busy F).req (BitVec.ofNat 2 j)).val t) 0 (3 - 1)) := by
+  show (hInt x).selIdx.val t = _
+  rw [(hfacts x).sel t]
+  simp only [Arb.prioAux, hArb, pick_val]
+  cases (hInt x).cA.req.val t <;> cases (hInt x).cB.req.val t <;> rfl
+
+/-- No client index `≥ 3` ever requests (the `hnone` hypothesis of `Arb.transparency_N`). -/
+theorem hArb_none (x : HIn dom) busy F (t : Nat) (j : BitVec 2) (hj : 3 ≤ j.toNat) :
+    ((hArb x busy F).req j).val t = false := by
+  rcases bv2_cases j with rfl | rfl | rfl | rfl
+  · simp at hj
+  · simp at hj
+  · simp at hj
+  · rfl
+
+/-- COROLLARY: `Arb.transparency_N` applied to the generated 3-client harness (normal configuration: `mutGrant` low).
+    Hypotheses that REMAIN: `hS`, the abstract contract `Svc.OK` of the narrow sponge as driven by the arbiter
+    (`busy`, `F` are its ghost state and result function; nothing about Keccak is proved here), and the per-request
+    premises of `transparency` (a grant at `g`, an empty buffer at `g`, the first `done` at `d`, a well-formed input).
+    Conclusion: the granted client is the lowest-numbered requesting one and receives `F ds len ins` of its own
+    request; the shared sponge accepted exactly its bytes; the buffer is empty after `d`. -/
+theorem harness_transparency (x : HIn dom) (busy : Nat → Bool)
+    (F : BitVec 8 → BitVec 16 → List (BitVec 8 × Bool) → List (BitVec 8))
+    (hmg : ∀ t, x.mutGrant.val t = false) (hS : (hArb x busy F).S.OK)
+    (g d : Nat) (hg : (hArb x busy F).cg.val g = true) (hclean : (hArb x busy F).bufV.val g = false)
+    (hge : g + 1 ≤ d) (hd : (hArb x busy F).S.done.val d = true)
+    (hfirst : ∀ t, g + 1 ≤ t → t < d → (hArb x busy F).S.done.val t = false)
+    (hwf : Svc.WF ((hArb x busy F).cIns ((hArb x busy F).sel.val g) (g + 1) (d - g))) :
+    let A := hArb x busy F
+    (A.req (A.sel.val g)).val g = true ∧
+    (∀ j : BitVec 2, j.toNat < (A.sel.val g).toNat → (A.req j).val g = false) ∧
+    A.cOuts (A.sel.val g) (g + 1) (d - g)
+        = A.S.F ((A.cDs (A.sel.val g)).val g) ((A.cLen (A.sel.val g)).val g) (A.cIns (A.sel.val g) (g + 1) (d - g)) ∧
+    A.S.ins (g + 1) (d - g) = A.cIns (A.sel.val g) (g + 1) (d - g) ∧
+    A.bufV.val (d + 1) = false :=
+  Arb.transparency_N (hArb_spec x busy F hmg) hS 3 (by decide) (by decide)
+    (fun t j hj => hArb_none x busy F t j hj) (fun t => hArb_sel x busy F t) g d hg hclean hge hd hfirst hwf
+
+/-- The `Arb` describes the harness's own ports (normal configuration: `mutFlip` low): client A/B/C (index 0/1/2)
+    sees `inReady = rdy`, `outValid = ov`, `done = dn`, `outByte` = the sponge's byte; `busy` is the grant register;
+    the clients' byte inputs are the harness inputs. So the `cOuts`/`cIns` of `harness_transparency` are what the
+    harness's ports carry. -/
+theorem hArb_ports (x : HIn dom) busy F (hmf : ∀ t, x.mutFlip.val t = false) (t : Nat) :
+    let A := hArb x busy F
+    let o := hOut x
+    o.inReadyA.val t = A.rdy 0#2 t ∧ o.outValidA.val t = A.ov 0#2 t ∧ o.doneA.val t = A.dn 0#2 t ∧
+      o.outByteA.val t = A.S.outByte.val t ∧
+    o.inReadyB.val t = A.rdy 1#2 t ∧ o.outValidB.val t = A.ov 1#2 t ∧ o.doneB.val t = A.dn 1#2 t ∧
+      o.outByteB.val t = A.S.outByte.val t ∧
+    o.inReadyC.val t = A.rdy 2#2 t ∧ o.outValidC.val t = A.ov 2#2 t ∧ o.doneC.val t = A.dn 2#2 t ∧
+      o.outByteC.val t = A.S.outByte.val t ∧
+    o.busy.val t = A.act.val t ∧
+    (A.cInValid 0#2) = x.validA ∧ (A.cInByte 0#2) = x.byteA ∧ (A.cInLast 0#2) = x.lastA ∧
+    (A.cInValid 1#2) = x.validB ∧ (A.cInByte 1#2) = x.byteB ∧ (A.cInLast 1#2) = x.lastB ∧
+    (A.cInValid 2#2) = x.validC ∧ (A.cInByte 2#2) = x.byteC ∧ (A.cInLast 2#2) = x.lastC := by
+  have hf := hfacts x
+  obtain ⟨ga, ha, ja, ia, ea, gA, hA, iA, jA⟩ := hf.cA
+  obtain ⟨gb, hb, jb, ib, eb, gB, hB, iB, jB⟩ := hf.cB
+  obtain ⟨gc, hc, jc, ic, ec, gC, hC, iC, jC⟩ := hf.cC
+  simp only [hOut_eq, hf.out, hArb, Arb.rdy, Arb.ov, Arb.dn, Arb.own_, Arb.shRdy, pick]
+  rw [ea, eb, ec]
+  simp only [spClient_ports, gA, hA, iA, jA, gB, hB, iB, jB, gC, hC, iC, jC, hmf t]
+  and_intros <;> first | trivial | rfl
+
+/-- The request register of `spClient`: low at reset, set by `start`, cleared by `rDone`. -/
+theorem cl_req (a : Signal dom Bool) (b : Signal dom (BitVec 8)) (c : Signal dom (BitVec 16)) (d : Signal dom Bool)
+    (e : Signal dom (BitVec 8)) (f g h : Signal dom Bool) (i : Signal dom (BitVec 8)) (j : Signal dom Bool) :
+    (spClient a b c d e f g h i j).req.val 0 = false ∧
+    ∀ t, (spClient a b c d e f g h i j).req.val (t + 1) =
+      (if a.val t then true else if j.val t then false else (spClient a b c d e f g h i j).req.val t) := by
+  obtain ⟨w2, w3, B, hEq, h0, hS, hV⟩ := (clshape (dom := dom))
+  rw [hEq, run_eq]
+  have hc : ∀ s1 s2 t, (∀ k, k < t → s1.val k = s2.val k) →
+      (nextOf clInits (B a b c d e f g h i j) s1).val t = (nextOf clInits (B a b c d e f g h i j) s2).val t := by
+    intro s1 s2 t hs
+    cases t with
+    | zero => rw [h0, h0]
+    | succ u => rw [hS, hS, hs u (by omega)]
+  have hfix := loop_val_fix _ hc
+  refine ⟨?_, fun t => ?_⟩
+  · rw [(hV _ _ _ _ _ _ _ _ _ _ _ 0).1, hfix, h0]; rfl
+  · rw [(hV _ _ _ _ _ _ _ _ _ _ _ (t + 1)).1, (hV _ _ _ _ _ _ _ _ _ _ _ t).1, hfix, hS]; rfl
+
+/-- The clients' request registers: `req` is set by the client's `start` pulse and cleared by its `done`
+    (`dn`), and `ds`/`len` are latched at `start` (the client adapter `spClient`, definitional through `clshape`). -/
+theorem hArb_req (x : HIn dom) busy F (t : Nat) :
+    let A := hArb x busy F
+    (A.req 0#2).val 0 = false ∧ (A.req 1#2).val 0 = false ∧ (A.req 2#2).val 0 = false ∧
+    (A.req 0#2).val (t + 1) = (if x.startA.val t then true else if A.dn 0#2 t then false else (A.req 0#2).val t) ∧
+    (A.req 1#2).val (t + 1) = (if x.startB.val t then true else if A.dn 1#2 t then false else (A.req 1#2).val t) ∧
+    (A.req 2#2).val (t + 1) = (if x.startC.val t then true else if A.dn 2#2 t then false else (A.req 2#2).val t) := by
+  have hf := hfacts x
+  obtain ⟨ga, ha, ja, ia, ea, -, -, -, jA⟩ := hf.cA
+  obtain ⟨gb, hb, jb, ib, eb, -, -, -, jB⟩ := hf.cB
+  obtain ⟨gc, hc, jc, ic, ec, -, -, -, jC⟩ := hf.cC
+  simp only [hArb, Arb.dn, Arb.own_, pick0, pick1, pick2]
+  rw [ea, eb, ec, (cl_req _ _ _ _ _ _ _ _ _ _).1, (cl_req _ _ _ _ _ _ _ _ _ _).1, (cl_req _ _ _ _ _ _ _ _ _ _).1,
+    (cl_req _ _ _ _ _ _ _ _ _ _).2, (cl_req _ _ _ _ _ _ _ _ _ _).2, (cl_req _ _ _ _ _ _ _ _ _ _).2, jA, jB, jC]
+  and_intros <;> rfl
+
 end Harness
 
 end Sparkle.IP.PQC.Proof.SpArbiterBridge
+
+#print axioms Sparkle.IP.PQC.Proof.SpArbiterBridge.hArb_spec
+#print axioms Sparkle.IP.PQC.Proof.SpArbiterBridge.harness_transparency
+#print axioms Sparkle.IP.PQC.Proof.SpArbiterBridge.hArb_sel
+#print axioms Sparkle.IP.PQC.Proof.SpArbiterBridge.hArb_none
+#print axioms Sparkle.IP.PQC.Proof.SpArbiterBridge.hArb_ports
+#print axioms Sparkle.IP.PQC.Proof.SpArbiterBridge.hArb_req
+#print axioms Sparkle.IP.PQC.Proof.SpArbiterBridge.hArb_sponge
+#print axioms Sparkle.IP.PQC.Proof.SpArbiterBridge.hfacts
+#print axioms Sparkle.IP.PQC.Proof.SpArbiterBridge.hshape
+#print axioms Sparkle.IP.PQC.Proof.SpArbiterBridge.sp_agree
+#print axioms Sparkle.IP.PQC.Proof.SpArbiterBridge.kdone_agree
+#print axioms Sparkle.IP.PQC.Proof.SpArbiterBridge.cl_agree
+#print axioms Sparkle.IP.PQC.Proof.SpArbiterBridge.cl_req
+#print axioms Sparkle.IP.PQC.Proof.SpArbiterBridge.spHarness_eq
+#print axioms Sparkle.IP.PQC.Proof.SpArbiterBridge.loop_proj_agree
