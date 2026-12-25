@@ -515,3 +515,54 @@ The site model of 11.4 (about 21,000 sites needed against about 19,000) is consi
 - The remaining serial registers listed in 12.1 are still registers (the layer's own P/M/left/val/root, WOTS-encode, the `cur` registers, mCur/rR/idxSh).
 - Seeds 2 and 5 do not place: the margin is small (LUT4 70 %, plus `RAM16SDP4` slices); a further cut (the items above) would raise it. Estimate, not measured.
 - The official-profile (b = 10) warm RTL run and bench injections 1 to 7 were not run (as in 10.6).
+
+## 13. Arbiter bridge (3-client harness)
+
+Item (1) of 10.7, for the 3-client harness only. File: `IP/PQC/Proof/SpArbiterBridge.lean` (main tree, no Mathlib, no `sorry`,
+no new axiom). Built by `lake build IP.PQC.Proof.SpArbiterBridge` (also in the formal-proofs steps of `.github/workflows/build.yml`).
+
+### 13.1 What is proved
+
+For the generated harness `Tests/PQC/SpArbiterHarness.lean` (`spHarness`; inputs bundled as `HIn`), with `mutGrant` low at every
+cycle, the `Arb dom 2` built from the harness's own signals (`hArb x busy F`: the ten arbiter registers, `S` = the ports of the
+narrow sponge, clients 0/1/2 = A/B/C from the three `spClient` adapters, index 3 never requests, `sel = selIdx`, `cg = canGrant`;
+`busy`, `F` are the ghost parts of `Svc`):
+
+- `hArb_spec : (∀ t, x.mutGrant.val t = false) → (hArb x busy F).Spec` — every field of `Arb.Spec` (wiring, reset values,
+  register next-state equations, `cgDef`), from the definitions.
+- `hArb_sel`, `hArb_none` — the `hsel` (priority chain, `n = 3`) and `hnone` hypotheses of `Arb.transparency_N`.
+- `harness_transparency` — `Arb.transparency_N` for the harness (`n = 3`, `w = 2`).
+- `hArb_ports` (with `mutFlip` low) — the harness output ports are the `Arb`'s client views: `inReadyX = rdy`, `outValidX = ov`,
+  `doneX = dn`, `outByteX = S.outByte`, `busy = act`; the clients' byte inputs are the harness inputs.
+- `hArb_req` — the request registers are the clients' own (`spClient`): low at reset, set by `startX`, cleared by `dn`.
+- `hArb_sponge` — `S.inReady/outValid/outByte/done` are the ports of `spongeHWNarrow` fed by the arbiter registers.
+
+How: `spHarnessInt` is the generated `circuit do` text with a wider return record; `spHarness_eq` (`rfl`) shows the harness
+output is its `out` field, so a change of the generated text breaks the proof. A `circuit do` is `Signal.loop` of its register
+next-state function (`nextOf`/`viewOf`, definitional). The next-state equations of the harness, the narrow sponge, the client
+adapter and the control registers of the narrow Keccak core are transcribed (`hNext`, `spNext`, `clNext`, `kCtlNext`) and checked
+by `rfl` (`hshape`, `spshape`, `clshape`, `kshape`). The harness loop's fixpoint equation (`Sparkle.Verification.LoopProps.loop_unfold`)
+needs its body to be strictly causal; that is proved from `kdone_agree` (the core's `done` depends only on its `start` input
+before the cycle, through its five control registers), `sp_agree` (the sponge's `inReady`/`done`) and `cl_agree` (the client's
+`req`/`ds`/`outLen`), with the loop-agreement lemma `loop_proj_agree`.
+
+### 13.2 Axioms (`#print axioms`, recorded by the build)
+
+`hArb_spec`, `harness_transparency`, `hArb_sel`, `hArb_none`, `hArb_ports`, `hArb_req`, `hArb_sponge`, `hfacts`, `hshape`,
+`sp_agree`, `kdone_agree`, `spHarness_eq`: `[propext, Classical.choice, Quot.sound]`. `cl_agree`, `cl_req`, `loop_proj_agree`:
+`[propext, Quot.sound]`. No `sorryAx`. `Classical.choice` enters through the definitions of the generated circuits (even the
+`rfl` theorem `spHarness_eq` depends on it), not through a proof step.
+
+### 13.3 What stays a hypothesis
+
+- `hS : (hArb x busy F).S.OK` — the abstract sponge contract of section 6: the handshake/busy discipline of the narrow sponge,
+  `done` only after an accepted last byte, and "a request returns `F ds len ins`". Nothing about Keccak/SHAKE is proved.
+- The per-request premises of `transparency`: a grant at `g`, an empty buffer at `g`, the first `done` at `d`, a well-formed input.
+- The normal configuration: `mutGrant` low (for `Spec`), `mutFlip` low (for the port link of `outByte`).
+
+### 13.4 Not proved
+
+- Anything about the 7-client signer top (`signerTopHWSharedAll*`) or its units: the bridge is for the 3-client harness only
+  (the generator text is the same `arb_head`/`arb_tail`, but no theorem relates the top to `Spec`).
+- That the narrow sponge satisfies `Svc.OK`; Keccak/SHAKE correctness; liveness (a request is eventually granted/answered);
+  the signature; the Verilog (no theorem relates it to the Lean text).
