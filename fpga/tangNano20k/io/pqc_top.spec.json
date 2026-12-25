@@ -1,0 +1,43 @@
+{
+  "top": "pqc_top",
+  "clock": {
+    "net": "clk_div",
+    "edge": "pos"
+  },
+  "rules": {
+    "C1": {
+      "level": "required",
+      "pins": [
+        "uart_rx_line"
+      ],
+      "sync_nets": {
+        "uart_rx_line": "rxsync[1]"
+      }
+    },
+    "C2": {
+      "level": "required",
+      "pins": [
+        "uart_tx"
+      ]
+    },
+    "C5": {
+      "level": "required",
+      "async_reset_pins": [
+        "rst"
+      ]
+    },
+    "C6": {
+      "level": "required",
+      "reset_pin": "rst",
+      "reset_pin_active": "low",
+      "reset_net": "rst_core",
+      "pll_type": "rPLL",
+      "release_stages": 2,
+      "capture_stages": 2,
+      "dbn_bus": "dcnt",
+      "dbn_target": 135000,
+      "lock_bus": "lcnt",
+      "lock_target": 255
+    }
+  }
+}

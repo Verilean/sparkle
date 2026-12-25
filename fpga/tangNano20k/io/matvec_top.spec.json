@@ -1,0 +1,35 @@
+{
+  "top": "matvec_top",
+  "clock": {
+    "net": "clk_div",
+    "edge": "pos"
+  },
+  "rules": {
+    "C1": {
+      "level": "required",
+      "pins": [
+        "uart_rx_line"
+      ],
+      "sync_nets": {
+        "uart_rx_line": "rxsync[1]"
+      }
+    },
+    "C2": {
+      "level": "required",
+      "pins": [
+        "uart_tx"
+      ]
+    },
+    "C3": {
+      "level": "report",
+      "reset_net": "u_core.rst"
+    },
+    "C4": {
+      "level": "report",
+      "reset_net": "u_core.rst",
+      "pll_type": "rPLL",
+      "por_net": "por",
+      "button_sync_net": "btn_sync"
+    }
+  }
+}
