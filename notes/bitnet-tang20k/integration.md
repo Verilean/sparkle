@@ -201,9 +201,9 @@ ls /dev/cu.usbserial-*                                               # two ports
 shasum -a 256 bitnet.fs                                              # must equal the recorded sha256
 openFPGALoader -b tangnano20k bitnet.fs                              # volatile SRAM load, after the person at the board confirms
 python3 -I notes/bitnet-tang20k/memmap/memmap.py pack MODEL_PACKED_BIN --out sdram_image.bin    # build the SDRAM image (placement table incl. RoPE rows) from the pinned model file; its sha256 must be `1b0d2acc43ca917e5ec07e7926798325abdf16def7d804b7cfa74235f2d4cf4b` (measured, section 8.3: the image of `542f6679a` is byte-identical in hash to the one of generate.md; the RoPE rows did not change it); needs numpy
-python3 pc_host.py --port /dev/cu.usbserial-XXXX --timeout 900 --load sdram_image.bin           # the SDRAM IMAGE (not the raw model file) over the UART; checks length and the FPGA's CRC-32
-python3 pc_host.py --port /dev/cu.usbserial-XXXX --timeout 900 --ids 5 17 33 --max-new 2         # link check with raw ids (a token takes ~38 ms; the first reply also waits for the SDRAM init and the prompt steps)
-python3 pc_host.py --port /dev/cu.usbserial-XXXX --timeout 3600 --tok tokenizer.json --prompt "Once upon a time" --max-new 8
+python3 notes/bitnet-tang20k/generate/pc_host.py --port /dev/cu.usbserial-XXXX --timeout 900 --load sdram_image.bin           # the SDRAM IMAGE (not the raw model file) over the UART; checks length and the FPGA's CRC-32
+python3 notes/bitnet-tang20k/generate/pc_host.py --port /dev/cu.usbserial-XXXX --timeout 900 --ids 5 17 33 --max-new 2         # link check with raw ids (a token takes ~38 ms; the first reply also waits for the SDRAM init and the prompt steps)
+python3 notes/bitnet-tang20k/generate/pc_host.py --port /dev/cu.usbserial-XXXX --timeout 3600 --tok tokenizer.json --prompt "Once upon a time" --max-new 8
 ```
 Expected times [arith]: image load about 8.3 min line time + host latency per 8-word frame (90 k frames); each generated token about 38 ms (+ prompt tokens: every prompt id is one step); `--timeout` of `pc_host.py` is for the whole response.  Do not write the flash before the volatile run has worked (`board-bringup.md`).
 
