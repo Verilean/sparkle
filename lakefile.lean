@@ -2045,6 +2045,13 @@ lean_exe «spi-hw-jit-test» where
   root := `Tests.Drivers.SpiHWJITTestMain
   supportInterpreter := true
 
+-- JIT co-sim of the SD SPI front end `sdSpiFront` (SPIHW + independent CS):
+-- CS held across CMD0 / CMD17 frames, bit stream, card model, per-byte gap,
+-- negative control with SPIHW's own per-byte cs.
+lean_exe «sd-spi-front-jit-test» where
+  root := `Tests.Drivers.SDSPIFrontJITTestMain
+  supportInterpreter := true
+
 -- JIT co-sim of the SLIP framer / deframer: per-cycle txValid/txByte/txReady and
 -- outValid/outByte/frameDone against the pure encoder/decoder; checker controls.
 lean_exe «slip-hw-jit-test» where
