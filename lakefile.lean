@@ -90,7 +90,9 @@ def sparkleModuleDeps : Array String := #[
     "-l:sparkle_Sparkle_Display.so",
     "-l:sparkle_Sparkle_Display_Synthesise.so",
     "-l:sparkle_Sparkle_IR_AST.so",
+    "-l:sparkle_Sparkle_IR_Audit.so",
     "-l:sparkle_Sparkle_IR_Builder.so",
+    "-l:sparkle_Sparkle_IR_DumpHook.so",
     "-l:sparkle_Sparkle_IR_Optimize.so",
     "-l:sparkle_Sparkle_IR_ReorderInvariance.so",
     "-l:sparkle_Sparkle_IR_Semantics.so",
@@ -2476,3 +2478,24 @@ lean_lib «Tests.Gaa.MethodsRules» where
 
 lean_lib «Tests.Gaa.RulesDoShareVed» where
   roots := #[`Tests.Gaa.RulesDoShareVed]
+
+-- Regression (Issue sparkle-opt-inline-fuel): optimizeModule keeps live logic behind single-use
+-- chains deeper than the inliner's depth limit.
+lean_exe «opt-inline-depth-test» where
+  root := `Tests.Drivers.OptInlineDepthTestMain
+
+-- Regression (#228): hardware-let / loop / instance caches are keyed by the canonical
+-- expression, not its 32-bit hash; colliding literals keep separate wires.
+lean_exe «let-cache-collision-test» where
+  root := `Tests.Drivers.LetCacheCollisionTestMain
+  supportInterpreter := true
+
+-- Randomized soundness of optimizeModule: seeded random IR modules, IR
+-- well-formedness after every phase, optimized-vs-unoptimized simulation.
+lean_exe «opt-fuzz-test» where
+  root := `Tests.Drivers.OptFuzzTestMain
+
+-- Regression (PR #266 review): extra memory ports are reachability roots; the
+-- equivalence check is a common-clock model; instance drivers use child port directions.
+lean_exe «audit-soundness-test» where
+  root := `Tests.Drivers.AuditSoundnessTestMain
