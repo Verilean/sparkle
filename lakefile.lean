@@ -273,6 +273,10 @@ lean_lib «IP.USB» where
 lean_lib «IP.Crypto» where
   roots := #[`IP.Crypto]
 
+-- Tang Nano 20K ternary matrix-vector unit (notes/tang20k/bitlinear-plan.md).
+lean_lib «IP.Tang20K» where
+  roots := #[`IP.Tang20K]
+
 -- TLS 1.3 stack: record layer, handshake state machine.
 -- Builds on IP.Crypto (AES-GCM, HKDF, X25519, SHA-256).
 lean_lib «IP.TLS» where
@@ -836,6 +840,12 @@ lean_exe «circuit-seq-test» where
 -- `circuit seq do`, checked against Lean models of the C functions.
 lean_exe «circuit-seq-c-test» where
   root := `Tests.Drivers.CircuitSeqCTestMain
+  supportInterpreter := true
+
+-- Experimental C-like front end (`c_like_def`): circuits against the
+-- reference interpreter (value, done cycle), refusals, Verilog.
+lean_exe «clike-test» where
+  root := `Tests.Drivers.CLikeTestMain
   supportInterpreter := true
 
 -- Sim + synth check for the HList-based generic `runCircuitH`
@@ -1675,6 +1685,21 @@ lean_exe «bitnet-soc-test» where
 
 lean_exe «timemux-sim-test» where
   root := `Tests.Synthesis.TimeMuxSim
+  supportInterpreter := true
+
+-- Tang Nano 20K 64x64 matvec core against the spec (JIT).
+lean_exe «tang20k-matvec-core-test» where
+  root := `Tests.Drivers.Tang20KMatVecCoreTestMain
+  supportInterpreter := true
+
+-- Tang Nano 20K matvec protocol through the UART blocks on a simulated line (JIT).
+lean_exe «tang20k-matvec-proto-test» where
+  root := `Tests.Drivers.Tang20KMatVecProtoTestMain
+  supportInterpreter := true
+
+-- Test vectors of the Lean reference for the Python host reference (ip-tests.yml, bitnet group).
+lean_exe «tang20k-matvec-vectors» where
+  root := `Tests.Drivers.Tang20KMatVecVectorsMain
   supportInterpreter := true
 
 lean_exe «golden-compare-test» where
