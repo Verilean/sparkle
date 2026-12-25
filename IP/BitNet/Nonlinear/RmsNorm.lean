@@ -43,6 +43,17 @@ declare_signal_state RmsOut
   | outY : BitVec 18 := 0#18
   | outLast : Bool := false
 
+/- Inputs of `rmsNormUnit`, by name.  `RmsIn inW`: the vector stream (`valid`, element `x`, `last` on the final element).
+   `RmsAux`: `eps` (the 24-bit epsilon) and `wq` = the norm weight word read at `RmsOut.wAddr` (one cycle later). -/
+declare_param_state RmsIn (inW : Nat)
+  | valid : Bool
+  | x : BitVec inW
+  | last : Bool
+
+declare_signal_state RmsAux
+  | eps : BitVec 24 := 0#24
+  | wq : BitVec 19 := 0#19
+
 declare_param_state RmsState (ssW : Nat)
   | ph : BitVec 2
   | cnt : BitVec 11
@@ -66,9 +77,13 @@ declare_param_state RmsState (ssW : Nat)
   | ol : Bool
 
 def rmsNormUnit (inW ssW : Nat)
-    (inV : Signal dom Bool) (x : Signal dom (BitVec inW)) (inLast : Signal dom Bool)
-    (eps : Signal dom (BitVec 24)) (wq : Signal dom (BitVec 19)) (idxOff shDelta : Nat := 0)
+    (inp : Signal dom (RmsIn inW)) (aux : Signal dom RmsAux) (idxOff shDelta : Nat := 0)
     : Signal dom RmsOut :=
+  let inV := RmsIn.valid inp
+  let x := RmsIn.x inp
+  let inLast := RmsIn.last inp
+  let eps := RmsAux.eps aux
+  let wq := RmsAux.wq aux
   let st := Signal.loop (dom := dom)
     (α := RmsState ssW)
     fun self =>

@@ -31,14 +31,6 @@ open Sparkle.Core.Domain Sparkle.Core.Signal Sparkle.Core
 open Sparkle.Core.StateMacro
 open Sparkle.IP.BitNet.SDRAM
 
-/- The host's command to the sequencer. -/
-declare_signal_state HostCmd
-  | startTok : Bool := false
-  | tokIn : BitVec 16 := 0#16
-  | selfFeed : Bool := false
-  | seqReset : Bool := false
-  | dbgFault : BitVec 3 := 0#3
-
 /- The loader port of the SDRAM controller (model loader of the board link; LOAD / CHECK / READBACK frames): while `sel` is high the controller's request / write-data /
    stream-ready inputs come from the loader instead of the weight binding and the KV port (both are idle then: the link selects the loader only while no generation is running).
    In `wFifo` mode the loader pushes a word into the write FIFO on `wValid && SdramOut.wReady` (the link gates `wValid` to the words of the burst sequence); in the legacy
@@ -86,9 +78,9 @@ def genTopCore (cfg : SeqCfg) (p : SdramParams)
     let sdValid := SdramOut.sValid sdO
     let sdReqReady := SdramOut.reqReady sdO
     let sdData := SdramOut.sData sdO
-    let seqN := layerSeqKV cfg (HostCmd.startTok host) (HostCmd.tokIn host) (HostCmd.selfFeed host) (HostCmd.seqReset host)
-      (WeightBindOut.ack bnO) (WeightBindOut.wValid bnO) (WeightBindOut.wData bnO) (HostCmd.dbgFault host)
-      (KvArbOut.ack kpO) (sdValid &&& kOwns) sdData (SdramOut.wReady sdO)
+    let seqN := layerSeqKV cfg host
+      (SeqWeightIn.mk (ack := WeightBindOut.ack bnO) (valid := WeightBindOut.wValid bnO) (data := WeightBindOut.wData bnO))
+      (SeqKvIn.mk (ack := KvArbOut.ack kpO) (rValid := sdValid &&& kOwns) (rData := sdData) (wReady := SdramOut.wReady sdO))
     -- weight binding: sees no request / no stream while the KV port owns the controller
     let bnN := weightBind
       (WeightReq.mk (valid := SeqOut.reqValid seqO &&& (~~~kOwns)) (base := SeqOut.reqBase seqO) (len := SeqOut.reqLen seqO)

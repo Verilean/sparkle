@@ -33,7 +33,9 @@ abbrev D := defaultDomain
 
 def seqTop (startTok : Signal D Bool) (tokIn : Signal D (BitVec 16)) (selfFeed : Signal D Bool) (seqReset : Signal D Bool)
     (reqAck : Signal D Bool) (wValid : Signal D Bool) (wData : Signal D (BitVec 32)) (dbgFault : Signal D (BitVec 3)) :=
-  seqPins (layerSeq smallCfg startTok tokIn selfFeed seqReset reqAck wValid wData dbgFault)
+  seqPins (layerSeq smallCfg
+    (HostCmd.mk (startTok := startTok) (tokIn := tokIn) (selfFeed := selfFeed) (seqReset := seqReset) (dbgFault := dbgFault))
+    (SeqWeightIn.mk (ack := reqAck) (valid := wValid) (data := wData)))
 #synthesizeVerilog seqTop
 #sim seqTop
 

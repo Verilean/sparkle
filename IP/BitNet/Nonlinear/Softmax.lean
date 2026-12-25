@@ -44,6 +44,18 @@ declare_signal_state SmOut
   | outY : BitVec 16 := 0#16
   | outLast : Bool := false
 
+/- Inputs of `softmaxPVUnit`, by name.  `SmIn`: the score stream (`valid`, `score`, `last` on the final position) and `nD1` = head dimension - 1.
+   `SmV`: the V-cache data for (`SmOut.kvT`, `SmOut.kvD`), one cycle later: `vq` (int8 value) and `va` (its 15-bit scale). -/
+declare_signal_state SmIn
+  | valid : Bool := false
+  | score : BitVec 15 := 0#15
+  | last : Bool := false
+  | nD1 : BitVec 6 := 0#6
+
+declare_signal_state SmV
+  | vq : BitVec 8 := 0#8
+  | va : BitVec 15 := 0#15
+
 declare_signal_state SmState
   | ph : BitVec 3 := 0#3
   | cnt : BitVec 8 := 0#8
@@ -78,10 +90,14 @@ declare_signal_state SmState
   | ol : Bool := false
 
 def softmaxPVUnit
-    (inV : Signal dom Bool) (score : Signal dom (BitVec 15)) (inLast : Signal dom Bool)
-    (nD1 : Signal dom (BitVec 6))
-    (vq : Signal dom (BitVec 8)) (va : Signal dom (BitVec 15)) (idxOff shDelta : Nat := 0)
+    (inp : Signal dom SmIn) (v : Signal dom SmV) (idxOff shDelta : Nat := 0)
     : Signal dom SmOut :=
+  let inV := SmIn.valid inp
+  let score := SmIn.score inp
+  let inLast := SmIn.last inp
+  let nD1 := SmIn.nD1 inp
+  let vq := SmV.vq v
+  let va := SmV.va v
   let st := Signal.loop (dom := dom)
     (α := SmState)
     fun self =>

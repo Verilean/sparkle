@@ -71,17 +71,23 @@ declare_param_state HeadState (L : Nat)
     * Layer shape and format are run-time inputs, constant during a run:
       `nM1` = N-1, `kwM1` = K/16-1, `totalW` = N*K/16 (words in the stream),
       `hiB` = 2^(outW-1)-1 (positive saturation bound; lower bound is -hiB-1),
-      `mIn`/`kIn` = 16-bit mantissa and shift of the head (fxref `HEADM`).
+      `LinCmd.m` / `LinCmd.k` = 16-bit mantissa and shift of the head (fxref `HEADM`).
 
+    Inputs: the named bundles `LinCmd`, `WordIn` (weight stream), `LinShape`, and `actData` = L lanes of `AW`-bit activations read at
+    `LinOut.actAddr` (one cycle later).
     Output: the named bundle `LinOut` (`wReady actAddr outValid outData outRow busy cycles`). -/
 def headLinear (L AW : Nat)
-    (start : Signal dom Bool)
-    (wValid : Signal dom Bool) (wData : Signal dom (BitVec 32))
-    (actData : Signal dom (BitVec (AW * L)))
-    (mIn : Signal dom (BitVec 16)) (kIn : Signal dom (BitVec 6))
-    (nM1 : Signal dom (BitVec 16)) (kwM1 : Signal dom (BitVec 16))
-    (totalW : Signal dom (BitVec 24)) (hiB : Signal dom (BitVec 32))
+    (cmd : Signal dom LinCmd) (w : Signal dom WordIn) (actData : Signal dom (BitVec (AW * L))) (shape : Signal dom LinShape)
     : Signal dom LinOut :=
+  let start := LinCmd.start cmd
+  let mIn := LinCmd.m cmd
+  let kIn := LinCmd.k cmd
+  let wValid := WordIn.valid w
+  let wData := WordIn.data w
+  let nM1 := LinShape.nM1 shape
+  let kwM1 := LinShape.kwM1 shape
+  let totalW := LinShape.totalW shape
+  let hiB := LinShape.hiB shape
   let SUBS : Nat := 16 / L          -- chunks per word
   let lgSubs : Nat := Nat.log2 SUBS
   -- state: run × hv × wreg × wIn × sub × acnt × s2v × s2w × s2first × s2last × acc × d1v × P × d2v × ovalid × odata × orow × cyc

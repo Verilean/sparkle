@@ -23,16 +23,18 @@ def unit_tiled16 (start : Signal UD Bool) (wValid : Signal UD Bool) (wData : Sig
     (actData : Signal UD (BitVec 128)) (aIn : Signal UD (BitVec 20)) (mIn : Signal UD (BitVec 16))
     (kIn : Signal UD (BitVec 6)) (nM1 : Signal UD (BitVec 16)) (kwM1 : Signal UD (BitVec 16))
     (totalW : Signal UD (BitVec 24)) (hiB : Signal UD (BitVec 32)) :=
-  linPins (tiledLinear 16 start wValid wData actData aIn mIn kIn nM1 kwM1 totalW hiB)
+  linPins (tiledLinear 16 (LinCmd.mk (start := start) (m := mIn) (k := kIn)) (WordIn.mk (valid := wValid) (data := wData))
+    (TiledAct.mk (data := actData) (absmax := aIn)) (LinShape.mk (nM1 := nM1) (kwM1 := kwM1) (totalW := totalW) (hiB := hiB)))
 def unit_head16 (start : Signal UD Bool) (wValid : Signal UD Bool) (wData : Signal UD (BitVec 32))
     (actData : Signal UD (BitVec (18 * 16))) (mIn : Signal UD (BitVec 16))
     (kIn : Signal UD (BitVec 6)) (nM1 : Signal UD (BitVec 16)) (kwM1 : Signal UD (BitVec 16))
     (totalW : Signal UD (BitVec 24)) (hiB : Signal UD (BitVec 32)) :=
-  linPins (headLinear 16 18 start wValid wData actData mIn kIn nM1 kwM1 totalW hiB)
+  linPins (headLinear 16 18 (LinCmd.mk (start := start) (m := mIn) (k := kIn)) (WordIn.mk (valid := wValid) (data := wData))
+    actData (LinShape.mk (nM1 := nM1) (kwM1 := kwM1) (totalW := totalW) (hiB := hiB)))
 def unit_rms (v : Signal UD Bool) (x : Signal UD (BitVec 19)) (l : Signal UD Bool) (e : Signal UD (BitVec 24)) (w : Signal UD (BitVec 19)) :=
-  rmsPins (rmsNormUnit 19 48 v x l e w)
+  rmsPins (rmsNormUnit 19 48 (RmsIn.mk (valid := v) (x := x) (last := l)) (RmsAux.mk (eps := e) (wq := w)))
 def unit_softmax (v : Signal UD Bool) (s : Signal UD (BitVec 15)) (l : Signal UD Bool) (n : Signal UD (BitVec 6)) (q : Signal UD (BitVec 8)) (a : Signal UD (BitVec 15)) :=
-  smPins (softmaxPVUnit v s l n q a)
+  smPins (softmaxPVUnit (SmIn.mk (valid := v) (score := s) (last := l) (nD1 := n)) (SmV.mk (vq := q) (va := a)))
 def unit_rope (v : Signal UD Bool) (t : Signal UD (BitVec 8)) (j : Signal UD (BitVec 5)) (a : Signal UD (BitVec 15)) (b : Signal UD (BitVec 15)) :=
   ropePins (ropeUnit v t j a b)
 def unit_ropecore (v : Signal UD Bool) (a : Signal UD (BitVec 15)) (b : Signal UD (BitVec 15)) (c : Signal UD (BitVec 14)) (s : Signal UD (BitVec 14)) :=

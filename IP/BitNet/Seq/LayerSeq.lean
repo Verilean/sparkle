@@ -257,16 +257,48 @@ declare_signal_state SeqOut
   | kvWData : BitVec 32 := 0#32
   | kvStatus : BitVec 3 := 0#3
 
+/- The host's command to the sequencer: `startTok` (start one token), `tokIn` (its id unless `selfFeed`: then the last generated token),
+   `seqReset` (back to position 0), `dbgFault` (fault injection for the tests; 0 = none). -/
+declare_signal_state HostCmd
+  | startTok : Bool := false
+  | tokIn : BitVec 16 := 0#16
+  | selfFeed : Bool := false
+  | seqReset : Bool := false
+  | dbgFault : BitVec 3 := 0#3
+
+/- The weight stream into the sequencer (from `weightBind`): `ack` = the request was taken, `valid` / `data` = a stream word (taken when `SeqOut.wReady`). -/
+declare_signal_state SeqWeightIn
+  | ack : Bool := false
+  | valid : Bool := false
+  | data : BitVec 32 := 0#32
+
+/- The KV port's response (from `kvPort` / the SDRAM controller): `ack` = the KV request was taken, `rValid` / `rData` = a read word (taken when
+   `SeqOut.kvRReady`), `wReady` = write FIFO space (a word is taken when `SeqOut.kvWValid && wReady`). -/
+declare_signal_state SeqKvIn
+  | ack : Bool := false
+  | rValid : Bool := false
+  | rData : BitVec 32 := 0#32
+  | wReady : Bool := false
+
 set_option maxRecDepth 100000 in
 /-- The layer sequencer with the KV port.  Output: the named bundle `SeqOut` (weight port, trace / token / status, KV port).
-    Inputs: `reqAck wValid wData` = the weight stream (request acknowledged, word valid, word); `kvAck` (KV request taken),
-    `kvRValid/kvRData` (KV read stream, accepted when `kvRReady`), `kvWReady` (write FIFO space; a word is taken when `kvWValid && kvWReady`).
+    Inputs: the named bundles `HostCmd` (host command), `SeqWeightIn` (weight stream) and `SeqKvIn` (KV port response).
     With `cfg.kvExt = false` the KV port is idle and the KV cache is the sequencer's internal memory (the old behaviour). -/
 def layerSeqKV (cfg : SeqCfg)
-    (startTok : Signal dom Bool) (tokIn : Signal dom (BitVec 16)) (selfFeed : Signal dom Bool) (seqReset : Signal dom Bool)
-    (reqAck : Signal dom Bool) (wValid : Signal dom Bool) (wData : Signal dom (BitVec 32)) (dbgFault : Signal dom (BitVec 3))
-    (kvAck : Signal dom Bool) (kvRValid : Signal dom Bool) (kvRData : Signal dom (BitVec 32)) (kvWReady : Signal dom Bool)
+    (host : Signal dom HostCmd) (w : Signal dom SeqWeightIn) (kv : Signal dom SeqKvIn)
     : Signal dom SeqOut :=
+  let startTok := HostCmd.startTok host
+  let tokIn := HostCmd.tokIn host
+  let selfFeed := HostCmd.selfFeed host
+  let seqReset := HostCmd.seqReset host
+  let dbgFault := HostCmd.dbgFault host
+  let reqAck := SeqWeightIn.ack w
+  let wValid := SeqWeightIn.valid w
+  let wData := SeqWeightIn.data w
+  let kvAck := SeqKvIn.ack kv
+  let kvRValid := SeqKvIn.rValid kv
+  let kvRData := SeqKvIn.rData kv
+  let kvWReady := SeqKvIn.wReady kv
   let ops := mkOps cfg
   let st := Signal.loop (dom := dom) (α := SeqState) fun self =>
     let pc := SeqState.pc self
@@ -618,8 +650,11 @@ def layerSeqKV (cfg : SeqCfg)
         Signal.mux selHi
           (catAt 144 18 0 ((List.range 8).map fun i => (sl (18 * (i + 8)) 18 bd : Signal dom (BitVec 18))))
           (catAt 144 18 0 ((List.range 8).map fun i => (sl (18 * i) 18 bd : Signal dom (BitVec 18))))
-      let tl := tiledLinear 8 mvStart tlWValid wData act64 aX mReg kReg opNM1 opKwM1 opTotalW opHiB
-      let hd := headLinear 8 18 hdStart headWValid wData hAct headM headK opNM1 opKwM1 opTotalW opHiB
+      let linShape := LinShape.mk (nM1 := opNM1) (kwM1 := opKwM1) (totalW := opTotalW) (hiB := opHiB)
+      let tl := tiledLinear 8 (LinCmd.mk (start := mvStart) (m := mReg) (k := kReg)) (WordIn.mk (valid := tlWValid) (data := wData))
+        (TiledAct.mk (data := act64) (absmax := aX)) linShape
+      let hd := headLinear 8 18 (LinCmd.mk (start := hdStart) (m := headM) (k := headK)) (WordIn.mk (valid := headWValid) (data := wData))
+        hAct linShape
       let raRaw : Signal dom (BitVec 16) := Signal.mux (isK kHEAD) (LinOut.actAddr hd) (LinOut.actAddr tl)
       let selNext : Signal dom Bool := Signal.register false ((sl 0 1 raRaw) === (K 1 1 : Signal dom (BitVec 1)))
       let ra : Signal dom (BitVec 16) := Signal.map (BitVec.zeroExtend 16 ·) (sl 1 15 raRaw)
@@ -688,7 +723,7 @@ def layerSeqKV (cfg : SeqCfg)
     let rmsLastIn : Signal dom Bool := fl1 ||| rlLast
     let rmsLoop := Signal.loop (dom := dom) (α := RmsLoop) fun rs =>
       let wq := RmsLoop.wq rs
-      let r := rmsNormUnit 19 48 rmsInV rmsXin rmsLastIn opEps wq
+      let r := rmsNormUnit 19 48 (RmsIn.mk (valid := rmsInV) (x := rmsXin) (last := rmsLastIn)) (RmsAux.mk (eps := opEps) (wq := wq))
       let wAddr : Signal dom (BitVec 16) := zx 16 (RmsOut.wAddr r)
       let rd : Signal dom (BitVec 19) :=
         Signal.memory (addrWidth := cfg.awDF) (dataWidth := 19) (sl 0 cfg.awDF wlCnt) (sl 0 19 wData) nwAcc (sl 0 cfg.awDF wAddr)
@@ -845,7 +880,8 @@ def layerSeqKV (cfg : SeqCfg)
     let smLoop := Signal.loop (dom := dom) (α := SmLoop) fun sm =>
       let vq := SmLoop.vq sm
       let va := SmLoop.va sm
-      let r := softmaxPVUnit smInV score15 smLastIn ((K 6 (HD - 1) : Signal dom (BitVec 6))) vq va
+      let r := softmaxPVUnit (SmIn.mk (valid := smInV) (score := score15) (last := smLastIn) (nD1 := (K 6 (HD - 1) : Signal dom (BitVec 6))))
+        (SmV.mk (vq := vq) (va := va))
       let kvT : Signal dom (BitVec 8) := SmOut.kvT r
       let kvDd : Signal dom (BitVec 6) := SmOut.kvD r
       let vRow : Signal dom (BitVec 16) := zx 16 layer * (K 16 cfg.MAXPOS : Signal dom (BitVec 16)) + zx 16 kvT
@@ -1147,12 +1183,9 @@ def layerSeqKV (cfg : SeqCfg)
     (kvReqValid := SeqState.kvReqVO st) (kvReqWrite := SeqState.kvReqWO st) (kvAddr := SeqState.kvReqAO st) (kvLen := SeqState.kvReqLO st)
     (kvRReady := SeqState.kvRRdyO st) (kvWValid := SeqState.kvWVO st) (kvWData := SeqState.kvWDO st) (kvStatus := SeqState.kvStat st)
 
-/-- The layer sequencer with the internal KV cache and no KV port (the interface of the earlier tests). -/
-def layerSeq (cfg : SeqCfg)
-    (startTok : Signal dom Bool) (tokIn : Signal dom (BitVec 16)) (selfFeed : Signal dom Bool) (seqReset : Signal dom Bool)
-    (reqAck : Signal dom Bool) (wValid : Signal dom Bool) (wData : Signal dom (BitVec 32)) (dbgFault : Signal dom (BitVec 3))
-    : Signal dom SeqOut :=
-  layerSeqKV cfg startTok tokIn selfFeed seqReset reqAck wValid wData dbgFault (Signal.pure false) (Signal.pure false) (Signal.pure 0#32) (Signal.pure false)
+/-- The layer sequencer with the internal KV cache and no KV port (the interface of the earlier tests): the KV response is tied off. -/
+def layerSeq (cfg : SeqCfg) (host : Signal dom HostCmd) (w : Signal dom SeqWeightIn) : Signal dom SeqOut :=
+  layerSeqKV cfg host w (SeqKvIn.mk (ack := Signal.pure false) (rValid := Signal.pure false) (rData := Signal.pure 0#32) (wReady := Signal.pure false))
 
 /-- The sequencer as module ports: one port per `SeqOut` field (name = field name); the module-port adapter of `SeqOut`. -/
 structure SeqPins (dom : DomainConfig) where

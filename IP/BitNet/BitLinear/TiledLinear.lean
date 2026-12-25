@@ -86,6 +86,31 @@ declare_signal_state LinOut
   | busy : Bool := false
   | cycles : BitVec 32 := 0#32
 
+/- Inputs of `tiledLinear` / `headLinear`, by name.
+   `LinCmd`: `start` (one-cycle pulse that begins a layer) and the layer's dequant mantissa `m` (16 bit) and shift `k`.
+   `WordIn`: the weight stream, `valid` / `data` (one 32-bit word = 16 packed weights), taken when `LinOut.wReady`.
+   `LinShape`: constant during a run: `nM1` = N-1, `kwM1` = K/16-1, `totalW` = N*K/16 (words in the stream), `hiB` = 2^(outW-1)-1.
+   `TiledAct L`: the activation side of `tiledLinear`: `data` = L int8 lanes read at `LinOut.actAddr` (one cycle later), `absmax` = the
+   layer input's absmax `a` (20-bit unsigned). -/
+declare_signal_state LinCmd
+  | start : Bool := false
+  | m : BitVec 16 := 0#16
+  | k : BitVec 6 := 0#6
+
+declare_signal_state WordIn
+  | valid : Bool := false
+  | data : BitVec 32 := 0#32
+
+declare_signal_state LinShape
+  | nM1 : BitVec 16 := 0#16
+  | kwM1 : BitVec 16 := 0#16
+  | totalW : BitVec 24 := 0#24
+  | hiB : BitVec 32 := 0#32
+
+declare_param_state TiledAct (L : Nat)
+  | data : BitVec (8 * L)
+  | absmax : BitVec 20
+
 declare_param_state TiledState (L : Nat)
   | run : Bool
   | hv : Bool
@@ -109,20 +134,27 @@ declare_param_state TiledState (L : Nat)
 /-- Tiled ternary linear engine.
 
     * `L` lanes (divides 16) is the only elaboration-time parameter.
-    * Layer shape and format are run-time inputs, constant during a run:
+    * Layer shape and format are run-time inputs, constant during a run (`LinShape`):
       `nM1` = N-1, `kwM1` = K/16-1, `totalW` = N*K/16 (words in the stream),
-      `hiB` = 2^(outW-1)-1 (positive saturation bound; lower bound is -hiB-1),
-      `aIn`/`mIn`/`kIn` = absmax, 16-bit mantissa, shift of the layer (fxref `blin`).
+      `hiB` = 2^(outW-1)-1 (positive saturation bound; lower bound is -hiB-1);
+      `TiledAct.absmax` / `LinCmd.m` / `LinCmd.k` = absmax, 16-bit mantissa, shift of the layer (fxref `blin`).
 
+    Inputs: the named bundles `LinCmd`, `WordIn` (weight stream), `TiledAct L` (activations), `LinShape`.
     Output: the named bundle `LinOut` (`wReady actAddr outValid outData outRow busy cycles`). -/
 def tiledLinear (L : Nat)
-    (start : Signal dom Bool)
-    (wValid : Signal dom Bool) (wData : Signal dom (BitVec 32))
-    (actData : Signal dom (BitVec (8 * L)))
-    (aIn : Signal dom (BitVec 20)) (mIn : Signal dom (BitVec 16)) (kIn : Signal dom (BitVec 6))
-    (nM1 : Signal dom (BitVec 16)) (kwM1 : Signal dom (BitVec 16))
-    (totalW : Signal dom (BitVec 24)) (hiB : Signal dom (BitVec 32))
+    (cmd : Signal dom LinCmd) (w : Signal dom WordIn) (act : Signal dom (TiledAct L)) (shape : Signal dom LinShape)
     : Signal dom LinOut :=
+  let start := LinCmd.start cmd
+  let mIn := LinCmd.m cmd
+  let kIn := LinCmd.k cmd
+  let wValid := WordIn.valid w
+  let wData := WordIn.data w
+  let actData := TiledAct.data act
+  let aIn := TiledAct.absmax act
+  let nM1 := LinShape.nM1 shape
+  let kwM1 := LinShape.kwM1 shape
+  let totalW := LinShape.totalW shape
+  let hiB := LinShape.hiB shape
   let SUBS : Nat := 16 / L          -- chunks per word
   let lgSubs : Nat := Nat.log2 SUBS
   -- state: run × hv × wreg × wIn × sub × acnt × s2v × s2w × s2first × s2last × acc × d1v × P × d2v × ovalid × odata × orow × cyc

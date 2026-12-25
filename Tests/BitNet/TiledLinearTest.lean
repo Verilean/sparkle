@@ -33,22 +33,26 @@ def eng16 (start : Signal D Bool) (wValid : Signal D Bool) (wData : Signal D (Bi
     (actData : Signal D (BitVec 128)) (aIn : Signal D (BitVec 20)) (mIn : Signal D (BitVec 16))
     (kIn : Signal D (BitVec 6)) (nM1 : Signal D (BitVec 16)) (kwM1 : Signal D (BitVec 16))
     (totalW : Signal D (BitVec 24)) (hiB : Signal D (BitVec 32)) :=
-  linPins (tiledLinear 16 start wValid wData actData aIn mIn kIn nM1 kwM1 totalW hiB)
+  linPins (tiledLinear 16 (LinCmd.mk (start := start) (m := mIn) (k := kIn)) (WordIn.mk (valid := wValid) (data := wData))
+    (TiledAct.mk (data := actData) (absmax := aIn)) (LinShape.mk (nM1 := nM1) (kwM1 := kwM1) (totalW := totalW) (hiB := hiB)))
 def eng8 (start : Signal D Bool) (wValid : Signal D Bool) (wData : Signal D (BitVec 32))
     (actData : Signal D (BitVec 64)) (aIn : Signal D (BitVec 20)) (mIn : Signal D (BitVec 16))
     (kIn : Signal D (BitVec 6)) (nM1 : Signal D (BitVec 16)) (kwM1 : Signal D (BitVec 16))
     (totalW : Signal D (BitVec 24)) (hiB : Signal D (BitVec 32)) :=
-  linPins (tiledLinear 8 start wValid wData actData aIn mIn kIn nM1 kwM1 totalW hiB)
+  linPins (tiledLinear 8 (LinCmd.mk (start := start) (m := mIn) (k := kIn)) (WordIn.mk (valid := wValid) (data := wData))
+    (TiledAct.mk (data := actData) (absmax := aIn)) (LinShape.mk (nM1 := nM1) (kwM1 := kwM1) (totalW := totalW) (hiB := hiB)))
 def eng4 (start : Signal D Bool) (wValid : Signal D Bool) (wData : Signal D (BitVec 32))
     (actData : Signal D (BitVec 32)) (aIn : Signal D (BitVec 20)) (mIn : Signal D (BitVec 16))
     (kIn : Signal D (BitVec 6)) (nM1 : Signal D (BitVec 16)) (kwM1 : Signal D (BitVec 16))
     (totalW : Signal D (BitVec 24)) (hiB : Signal D (BitVec 32)) :=
-  linPins (tiledLinear 4 start wValid wData actData aIn mIn kIn nM1 kwM1 totalW hiB)
+  linPins (tiledLinear 4 (LinCmd.mk (start := start) (m := mIn) (k := kIn)) (WordIn.mk (valid := wValid) (data := wData))
+    (TiledAct.mk (data := actData) (absmax := aIn)) (LinShape.mk (nM1 := nM1) (kwM1 := kwM1) (totalW := totalW) (hiB := hiB)))
 def eng1 (start : Signal D Bool) (wValid : Signal D Bool) (wData : Signal D (BitVec 32))
     (actData : Signal D (BitVec 8)) (aIn : Signal D (BitVec 20)) (mIn : Signal D (BitVec 16))
     (kIn : Signal D (BitVec 6)) (nM1 : Signal D (BitVec 16)) (kwM1 : Signal D (BitVec 16))
     (totalW : Signal D (BitVec 24)) (hiB : Signal D (BitVec 32)) :=
-  linPins (tiledLinear 1 start wValid wData actData aIn mIn kIn nM1 kwM1 totalW hiB)
+  linPins (tiledLinear 1 (LinCmd.mk (start := start) (m := mIn) (k := kIn)) (WordIn.mk (valid := wValid) (data := wData))
+    (TiledAct.mk (data := actData) (absmax := aIn)) (LinShape.mk (nM1 := nM1) (kwM1 := kwM1) (totalW := totalW) (hiB := hiB)))
 
 -- Verilog synthesis check (fails the build if the engine stops being synthesizable)
 #synthesizeVerilog eng16

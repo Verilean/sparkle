@@ -210,7 +210,7 @@ def mk_ropeS : IO StepFn := do
     let o ← Sparkle.Core.Sim.Sim.read sim
     pure (nlRope! o)
 
-def rmsA0 (v : Signal D Bool) (x : Signal D (BitVec 19)) (l : Signal D Bool) (e : Signal D (BitVec 24)) (w : Signal D (BitVec 19)) := rmsPins (rmsNormUnit 19 46 v x l e w)
+def rmsA0 (v : Signal D Bool) (x : Signal D (BitVec 19)) (l : Signal D Bool) (e : Signal D (BitVec 24)) (w : Signal D (BitVec 19)) := rmsPins (rmsNormUnit 19 46 (RmsIn.mk (valid := v) (x := x) (last := l)) (RmsAux.mk (eps := e) (wq := w)))
 #synthesizeVerilog rmsA0
 #sim rmsA0
 def mk_rmsA0 : IO StepFn := do
@@ -221,7 +221,7 @@ def mk_rmsA0 : IO StepFn := do
     let o ← Sparkle.Core.Sim.Sim.read sim
     pure (nlRms! o)
 
-def rmsB0 (v : Signal D Bool) (x : Signal D (BitVec 16)) (l : Signal D Bool) (e : Signal D (BitVec 24)) (w : Signal D (BitVec 19)) := rmsPins (rmsNormUnit 16 40 v x l e w)
+def rmsB0 (v : Signal D Bool) (x : Signal D (BitVec 16)) (l : Signal D Bool) (e : Signal D (BitVec 24)) (w : Signal D (BitVec 19)) := rmsPins (rmsNormUnit 16 40 (RmsIn.mk (valid := v) (x := x) (last := l)) (RmsAux.mk (eps := e) (wq := w)))
 #synthesizeVerilog rmsB0
 #sim rmsB0
 def mk_rmsB0 : IO StepFn := do
@@ -232,7 +232,7 @@ def mk_rmsB0 : IO StepFn := do
     let o ← Sparkle.Core.Sim.Sim.read sim
     pure (nlRms! o)
 
-def rmsC0 (v : Signal D Bool) (x : Signal D (BitVec 19)) (l : Signal D Bool) (e : Signal D (BitVec 24)) (w : Signal D (BitVec 19)) := rmsPins (rmsNormUnit 19 48 v x l e w)
+def rmsC0 (v : Signal D Bool) (x : Signal D (BitVec 19)) (l : Signal D Bool) (e : Signal D (BitVec 24)) (w : Signal D (BitVec 19)) := rmsPins (rmsNormUnit 19 48 (RmsIn.mk (valid := v) (x := x) (last := l)) (RmsAux.mk (eps := e) (wq := w)))
 #synthesizeVerilog rmsC0
 #sim rmsC0
 def mk_rmsC0 : IO StepFn := do
@@ -243,7 +243,7 @@ def mk_rmsC0 : IO StepFn := do
     let o ← Sparkle.Core.Sim.Sim.read sim
     pure (nlRms! o)
 
-def rmsAI (v : Signal D Bool) (x : Signal D (BitVec 19)) (l : Signal D Bool) (e : Signal D (BitVec 24)) (w : Signal D (BitVec 19)) := rmsPins (rmsNormUnit 19 46 v x l e w 1 0)
+def rmsAI (v : Signal D Bool) (x : Signal D (BitVec 19)) (l : Signal D Bool) (e : Signal D (BitVec 24)) (w : Signal D (BitVec 19)) := rmsPins (rmsNormUnit 19 46 (RmsIn.mk (valid := v) (x := x) (last := l)) (RmsAux.mk (eps := e) (wq := w)) 1 0)
 #sim rmsAI
 def mk_rmsAI : IO StepFn := do
   let sim ← rmsAI.Sim.load
@@ -253,7 +253,7 @@ def mk_rmsAI : IO StepFn := do
     let o ← Sparkle.Core.Sim.Sim.read sim
     pure (nlRms! o)
 
-def rmsAS (v : Signal D Bool) (x : Signal D (BitVec 19)) (l : Signal D Bool) (e : Signal D (BitVec 24)) (w : Signal D (BitVec 19)) := rmsPins (rmsNormUnit 19 46 v x l e w 0 1)
+def rmsAS (v : Signal D Bool) (x : Signal D (BitVec 19)) (l : Signal D Bool) (e : Signal D (BitVec 24)) (w : Signal D (BitVec 19)) := rmsPins (rmsNormUnit 19 46 (RmsIn.mk (valid := v) (x := x) (last := l)) (RmsAux.mk (eps := e) (wq := w)) 0 1)
 #sim rmsAS
 def mk_rmsAS : IO StepFn := do
   let sim ← rmsAS.Sim.load
@@ -263,7 +263,7 @@ def mk_rmsAS : IO StepFn := do
     let o ← Sparkle.Core.Sim.Sim.read sim
     pure (nlRms! o)
 
-def sm0 (v : Signal D Bool) (s : Signal D (BitVec 15)) (l : Signal D Bool) (n : Signal D (BitVec 6)) (q : Signal D (BitVec 8)) (a : Signal D (BitVec 15)) := smPins (softmaxPVUnit v s l n q a)
+def sm0 (v : Signal D Bool) (s : Signal D (BitVec 15)) (l : Signal D Bool) (n : Signal D (BitVec 6)) (q : Signal D (BitVec 8)) (a : Signal D (BitVec 15)) := smPins (softmaxPVUnit (SmIn.mk (valid := v) (score := s) (last := l) (nD1 := n)) (SmV.mk (vq := q) (va := a)))
 #synthesizeVerilog sm0
 #sim sm0
 def mk_sm0 : IO StepFn := do
@@ -274,7 +274,7 @@ def mk_sm0 : IO StepFn := do
     let o ← Sparkle.Core.Sim.Sim.read sim
     pure (nlSm! o)
 
-def smI (v : Signal D Bool) (s : Signal D (BitVec 15)) (l : Signal D Bool) (n : Signal D (BitVec 6)) (q : Signal D (BitVec 8)) (a : Signal D (BitVec 15)) := smPins (softmaxPVUnit v s l n q a 1 0)
+def smI (v : Signal D Bool) (s : Signal D (BitVec 15)) (l : Signal D Bool) (n : Signal D (BitVec 6)) (q : Signal D (BitVec 8)) (a : Signal D (BitVec 15)) := smPins (softmaxPVUnit (SmIn.mk (valid := v) (score := s) (last := l) (nD1 := n)) (SmV.mk (vq := q) (va := a)) 1 0)
 #sim smI
 def mk_smI : IO StepFn := do
   let sim ← smI.Sim.load
@@ -284,7 +284,7 @@ def mk_smI : IO StepFn := do
     let o ← Sparkle.Core.Sim.Sim.read sim
     pure (nlSm! o)
 
-def smS (v : Signal D Bool) (s : Signal D (BitVec 15)) (l : Signal D Bool) (n : Signal D (BitVec 6)) (q : Signal D (BitVec 8)) (a : Signal D (BitVec 15)) := smPins (softmaxPVUnit v s l n q a 0 1)
+def smS (v : Signal D Bool) (s : Signal D (BitVec 15)) (l : Signal D Bool) (n : Signal D (BitVec 6)) (q : Signal D (BitVec 8)) (a : Signal D (BitVec 15)) := smPins (softmaxPVUnit (SmIn.mk (valid := v) (score := s) (last := l) (nD1 := n)) (SmV.mk (vq := q) (va := a)) 0 1)
 #sim smS
 def mk_smS : IO StepFn := do
   let sim ← smS.Sim.load
