@@ -134,6 +134,9 @@ jobs:
     - name: Build Counter Formal Proofs (verilog! macro + auto-assert)
       run: lake build Sparkle.Verification.CounterProps
 
+    - name: Build PQC shared-sponge arbiter proofs (arbiter theorems and the bridge from the generated 3-client harness)
+      run: lake build IP.PQC.Proof.SpArbiter IP.PQC.Proof.SpArbiterBridge
+
     # ---- Synthesis Tests ----
 
     - name: Build SoC Verilog (generates verilator/ files)
