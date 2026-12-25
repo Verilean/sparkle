@@ -8,7 +8,8 @@ Labels: **[sim]** = simulation / test result, **[synth]** = pinned yosys 0.55 (`
 * The board clock is **40.5 MHz** (rPLL 27 MHz x 3 / 2); SDRAM parameters re-derived (`clock.md`).
 * **The board top is now placed and routed and a bitstream exists** (section 4.7): after a minimal host link (section 4.6: 8-word flip-flop frame buffer, one CRC network), 8 instead of 16 weight lanes (value-preserving; 1,522,334 / 1,529,779 cycles = **37.6 / 37.8 ms per token** at 40.5 MHz [sim, arith]), and a **newer place-and-route tool** (nextpnr-himbaechel 0.11.1 + apycula 0.35, a toolchain change, section 4.7): LUT4 + ALU 16,873 of 20,736 slots = 81 % (nextpnr), **Fmax 51.24 MHz after routing at the 40.5 MHz target** [pnr] (**seed 1 only: seeds 2-6 fail**, section 4.7), `bitnet.fs` 7,261,470 bytes, sha256 `3576286a4983fe06cfc2504b1223e3c7314adf95db4d51cfa34be399e21e7a8f`.
   The **pinned** nextpnr-himbaechel 0.9 still does not place any variant of the board top (16 lanes at 84 % and 82 %, 8 lanes at 79 %).  Nothing was run on a board; nothing was flashed.
-* Not done: board run, SDRAM part parameters from a datasheet, the loader as a requester of the KV arbiter, a locked flake for the newer tools (it needs network access; section 4.7), a gate-level run of the full short bench to its end (section 8; the real-model comparison on this head is done, section 8.3).
+* Not done: board run, SDRAM part parameters from a datasheet, the loader as a requester of the KV arbiter, a locked flake for the newer tools (it needs network access; section 4.7), a gate-level run of the full short bench to its end (section 8; the real-model comparison on design `542f6679a` is done, section 8.3; it was not repeated after the named-I/O refactors, which are shown to keep behaviour in `named-io.md`).
+* **Evidence and the commit it ran on**: synthetic RTL / JIT results of sections 3-5 on `dad8418e1` (and again after the refactors, `named-io.md`); real-model comparison and gate-level simulation (section 8) on design `542f6679a` (= the design files of `dad8418e1`) with the scripts of `6640e014b` (the `gst` fix of `654c4809f` was not re-run); place-and-route and the bitstream (section 4.7) on `dad8418e1`.  Later commits (named-I/O refactors) were not placed and routed.
 
 ## 1. Parts, source heads, approval status
 Approval status is what the Issue `sparkle-bitnet-generate` (version 10) lists as dependencies; this job did not review anything.
@@ -173,7 +174,7 @@ All on the integrated head (the Lean tests ran at the merge commit `0bebf598b`; 
 | `full` (board bit period) | 11 checks, 0 errors, 455,531 cycles |
 Also re-run on this head: `sdram-test` (ALL SDRAM TESTS PASSED, 153 MB/s read stream), `memmap/test_synth.py` (ALL PASS, same synthetic image sha256 `a6a2f87f...`), I/O boundary controls `run_bitnet_controls.sh` on the new netlist (generator `32c2c9ff...`, new link): ALL PASS (positive checks and every negative control as required).
 
-What the tests do not show: the real model (no weights are in the repository; the real-model comparison with fxref on this head is section 8.3), the real clock / PLL, the SDRAM part, UART at 115,057 baud on a board.
+What the tests do not show: the real model (no weights are in the repository; the real-model comparison with fxref on design `542f6679a` is section 8.3), the real clock / PLL, the SDRAM part, UART at 115,057 baud on a board.
 
 ## 6. What is NOT done
 * **The bitstream exists only with the newer toolchain** (section 4.7: nextpnr 0.11.1 + apycula 0.35); the pinned flow still cannot place the board top, and the second tool set is not locked.  Timing is nextpnr's estimate only (no SDRAM / UART pin constraints, as before).
@@ -185,10 +186,10 @@ What the tests do not show: the real model (no weights are in the repository; th
 * The loader's CHECK and READBACK are exercised on the 64-word and whole synthetic image only; a full 2.88 MB real image over 115,057 baud takes about 4.5 min of line time [arith] (`2,879,008 B x 10 bit / 115,057` plus 4.4 % framing) before the writes.
 * Pipelining of the nonlinear units (Fmax of the board top is 51.2 MHz).
 * 8 lanes: 37.6 ms per token instead of 21.1 ms (section 4.6); the 16-lane design does not place with either tool.
-* Generation from the real model on a board.  (The simulated comparison against fxref on this head is done: section 8.3.  The gate-level whole-top short run did not finish within its 2 h cap: section 8.2.)
+* Generation from the real model on a board.  (The simulated comparison against fxref on design `542f6679a` is done: section 8.3.  The gate-level whole-top short run did not finish within its 2 h cap: section 8.2.)
 
 ## 7. Mac procedure (prepared; **nothing of it has been run on a board; the bitstream is a toolchain output, section 4.7**)
-Pieces: the sources, `scripts/bitnet/pnr_top.sh`, `pc_host.py` (serial transport, `--load` with 8-word frames, `--selftest`), the bitstream `artifacts/bitnet_top.fs` (sha256 `3576286a4983fe06cfc2504b1223e3c7314adf95db4d51cfa34be399e21e7a8f`) built from head `dad8418e1`'s sources.  To rebuild it:
+Pieces: the sources, `scripts/bitnet/pnr_top.sh`, `pc_host.py` (serial transport, `--load` with 8-word frames, `--selftest`), the bitstream `artifacts/bitnet_top.fs` (sha256 `3576286a4983fe06cfc2504b1223e3c7314adf95db4d51cfa34be399e21e7a8f`) built from head `dad8418e1`'s sources.  To rebuild **this** bitstream, check out `dad8418e1` first (`git worktree add ../bitnet-dad8418e1 dad8418e1`) and run the commands below there; a build from a later head (named-I/O refactors) is a different netlist with a different, not yet measured, sha256:
 ```sh
 # on the build machine (pinned tools, outside the source tree).  GEN = the Verilog written by `lake env lean Tests/BitNet/BoardVerilog.lean` into fpga/tangNano20k/build (copy it out; a cached `lake build BitNetBoardVerilog` does not rewrite the files):
 nix develop path:fpga/tangNano20k/nix -c env NEXTPNR=/nix/store/w1m6981cx7b5qc2c4byz8293izvba9i3-nextpnr-0.11.1/bin/nextpnr-himbaechel GOWIN_PACK=/nix/store/msk547k7w3yz8g30wv6hgyc2168r6j5a-python3.14-apycula-0.35/bin/gowin_pack scripts/bitnet/pnr_top.sh GEN SCRATCH/pnr 40.5
@@ -199,14 +200,14 @@ openFPGALoader --detect                                              # must name
 ls /dev/cu.usbserial-*                                               # two ports: one JTAG, one UART
 shasum -a 256 bitnet.fs                                              # must equal the recorded sha256
 openFPGALoader -b tangnano20k bitnet.fs                              # volatile SRAM load, after the person at the board confirms
-python3 -I notes/bitnet-tang20k/memmap/memmap.py pack MODEL_PACKED_BIN --out sdram_image.bin    # build the SDRAM image (placement table incl. RoPE rows) from the pinned model file; its sha256 must be `1b0d2acc43ca917e5ec07e7926798325abdf16def7d804b7cfa74235f2d4cf4b` (measured, section 8.3: the image of this head is byte-identical in hash to the one of generate.md; the RoPE rows did not change it); needs numpy
+python3 -I notes/bitnet-tang20k/memmap/memmap.py pack MODEL_PACKED_BIN --out sdram_image.bin    # build the SDRAM image (placement table incl. RoPE rows) from the pinned model file; its sha256 must be `1b0d2acc43ca917e5ec07e7926798325abdf16def7d804b7cfa74235f2d4cf4b` (measured, section 8.3: the image of `542f6679a` is byte-identical in hash to the one of generate.md; the RoPE rows did not change it); needs numpy
 python3 pc_host.py --port /dev/cu.usbserial-XXXX --timeout 900 --load sdram_image.bin           # the SDRAM IMAGE (not the raw model file) over the UART; checks length and the FPGA's CRC-32
 python3 pc_host.py --port /dev/cu.usbserial-XXXX --timeout 900 --ids 5 17 33 --max-new 2         # link check with raw ids (a token takes ~38 ms; the first reply also waits for the SDRAM init and the prompt steps)
 python3 pc_host.py --port /dev/cu.usbserial-XXXX --timeout 3600 --tok tokenizer.json --prompt "Once upon a time" --max-new 8
 ```
 Expected times [arith]: image load about 8.3 min line time + host latency per 8-word frame (90 k frames); each generated token about 38 ms (+ prompt tokens: every prompt id is one step); `--timeout` of `pc_host.py` is for the whole response.  Do not write the flash before the volatile run has worked (`board-bringup.md`).
 
-## 8. Pre-board checks (no design change): gate-level simulation of the board flow, real-model comparison on this head
+## 8. Pre-board checks (no design change): gate-level simulation of the board flow, real-model comparison on design `542f6679a`
 Labels: **[sim]** = simulated / run in this session, **[arith]** = arithmetic from other numbers.  Nothing here ran on a board.  No design file was changed; the new files are test infrastructure only (`scripts/bitnet/gowin_bsram_sim.v`, `scripts/bitnet/rtl_sim/run_top_gl.sh`).
 
 ### 8.1 Gate-level setup
@@ -229,7 +230,7 @@ Labels: **[sim]** = simulated / run in this session, **[arith]** = arithmetic fr
 Speed: the gate-level short run covered all but the last case of the 2.33 M cycles in 2 h (about 300 cycles/s [sim]) against about 7.7 k cycles/s for the RTL [sim], i.e. around 25 to 30 times slower.
 What this does show: the netlist of the bitstream flow (for the small configuration), with block RAMs, DSP multipliers, ALUs and LUTs mapped by yosys 0.55, behaves like the RTL on the whole short bench up to its last case, cycle for cycle (the one FAIL is the `gst` encoding artifact above).  What it does not show: a complete SUMMARY line, the load mode, the real configuration, the post-route netlist, real block-RAM hardware behaviour (collision and reset semantics are those of my model; the netlist's soft bypass logic made the collision cases pass, the hardware was not consulted).
 
-### 8.3 Real-model comparison on this head [sim] (8 lanes, `bitnetGenRealKv`; weights read from a read-only input directory, nothing derived is committed)
+### 8.3 Real-model comparison on design `542f6679a` [sim] (8 lanes, `bitnetGenRealKv`; weights read from a read-only input directory, nothing derived is committed)
 * Image: `memmap.py pack MODEL_PACKED_BIN --out IMAGE` = 2,879,008 bytes, sha256 `1b0d2acc43ca917e5ec07e7926798325abdf16def7d804b7cfa74235f2d4cf4b` (read-back mismatches none; with the KV regions the SDRAM image ends at byte 4,976,160).  This equals the sha256 recorded by `generate.md` earlier.
 * fxref: `real_golden.py` for the prompt ids `438 453 259 404` ("Once upon a time"), 12 steps; tokens out: `453 259 404 12 408 282 259 406 454 505 360 14`.
 * `bitnet-generate-real IMAGE GOLDEN --maxsteps 12 --dump LOGITS` (twice): **ALL MATCH** (tokens, per-step logits); the per-step logits sha256 (int64 little endian) equal fxref's for all 12 steps (first 16 hex digits, steps 0 to 11: `1b6968cc92e40733 180af41fe2d9e69a abe07b8bb98b0072 0367db507d086776 2d2f7e59a6d4563b 3812f2d2334845e1 795834b794327458 d5c29dcf36105b81 8a530d4d92e682a0 a29dc82b1352ce18 c96082f1e9035465 bd0a42ce9807eb21`; sha256 of the 12 logits vectors concatenated `559fa5ff314b1773d4f43876054e2acd9ddf203e9c38391f3211b52a6da7b8d6`).

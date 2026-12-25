@@ -283,3 +283,73 @@ On the board path none of `Signal.fst`, `Signal.snd`, `.1`, `.2`, `bundle2`, `Pr
 * Place-and-route / bitstream not re-run.
 * `TimeMux`, `WeightStreamer`, `Parallel` (off the board path, above).
 * `bitnet-generate-real` not run (no real model).
+
+## 6. Phase 3: unit inputs as named bundles
+
+Review of PR #260 at `63c948831` (P2-1): phases 1-2 named the unit outputs and loop states, but the board path still called
+`layerSeqKV` (`GenTop.lean`) with twelve positional signals, two of them same-typed ack / valid streams, and `tiledLinear`,
+`headLinear`, `rmsNormUnit`, `softmaxPVUnit` (`LayerSeq.lean:621,622,691,848` at that commit) with long positional lists.
+Base = `63c948831`, after = the head of this branch.
+
+### 6.1 The input bundles
+
+| unit | inputs (bundle: fields) | file |
+|---|---|---|
+| `layerSeqKV` | `HostCmd`: startTok tokIn selfFeed seqReset dbgFault; `SeqWeightIn`: ack valid data; `SeqKvIn`: ack rValid rData wReady | `Seq/LayerSeq.lean` (`HostCmd` moved here from `GenTop.lean`) |
+| `layerSeq` (internal KV cache) | `HostCmd`, `SeqWeightIn`; the KV response is tied off inside | `Seq/LayerSeq.lean` |
+| `tiledLinear L` | `LinCmd`: start m k; `WordIn`: valid data; `TiledAct L`: data absmax; `LinShape`: nM1 kwM1 totalW hiB | `BitLinear/TiledLinear.lean` |
+| `headLinear L AW` | `LinCmd`, `WordIn`, `actData` (one vector, `AW * L` bits), `LinShape` | `BitLinear/HeadLinear.lean` |
+| `rmsNormUnit inW ssW` | `RmsIn inW`: valid x last; `RmsAux`: eps wq | `Nonlinear/RmsNorm.lean` |
+| `softmaxPVUnit` | `SmIn`: valid score last nD1; `SmV`: vq va | `Nonlinear/Softmax.lean` |
+
+Fixed-width bundles use `declare_signal_state`, the two with a width parameter (`TiledAct L`, `RmsIn inW`) use
+`declare_param_state` (section 5.1). No new mechanism. Each unit reads its bundle once at the top of its body under the old
+local names, so the body is unchanged. The external adapters stay one per boundary: `genTopL` (module ports to bundles) and
+the test tops (`seqTop`, `linPins (tiledLinear ...)`, `rmsA0`, ...), which now build the bundles by field name.
+
+```lean
+-- before (GenTop.lean)
+let seqN := layerSeqKV cfg (HostCmd.startTok host) (HostCmd.tokIn host) (HostCmd.selfFeed host) (HostCmd.seqReset host)
+  (WeightBindOut.ack bnO) (WeightBindOut.wValid bnO) (WeightBindOut.wData bnO) (HostCmd.dbgFault host)
+  (KvArbOut.ack kpO) (sdValid &&& kOwns) sdData (SdramOut.wReady sdO)
+-- after
+let seqN := layerSeqKV cfg host
+  (SeqWeightIn.mk (ack := WeightBindOut.ack bnO) (valid := WeightBindOut.wValid bnO) (data := WeightBindOut.wData bnO))
+  (SeqKvIn.mk (ack := KvArbOut.ack kpO) (rValid := sdValid &&& kOwns) (rData := sdData) (wReady := SdramOut.wReady sdO))
+-- before (LayerSeq.lean)
+let tl := tiledLinear 8 mvStart tlWValid wData act64 aX mReg kReg opNM1 opKwM1 opTotalW opHiB
+-- after
+let tl := tiledLinear 8 (LinCmd.mk (start := mvStart) (m := mReg) (k := kReg)) (WordIn.mk (valid := tlWValid) (data := wData))
+  (TiledAct.mk (data := act64) (absmax := aX)) linShape
+```
+
+### 6.2 Verification (measured on this host; Lean v4.36.0, the same commands for base and after)
+
+| check | base `63c948831` | after |
+|---|---|---|
+| build of the nine test executables | exit 0; DRC001 combinational-loop warnings per file: GenerateTest 56, LayerSeqTest 29, NonlinearTest 21, TiledLinearTest 7, KvTest / SdramTest / SdramBench 1 | exit 0; the same counts in the same files |
+| nine Lean tests (`sdram-test`, `bitnet-sdram-write-test`, `bitnet-weightbind-test`, `bitnet-memmap-test`, `layer-seq-test`, `tiled-linear-test`, `bitnet-nonlinear-test`, `bitnet-generate-test`, `bitnet-kv-test`) | all exit 0 | all exit 0; every result line identical (PASS lines, per-token cycle lists, request and SDRAM command counts, e.g. kv-test 1,427,099 cycles, 1125 weight / 720 KV requests, ACT 6615 PRE 6616 REF 4958 RD 60093). The only differing lines are in the Verilog text some tests print (alias wires for the bundle fields) |
+| generated RTL `bitnetGenSmall` / `SmallKv` / `Real` / `RealKv` | `always_ff` 329 / 333 / 329 / 333, non-blocking assignments 661 / 670 / 661 / 670, memory arrays 46 / 46 / 43 / 43, lines with `*` 40 / 38 / 40 / 38, ports 68, `assign` 1414 / 1408 / 1415 / 1413 | all equal except `assign` and `logic` declarations, +14 each (alias wires of bundle fields) |
+| `bitnet_mem_path.v`, `bitnet_uart_rx.v`, `bitnet_uart_tx.v` | | byte-identical |
+| `lake build BitNetUnitVerilog` (per-unit Verilog, call sites changed) | | builds, 0 errors |
+| whole-top RTL `short` (Icarus 12.0, `run_top.sh`) | 120 checks, 0 errors, 2,326,591 cycles (section 5.3) | 120 checks, 0 errors, 2,326,591 cycles, ALL PASS |
+| whole-top RTL `controls` (Icarus 12.0, `run_top.sh`) | 31 checks, 0 errors, 129,343 cycles, ALL DETECTED (section 5.3) | 31 checks, 0 errors, 129,343 cycles; all five controls detected (`controls: ALL DETECTED`) |
+| yosys 0.55 `synth_gowin -nowidelut`, board top (RealKv), via `run_bitnet_controls.sh` | DFF 4029, BRAM 35 (DPX9B 24, SDPX9B 11), RAM16SDP4 180, multiplier 0, ALU 4978, LUT1-4 27,718 (78/4300/13270/10070), cells 37,012 (equal to section 5.3) | DFF 4029, BRAM 35 (DPX9B 24, SDPX9B 11), RAM16SDP4 180, multiplier 0, ALU 4972, LUT1-4 27,779 (77/4321/13195/10186), cells 37,067 |
+| I/O boundary checker `run_bitnet_controls.sh` | `bitnet controls: ALL PASS` | `bitnet controls: ALL PASS` |
+
+Registers, block RAMs, distributed RAMs and multipliers are identical; LUT +61 (+0.22 %) and ALU -6 are the optimiser's result on a netlist
+with more alias wires, as in sections 4.3 and 5.3. No unit is instantiated twice: each unit call takes its bundles and is called once.
+
+### 6.3 Remaining positional inputs on the board path
+
+* `reluSqUnit`, `recipUnit`, `rsqrtUnit`, `expUnit` (`Nonlinear/Units.lean`): two inputs each, a valid bit and one data word of a
+  different type; they cannot be swapped silently and were left as they are.
+* The external adapters keep one positional list each by design: `genTopL` / `genTop` (the module ports of the generated Verilog,
+  named by the argument names) and the test tops.
+
+### 6.4 What is not done
+
+* Place-and-route and a bitstream of this head were not made; the bitstream of `TUTORIAL.md` section 5 is from `dad8418e1`.
+* `bitnet-generate-real` was not re-run on this head (the behaviour is shown unchanged by the checks above); the real-weight
+  comparison is from `542f6679a` (`integration.md` section 8.3).
+* Gate-level simulation was not re-run.

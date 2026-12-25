@@ -24,10 +24,13 @@ the pinned one (section 5).
 
 ## 2. Fixed versions
 
-- Source: branch `bitnet/integration`; the bitstream below was built from design head `dad8418e1`. The later named-I/O
-  refactor (`named-io.md`: unit I/O and loop state as named structures, same registers, memories, multipliers and cycle counts,
-  synthesis +44 LUT) changes the netlist, so that bitstream is from the design before the refactor; place-and-route of the
-  refactored design has not been re-run.
+- Source: branch `bitnet/integration`. Evidence below is pinned to the commit it was run on; four design states matter:
+  - `dad8418e1`: the 8-lane design of the bitstream (section 5); the later commits up to `542f6679a` change notes and scripts only.
+  - `542f6679a` design + `654c4809f` scripts: the pre-board checks (real-model comparison, gate-level simulation; section 3 C, 5).
+  - `988c850f1`: the named-I/O refactor of outputs and loop state (`named-io.md` sections 1-5).
+  - the head of this branch: in addition the unit inputs as named bundles (`named-io.md` section 6).
+  The refactors keep registers, memories, multipliers and cycle counts, but change the netlist text (synthesis +44 LUT after
+  phase 2), so the bitstream is from the design before them; place-and-route of the refactored design has not been run.
 - Lean toolchain: `lean-toolchain` of the repository (v4.36.0); Lean builds and tests with `lake build` / `lake exe`.
 - FPGA tools, pinned flake `fpga/tangNano20k/nix` (nixpkgs 25.11): yosys 0.55, nextpnr-himbaechel 0.9, Icarus Verilog 12.0.
 - Place-and-route of the full board top: **nextpnr-himbaechel 0.11.1 + apycula 0.35** (second tool set
@@ -43,27 +46,31 @@ Two different kinds of evidence; keep them apart.
 **A. Synthetic, seeded small configuration — the whole board top in RTL** (Icarus, `scripts/bitnet/rtl_sim/run_top.sh`):
 UART → link → sequencer → SDRAM controller → behavioural SDRAM model, at the 40.5 MHz timing profile.
 
-| run | what it checks | result on the final design head |
+| run | what it checks | result (design it ran on) |
 |---|---|---|
-| `short` | protocol cases, reset/LOCK, glitches, generation of the reference tokens | 120 checks, 0 errors |
-| `load` | the whole synthetic image loaded over the UART into an **empty** SDRAM model (8-word LOAD frames), FPGA CRC-32 equal, READBACK equal, then generation equal to the reference | 2,163 checks, 0 errors |
-| `full` | board bit period | 11 checks, 0 errors |
-| `controls` | inverted weights, corrupted expected response, SDRAM model stricter by one tRCD cycle, corrupted LOAD data, dropped LOAD | all detected |
+| `short` | protocol cases, reset/LOCK, glitches, generation of the reference tokens | 120 checks, 0 errors (`dad8418e1`, `988c850f1`, and this head: `named-io.md` section 6) |
+| `load` | the whole synthetic image loaded over the UART into an **empty** SDRAM model (8-word LOAD frames), FPGA CRC-32 equal, READBACK equal, then generation equal to the reference | 2,163 checks, 0 errors (`dad8418e1`, `988c850f1`) |
+| `full` | board bit period | 11 checks, 0 errors (`dad8418e1`) |
+| `controls` | inverted weights, corrupted expected response, SDRAM model stricter by one tRCD cycle, corrupted LOAD data, dropped LOAD | all detected (`dad8418e1`, `988c850f1`, and this head: `named-io.md` section 6) |
 
 **B. Lean tests (JIT simulation of the Sparkle design), CI group `bitnet`:** `tiled-linear-test`, `bitnet-nonlinear-test`,
 `layer-seq-test` (every intermediate vector bit-exact with fxref), `bitnet-memmap-test`, `sdram-test`,
 `bitnet-sdram-write-test`, `bitnet-weightbind-test`, `bitnet-generate-test` (whole model through the SDRAM path, synthetic
-config), `bitnet-kv-test` (context beyond the old 16 positions). All pass; acceptance predicates with injected faults and
+config), `bitnet-kv-test` (context beyond the old 16 positions). All pass on every commit of the branch (CI) and on the head of
+this branch with output identical to `988c850f1` (`named-io.md` section 6); acceptance predicates with injected faults and
 negative controls are part of each test.
 
 **C. The real model — all layers, real weights, local only** (weights never committed): `bitnet-generate-real` compared with
 fxref token by token, every layer output and the logits of every step:
 - 16 steps of "Once upon a time" (16 weight lanes, internal KV, design `8acf6869`): all equal.
 - 40 steps through the SDRAM KV path (16 lanes, `4e59c2a7`): all equal.
-- Final 8-lane design (`--synth`, seeded synthetic image): 1,522,334 cycles per token, 0 violations.
-- Final 8-lane design, real weights: 12 steps of "Once upon a time", tokens and the logits of every step equal to fxref
-  (run twice; image sha256 `1b0d2acc43ca917e5ec07e7926798325abdf16def7d804b7cfa74235f2d4cf4b`), 1.52–1.61 M cycles per token,
-  0 SDRAM and 0 binding violations (`integration.md` section 8).
+- 8-lane design `dad8418e1` (`--synth`, seeded synthetic image): 1,522,334 cycles per token, 0 violations.
+- 8-lane design of `542f6679a` (same design files as `dad8418e1`, i.e. before the named-I/O refactors), real weights: 12 steps of
+  "Once upon a time", tokens and the logits of every step equal to fxref (run twice; image sha256
+  `1b0d2acc43ca917e5ec07e7926798325abdf16def7d804b7cfa74235f2d4cf4b`), 1.52–1.61 M cycles per token, 0 SDRAM and 0 binding
+  violations (`integration.md` section 8.3).
+- The real-weight run was **not repeated** after the refactors. What carries it over is the evidence that they do not change
+  behaviour: identical test output including cycle counts, identical register / memory / multiplier counts (`named-io.md`).
 
 Cycles per token on the final design: about 1.52 M = **about 38 ms at 40.5 MHz** (arithmetic from simulated cycles).
 
@@ -88,10 +95,14 @@ Exact commands, netlist hashes and expected outputs: `integration.md` sections 5
 - The pinned nextpnr 0.9 cannot place the board top (its legaliser stalls above roughly 73–75 % of the slots); 0.11.1 placed
   it with seed 1 of 6 (`integration.md` 4.5–4.7). Adopting 0.11.1 is a toolchain change pending the user's decision.
 - Bitstream `bitnet_top.fs`, 7,261,470 bytes, sha256 `3576286a4983fe06cfc2504b1223e3c7314adf95db4d51cfa34be399e21e7a8f`
-  (reproduced twice). It is not committed; rebuild with `scripts/bitnet/pnr_top.sh` (`integration.md` section 7).
-- Gate-level simulation (synthesised netlist, small synthetic configuration, `scripts/bitnet/rtl_sim/run_top_gl.sh`): `controls`
-  passes and detects both faults; `short` matched the RTL log line for line until the 2 h cap, without its summary line
-  (`integration.md` section 8). The block-RAM model used there is written for this check, not a vendor model.
+  (reproduced twice), **built from design `dad8418e1`**. It is not committed. To reproduce exactly this hash, check out
+  `dad8418e1` for the design and use `scripts/bitnet/pnr_top.sh` with the 0.11.1 tool set and seed 1 (`integration.md`
+  section 7). A build from the head of this branch is a **different netlist and will have a different hash**; that build has
+  not been made, and whether it places with seed 1 is not measured.
+- Gate-level simulation (synthesised netlist, small synthetic configuration, design `542f6679a`): `controls` passes and detects
+  both faults; `short` matched the RTL log line for line until the 2 h cap, without its summary line (`integration.md`
+  section 8). It ran with the script of `6640e014b`; the `gst` comparison fix of `654c4809f` was not re-run. The block-RAM
+  model used there is written for this check, not a vendor model.
 - Not done: gate-level `short` to the end and `load`, the board configuration at gate level, timing of the SDRAM / UART pins.
 
 ## 6. On the Mac (prepared, not yet run on a board)
@@ -101,7 +112,7 @@ Exact commands, netlist hashes and expected outputs: `integration.md` sections 5
 brew install openfpgaloader
 openFPGALoader --detect                     # must name the GW2AR-18 device
 ls /dev/cu.usbserial-*                      # two ports: one JTAG, one UART
-shasum -a 256 bitnet_top.fs                 # must equal the sha256 above
+shasum -a 256 bitnet_top.fs                 # a bitstream built from dad8418e1 (section 5) must equal the sha256 above
 openFPGALoader -b tangnano20k bitnet_top.fs # volatile SRAM load (lost at power-off); only after the person at the board confirms
 # SDRAM image from the pinned model file (needs numpy), then upload over the UART:
 python3 -I notes/bitnet-tang20k/memmap/memmap.py pack MODEL_PACKED_BIN --out sdram_image.bin
