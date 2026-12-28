@@ -1681,6 +1681,18 @@ lean_exe «golden-compare-test» where
   root := `Tests.Synthesis.GoldenCompare
   supportInterpreter := true
 
+lean_exe «tiled-linear-test» where
+  root := `Tests.BitNet.TiledLinearTest
+  supportInterpreter := true
+
+lean_exe «bitnet-nonlinear-test» where
+  root := `Tests.BitNet.NonlinearTest
+  supportInterpreter := true
+
+lean_exe «bitnet-memmap-test» where
+  root := `Tests.BitNet.MemMapTest
+  supportInterpreter := true
+
 lean_exe «ffn-golden-test» where
   root := `Tests.Synthesis.FFNGolden
   supportInterpreter := true
@@ -2479,6 +2491,57 @@ lean_lib «Tests.Gaa.MethodsRules» where
 lean_lib «Tests.Gaa.RulesDoShareVed» where
   roots := #[`Tests.Gaa.RulesDoShareVed]
 
+lean_exe «layer-seq-test» where
+  root := `Tests.BitNet.LayerSeqTest
+  supportInterpreter := true
+
+-- Tang Nano 20K embedded SDRAM controller + stream reader (simulation only)
+lean_lib «BitNetSdram» where
+  roots := #[`IP.BitNet.SDRAM.Params, `IP.BitNet.SDRAM.Controller, `IP.BitNet.SDRAM.Model]
+
+lean_lib «Tests.BitNet.SdramTest» where
+  roots := #[`Tests.BitNet.SdramBench, `Tests.BitNet.SdramTest]
+
+lean_exe «sdram-test» where
+  root := `Tests.Drivers.SdramTestMain
+  supportInterpreter := true
+
+-- BitNet generation through the SDRAM path (layer sequencer + weight binding + SDRAM controller, simulation only)
+lean_lib «BitNetGenerate» where
+  roots := #[`IP.BitNet.Seq.Placed, `IP.BitNet.Seq.WeightBind, `IP.BitNet.Seq.KvPort, `IP.BitNet.Seq.GenTop]
+
+lean_lib «Tests.BitNet.GenDriver» where
+  roots := #[`Tests.BitNet.GenDriver]
+
+-- Verilog of the BitNet board top's Sparkle parts (writes fpga/tangNano20k/build/bitnet_*.v; not tracked)
+lean_lib «BitNetBoardVerilog» where
+  roots := #[`Tests.BitNet.BoardVerilog]
+
+lean_lib «BitNetUnitVerilog» where
+  roots := #[`Tests.BitNet.UnitVerilog]
+
+lean_exe «bitnet-generate-test» where
+  root := `Tests.BitNet.GenerateTest
+  supportInterpreter := true
+
+-- KV cache through the SDRAM (sequencer KV port, arbiter, controller write FIFO): CI test with a context beyond the old internal limit
+lean_exe «bitnet-kv-test» where
+  root := `Tests.BitNet.KvTest
+  supportInterpreter := true
+
+-- controller write stream (write FIFO, back-pressure) against the violation-flagging model
+lean_exe «bitnet-sdram-write-test» where
+  root := `Tests.BitNet.SdramWriteTest
+  supportInterpreter := true
+
+lean_exe «bitnet-weightbind-test» where
+  root := `Tests.BitNet.WeightBindTest
+  supportInterpreter := true
+
+-- local evidence only (needs the real model image and an fxref reference; not in CI)
+lean_exe «bitnet-generate-real» where
+  root := `Tests.BitNet.GenerateReal
+  supportInterpreter := true
 -- Regression (Issue sparkle-opt-inline-fuel): optimizeModule keeps live logic behind single-use
 -- chains deeper than the inliner's depth limit.
 lean_exe «opt-inline-depth-test» where

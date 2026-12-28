@@ -1,0 +1,40 @@
+torch 2.11.0 tokenizers 0.22.2 numpy 2.4.4 threads 6
+reference prompt decoded: 'Once upon a time there was a little'
+argmax per pos  ours: [453, 259, 404, 12, 282, 259, 406, 454]
+argmax per pos  ref : [453, 259, 404, 12, 282, 259, 406, 454] agree 8 / 8
+last logits max|diff| 5.722e-06  mean|diff| 8.090e-07  max|ref| 11.102  rel(max|d|/max|ref|) 5.154e-07
+top1 last ours 454 ref 454  top10 overlap 10 /10
+
+=== sampled: prompt='Once upon a time' seed=1337 temperature=0.8 top_k=100 new_tokens=128
+ids: [12, 408, 282, 259, 406, 454, 599, 448, 266, 689, 549, 282, 966, 266, 393, 14, 313, 364, 766, 1149] ...
+Once upon a time, there was a little girl who wanted to learn what was going to do. She had never been so scared. 
+Suddenly, she saw a big, mean boy. The man was worried. He wanted a place to be a bird, so he ran towards them. It was hard work, but he was still happy. She hugged him and kept it.
+The little boy was so thankful for the boy. He smiled at the rake beside him. He smiled and ran back home, feeling proud of himself for being a good friend.
+The little boy was so happy with his hard work. He was glad that
+
+=== sampled: prompt='One day, a little girl named Lily found a' seed=1337 temperature=0.8 top_k=100 new_tokens=128
+ids: [798, 785, 317, 263, 1629, 14, 313, 282, 356, 624, 266, 443, 743, 266, 2417, 310, 1352, 14, 313, 577] ...
+One day, a little girl named Lily found a small box in the woods. She was so excited to go inside to wash her paper. She put on her original blue dress and went to take a bite. 
+Lily took her small box and went home. She opened the box with her mom. "Look, Lily! This is your doll!" she said. "Can I open it?"
+"Sure, sweetie," her mom said. "She can use it to fix things by herself."
+Lily took off her dress and ran to her room. Her mom had a big hug and asked, "Can you help me with the ink? It is very pretty."
+
+
+=== greedy (run 1): prompt='Once upon a time' seed=None temperature=1e-05 top_k=1 new_tokens=128
+ids: [12, 408, 282, 259, 406, 454, 505, 360, 14, 313, 509, 266, 362, 344, 310, 666, 265, 723, 528, 686] ...
+Once upon a time, there was a little girl named Lily. She loved to play with her toys and run around outside. One day, she saw a big, red ball in the park. She wanted to play with it, but her mom said it was too expensive.
+Lily was sad because she wanted to play with the ball. But her mom said it was too expensive. Lily didn't want to share her ball, but she was too small. She tried to fix it, but it was too hard.
+Lily's mom tried to fix the ball, but it was too hard. She tried to fix it, but it was too hard.
+
+=== greedy (run 2): prompt='Once upon a time' seed=None temperature=1e-05 top_k=1 new_tokens=128
+ids: [12, 408, 282, 259, 406, 454, 505, 360, 14, 313, 509, 266, 362, 344, 310, 666, 265, 723, 528, 686] ...
+Once upon a time, there was a little girl named Lily. She loved to play with her toys and run around outside. One day, she saw a big, red ball in the park. She wanted to play with it, but her mom said it was too expensive.
+Lily was sad because she wanted to play with the ball. But her mom said it was too expensive. Lily didn't want to share her ball, but she was too small. She tried to fix it, but it was too hard.
+Lily's mom tried to fix the ball, but it was too hard. She tried to fix it, but it was too hard.
+greedy deterministic: True
+
+=== greedy: prompt='One day, a little girl named Lily found a' seed=None temperature=1e-05 top_k=1 new_tokens=128
+ids: [412, 12, 963, 955, 14, 313, 282, 356, 411, 265, 448, 266, 362, 344, 304, 14, 554, 310, 369, 328] ...
+One day, a little girl named Lily found a big, shiny rock. She was so happy and wanted to play with it. But her mom said, "Don't worry, we can play with it."
+Lily was sad because she wanted to play with the rock. She ran to the rock and tried to pull it, but it was too hard. She tried to pull it, but it was too hard. She tried to pull it, but it was too hard.
+Lily's mom saw what happened and said, "Don't worry, Lily. We can play with the rock." Lily was happy to help her mom. She took the rock and played with it all day

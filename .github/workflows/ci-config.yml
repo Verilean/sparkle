@@ -24,3 +24,17 @@ jobs:
       run: python3 -I scripts/ci/sim_names.py
     - name: "tutorial Markdown has no line that hangs xlean-convert --site (main-only site step)"
       run: python3 -I scripts/ci/tutorial_md_lines.py
+
+  bitnet-memmap-generator:
+    # Python placement generator / image packer of the BitNet memory map (notes/bitnet-tang20k/memmap): seeded synthetic test incl. CLI
+    # negative controls, packer == TiledLinear packer, and "committed IP/BitNet/Placement/Table.lean == generator output".  numpy only.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+    - uses: actions/checkout@v4
+    - name: Install numpy in a virtualenv (system Python is externally managed)
+      run: |
+        python3 -m venv "$RUNNER_TEMP/venv"
+        "$RUNNER_TEMP/venv/bin/pip" install numpy==2.2.6
+    - name: memmap generator, packer and committed table test
+      run: '"$RUNNER_TEMP/venv/bin/python" -I notes/bitnet-tang20k/memmap/test_synth.py'

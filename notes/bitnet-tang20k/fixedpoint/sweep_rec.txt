@@ -1,0 +1,47 @@
+exp_O6@rec: logit max|d| 0.7302 relL2 [0.02401, 0.02391, 0.02564] TF float 375/384 torch 377 FR float [128, 55, 23] torch [128, 60, 23] sat {}
+exp_O8@rec: logit max|d| 0.2710 relL2 [0.01013, 0.01028, 0.01052] TF float 381/384 torch 381 FR float [114, 55, 12] torch [114, 107, 12] sat {}
+exp_O10@rec: logit max|d| 0.1461 relL2 [0.00689, 0.00697, 0.0072] TF float 382/384 torch 382 FR float [128, 55, 128] torch [128, 60, 128] sat {}
+exp_O12@rec: logit max|d| 0.1360 relL2 [0.00617, 0.00616, 0.00685] TF float 381/384 torch 383 FR float [128, 55, 128] torch [128, 103, 128] sat {}
+exp_O16@rec: logit max|d| 0.1247 relL2 [0.00591, 0.00622, 0.00685] TF float 382/384 torch 382 FR float [128, 128, 128] torch [128, 55, 128] sat {}
+exp_T1@rec: logit max|d| 0.1462 relL2 [0.00647, 0.00667, 0.00707] TF float 382/384 torch 382 FR float [128, 55, 128] torch [128, 60, 128] sat {}
+exp_T2@rec: logit max|d| 0.1469 relL2 [0.00594, 0.00645, 0.00686] TF float 381/384 torch 383 FR float [128, 55, 128] torch [128, 60, 128] sat {}
+exp_T3@rec: logit max|d| 0.1310 relL2 [0.00617, 0.00636, 0.00675] TF float 380/384 torch 382 FR float [128, 55, 128] torch [128, 60, 128] sat {}
+exp_T4@rec: logit max|d| 0.1360 relL2 [0.00617, 0.00616, 0.00685] TF float 381/384 torch 383 FR float [128, 55, 128] torch [128, 103, 128] sat {}
+exp_T6@rec: logit max|d| 0.1365 relL2 [0.00599, 0.00652, 0.00695] TF float 382/384 torch 382 FR float [128, 55, 128] torch [128, 60, 128] sat {}
+rs_O6@rec: logit max|d| 0.3502 relL2 [0.01437, 0.01456, 0.01489] TF float 381/384 torch 379 FR float [128, 128, 128] torch [128, 55, 128] sat {}
+rs_O8@rec: logit max|d| 0.1469 relL2 [0.00732, 0.00729, 0.00796] TF float 382/384 torch 382 FR float [128, 55, 128] torch [128, 60, 128] sat {}
+rs_O10@rec: logit max|d| 0.1575 relL2 [0.0061, 0.00668, 0.00668] TF float 381/384 torch 383 FR float [19, 55, 128] torch [19, 128, 128] sat {}
+rs_O12@rec: logit max|d| 0.1360 relL2 [0.00617, 0.00616, 0.00685] TF float 381/384 torch 383 FR float [128, 55, 128] torch [128, 103, 128] sat {}
+rs_O16@rec: logit max|d| 0.1250 relL2 [0.00632, 0.00638, 0.00691] TF float 382/384 torch 382 FR float [128, 55, 128] torch [128, 60, 128] sat {}
+rs_T1@rec: logit max|d| 0.2393 relL2 [0.00962, 0.00944, 0.00999] TF float 380/384 torch 382 FR float [128, 55, 128] torch [128, 60, 128] sat {}
+rs_T2@rec: logit max|d| 0.1617 relL2 [0.00645, 0.00672, 0.0073] TF float 382/384 torch 382 FR float [128, 55, 128] torch [128, 60, 128] sat {}
+rs_T3@rec: logit max|d| 0.1543 relL2 [0.00608, 0.00668, 0.00675] TF float 381/384 torch 383 FR float [128, 55, 51] torch [128, 128, 51] sat {}
+rs_T4@rec: logit max|d| 0.1360 relL2 [0.00617, 0.00616, 0.00685] TF float 381/384 torch 383 FR float [128, 55, 128] torch [128, 103, 128] sat {}
+rs_T6@rec: logit max|d| 0.1460 relL2 [0.00603, 0.00646, 0.00695] TF float 382/384 torch 382 FR float [128, 55, 128] torch [128, 60, 128] sat {}
+FQ4@rec: logit max|d| 0.9100 relL2 [0.02349, 0.0249, 0.02835] TF float 378/384 torch 380 FR float [29, 55, 51] torch [29, 109, 51] sat {}
+FQ6@rec: logit max|d| 0.2635 relL2 [0.01024, 0.01023, 0.01034] TF float 381/384 torch 383 FR float [128, 55, 128] torch [128, 60, 128] sat {}
+FQ8@rec: logit max|d| 0.1436 relL2 [0.00679, 0.00656, 0.00753] TF float 381/384 torch 381 FR float [128, 55, 128] torch [128, 60, 128] sat {}
+FQ10@rec: logit max|d| 0.1360 relL2 [0.00617, 0.00616, 0.00685] TF float 381/384 torch 383 FR float [128, 55, 128] torch [128, 103, 128] sat {}
+FQ12@rec: logit max|d| 0.3072 relL2 [0.00839, 0.0088, 0.00751] TF float 380/384 torch 382 FR float [128, 55, 128] torch [128, 60, 128] sat {'out_k': 347, 'rope': 1210, 'out_q': 230}
+FH6@rec: logit max|d| 0.1625 relL2 [0.00703, 0.00683, 0.00781] TF float 381/384 torch 381 FR float [114, 55, 128] torch [114, 60, 128] sat {}
+FH8@rec: logit max|d| 0.1631 relL2 [0.0061, 0.00644, 0.00718] TF float 380/384 torch 382 FR float [128, 55, 128] torch [128, 60, 128] sat {}
+FH10@rec: logit max|d| 0.1360 relL2 [0.00617, 0.00616, 0.00685] TF float 381/384 torch 383 FR float [128, 55, 128] torch [128, 103, 128] sat {}
+FH12@rec: logit max|d| 0.1483 relL2 [0.00625, 0.00642, 0.00666] TF float 381/384 torch 383 FR float [128, 55, 128] torch [128, 60, 128] sat {'h_ffn_subln': 2}
+FR8@rec: logit max|d| 0.1323 relL2 [0.00643, 0.00643, 0.00661] TF float 381/384 torch 381 FR float [128, 128, 128] torch [128, 55, 128] sat {}
+FR10@rec: logit max|d| 0.1849 relL2 [0.00618, 0.0062, 0.00708] TF float 383/384 torch 381 FR float [128, 128, 128] torch [128, 55, 128] sat {}
+FR12@rec: logit max|d| 0.1360 relL2 [0.00617, 0.00616, 0.00685] TF float 381/384 torch 383 FR float [128, 55, 128] torch [128, 103, 128] sat {}
+FR14@rec: logit max|d| 0.1318 relL2 [0.00602, 0.00649, 0.00714] TF float 381/384 torch 383 FR float [128, 55, 128] torch [128, 60, 128] sat {}
+KVB5@rec: logit max|d| 0.3890 relL2 [0.01458, 0.01403, 0.01546] TF float 380/384 torch 380 FR float [128, 123, 35] torch [128, 55, 35] sat {}
+KVB6@rec: logit max|d| 0.2063 relL2 [0.00882, 0.0089, 0.00912] TF float 380/384 torch 382 FR float [128, 55, 128] torch [128, 60, 128] sat {}
+KVB7@rec: logit max|d| 0.1738 relL2 [0.00687, 0.00713, 0.00762] TF float 383/384 torch 383 FR float [128, 55, 128] torch [128, 107, 128] sat {}
+KVB8@rec: logit max|d| 0.1360 relL2 [0.00617, 0.00616, 0.00685] TF float 381/384 torch 383 FR float [128, 55, 128] torch [128, 103, 128] sat {}
+KVB10@rec: logit max|d| 0.1387 relL2 [0.00589, 0.00614, 0.00656] TF float 383/384 torch 383 FR float [128, 55, 128] torch [128, 107, 128] sat {}
+QB5@rec: logit max|d| 0.2091 relL2 [0.00994, 0.00949, 0.01034] TF float 384/384 torch 382 FR float [128, 128, 128] torch [128, 55, 128] sat {}
+QB6@rec: logit max|d| 0.1534 relL2 [0.007, 0.00719, 0.00786] TF float 380/384 torch 382 FR float [19, 55, 128] torch [19, 60, 128] sat {}
+QB7@rec: logit max|d| 0.1360 relL2 [0.00643, 0.00656, 0.00721] TF float 382/384 torch 382 FR float [128, 55, 128] torch [128, 60, 128] sat {}
+QB8@rec: logit max|d| 0.1360 relL2 [0.00617, 0.00616, 0.00685] TF float 381/384 torch 383 FR float [128, 55, 128] torch [128, 103, 128] sat {}
+QB10@rec: logit max|d| 0.1431 relL2 [0.00626, 0.00657, 0.00684] TF float 381/384 torch 383 FR float [128, 55, 128] torch [128, 60, 128] sat {}
+FS6@rec: logit max|d| 0.1361 relL2 [0.00634, 0.00655, 0.00679] TF float 383/384 torch 383 FR float [128, 128, 128] torch [128, 55, 128] sat {}
+FS8@rec: logit max|d| 0.1360 relL2 [0.00617, 0.00616, 0.00685] TF float 381/384 torch 383 FR float [128, 55, 128] torch [128, 103, 128] sat {}
+FS10@rec: logit max|d| 0.1517 relL2 [0.00614, 0.00653, 0.00688] TF float 383/384 torch 381 FR float [128, 128, 128] torch [128, 55, 128] sat {'score': 116}
+FS12@rec: logit max|d| 13.3373 relL2 [0.39822, 0.38743, 0.38232] TF float 211/384 torch 211 FR float [10, 0, 3] torch [10, 0, 3] sat {'score': 201497}

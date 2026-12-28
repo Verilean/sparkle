@@ -308,4 +308,100 @@ def uartRxHW {dom : DomainConfig}
 
     return ({ rxByte := shSig, rxValid := (validReg : Signal dom Bool) } : RxOut dom)
 
+/-- `uartRxHW` plus a re-check of the start bit at its middle (state 1, on the first tick): if the line
+is high again the falling edge was a glitch and the receiver returns to idle (no byte, no valid pulse).
+Otherwise identical to `uartRxHW`, which stays as it is for the other users. Used by the PQC board
+tops (notes/pqc/io-boundary-top.md). -/
+def uartRxHWChk {dom : DomainConfig}
+    (rxLine : Signal dom Bool)
+    (bitDiv : Signal dom (BitVec 16)) :
+    RxOut dom :=
+  circuit do
+    -- stateReg : 0 = idle waiting for start, 1..9 = receiving bits
+    --                (1 = sample start bit midpoint; 2..9 = data bits)
+    --            10 = stop bit
+    let stateReg ← Signal.reg (0#4)
+    let shiftReg ← Signal.reg (0#8)
+    let divReg   ← Signal.reg (0#16)
+    let validReg ← Signal.reg false
+
+    let stSig := (stateReg : Signal dom (BitVec 4))
+    let shSig := (shiftReg : Signal dom (BitVec 8))
+    let dvSig := (divReg : Signal dom (BitVec 16))
+
+    -- Half-bit divider (= bitDiv >>> 1).  We use it on entry to
+    -- align sampling to the bit-slot midpoint.
+    let p1_16 := (Signal.pure 1#16 : Signal dom (BitVec 16))
+    let halfDiv := (bitDiv >>> p1_16 : Signal dom (BitVec 16))
+
+    let p0_16 := (Signal.pure 0#16 : Signal dom (BitVec 16))
+    let p0_4 := (Signal.pure 0#4 : Signal dom (BitVec 4))
+    let p1_4 := (Signal.pure 1#4 : Signal dom (BitVec 4))
+    let p10_4 := (Signal.pure 10#4 : Signal dom (BitVec 4))
+
+    let inIdle := (stSig === p0_4 : Signal dom Bool)
+    let dvIsZero := (dvSig === p0_16 : Signal dom Bool)
+    let startEdge := (inIdle &&& (~~~rxLine : Signal dom Bool)
+                      : Signal dom Bool)
+
+    let stInc := (stSig + p1_4 : Signal dom (BitVec 4))
+    let dvDec := (dvSig - p1_16 : Signal dom (BitVec 16))
+    let stIsStop := (stSig === p10_4 : Signal dom Bool)
+    -- State 11: framing-error recovery.  Entered when the stop bit samples
+    -- low; waits for the line to return high before re-arming for a start.
+    let p11_4 := (Signal.pure 11#4 : Signal dom (BitVec 4))
+    let stIsWait := (stSig === p11_4 : Signal dom Bool)
+
+    -- Sample-and-shift: when divider hits zero (and we're not idle),
+    -- we cross into the next bit slot.  For data bits (state in 2..9),
+    -- shift the sampled rxLine into shiftReg's MSB and shift right by 1.
+    let bitTick := ((· && ·) <$> (~~~inIdle : Signal dom Bool)
+                     <*> dvIsZero : Signal dom Bool)
+    let stIsOne := (stSig === p1_4 : Signal dom Bool)
+    let inData2_9 :=
+      ((· && ·) <$>
+        (~~~stIsOne : Signal dom Bool) <*>
+        (~~~(stIsStop ||| stIsWait) : Signal dom Bool) : Signal dom Bool)
+    let inDataAndTick := (inData2_9 &&& bitTick : Signal dom Bool)
+    let shiftRight1 := ((· >>> ·) <$> shSig <*>
+                        (Signal.pure 1#8 : Signal dom (BitVec 8)) : Signal dom (BitVec 8))
+    let p0x80_8 := (Signal.pure 0x80#8 : Signal dom (BitVec 8))
+    let p0_8 := (Signal.pure 0#8 : Signal dom (BitVec 8))
+    let bitAsBV1 := Signal.mux rxLine p0x80_8 p0_8
+    let shiftWithBit := (shiftRight1 ||| bitAsBV1 : Signal dom (BitVec 8))
+    let shiftNext := Signal.mux inDataAndTick shiftWithBit shSig
+
+    -- State transitions:
+    --   idle → 1 on start edge, reload halfDiv (sample midpoint)
+    --   1..9 → +1 on tick, reload bitDiv
+    --   10 (stop) → 0 on tick (back to idle) if stop=1, emitting valid;
+    --               → 11 (wait for idle line) if stop=0 (framing error)
+    --   11 → 0 once the line is high again
+    --   else hold
+    let stopNext := Signal.mux rxLine p0_4 p11_4
+    let stateNext :=
+      Signal.mux startEdge p1_4
+        (Signal.mux stIsWait stopNext
+           (Signal.mux bitTick
+              (Signal.mux ((· && ·) <$> stIsOne <*> rxLine : Signal dom Bool) p0_4
+                (Signal.mux stIsStop stopNext stInc))
+              stSig))
+    let divNext :=
+      Signal.mux startEdge halfDiv
+        (Signal.mux bitTick bitDiv
+           (Signal.mux inIdle p0_16 dvDec))
+
+    -- emit valid pulse when leaving the stop slot AND stop bit was high
+    let validPulse := ((· && ·) <$>
+      ((bitTick &&& stIsStop) : Signal dom Bool) <*>
+      rxLine : Signal dom Bool)
+
+    stateReg <~ stateNext
+    shiftReg <~ shiftNext
+    divReg   <~ divNext
+    validReg <~ validPulse
+
+    return ({ rxByte := shSig, rxValid := (validReg : Signal dom Bool) } : RxOut dom)
+
+
 end Sparkle.IP.Net.UART
