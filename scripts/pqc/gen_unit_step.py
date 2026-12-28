@@ -153,7 +153,7 @@ def main():
     out = []
     pty = lambda t: t.replace("(BitVec", "(BitVec")
     plist = " ".join(f"({p} : {t})" for p, t in params)
-    mlist = " ".join(f"({n} : BitVec {w})" for n, w in [(n, mem_width(e, regs, params)) for n, e in mems])
+    mlist = " ".join(f"({n} : BitVec {w})" for n, w in [(n, mem_width(e, regs, params, lets)) for n, e in mems])
     hdr = []
     for idx, (r, _) in enumerate(regs):
         hdr.append(f"  let {r} := s" + ".2" * idx + ".1")
@@ -191,7 +191,7 @@ def main():
     print("\n".join(out))
 
 
-def mem_width(e, regs, params):
+def mem_width(e, regs, params, lets=()):
     # the data width = the width of the write data argument's type; read from an ascription or a parameter
     args = split_args(e[len("Signal.memory "):])
     wd = args[1]
@@ -204,6 +204,11 @@ def mem_width(e, regs, params):
     for r, init in regs:
         if wd == r or wd.startswith(f"({r} :"):
             return re.search(r"#(\d+)", init).group(1)
+    for n, le in lets:
+        if wd == n:
+            m = re.search(r": Signal dom \(BitVec (\d+)\)\)$", le)
+            if m:
+                return m.group(1)
     raise ValueError("memory data width unknown: " + wd)
 
 
