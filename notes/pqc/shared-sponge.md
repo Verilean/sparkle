@@ -1125,6 +1125,27 @@ Main theorems (one line each):
   three banks: tree nodes, surrogates, P, prf, root). `rdData`: `k_rd_port` (while idle, `rdData` two cycles after the
   read inputs is the kept word they address, `bR` included), so with the same kept memory and `bR` (part of `nrm`) the
   two show the same `rdData` for the same read inputs.
+- `top_keygen_idle` (KeygenResult.lean): from the first idle cycle `d1 + 1 + k` / `d2 + 1 + k`, for `m` cycles in which
+  neither side gets a keygen command (`kNoCmd`: `start`, `loadEn` low), the two states stay equal up to `nrm` and idle,
+  with the same kept banks `Mk0`..`Mk2`. `top_keygen_idle_rddata`: a read at `k + m` with no command on either side from
+  `k` up to and including `k + m` and the same `rdLevel` / `rdIdx` / `rdByte` gives the same `rdData` at `k + m + 2`.
+
+Reads at and after the first idle cycle. `top_keygen_result` stops at the first idle cycle `k`, but `k_rd_port` reads
+the kept banks of the cycle AFTER the read inputs (`rdData` at `t + 2` = the banks at `t + 1` at `rdAddr` of `t`), so a
+read presented at `k` already needs the banks at `k + 1`. `k_idle_run` (KeygenResult.lean, the analogue of
+`f_idle_run`) iterates `k_idle_hold` along a run from any idle cycle while no command is presented; its side
+conditions come from the run: `launchR`, `opRunR`, `req` low at a reachable idle state, and NO PENDING WRITE there
+(`idle_ctl`: `sWenR` and `sWen2R` are never set into an idle state, `run_sw` / `run_sw2`, so the commit that `settle`
+would perform has already happened before the idle cycle and an idle step writes no bank), `kWBankR` from `InvK`, and
+the port's `dn` low (`KRunOK.quiet`). So the whole state up to `nrm` (kept banks, `bR`, `stR = IDLE`) is held from `k`
+through `k + m` when the inputs of `k`..`k + m - 1` carry no command; with no command also at the read cycle `k + m`
+the banks agree at `k + m + 1`, and `rdAddr` agrees because it reads only `rdLevel` / `rdIdx` / `rdByte` and `bR`
+(`rdAddr_in`, `rdAddr_nrm`). Reads presented inside the result window (busy cycles) are not covered and need not be:
+there `addrR` belongs to the running operation and the read inputs do not reach `rdData` (`k_rd_port` needs idle).
+Remaining obligation on the sequencer side (not proved here; part of "the top's sequencer presents the same idle
+commands and read inputs to keygen in both configurations"): the reads are given the same `rdLevel` / `rdIdx` /
+`rdByte` cycle by cycle relative to the `n`-th done, and no keygen command (`start` / `loadEn`) is issued between
+keygen's first idle cycle and the last read.
 
 Scope (as for the digest and FORS, and in the doc comments): `kndone` counts the port's `done`s (`sp.dn`), so the
 theorems compare completions of the same rank that both sides have reached; the command sequences need only be
@@ -1144,7 +1165,8 @@ Axioms (`#print axioms`, recorded by the build): `k_out`, `k_body_causal`, `k_in
 `theByte_fresh`, `ksim_of_lat`, `wait_step`, `k_noev`, `k_acc`, `k_out`, `k_outdone`, `k_request`, `canon_wf`,
 `k_request2`, `k_det`, `k_idle_det`, `k_idle_hold`, `launch_step`, `knext_req`, `k_chain`, `k_ds_const`, `k_ded_runOK`,
 `k_ports_state`, `top_keygen_runOK`, `top_keygen_chain`, `k_after`, `k_sdata_insens`, `k_latch_insens`,
-`k_addr_insens`, `k_rd_port`, `k_outs`, `top_keygen_result`: `[propext, Classical.choice, Quot.sound]`. No `sorryAx`,
+`k_addr_insens`, `k_rd_port`, `k_outs`, `top_keygen_result`, `k_idle_run`, `top_keygen_idle`,
+`top_keygen_idle_rddata`: `[propext, Classical.choice, Quot.sound]`. No `sorryAx`,
 no new axiom.
 
 Hypotheses left (all explicit in the statements): `Svc.OK` and `SvcOrdered` for the top's shared sponge and for the
@@ -1152,8 +1174,8 @@ dedicated sponge, the same `F`; the dedicated wiring `KDedWired`; prefix-compati
 
 Not proved: that the top's sequencer presents the same idle commands to keygen in both configurations; `SvcOrdered`
 (and `Svc.OK`) for the narrow sponge; liveness; `F` (Keccak/SHAKE); a keygen analogue of `digest_stutter` (superseded
-by the two-environment theorems); one theorem comparing `rdData` of the two circuits (given as `k_rd_port` plus the
-kept-memory equality); the layer's four ports.
+by the two-environment theorems); the sequencer side of the idle reads (same read inputs, no command until the last
+read; `top_keygen_idle_rddata` assumes them); the layer's four ports.
 
 Build cost (measured wall time of `MEM=24G memlimit lake build <module>` on this machine, each module alone):
 KeygenStep 42 s, KeygenModel 8 s, KeygenLink 34 s, KeygenSplit 6 s, KeygenSim 18 s, KeygenCongr 37 s, KeygenEvents 22 s,

@@ -13,6 +13,11 @@
   `top_keygen_result`: keygen in the top and a dedicated keygen circuit are `KSim` and show the same nine outputs at
   every cycle of that stretch (in particular `done` and the public key P || root at the done pulse), and hold the same
   kept memory there (all tree nodes, surrogates, P, prf and root, which the idle read port shows).
+  `top_keygen_idle` / `top_keygen_idle_rddata`: from the first idle cycle, while neither side is given a command
+  (`start`, `loadEn` low), the states stay equal up to `nrm` (`k_idle_run`, iterating `k_idle_hold`; no write is pending
+  at an idle cycle, so no bank changes), so the kept banks one cycle after a read agree and `rdData` agrees two cycles
+  after equal read inputs `rdLevel` / `rdIdx` / `rdByte`. Left to the sequencer side (not proved here): the same read
+  inputs on both sides, and no keygen command between the first idle cycle and the last read.
   As in `top_keygen_chain`, the comparison is between completions of the same rank and the command sequences need only
   be prefix-compatible.
 -/
@@ -240,16 +245,9 @@ theorem k_outs (i : KIn dom) (t : Nat) :
     kOuts (kU i) t = kOutsS (kState i t) ∧ (kU i).rdData.val t = kl_memByte2 (kState i t) := by
   refine ⟨?_, ?_⟩ <;> kernel_rfl'
 
-/-- KEYGEN'S RESULTS: keygen in the top and a dedicated keygen circuit `i1` (wired to a dedicated sponge as in
-    `top_keygen_chain`), after their `n`-th port `done`s, are `KSim` and show the same nine outputs (`busy`, `done`,
-    `stage`, `pLo`, `pMid`, `pHi`, `rootLo`, `rootMid`, `rootHi`) and hold the same kept memory (the three banks) at every
-    cycle until either launches a hash operation again or becomes idle (included: the first idle cycle, which carries
-    `done` after the last root fold). -/
-theorem top_keygen_result (x : SpArbiterTop.TIn dom) (busy : Nat → Bool)
-    (F : BitVec 8 → BitVec 16 → List (BitVec 8 × Bool) → List (BitVec 8))
-    (hS : (SpArbiterTopArb.tArb (SpArbiterTop.tInt x) busy F).S.OK)
-    (hO : SvcOrdered (SpArbiterTopArb.tArb (SpArbiterTop.tInt x) busy F).S) :
-    ∃ i : KIn dom, (SpArbiterTop.tInt x).kg = kU i ∧
+/-- The body of `top_keygen_result` for any keygen run `i` satisfying the run contract. -/
+theorem k_result_core (i : KIn dom) (F : BitVec 8 → BitVec 16 → List (BitVec 8 × Bool) → List (BitVec 8))
+    (hok2 : KRunOK (kInAt i) F) :
     ∀ (i1 : KIn dom) (S' : Svc dom), S'.OK → SvcOrdered S' → KDedWired (kInAt i1) S' → S'.F = F →
       (∀ T1 T2, kcmds (kInAt i1) T1 <+: kcmds (kInAt i) T2 ∨ kcmds (kInAt i) T2 <+: kcmds (kInAt i1) T1) →
       ∀ d1 d2, (kInAt i1 d1).dn = true → (kInAt i d2).dn = true → kndone (kInAt i1) d1 = kndone (kInAt i) d2 →
@@ -259,8 +257,7 @@ theorem top_keygen_result (x : SpArbiterTop.TIn dom) (busy : Nat → Bool)
         (kState i1 (d1 + 1 + k)).Mk0 = (kState i (d2 + 1 + k)).Mk0 ∧
         (kState i1 (d1 + 1 + k)).Mk1 = (kState i (d2 + 1 + k)).Mk1 ∧
         (kState i1 (d1 + 1 + k)).Mk2 = (kState i (d2 + 1 + k)).Mk2 := by
-  obtain ⟨i, hkg, hok2⟩ := top_keygen_runOK x busy F hS hO
-  refine ⟨i, hkg, fun i1 S' hS' hO' hW hF hext d1 d2 hd1 hd2 hn k hk => ?_⟩
+  intro i1 S' hS' hO' hW hF hext d1 d2 hd1 hd2 hn k hk
   have hok1 : KRunOK (kInAt i1) F := hF ▸ k_ded_runOK (kInAt i1) S' hS' hO' hW
   have hq1 : ∀ t, kReq (R (kInAt i1) t) = false → (kInAt i1 t).dn = false := fun t h => (hok1.quiet t h).2
   have hq2 : ∀ t, kReq (R (kInAt i) t) = false → (kInAt i t).dn = false := fun t h => (hok2.quiet t h).2
@@ -303,6 +300,181 @@ theorem top_keygen_result (x : SpArbiterTop.TIn dom) (busy : Nat → Bool)
   · have := congrArg KSt.Mk1 e; exact this
   · have := congrArg KSt.Mk2 e; exact this
 
+/-- KEYGEN'S RESULTS: keygen in the top and a dedicated keygen circuit `i1` (wired to a dedicated sponge as in
+    `top_keygen_chain`), after their `n`-th port `done`s, are `KSim` and show the same nine outputs (`busy`, `done`,
+    `stage`, `pLo`, `pMid`, `pHi`, `rootLo`, `rootMid`, `rootHi`) and hold the same kept memory (the three banks) at every
+    cycle until either launches a hash operation again or becomes idle (included: the first idle cycle, which carries
+    `done` after the last root fold). -/
+theorem top_keygen_result (x : SpArbiterTop.TIn dom) (busy : Nat → Bool)
+    (F : BitVec 8 → BitVec 16 → List (BitVec 8 × Bool) → List (BitVec 8))
+    (hS : (SpArbiterTopArb.tArb (SpArbiterTop.tInt x) busy F).S.OK)
+    (hO : SvcOrdered (SpArbiterTopArb.tArb (SpArbiterTop.tInt x) busy F).S) :
+    ∃ i : KIn dom, (SpArbiterTop.tInt x).kg = kU i ∧
+    ∀ (i1 : KIn dom) (S' : Svc dom), S'.OK → SvcOrdered S' → KDedWired (kInAt i1) S' → S'.F = F →
+      (∀ T1 T2, kcmds (kInAt i1) T1 <+: kcmds (kInAt i) T2 ∨ kcmds (kInAt i) T2 <+: kcmds (kInAt i1) T1) →
+      ∀ d1 d2, (kInAt i1 d1).dn = true → (kInAt i d2).dn = true → kndone (kInAt i1) d1 = kndone (kInAt i) d2 →
+      ∀ k, (∀ j, j < k → kr_stR (kState i1 (d1 + 1 + j)) ≠ 0#6 ∧ kLaunchH (kState i1 (d1 + 1 + j)) = false) →
+        KSim (kState i1 (d1 + 1 + k)) (kState i (d2 + 1 + k)) ∧
+        kOuts (kU i1) (d1 + 1 + k) = kOuts (kU i) (d2 + 1 + k) ∧
+        (kState i1 (d1 + 1 + k)).Mk0 = (kState i (d2 + 1 + k)).Mk0 ∧
+        (kState i1 (d1 + 1 + k)).Mk1 = (kState i (d2 + 1 + k)).Mk1 ∧
+        (kState i1 (d1 + 1 + k)).Mk2 = (kState i (d2 + 1 + k)).Mk2 := by
+  obtain ⟨i, hkg, hok2⟩ := top_keygen_runOK x busy F hS hO
+  exact ⟨i, hkg, k_result_core i F hok2⟩
+
+/-- No keygen command at an input: `start` and `loadEn` low (the only inputs an idle step reads besides the read
+    port, `k_idle_det`). -/
+def kNoCmd (y : KInV) : Prop := y.start = false ∧ y.loadEn = false
+
+/-- At a reachable idle state no launch pulse, no operation and no request are pending, and no write is pending
+    (`sWenR`, `sWen2R` low: a write enable is never set into an idle state, `run_sw` / `run_sw2`). -/
+theorem idle_ctl (x : Nat → KInV) (hq : ∀ t, kReq (R x t) = false → (x t).dn = false) (t : Nat)
+    (h0 : kr_stR (R x t) = 0#6) :
+    kr_launchR (R x t) = false ∧ kr_opRunR (R x t) = false ∧ kReq (R x t) = false ∧
+      kr_sWenR (R x t) = false ∧ kr_sWen2R (R x t) = false := by
+  have hI := run_invK x hq t
+  have hW : ¬ kIsW (R x t) := fun hW => w_noidle hW h0
+  have hla : kr_launchR (R x t) = false := by
+    cases hx : kr_launchR (R x t)
+    · rfl
+    · exact absurd (hI.la hx).1 hW
+  have hop : kr_opRunR (R x t) = false := by
+    cases hx : kr_opRunR (R x t)
+    · rfl
+    · exact absurd (hI.op hx).1 hW
+  exact ⟨hla, hop, by rw [hI.req, hop]; rfl, run_sw x hq t h0, run_sw2 x hq t h0⟩
+
+/-- The read address depends on the state only through what `nrm` keeps (`bR`). -/
+theorem rdAddr_nrm (s : KSt) (y : KInV) : kl_rdAddr (nrm s) y = kl_rdAddr s y := rfl
+
+/-- The read address depends on the inputs only through `rdLevel`, `rdIdx`, `rdByte`. -/
+theorem rdAddr_in (s : KSt) (y y' : KInV) (h1 : y.rdLevel = y'.rdLevel) (h2 : y.rdIdx = y'.rdIdx)
+    (h3 : y.rdByte = y'.rdByte) : kl_rdAddr s y = kl_rdAddr s y' := by
+  cases y; cases y'; simp only at h1 h2 h3; subst h1 h2 h3; rfl
+
+/-- IDLE HOLD ON A RUN: from an idle cycle `t` of a run whose port gives no `done` outside requests, as long as no
+    command is presented the state holds up to `nrm` (registers, adapter, all five memories, in particular the kept
+    banks `Mk0`..`Mk2`; `k_idle_hold`). No write is pending at an idle cycle (`idle_ctl`), so each idle step commits no
+    write: the kept banks at `t + m + 1` are those at `t` whenever the inputs of `t`..`t + m` carry no command. -/
+theorem k_idle_run (x : Nat → KInV) (hq : ∀ t, kReq (R x t) = false → (x t).dn = false) (t : Nat)
+    (h0 : kr_stR (R x t) = 0#6) :
+    ∀ m, (∀ j, j < m → kNoCmd (x (t + j))) → nrm (R x (t + m)) = nrm (R x t) := by
+  intro m
+  induction m with
+  | zero => intro _; rfl
+  | succ m ih =>
+    intro h
+    have e := ih (fun j hj => h j (by omega))
+    obtain ⟨hs, hl⟩ := h m (by omega)
+    have hst : kr_stR (R x (t + m)) = 0#6 := by
+      have := congrArg kr_stR e; rw [← h0]; exact this
+    obtain ⟨hla, hop, hrq, hsw, hsw2⟩ := idle_ctl x hq _ hst
+    have s1 : R x (t + (m + 1)) = kP (R x (t + m)) (x (t + m)) := rfl
+    rw [s1, k_idle_hold _ _ hst hla hop hsw hsw2 (run_invK x hq _).kwb hrq hs hl (hq _ hrq), e]
+
+/-- The body of `top_keygen_idle` for any keygen run `i` satisfying the run contract. -/
+theorem k_idle_core (i : KIn dom) (F : BitVec 8 → BitVec 16 → List (BitVec 8 × Bool) → List (BitVec 8))
+    (hok2 : KRunOK (kInAt i) F) :
+    ∀ (i1 : KIn dom) (S' : Svc dom), S'.OK → SvcOrdered S' → KDedWired (kInAt i1) S' → S'.F = F →
+      (∀ T1 T2, kcmds (kInAt i1) T1 <+: kcmds (kInAt i) T2 ∨ kcmds (kInAt i) T2 <+: kcmds (kInAt i1) T1) →
+      ∀ d1 d2, (kInAt i1 d1).dn = true → (kInAt i d2).dn = true → kndone (kInAt i1) d1 = kndone (kInAt i) d2 →
+      ∀ k, (∀ j, j < k → kr_stR (kState i1 (d1 + 1 + j)) ≠ 0#6 ∧ kLaunchH (kState i1 (d1 + 1 + j)) = false) →
+        kr_stR (kState i1 (d1 + 1 + k)) = 0#6 →
+      ∀ m, (∀ j, j < m → kNoCmd (kInAt i1 (d1 + 1 + k + j)) ∧ kNoCmd (kInAt i (d2 + 1 + k + j))) →
+        nrm (kState i1 (d1 + 1 + k + m)) = nrm (kState i (d2 + 1 + k + m)) ∧
+        kr_stR (kState i1 (d1 + 1 + k + m)) = 0#6 ∧
+        (kState i1 (d1 + 1 + k + m)).Mk0 = (kState i (d2 + 1 + k + m)).Mk0 ∧
+        (kState i1 (d1 + 1 + k + m)).Mk1 = (kState i (d2 + 1 + k + m)).Mk1 ∧
+        (kState i1 (d1 + 1 + k + m)).Mk2 = (kState i (d2 + 1 + k + m)).Mk2 := by
+  have H := k_result_core i F hok2
+  intro i1 S' hS' hO' hW hF hext d1 d2 hd1 hd2 hn k hk h0 m hm
+  have hok1 : KRunOK (kInAt i1) F := hF ▸ k_ded_runOK (kInAt i1) S' hS' hO' hW
+  have hq1 : ∀ t, kReq (R (kInAt i1) t) = false → (kInAt i1 t).dn = false := fun t h => (hok1.quiet t h).2
+  have hq2 : ∀ t, kReq (R (kInAt i) t) = false → (kInAt i t).dn = false := fun t h => (hok2.quiet t h).2
+  have e0 := (H i1 S' hS' hO' hW hF hext d1 d2 hd1 hd2 hn k hk).1.1
+  have h0' : kr_stR (kState i (d2 + 1 + k)) = 0#6 := by
+    have := congrArg kr_stR e0; rw [← h0]; exact this.symm
+  have e1 := k_idle_run (kInAt i1) hq1 (d1 + 1 + k) (by rw [k_R]; exact h0) m (fun j hj => (hm j hj).1)
+  have e2 := k_idle_run (kInAt i) hq2 (d2 + 1 + k) (by rw [k_R]; exact h0') m (fun j hj => (hm j hj).2)
+  rw [k_R, k_R] at e1 e2
+  have e : nrm (kState i1 (d1 + 1 + k + m)) = nrm (kState i (d2 + 1 + k + m)) := by rw [e1, e2, e0]
+  refine ⟨e, ?_, ?_, ?_, ?_⟩
+  · have := congrArg kr_stR e1; rw [← h0]; exact this
+  · have := congrArg KSt.Mk0 e; exact this
+  · have := congrArg KSt.Mk1 e; exact this
+  · have := congrArg KSt.Mk2 e; exact this
+
+/-- KEYGEN IDLE AFTER ITS RESULT: in the setting of `top_keygen_result`, from the first idle cycle `d1 + 1 + k` /
+    `d2 + 1 + k`, as long as neither side is given a command (`start`, `loadEn` low; the port gives no `done` there by
+    the run contract), the two keygen states stay equal up to `nrm` and idle; in particular the kept banks `Mk0`..`Mk2`
+    agree. No write is pending at an idle cycle, so nothing is committed after the first idle cycle: with no command
+    at `d + 1 + k + m` the banks agree at `d + 1 + k + m + 1` too (take `m + 1`). -/
+theorem top_keygen_idle (x : SpArbiterTop.TIn dom) (busy : Nat → Bool)
+    (F : BitVec 8 → BitVec 16 → List (BitVec 8 × Bool) → List (BitVec 8))
+    (hS : (SpArbiterTopArb.tArb (SpArbiterTop.tInt x) busy F).S.OK)
+    (hO : SvcOrdered (SpArbiterTopArb.tArb (SpArbiterTop.tInt x) busy F).S) :
+    ∃ i : KIn dom, (SpArbiterTop.tInt x).kg = kU i ∧
+    ∀ (i1 : KIn dom) (S' : Svc dom), S'.OK → SvcOrdered S' → KDedWired (kInAt i1) S' → S'.F = F →
+      (∀ T1 T2, kcmds (kInAt i1) T1 <+: kcmds (kInAt i) T2 ∨ kcmds (kInAt i) T2 <+: kcmds (kInAt i1) T1) →
+      ∀ d1 d2, (kInAt i1 d1).dn = true → (kInAt i d2).dn = true → kndone (kInAt i1) d1 = kndone (kInAt i) d2 →
+      ∀ k, (∀ j, j < k → kr_stR (kState i1 (d1 + 1 + j)) ≠ 0#6 ∧ kLaunchH (kState i1 (d1 + 1 + j)) = false) →
+        kr_stR (kState i1 (d1 + 1 + k)) = 0#6 →
+      ∀ m, (∀ j, j < m → kNoCmd (kInAt i1 (d1 + 1 + k + j)) ∧ kNoCmd (kInAt i (d2 + 1 + k + j))) →
+        nrm (kState i1 (d1 + 1 + k + m)) = nrm (kState i (d2 + 1 + k + m)) ∧
+        kr_stR (kState i1 (d1 + 1 + k + m)) = 0#6 ∧
+        (kState i1 (d1 + 1 + k + m)).Mk0 = (kState i (d2 + 1 + k + m)).Mk0 ∧
+        (kState i1 (d1 + 1 + k + m)).Mk1 = (kState i (d2 + 1 + k + m)).Mk1 ∧
+        (kState i1 (d1 + 1 + k + m)).Mk2 = (kState i (d2 + 1 + k + m)).Mk2 := by
+  obtain ⟨i, hkg, hok2⟩ := top_keygen_runOK x busy F hS hO
+  exact ⟨i, hkg, k_idle_core i F hok2⟩
+
+/-- `rdData` WHILE KEYGEN IS IDLE AFTER ITS RESULT: in the setting of `top_keygen_idle`, a read presented at
+    `d1 + 1 + k + m` / `d2 + 1 + k + m` (with no command on either side from the first idle cycle up to and including
+    the read cycle) with the same read inputs `rdLevel`, `rdIdx`, `rdByte` on both sides gives the same `rdData` two
+    cycles later (`k_rd_port`: the kept banks one cycle after the read, which agree because the read cycle carries no
+    command, at the address the read inputs name with the shared `bR`). `m = 0` is a read at the first idle cycle. -/
+theorem top_keygen_idle_rddata (x : SpArbiterTop.TIn dom) (busy : Nat → Bool)
+    (F : BitVec 8 → BitVec 16 → List (BitVec 8 × Bool) → List (BitVec 8))
+    (hS : (SpArbiterTopArb.tArb (SpArbiterTop.tInt x) busy F).S.OK)
+    (hO : SvcOrdered (SpArbiterTopArb.tArb (SpArbiterTop.tInt x) busy F).S) :
+    ∃ i : KIn dom, (SpArbiterTop.tInt x).kg = kU i ∧
+    ∀ (i1 : KIn dom) (S' : Svc dom), S'.OK → SvcOrdered S' → KDedWired (kInAt i1) S' → S'.F = F →
+      (∀ T1 T2, kcmds (kInAt i1) T1 <+: kcmds (kInAt i) T2 ∨ kcmds (kInAt i) T2 <+: kcmds (kInAt i1) T1) →
+      ∀ d1 d2, (kInAt i1 d1).dn = true → (kInAt i d2).dn = true → kndone (kInAt i1) d1 = kndone (kInAt i) d2 →
+      ∀ k, (∀ j, j < k → kr_stR (kState i1 (d1 + 1 + j)) ≠ 0#6 ∧ kLaunchH (kState i1 (d1 + 1 + j)) = false) →
+        kr_stR (kState i1 (d1 + 1 + k)) = 0#6 →
+      ∀ m, (∀ j, j < m + 1 → kNoCmd (kInAt i1 (d1 + 1 + k + j)) ∧ kNoCmd (kInAt i (d2 + 1 + k + j))) →
+        (kInAt i1 (d1 + 1 + k + m)).rdLevel = (kInAt i (d2 + 1 + k + m)).rdLevel →
+        (kInAt i1 (d1 + 1 + k + m)).rdIdx = (kInAt i (d2 + 1 + k + m)).rdIdx →
+        (kInAt i1 (d1 + 1 + k + m)).rdByte = (kInAt i (d2 + 1 + k + m)).rdByte →
+        (kU i1).rdData.val (d1 + 1 + k + m + 2) = (kU i).rdData.val (d2 + 1 + k + m + 2) := by
+  obtain ⟨i, hkg, hok2⟩ := top_keygen_runOK x busy F hS hO
+  have H := k_idle_core i F hok2
+  refine ⟨i, hkg, fun i1 S' hS' hO' hW hF hext d1 d2 hd1 hd2 hn k hk h0 m hm hL hI hB => ?_⟩
+  have hok1 : KRunOK (kInAt i1) F := hF ▸ k_ded_runOK (kInAt i1) S' hS' hO' hW
+  have hq1 : ∀ t, kReq (R (kInAt i1) t) = false → (kInAt i1 t).dn = false := fun t h => (hok1.quiet t h).2
+  have hq2 : ∀ t, kReq (R (kInAt i) t) = false → (kInAt i t).dn = false := fun t h => (hok2.quiet t h).2
+  have h0m := H i1 S' hS' hO' hW hF hext d1 d2 hd1 hd2 hn k hk h0 m (fun j hj => hm j (by omega))
+  have h1m := H i1 S' hS' hO' hW hF hext d1 d2 hd1 hd2 hn k hk h0 (m + 1) hm
+  have ha : d1 + 1 + k + (m + 1) = d1 + 1 + k + m + 1 := by omega
+  have hb : d2 + 1 + k + (m + 1) = d2 + 1 + k + m + 1 := by omega
+  rw [ha, hb] at h1m
+  obtain ⟨e, hst1, -, -, -⟩ := h0m
+  obtain ⟨-, -, m0, m1, m2⟩ := h1m
+  have hst2 : kr_stR (kState i (d2 + 1 + k + m)) = 0#6 := by
+    have := congrArg kr_stR e; rw [← hst1]; exact this.symm
+  simp only [← k_R] at e hst1 hst2 m0 m1 m2
+  obtain ⟨hla1, hop1, -⟩ := idle_ctl _ hq1 _ hst1
+  obtain ⟨hla2, hop2, -⟩ := idle_ctl _ hq2 _ hst2
+  -- the same read address: the same read inputs and the same `bR`
+  have hA : kl_rdAddr (R (kInAt i1) (d1 + 1 + k + m)) (kInAt i1 (d1 + 1 + k + m)) =
+      kl_rdAddr (R (kInAt i) (d2 + 1 + k + m)) (kInAt i (d2 + 1 + k + m)) := by
+    rw [← rdAddr_nrm (R (kInAt i1) _), e, rdAddr_nrm]; exact rdAddr_in _ _ _ hL hI hB
+  rw [(k_outs i1 _).2, (k_outs i _).2]
+  simp only [← k_R]
+  rw [k_rd_port _ _ hst1 hla1 hop1, k_rd_port _ _ hst2 hla2 hop2, hA]
+  simp only [keptRdAt, m0, m1, m2]
+
 end Sparkle.IP.PQC.Proof.KeygenResult
 
 #print axioms Sparkle.IP.PQC.Proof.KeygenSplit.k_after
@@ -312,3 +484,6 @@ end Sparkle.IP.PQC.Proof.KeygenResult
 #print axioms Sparkle.IP.PQC.Proof.KeygenSplit.k_rd_port
 #print axioms Sparkle.IP.PQC.Proof.KeygenResult.k_outs
 #print axioms Sparkle.IP.PQC.Proof.KeygenResult.top_keygen_result
+#print axioms Sparkle.IP.PQC.Proof.KeygenResult.k_idle_run
+#print axioms Sparkle.IP.PQC.Proof.KeygenResult.top_keygen_idle
+#print axioms Sparkle.IP.PQC.Proof.KeygenResult.top_keygen_idle_rddata
