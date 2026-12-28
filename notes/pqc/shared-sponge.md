@@ -765,6 +765,64 @@ Quot.sound]`, `Stutter.stutter_acc`: `[propext, Quot.sound]`; `d_hold`, `d_pred`
 `d_body_causal`, `d_step`, `d_mem`, `d_sp`, `d_run_eq`, `d_ports_state`, `digest_stutter`: `[propext, Classical.choice,
 Quot.sound]`. No `sorryAx`, no new axiom (`Classical.choice` enters through the generated circuit definitions and `by_cases`,
 as in 13.2 / 14.3).
+Section 15.5: `svc_clientOK`: no axioms; `arb_clientOK`, `d_wait_step`, `d_end_step`, `d_acc_det`, `d_out_det`,
+`d_outdone_det`, `d_request`, `canon_wf`, `d_request2`, `two_envs`, `dPort_circuit`, `top_digest_two_envs`: `[propext,
+Classical.choice, Quot.sound]`.
+
+### 15.5 H1 replaced: the digest against a dedicated sponge and against its arbiter slice, under one contract
+
+Files: `IP/PQC/Proof/ClientContract.lean`, `IP/PQC/Proof/DigestEvents.lean`, `IP/PQC/Proof/DigestRequest.lean`,
+`IP/PQC/Proof/ArbClientOK.lean`, `IP/PQC/Proof/DigestCompose.lean`.
+
+Why `Svc.OK` alone is too weak (and what is added). `Svc.OK` fixes the LIST of bytes a request returns (`F ds len ins`) but not
+when they come relative to the input, nor whether `done` comes with a byte. A unit that reacts to each output byte as it arrives
+can then end in different states for the same `F` under two timings. The digest does: while it absorbs it rotates R by one byte
+per accepted R byte (`accept && src = 4`), and every output byte is shifted into R or d (`capO`); an output byte arriving during
+absorption would interleave the shift with the rotation. If `done` comes on a cycle without a byte, the digest leaves its waiting
+state (`opRunR` cleared) and ignores later bytes. FORS keeps `inValid` high after its last byte (section 4), so a contract that
+accepts more bytes after the last one would change its input. The added clauses, ONE named structure used for both sponges:
+
+- `SvcOrdered S` (ClientContract.lean): within a request (accepted `start` while idle, up to the first `done`) (1) `ordered`: an
+  output byte comes only after the pair flagged last was accepted; (2) `doneByte`: `done` comes with an output byte; (3)
+  `afterLast`: nothing is accepted after the pair flagged last. (The narrow sponge squeezes only after absorbing, gives `done`
+  with the last squeezed byte (section 2) and drops `inReady` after the last byte; that it satisfies `SvcOrdered` is NOT proved,
+  like `Svc.OK` itself.)
+- `ClientOK P F ds len w d`: the same clauses plus `Svc.func`, stated on one client's port over one request window `w .. d`.
+
+Proved (kernel-checked):
+
+- `svc_clientOK`: a dedicated sponge with `Svc.OK` and `SvcOrdered`, wired straight to a client, presents `ClientOK` for every
+  request (window `t0 .. d`).
+- `arb_clientOK` (any client of the arbiter, any `n`): if the SHARED sponge satisfies `Svc.OK` and `SvcOrdered`, client `k = sel g`
+  sees `ClientOK` over `g+1 .. d` (with the `ds`/`len` it held at the grant). `ordered` comes through the one-byte buffer
+  (`buffer_inv`: the sponge's accepted list is a prefix of the client's), `afterLast` from `aEndR`, `doneByte` from the gating, `func`
+  from `transparency`. So the contract is the same on both sides.
+- `d_wait_step`, `d_end_step`, `d_acc_det`, `d_out_det`, `d_outdone_det` (DigestEvents.lean): while the digest waits, the next state
+  depends on the cycle's inputs only through the port event (accepted byte / output byte / output byte with `done` / nothing; the
+  other inputs `start`, `loadEn`, `loadData`, `bIn`, `attemptCap`, and `outByte` without `outValid`, are ignored), waiting is kept
+  until `done`, and `endR` is set exactly by accepting the byte flagged last.
+- `d_request` (DigestRequest.lean): in any run from reset, a `ClientOK` window starting in a waiting state accepts
+  `canonIns s a` (the pairs offered along the canonical accept steps from the start state `s`; `a` is determined by `s`),
+  receives `l ++ [b]`, and ends in `dPhi (outIter l (absIter s a)) (outDoneX b)`. `canon_wf`: that input is well formed.
+- `d_request2`: two runs with `ClientOK` windows (same `F`, `ds`, `len`) that start in the same waiting state (`endR` clear)
+  accept the same pairs, receive the same bytes (`F ds len ins`), and are in the same state after `done`.
+- `two_envs` (DigestCompose.lean): `d_request2` with one run wired to a dedicated sponge and the other to an arbiter slice.
+- `top_digest_two_envs`: for the digest instance INSIDE the generated top (client 1; the arbiter's `Spec` from `top_spec'`, no `hc`)
+  against any digest instance wired to a dedicated sponge.
+
+This replaces H1 of `digest_stutter` (identical events at corresponding cycles) by the common contract. Hypotheses of
+`top_digest_two_envs` (all explicit): `Svc.OK` and `SvcOrdered` for the top's shared sponge and for the dedicated sponge, the same
+`F`; the request premises (grant at `g` with an empty buffer, first `done` at `d`); the dedicated wiring (the sponge's inputs are
+the digest's request side, the digest's port inputs are the sponge's outputs); the two sponges are given the same `ds`/`len`
+(both are the digest's latched `spDs`/`spLen`; deriving this from the state equality is not done); the digest is waiting with
+`endR` clear at the start of both windows (true at the start of every request: not proved here); and the two digests are in the
+same state at the start of their windows.
+
+"The same external inputs", for the digest: inside a request window NO non-port input matters (the event lemmas quantify over
+them), so nothing has to be held by the top sequencer during waits. Between requests the digest does not talk to the port (it is
+not waiting; `ClientOK` covers only windows); there its state evolves from `start`, `loadEn`, `loadData`, `bIn`, `attemptCap`
+alone. The state equality at the start of the next window therefore follows if those inputs are the same between requests;
+chaining requests into a whole-run statement (and showing that the top's sequencer presents the same inputs) is NOT done.
 
 ### 15.4 Not done
 
@@ -774,6 +832,14 @@ as in 13.2 / 14.3).
   latch invariant of each memory read latch, then instantiate `Stutter.stutter`. Estimate: FORS and keygen about half a day each
   (34 and 33 registers, several memories); the layer more (its four ports are driven by three sub-units, each with its own
   `spClient`, memories and wait states, plus the layer's own sequencer).
-- H1 for any pair of environments (it needs a model of the narrow sponge's timing, or a contract that fixes the event order).
+- For the digest: chaining `d_request2` across requests into a whole-run statement; deriving the start-of-window facts (waiting,
+  `endR` clear, same `ds`/`len`); `SvcOrdered` (and `Svc.OK`) for the narrow sponge.
+- B and the two-environment request theorem for keygen, FORS and the layer: per unit, the generated register function (extend
+  `gen_unit_step.py` to the memory data widths of those files and, for the layer, to its sub-unit calls), the event lemmas
+  (`*_acc_det`, `*_out_det`, `*_outdone_det`, `*_wait_step`, `*_end_step`, the hold lemma) with that unit's waiting predicate and
+  the read-latch invariant of each memory, then the `d_request` argument (FORS needs `afterLast`). Estimate: FORS and keygen about
+  one day each (34 / 33 registers, 4 / 5 memories, no sub-units besides `spClient`); the layer two to three days (three WOTS
+  sub-units, each a client with its own adapter and memories, plus the layer's own port and sequencer). `arb_clientOK` and
+  `svc_clientOK` are generic and are reused as they are.
 - Liveness; Keccak/SHAKE (`F`); the signature; the Verilog.
 
