@@ -5,14 +5,15 @@
   `J dom R α a b` : the signals `a` and `b` agree at every cycle `t` with `R t`. A context `R` is a monotone
   (downward closed) predicate on cycles; "the inputs agree up to t" is such a context, and "the output agrees at t"
   is then `J`. The rules:
-  * `J_refl`, `J_imp` (a stronger context), and the generic POINTWISE rule (built by the walker below): a signal
-    `⟨fun t => body⟩` whose body reads other signals only at the same cycle `t` agrees where they agree;
+  * `J_refl`, `J_imp` (a stronger context), and `J_ap` (pointwise application): the walker writes a signal
+    `⟨fun t => body⟩` whose body reads other signals only at the same cycle `t` as `ap (.. (ap (pure G) X1) ..) Xn`
+    (the generic POINTWISE rule), so it agrees where `X1 .. Xn` agree;
   * `J_reg` : `Signal.register i a` agrees at `t` if `a` agrees at `t - 1` (context shift `Sh`);
   * `J_loop`: `Signal.loop N` agrees where the inputs agree, if the body `N` is causal in the inputs and strictly
     causal in its own state (context `RL R l1 l2`: the inputs agree and the states agree strictly before);
   * `J_memory`, `J_memoryComboRead`, `J_memoryWithInit`: the memory primitives (the contents at `t` depend on the
     write port strictly before `t`).
-  No axiom, no `sorry`. The walker (`Walk`, section 2) is a meta program that BUILDS the proof term from these
+  No axiom, no `sorry`. The walker (IP/PQC/Proof/CausalWalk.lean) is a meta program that BUILDS the proof term from these
   lemmas by reading the elaborated definitions (`circuit do` = `runCircuitH`, a `Signal.loop` of registers); every
   term it builds is checked by the kernel when the declaration is added (nothing is trusted from the walker). One
   lemma is generated per hardware definition (`#causal_lemma`), and reused at each instance.
@@ -142,6 +143,18 @@ theorem J_memoryWithInit (dom : DomainConfig) (aw dw : Nat) (R : Nat → Prop) (
     rw [Signal.memoryWithInit_val_succ, Signal.memoryWithInit_val_succ, hr n (hR _ _ (by omega) hn)]
     rw [memState_congr _ wa1 wa2 wd1 wd2 we1 we2 n (fun i hi =>
       ⟨ha i (hR _ _ (by omega) hn), hd i (hR _ _ (by omega) hn), he i (hR _ _ (by omega) hn)⟩)]
+
+
+/-- Pointwise application: the building block of the generic pointwise rule (a signal `⟨fun t => G (X1.val t) ..⟩` is
+    `ap (.. (ap (pure G) X1) ..) Xn`). -/
+theorem J_ap (dom : DomainConfig) (R : Nat → Prop) (α β : Type) (f1 f2 : Signal dom (α → β)) (a1 a2 : Signal dom α)
+    (hf : J dom R (α → β) f1 f2) (ha : J dom R α a1 a2) : J dom R β (Signal.ap f1 a1) (Signal.ap f2 a2) := by
+  intro t hr
+  show f1.val t (a1.val t) = f2.val t (a2.val t)
+  rw [hf t hr, ha t hr]
+
+/-- The cycle counter (for pointwise bodies that read the cycle number itself). -/
+def tsig (dom : DomainConfig) : Signal dom Nat := ⟨fun t => t⟩
 
 /-- A loop body that agrees whenever its two arguments agree strictly before (with the trivial outer context) is
     strictly causal in the sense of `Sparkle.Verification.LoopProps.StrictlyCausal`. -/

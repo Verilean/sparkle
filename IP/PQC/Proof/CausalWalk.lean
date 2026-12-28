@@ -12,6 +12,13 @@
     Hardware definitions met on the way get their own lemma first (each is walked once and reused).
   * `causal_body` (tactic) closes `∀ s1 s2, J dom (RL dom (fun _ => True) σ s1 s2) σ (N s1) (N s2)` for a loop
     body `N` (the next-state function of a `circuit do`): every feedback path of `N` passes through a register.
+  Rules: `Signal.register` (`J_reg`), `Signal.loop` (`J_loop`), the three memory primitives, projections of hardware
+  definitions (their lemma) and of constructors, and the generic pointwise rule: after unfolding operators and
+  instances to `⟨fun t => body⟩`, the maximal reads `X.val t` of varying signals are abstracted and the signal is
+  rebuilt as `ap (.. (ap (pure G) X1) ..) Xn` (`J_ap`); a read at another cycle is an error. Each subterm is walked
+  once, in the outermost context its atoms allow (results are moved inward by `J_imp`), and the proof terms are built
+  without binders around shared subproofs (`lamAbs`), so they stay DAG-sized (the digest's lemma: about 60 thousand
+  objects).
 -/
 import Lean
 import IP.PQC.Proof.Causal
@@ -113,6 +120,17 @@ partial def homeOf (e : Expr) : WM (Option Nat) := do
   return b
 
 def isVarying (e : Expr) : WM Bool := do return (← homeOf e).isSome
+
+/-- `fun bs => e` built with `Expr.abstract` (which keeps the sharing of `e`; `mkLambdaFVars` does not, and the proof
+    terms here are DAGs with heavy sharing). -/
+def lamAbs (bs : Array Expr) (e : Expr) (pi := false) : MetaM Expr := do
+  let mut r := e.abstract bs
+  for k in [0:bs.size] do
+    let i := bs.size - 1 - k
+    let d ← bs[i]!.fvarId!.getDecl
+    let ty := d.type.abstractRange i bs
+    r := if pi then .forallE d.userName ty r .default else .lam d.userName ty r .default
+  return r
 
 /-- Does `e` contain the free variable `x`? (shared subterms visited once) -/
 def containsFV (e : Expr) (x : Expr) : Bool :=
@@ -384,9 +402,9 @@ partial def ruleLoop (fn : Expr) (args : Array Expr) : WM Res := do
     let at1 : Atom := { rhs := l2, proof := mkAppN (mkConst ``J_atomRL) #[dom, c.R, σ, l1, l2], home := shc, dom := dom, ty := σ }
     modify fun s => { s with atoms := s.atoms.insert l1.fvarId! at1 }
     let rb ← withCtx rl (walk (N.beta #[l1]))
-    let N1 ← mkLambdaFVars #[l1] rb.lhs
-    let N2 ← mkLambdaFVars #[l2] rb.rhs
-    let h ← mkLambdaFVars #[l1, l2] rb.proof
+    let N1 ← lamAbs #[l1] rb.lhs
+    let N2 ← lamAbs #[l2] rb.rhs
+    let h ← lamAbs #[l1, l2] rb.proof
     return ⟨mkAppN fn #[dom, σ, inst, N1], mkAppN fn #[dom, σ, inst, N2],
       mkAppN (mkConst ``J_loop) #[dom, σ, inst, c.R, c.mono, N1, N2, h]⟩
 
@@ -448,37 +466,37 @@ partial def rulePoint (fn : Expr) (args : Array Expr) : WM Res := do
     -- walk each read signal
     let mut rs : Array Res := #[]
     for (X, _, _) in occs do rs := rs.push (← walk X)
-    -- build the two lambdas and the proof with de Bruijn indices (no traversal of the big walked subterms)
-    let n := occs.size
+    -- `⟨fun t => body'[X1.val t, ..]⟩` = `ap (.. (ap (pure G) X1) ..) Xn` with `G := fun [t] v1 .. vn => body'`; the
+    -- child proofs are arguments of `J_ap` (no binder around them: the proof DAG keeps its sharing under `abstract`)
+    let useT := containsFV body' tv
     let ids := occs.map (fun o => mkFVar o.2.2)
-    let sval (X t : Expr) (i : Nat) := mkAppN (mkConst ``Sparkle.Core.Signal.Signal.val [Level.zero]) #[dom, occs[i]!.2.1, X, t]
-    let Bt := body'.abstract (#[tv] ++ ids)
-    let lhsLam := Expr.lam `t (mkConst ``Nat) (Bt.instantiateRev ((List.range n).toArray.map fun i => sval rs[i]!.lhs (.bvar 0) i)) .default
-    let rhsLam := Expr.lam `t (mkConst ``Nat) (Bt.instantiateRev ((List.range n).toArray.map fun i => sval rs[i]!.rhs (.bvar 0) i)) .default
-    -- G := fun v0 .. v(n-1) => body', under the binders (t : Nat) (hR : R t)
-    let dummy := mkFVar (← mkFreshFVarId)
-    let mut Gl := body'.abstract (#[tv, dummy] ++ ids)
-    for i in [0:n] do
-      let k := n - 1 - i
-      Gl := .lam `v occs[k]!.2.1 Gl .default
-    -- the function types Ts[k] = β_k → … → α
+    let tsigE := mkApp (mkConst ``tsig) dom
+    let args : Array (Expr × Res) := (if useT then #[(mkConst ``Nat, ⟨tsigE, tsigE, mkAppN (mkConst ``J_refl) #[dom, c.R, mkConst ``Nat, tsigE]⟩)] else #[]) ++
+      (List.range occs.size).toArray.map (fun i => (occs[i]!.2.1, rs[i]!))
+    let xs := (if useT then #[tv] else #[]) ++ ids
+    let n := args.size
+    let mut G := body'.abstract xs
+    for k in [0:n] do
+      let i := n - 1 - k
+      G := .lam `v args[i]!.1 G .default
+    -- Ts[k] = β_k → … → α (the type of the partial application after k arguments)
     let mut Ts : Array Expr := #[α]
-    for i in [0:n] do
-      let k := n - 1 - i
-      Ts := Ts.push (.forallE `_ occs[k]!.2.1 Ts.back! .default)
+    for k in [0:n] do
+      let i := n - 1 - k
+      Ts := Ts.push (.forallE `_ args[i]!.1 Ts.back! .default)
     Ts := Ts.reverse
-    let mut p := mkApp2 (mkConst ``Eq.refl [(Level.succ Level.zero)]) Ts[0]! Gl
-    let mut fl := Gl
-    let mut fr := Gl
+    let pureG := mkAppN (mkConst ``Sparkle.Core.Signal.Signal.pure [Level.zero]) #[dom, Ts[0]!, G]
+    let mut l := pureG
+    let mut r := pureG
+    let mut p := mkAppN (mkConst ``J_refl) #[dom, c.R, Ts[0]!, pureG]
     for i in [0:n] do
-      let a := sval rs[i]!.lhs (.bvar 1) i
-      let b := sval rs[i]!.rhs (.bvar 1) i
-      let hi := mkApp2 rs[i]!.proof (.bvar 1) (.bvar 0)
-      p := mkAppN (mkConst ``congr [(Level.succ Level.zero), (Level.succ Level.zero)]) #[occs[i]!.2.1, Ts[i+1]!, fl, fr, a, b, p, hi]
-      fl := mkApp fl a
-      fr := mkApp fr b
-    let pf := Expr.lam `t (mkConst ``Nat) (.lam `hR (mkApp c.R (.bvar 0)) p .default) .default
-    return ⟨mkAppN fn #[dom, α, lhsLam], mkAppN fn #[dom, α, rhsLam], pf⟩
+      let (β, ra) := args[i]!
+      let l' := mkAppN (mkConst ``Sparkle.Core.Signal.Signal.ap [Level.zero]) #[dom, β, Ts[i+1]!, l, ra.lhs]
+      let r' := mkAppN (mkConst ``Sparkle.Core.Signal.Signal.ap [Level.zero]) #[dom, β, Ts[i+1]!, r, ra.rhs]
+      p := mkAppN (mkConst ``J_ap) #[dom, c.R, β, Ts[i+1]!, l, r, ra.lhs, ra.rhs, p, ra.proof]
+      l := l'
+      r := r'
+    return ⟨l, r, p⟩
 
 /-- Generate (once) the lemma of hardware definition `c`. -/
 partial def ensureLemma (c : Name) : MetaM Unit := do
@@ -534,7 +552,7 @@ partial def ensureLemma (c : Name) : MetaM Unit := do
         dbg s!"causal {c}: walk done {(← IO.monoMsNow) - t0} ms"
         let nonsig := (List.range xs.size).toArray.filterMap fun i => if kinds[i]!.isNone then some xs[i]! else none
         let bs := nonsig ++ #[R, hR] ++ binders
-        return (← mkForallFVars bs concl, ← mkLambdaFVars bs proof)
+        return (← lamAbs bs concl (pi := true), ← lamAbs bs proof)
     mk 0 #[] #[] #[]
   addDecl (.thmDecl { name := lemmaName c, levelParams := ci.levelParams, type, value })
   dbg s!"causal {c}: added {(← IO.monoMsNow) - t0} ms"
@@ -551,26 +569,30 @@ elab "#causal_lemma " id:ident : command => Command.liftTermElabM do
 /-- Close `∀ s1 s2, J dom (RL dom (fun _ => True) σ s1 s2) σ (N s1) (N s2)`: the loop body `N` is strictly causal.
     The proof term is built by the walker and checked by the kernel when the declaration is added. -/
 elab "causal_body" : tactic => Lean.Elab.Tactic.liftMetaTactic fun g => do
-  let (fvs, g) ← g.introN 2
-  g.withContext do
-    let ty ← g.getType
-    unless ty.isAppOfArity ``J 5 do throwError "causal_body: the goal is not `J ..`"
-    let RLe := ty.getArg! 1
-    unless RLe.isAppOfArity ``RL 5 do throwError "causal_body: the context is not `RL ..`"
-    let dom := RLe.getArg! 0; let R0 := RLe.getArg! 1; let σ := RLe.getArg! 2
-    let s1 := mkFVar fvs[0]!; let s2 := mkFVar fvs[1]!
-    let A := ty.getArg! 3
-    let st0 : St := { ctxs := #[{ R := R0, mono := mkConst ``mono_true, parent := none, impParent := mkConst ``True }] }
-    let r ← (show WM Res from do
-      let rl ← pushCtx { R := RLe, mono := mkAppN (mkConst ``mono_RL) #[dom, R0, σ, s1, s2, mkConst ``mono_true],
-                         parent := some 0, impParent := mkAppN (mkConst ``imp_RL) #[dom, R0, σ, s1, s2] }
-      let shc ← shOf rl
-      let at1 : Atom := { rhs := s2, proof := mkAppN (mkConst ``J_atomRL) #[dom, R0, σ, s1, s2], home := shc, dom := dom, ty := σ }
-      modify fun s => { s with atoms := s.atoms.insert s1.fvarId! at1 }
-      let r ← withCtx rl (walk A)
-      if causal.trace.get (← getOptions) then logInfo m!"causal_body: {(← get).steps} steps"
-      return r).run' st0
-    g.assign r.proof
-    return []
+  let gty ← whnfR (← g.getType)
+  let .forallE n1 t1 b1 _ := gty | throwError "causal_body: expected `∀ s1 s2, J ..`"
+  let v ← withLocalDeclD n1 t1 fun s1 => do
+    let b1 := b1.instantiate1 s1
+    let .forallE n2 t2 b2 _ := b1 | throwError "causal_body: expected `∀ s1 s2, J ..`"
+    withLocalDeclD n2 t2 fun s2 => do
+      let ty ← whnfR (b2.instantiate1 s2)
+      unless ty.isAppOfArity ``J 5 do throwError "causal_body: the goal is not `J ..`"
+      let RLe := ty.getArg! 1
+      unless RLe.isAppOfArity ``RL 5 do throwError "causal_body: the context is not `RL ..`"
+      let dom := RLe.getArg! 0; let R0 := RLe.getArg! 1; let σ := RLe.getArg! 2
+      let A := ty.getArg! 3
+      let st0 : St := { ctxs := #[{ R := R0, mono := mkConst ``mono_true, parent := none, impParent := mkConst ``True }] }
+      let r ← (show WM Res from do
+        let rl ← pushCtx { R := RLe, mono := mkAppN (mkConst ``mono_RL) #[dom, R0, σ, s1, s2, mkConst ``mono_true],
+                           parent := some 0, impParent := mkAppN (mkConst ``imp_RL) #[dom, R0, σ, s1, s2] }
+        let shc ← shOf rl
+        let at1 : Atom := { rhs := s2, proof := mkAppN (mkConst ``J_atomRL) #[dom, R0, σ, s1, s2], home := shc, dom := dom, ty := σ }
+        modify fun s => { s with atoms := s.atoms.insert s1.fvarId! at1 }
+        let r ← withCtx rl (walk A)
+        dbg s!"causal_body: {(← get).steps} steps"
+        return r).run' st0
+      lamAbs #[s1, s2] r.proof
+  g.assign v
+  return []
 
 end Sparkle.IP.PQC.Proof.CausalWalk
