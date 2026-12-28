@@ -765,6 +765,9 @@ Quot.sound]`, `Stutter.stutter_acc`: `[propext, Quot.sound]`; `d_hold`, `d_pred`
 `d_body_causal`, `d_step`, `d_mem`, `d_sp`, `d_run_eq`, `d_ports_state`, `digest_stutter`: `[propext, Classical.choice,
 Quot.sound]`. No `sorryAx`, no new axiom (`Classical.choice` enters through the generated circuit definitions and `by_cases`,
 as in 13.2 / 14.3).
+Section 15.6: `req_of_own`: `[propext]`; `grant_origin`, `sel_req`, `buf_inv`, `clean_at_grant`, `clientOK_extend`, `own_until`:
+`[propext, Quot.sound]`; `d_insens`, `invD_step`, `d_det`, `d_idle_det`, `d_idle_hold`, `d_launch_step`, `next_req`, `d_chain`,
+`req_opRun`, `ds_const`, `ded_runOK`, `top_digest_runOK`, `top_digest_chain`: `[propext, Classical.choice, Quot.sound]`.
 Section 15.5: `svc_clientOK`: no axioms; `arb_clientOK`, `d_wait_step`, `d_end_step`, `d_acc_det`, `d_out_det`,
 `d_outdone_det`, `d_request`, `canon_wf`, `d_request2`, `two_envs`, `dPort_circuit`, `top_digest_two_envs`: `[propext,
 Classical.choice, Quot.sound]`.
@@ -824,6 +827,64 @@ not waiting; `ClientOK` covers only windows); there its state evolves from `star
 alone. The state equality at the start of the next window therefore follows if those inputs are the same between requests;
 chaining requests into a whole-run statement (and showing that the top's sequencer presents the same inputs) is NOT done.
 
+### 15.6 The digest's whole run: chaining requests (reviewer round 4)
+
+Files: `IP/PQC/Proof/DigestPhases.lean`, `IP/PQC/Proof/DigestChain.lean`, `IP/PQC/Proof/ArbInv.lean`,
+`IP/PQC/Proof/DigestEnv.lean`, `IP/PQC/Proof/TopDigestChain.lean`. This supersedes `top_digest_two_envs` (15.5), which assumed
+the start-of-window facts; those are now derived.
+
+Main theorem, `top_digest_chain` (TopDigestChain.lean): for the digest instance `i` of the generated top (client 1) and ANY
+dedicated configuration (`x1`, `S'`): if
+- the top's shared sponge satisfies `Svc.OK` and `SvcOrdered`, and `S'` does too, with the same `F`;
+- the dedicated configuration is wired as `DedWired x1 S'` (below);
+- the two digests are presented the same command sequence while idle (`cmds x1` and `cmds (inAt i)` prefix-compatible);
+then for every `n`, at the `n`-th `done` of each (`d1`, `d2` with `ndone x1 d1 = ndone (inAt i) d2`, both `done`s): the
+dedicated digest's state after `d1` is the top digest's state after `d2` (`R x1 (d1 + 1) = dState i (d2 + 1)`), and up to there
+the two made the same requests (`reqs`: the `ds`/`len` latched at each launch), had the same pairs accepted (`ins`) and
+received the same bytes (`outs`). Per-request equality follows by subtracting the lists up to the `(n-1)`-th `done`; the
+digest's own results (`found`, `rHi`..`leaf2`, `index`, `bit*`) are functions of its state. Both digests start from reset.
+
+There is no assumption on states, on `ds`/`len`, on waiting or on `endR` at window starts any more, and no event
+correspondence: all of that is derived. Hypotheses left: the two contracts (`Svc.OK` + `SvcOrdered`, same `F`), the dedicated
+wiring (the definition of the dedicated configuration), and the command sequence (the external inputs).
+
+Pieces:
+- `RunOK x F` (DigestChain.lean), the run contract of the digest's port (one structure, used for both sides): (quiet) while no
+  request runs (`opRunR` low) the port gives no `outValid` and no `done`; (win) every request window — from the cycle after the
+  launch `L` to the first `done` `d` — is a `ClientOK` window with the `ds`/`len` latched at `L + 1`.
+- `d_chain` (DigestChain.lean): two runs with `RunOK` (same `F`) and the same command sequence agree after every `n`-th `done`.
+  The proof walks both runs boundary by boundary (`next_req`): while idle, a cycle without a command holds the state up to the
+  read latch and the `doneR` pulse (`d_idle_hold`; `dPhi` reads neither, `d_insens`), so idle stretches of any lengths are
+  absorbed and the `k`-th commands are applied to equal states (`d_idle_det`: an idle step reads only the command); busy steps
+  without a running request read no input (`d_det`); at a launch, the windows of the two runs are compared by `d_request2`
+  (any lengths, any timing). `InvD` (DigestPhases.lean) is the control invariant that makes the phases exhaustive.
+- `ded_runOK` (DigestEnv.lean): the dedicated configuration satisfies `RunOK`. `DedWired x S`: the sponge's `start` is the rising
+  edge of the digest's `req`, its `ds`/`len` are the digest's latched `spDs`/`spLen`, its input stream is the digest's
+  `inValid`/`inByte`/`inLast`, and the digest's `inReady`/`outValid`/`outByte`/`done` are the sponge's outputs.
+- `top_digest_runOK` (TopDigestChain.lean): the digest in the top satisfies `RunOK`. The client's request is the digest's
+  `opRunR` (`req_opRun`); a client owns the grant only while it requests (`ArbInv.req_of_own`, from the priority select
+  `ArbInv.sel_req`), hence the port is quiet outside the digest's requests; the `done` of a window was granted at some `g`
+  (`ArbInv.grant_origin`) with `L + 1 ≤ g`, every grant starts with an empty buffer (`ArbInv.clean_at_grant`, from
+  `ArbInv.buf_inv`, which needs no assumption on any client's input list), `arb_clientOK` gives `ClientOK` over `g + 1 .. d`, and
+  `clientOK_extend` extends it to `L + 1 .. d` because the digest does not own the grant in between (`own_until`).
+
+Window alignment (checked): the digest launches at `L` (its adapter's `start` = `launchR`); `req` and `opRunR` rise at `L + 1`
+(`req_opRun`), and that is the first cycle of the window on both sides. Dedicated side: the sponge's `start` is at `L + 1`
+(rising edge of `req`), with the sponge idle there (`ded_runOK`). Shared side: the arbiter grants at `g ≥ L + 1` (a grant needs
+`req`), the sponge's `start` is at `g + 1`, and the cycles `L + 1 .. g` are the launch -> grant wait, in which client 1 sees
+nothing. In both, `done` at `d` ends the window and `ds`/`len` are constant from `L + 1` to `d` (`ds_const`).
+
+"The same external inputs", for the digest: its non-port inputs are `start`, `loadEn`, `loadData`, `bIn`, `attemptCap`. They are
+read only while the digest is idle (state IDLE, no request running): `start` with `bIn`/`attemptCap`, `loadEn` with
+`loadData` (`d_idle_det`, `cmdX`). Everywhere else (busy, launch, inside a window) they are ignored (`d_det`, the event lemmas).
+So the hypothesis is: the sequence of idle commands (`cmds`: one entry per idle cycle with `start` or `loadEn`, carrying the data
+that cycle uses) is the same for both, as far as both go; the commands may come at different cycles (idle cycles without a
+command hold the digest). That the top's sequencer presents the same command sequence in the two configurations is not proved
+(it is a property of the sequencer and of the other units' timing, which change between the configurations).
+
+Build cost (measured): `DigestPhases` about 8 minutes (case analyses on the 20-register transcription), the other new modules
+seconds to one minute.
+
 ### 15.4 Not done
 
 - B for keygen, FORS and the layer's four ports (e/s/p/l). The method is the digest's: generate the value-level register function
@@ -832,14 +893,17 @@ chaining requests into a whole-run statement (and showing that the top's sequenc
   latch invariant of each memory read latch, then instantiate `Stutter.stutter`. Estimate: FORS and keygen about half a day each
   (34 and 33 registers, several memories); the layer more (its four ports are driven by three sub-units, each with its own
   `spClient`, memories and wait states, plus the layer's own sequencer).
-- For the digest: chaining `d_request2` across requests into a whole-run statement; deriving the start-of-window facts (waiting,
-  `endR` clear, same `ds`/`len`); `SvcOrdered` (and `Svc.OK`) for the narrow sponge.
+- For the digest: that the top's sequencer presents the same idle commands in both configurations; `SvcOrdered` (and `Svc.OK`)
+  for the narrow sponge. (The chaining and the start-of-window facts are done: 15.6.)
 - B and the two-environment request theorem for keygen, FORS and the layer: per unit, the generated register function (extend
   `gen_unit_step.py` to the memory data widths of those files and, for the layer, to its sub-unit calls), the event lemmas
   (`*_acc_det`, `*_out_det`, `*_outdone_det`, `*_wait_step`, `*_end_step`, the hold lemma) with that unit's waiting predicate and
   the read-latch invariant of each memory, then the `d_request` argument (FORS needs `afterLast`). Estimate: FORS and keygen about
   one day each (34 / 33 registers, 4 / 5 memories, no sub-units besides `spClient`); the layer two to three days (three WOTS
-  sub-units, each a client with its own adapter and memories, plus the layer's own port and sequencer). `arb_clientOK` and
+  sub-units, each a client with its own adapter and memories, plus the layer's own port and sequencer). For the layer the hold
+  argument cannot assume that the layer's whole state is held while one of its ports waits: the other sub-units and the
+  sequencer keep running and may write the shared memories; the per-port window argument has to carry the local state of
+  the waiting sub-unit and the interference through the shared memories (reviewer, round 4). `arb_clientOK` and
   `svc_clientOK` are generic and are reused as they are.
 - Liveness; Keccak/SHAKE (`F`); the signature; the Verilog.
 
