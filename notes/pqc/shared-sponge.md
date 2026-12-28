@@ -767,7 +767,8 @@ Quot.sound]`. No `sorryAx`, no new axiom (`Classical.choice` enters through the 
 as in 13.2 / 14.3).
 Section 15.6: `req_of_own`: `[propext]`; `grant_origin`, `sel_req`, `buf_inv`, `clean_at_grant`, `clientOK_extend`, `own_until`:
 `[propext, Quot.sound]`; `d_insens`, `invD_step`, `d_det`, `d_idle_det`, `d_idle_hold`, `d_launch_step`, `next_req`, `d_chain`,
-`req_opRun`, `ds_const`, `ded_runOK`, `top_digest_runOK`, `top_digest_chain`: `[propext, Classical.choice, Quot.sound]`.
+`req_opRun`, `ds_const`, `ded_runOK`, `top_digest_runOK`, `top_digest_chain`, `d_after`, `d_out_fn`, `top_digest_result`:
+`[propext, Classical.choice, Quot.sound]`.
 Section 15.5: `svc_clientOK`: no axioms; `arb_clientOK`, `d_wait_step`, `d_end_step`, `d_acc_det`, `d_out_det`,
 `d_outdone_det`, `d_request`, `canon_wf`, `d_request2`, `two_envs`, `dPort_circuit`, `top_digest_two_envs`: `[propext,
 Classical.choice, Quot.sound]`.
@@ -843,6 +844,16 @@ dedicated digest's state after `d1` is the top digest's state after `d2` (`R x1 
 the two made the same requests (`reqs`: the `ds`/`len` latched at each launch), had the same pairs accepted (`ins`) and
 received the same bytes (`outs`). Per-request equality follows by subtracting the lists up to the `(n-1)`-th `done`; the
 digest's own results (`found`, `rHi`..`leaf2`, `index`, `bit*`) are functions of its state. Both digests start from reset.
+Scope (stated in the theorem's doc): `ndone` counts the port's `done`s, so the theorem compares completions of the same rank
+that both sides have reached; the command sequences need only be prefix-compatible, so one side's tail may be missing.
+
+The unit's outputs after its last request (`DigestResult.lean`): after the `n`-th port `done` the digest goes on alone (RL, RD,
+FE, FAIL steps read no input, `d_det`) until it launches again or becomes idle; `d_after`: the two runs stay in the same state
+in lock step over that stretch, including the first idle cycle, which carries `DigestOut.done` (= `doneR`); `d_out_fn`: each of
+the 18 non-port outputs (`busy`, `done`, `found`, `fail`, `stage`, `attempts`, `rHi`, `rMid`, `rLo`, `index`, `bitHi`, `bitMid`,
+`bitLo`, `tree0`, `leaf0`, `tree1`, `leaf1`, `leaf2`) at a cycle is a function of the register state at that cycle (kernel
+`rfl`); `top_digest_result`: the digest in the top and a dedicated digest circuit show the same 18 outputs at every cycle of
+that stretch, in particular `done`, `found`/`fail` and the result values at the `done` pulse.
 
 There is no assumption on states, on `ds`/`len`, on waiting or on `endR` at window starts any more, and no event
 correspondence: all of that is derived. Hypotheses left: the two contracts (`Svc.OK` + `SvcOrdered`, same `F`), the dedicated

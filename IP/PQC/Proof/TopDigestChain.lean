@@ -9,6 +9,10 @@
   `top_digest_chain`: with any dedicated configuration (`DedWired`, sponge with `Svc.OK`, `SvcOrdered`, same `F`) and
   the same command sequence presented to the idle digest, after the `n`-th `done` of each the two digests are in the
   same state, and they made the same requests, had the same pairs accepted and received the same bytes up to there.
+  Scope: `ndone` counts the port's `done`s, so the theorem compares completions of the same rank that both sides have
+  reached; the command sequences need only be prefix-compatible, so one side's tail may be missing (nothing is said about
+  requests one side has not completed). No liveness is claimed. The digest's own outputs after the last request:
+  IP/PQC/Proof/DigestResult.lean.
 -/
 import IP.PQC.Proof.DigestEnv
 import IP.PQC.Proof.ArbInv
