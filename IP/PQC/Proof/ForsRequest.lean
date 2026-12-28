@@ -357,3 +357,7 @@ theorem f_request2 (x1 x2 : Nat → FInV) (hq1 : ∀ t, fReq (R x1 t) = false �
   exact congr_w ((wait_settle _).mpr (outIter_wait l2 _ (absIter_wait _ hw1 (a1 + 1)))) (settle_congr hc) _
 
 end Sparkle.IP.PQC.Proof.ForsSplit
+
+#print axioms Sparkle.IP.PQC.Proof.ForsSplit.f_request
+#print axioms Sparkle.IP.PQC.Proof.ForsSplit.canon_wf
+#print axioms Sparkle.IP.PQC.Proof.ForsSplit.f_request2

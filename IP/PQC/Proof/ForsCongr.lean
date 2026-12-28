@@ -572,3 +572,8 @@ theorem fsim_of_lat {s s' : FSt} (h : nrm s = nrm s') (hI : InvF s) (hL : Lat s)
   · rw [hL.ps a b, hL'.ps (hop ▸ a) (hsr ▸ b), hm4, hra]
 
 end Sparkle.IP.PQC.Proof.ForsSplit
+
+#print axioms Sparkle.IP.PQC.Proof.ForsSplit.f_congr
+#print axioms Sparkle.IP.PQC.Proof.ForsSplit.settle_congr
+#print axioms Sparkle.IP.PQC.Proof.ForsSplit.theByte_fresh
+#print axioms Sparkle.IP.PQC.Proof.ForsSplit.fsim_of_lat

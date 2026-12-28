@@ -550,3 +550,6 @@ theorem lat_step (s : FSt) (x : FInV) (hI : InvF s) : Lat (fP s x) := by
 end Sparkle.IP.PQC.Proof.ForsSplit
 
 #print axioms Sparkle.IP.PQC.Proof.ForsSplit.f_phi_split
+#print axioms Sparkle.IP.PQC.Proof.ForsSplit.invF_step
+#print axioms Sparkle.IP.PQC.Proof.ForsSplit.lat_step
+#print axioms Sparkle.IP.PQC.Proof.ForsSplit.dSrc_ok

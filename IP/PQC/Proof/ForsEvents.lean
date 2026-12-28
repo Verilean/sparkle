@@ -176,3 +176,9 @@ theorem f_outdone (s : FSt) (x : FInV) (hw : fWait s) (hacc : (fl_inValidS s && 
   · funext a; rcases hst with h|h|h|h|h|h|h|h|h <;> simp [fl_isIDLE, h]
 
 end Sparkle.IP.PQC.Proof.ForsSplit
+
+#print axioms Sparkle.IP.PQC.Proof.ForsSplit.wait_step
+#print axioms Sparkle.IP.PQC.Proof.ForsSplit.f_noev
+#print axioms Sparkle.IP.PQC.Proof.ForsSplit.f_acc
+#print axioms Sparkle.IP.PQC.Proof.ForsSplit.f_out
+#print axioms Sparkle.IP.PQC.Proof.ForsSplit.f_outdone

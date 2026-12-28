@@ -138,3 +138,6 @@ theorem f_ded_runOK (x : Nat → FInV) (S : Svc dom) (hS : S.OK) (hO : SvcOrdere
   exact hok
 
 end Sparkle.IP.PQC.Proof.ForsSplit
+
+#print axioms Sparkle.IP.PQC.Proof.ForsSplit.f_ds_const
+#print axioms Sparkle.IP.PQC.Proof.ForsSplit.f_ded_runOK

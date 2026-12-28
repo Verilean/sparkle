@@ -128,3 +128,8 @@ theorem launch_step (s : FSt) (x : FInV) (hI : InvF s) (hla : fr_launchR s = tru
   · rw [req_step, hla, hh]; rfl
 
 end Sparkle.IP.PQC.Proof.ForsSplit
+
+#print axioms Sparkle.IP.PQC.Proof.ForsSplit.f_det
+#print axioms Sparkle.IP.PQC.Proof.ForsSplit.f_idle_det
+#print axioms Sparkle.IP.PQC.Proof.ForsSplit.f_idle_hold
+#print axioms Sparkle.IP.PQC.Proof.ForsSplit.launch_step

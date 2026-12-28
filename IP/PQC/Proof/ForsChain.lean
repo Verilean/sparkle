@@ -420,3 +420,6 @@ theorem f_chain (x1 x2 : Nat → FInV) (F : BitVec 8 → BitVec 16 → List (Bit
     hR.outs⟩
 
 end Sparkle.IP.PQC.Proof.ForsSplit
+
+#print axioms Sparkle.IP.PQC.Proof.ForsSplit.fnext_req
+#print axioms Sparkle.IP.PQC.Proof.ForsSplit.f_chain
