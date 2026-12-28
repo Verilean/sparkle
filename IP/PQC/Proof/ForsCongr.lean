@@ -429,4 +429,130 @@ theorem f_congr (s s' : FSt) (x : FInV) (h : nrm s = nrm s')
       · rw [hsec (hcc ▸ hx)]
     rw [hD]
 
+/-! ## `settle`, the offered pair, and the relation `FSim` -/
+
+theorem settle_idem (s : FSt) : settle (settle s) = settle s := by
+  simp only [settle, settleL, fr_sWenR_settle, fr_sbWR_settle, Bool.false_and, Bool.false_eq_true, ite_false]
+  rfl
+
+theorem fl_isIDLE_nrm (s : FSt) : fl_isIDLE (nrm s) = fl_isIDLE s := rfl
+
+theorem nrm_settle (s : FSt) : nrm (settle s) = nrm (settle (nrm s)) := by
+  apply nrm_eq
+  · simp only [nrmL, Prod.mk.injEq, fr_stR_settle, fr_launchR_settle, fr_opRunR_settle, fr_freshR_settle, fr_kindR_settle, fr_segR_settle, fr_srcR_settle, fr_addrR_settle, fr_remR_settle, fr_curR_settle, fr_adrsSh_settle, fr_idxsR_settle, fr_treeR_settle, fr_leafR_settle, fr_nTR_settle, fr_cR_settle, fr_qR_settle, fr_jR_settle, fr_ptrR_settle, fr_zR_settle, fr_iR_settle, fr_lptrR_settle, fr_typeR_settle, fr_wptrR_settle, fr_wtgtR_settle, fr_skipR_settle, fr_sbWR_settle, fr_sWenR_settle, fr_sDataR_settle, fr_doneR_settle, fr_okR_settle, fr_wpR_settle, fr_pPR_settle, fr_pSR_settle, fr_stR_nrm, fr_launchR_nrm, fr_opRunR_nrm, fr_freshR_nrm, fr_kindR_nrm, fr_segR_nrm, fr_srcR_nrm, fr_addrR_nrm, fr_remR_nrm, fr_curR_nrm, fr_adrsSh_nrm, fr_idxsR_nrm, fr_treeR_nrm, fr_leafR_nrm, fr_nTR_nrm, fr_cR_nrm, fr_qR_nrm, fr_jR_nrm, fr_ptrR_nrm, fr_zR_nrm, fr_iR_nrm, fr_lptrR_nrm, fr_typeR_nrm, fr_wptrR_nrm, fr_wtgtR_nrm, fr_skipR_nrm, fr_sbWR_nrm, fr_sWenR_nrm, fr_sDataR_nrm, fr_doneR_nrm, fr_okR_nrm, fr_wpR_nrm, fr_pPR_nrm, fr_pSR_nrm, fl_isIDLE_settle, fl_isIDLE_nrm]
+    by_cases hi : fl_isIDLE s = true <;> by_cases hw : fr_sWenR s = true <;> simp [hi, hw]
+  · rfl
+  · funext a
+    simp only [settle_Msec, fr_sWenR_nrm, fr_sbWR_nrm, fr_sDataR_nrm, nrm_Msec]
+    by_cases h : fr_sWenR s = true <;> simp [h]
+  · rfl
+  · rfl
+  · rfl
+
+/-- `settle` respects `nrm`. -/
+theorem settle_congr {s s' : FSt} (h : nrm s = nrm s') : nrm (settle s) = nrm (settle s') := by
+  rw [nrm_settle s, nrm_settle s', h]
+
+/-- The latches replaced by the memory words at the current read addresses. -/
+def fresh (s : FSt) : FSt :=
+  { s with Dsec := s.Msec ((fr_addrR s).extractLsb' 0 13), Dwk := s.Mwk ((fr_addrR s).extractLsb' 0 10),
+           Dps := s.Mps (raNow s) }
+
+@[simp] theorem fr_stR_fresh (s : FSt) : fr_stR (fresh s) = fr_stR s := rfl
+@[simp] theorem fr_launchR_fresh (s : FSt) : fr_launchR (fresh s) = fr_launchR s := rfl
+@[simp] theorem fr_opRunR_fresh (s : FSt) : fr_opRunR (fresh s) = fr_opRunR s := rfl
+@[simp] theorem fr_freshR_fresh (s : FSt) : fr_freshR (fresh s) = fr_freshR s := rfl
+@[simp] theorem fr_kindR_fresh (s : FSt) : fr_kindR (fresh s) = fr_kindR s := rfl
+@[simp] theorem fr_segR_fresh (s : FSt) : fr_segR (fresh s) = fr_segR s := rfl
+@[simp] theorem fr_srcR_fresh (s : FSt) : fr_srcR (fresh s) = fr_srcR s := rfl
+@[simp] theorem fr_addrR_fresh (s : FSt) : fr_addrR (fresh s) = fr_addrR s := rfl
+@[simp] theorem fr_remR_fresh (s : FSt) : fr_remR (fresh s) = fr_remR s := rfl
+@[simp] theorem fr_curR_fresh (s : FSt) : fr_curR (fresh s) = fr_curR s := rfl
+@[simp] theorem fr_adrsSh_fresh (s : FSt) : fr_adrsSh (fresh s) = fr_adrsSh s := rfl
+@[simp] theorem fr_idxsR_fresh (s : FSt) : fr_idxsR (fresh s) = fr_idxsR s := rfl
+@[simp] theorem fr_treeR_fresh (s : FSt) : fr_treeR (fresh s) = fr_treeR s := rfl
+@[simp] theorem fr_leafR_fresh (s : FSt) : fr_leafR (fresh s) = fr_leafR s := rfl
+@[simp] theorem fr_nTR_fresh (s : FSt) : fr_nTR (fresh s) = fr_nTR s := rfl
+@[simp] theorem fr_cR_fresh (s : FSt) : fr_cR (fresh s) = fr_cR s := rfl
+@[simp] theorem fr_qR_fresh (s : FSt) : fr_qR (fresh s) = fr_qR s := rfl
+@[simp] theorem fr_jR_fresh (s : FSt) : fr_jR (fresh s) = fr_jR s := rfl
+@[simp] theorem fr_ptrR_fresh (s : FSt) : fr_ptrR (fresh s) = fr_ptrR s := rfl
+@[simp] theorem fr_zR_fresh (s : FSt) : fr_zR (fresh s) = fr_zR s := rfl
+@[simp] theorem fr_iR_fresh (s : FSt) : fr_iR (fresh s) = fr_iR s := rfl
+@[simp] theorem fr_lptrR_fresh (s : FSt) : fr_lptrR (fresh s) = fr_lptrR s := rfl
+@[simp] theorem fr_typeR_fresh (s : FSt) : fr_typeR (fresh s) = fr_typeR s := rfl
+@[simp] theorem fr_wptrR_fresh (s : FSt) : fr_wptrR (fresh s) = fr_wptrR s := rfl
+@[simp] theorem fr_wtgtR_fresh (s : FSt) : fr_wtgtR (fresh s) = fr_wtgtR s := rfl
+@[simp] theorem fr_skipR_fresh (s : FSt) : fr_skipR (fresh s) = fr_skipR s := rfl
+@[simp] theorem fr_sbWR_fresh (s : FSt) : fr_sbWR (fresh s) = fr_sbWR s := rfl
+@[simp] theorem fr_sWenR_fresh (s : FSt) : fr_sWenR (fresh s) = fr_sWenR s := rfl
+@[simp] theorem fr_sDataR_fresh (s : FSt) : fr_sDataR (fresh s) = fr_sDataR s := rfl
+@[simp] theorem fr_doneR_fresh (s : FSt) : fr_doneR (fresh s) = fr_doneR s := rfl
+@[simp] theorem fr_okR_fresh (s : FSt) : fr_okR (fresh s) = fr_okR s := rfl
+@[simp] theorem fr_wpR_fresh (s : FSt) : fr_wpR (fresh s) = fr_wpR s := rfl
+@[simp] theorem fr_pPR_fresh (s : FSt) : fr_pPR (fresh s) = fr_pPR s := rfl
+@[simp] theorem fr_pSR_fresh (s : FSt) : fr_pSR (fresh s) = fr_pSR s := rfl
+@[simp] theorem fresh_Dsec (s : FSt) : (fresh s).Dsec = s.Msec ((fr_addrR s).extractLsb' 0 13) := rfl
+@[simp] theorem fresh_Dwk (s : FSt) : (fresh s).Dwk = s.Mwk ((fr_addrR s).extractLsb' 0 10) := rfl
+@[simp] theorem fresh_Dps (s : FSt) : (fresh s).Dps = s.Mps (raNow s) := rfl
+
+/-- The pair FORS offers (`theByte`, `inLastS`), with the read values the latches hold when consumed (`Lat`). -/
+def fOffer (s : FSt) : BitVec 8 × Bool := (fl_theByte (fresh s), fl_inLastS s)
+
+/-- The offered pair does not read what `nrm` clears. -/
+theorem fOffer_nrm (s : FSt) : fOffer s = fOffer (nrm s) := rfl
+
+theorem inValid_nrm (s : FSt) : fl_inValidS s = fl_inValidS (nrm s) := rfl
+
+/-- When FORS offers a byte (`inValidS`), the byte it offers is the one read from the current addresses (the latch
+    was restored before this use). -/
+theorem theByte_fresh (s : FSt) (hI : InvF s) (hL : Lat s) (hv : fl_inValidS s = true) :
+    fl_theByte s = fl_theByte (fresh s) := by
+  simp only [fl_inValidS, fl_freshEff, fl_srcMem, band_def, bor_def, bnot_def, Bool.and_eq_true, Bool.or_eq_true,
+    Bool.not_eq_true', beq_iff_eq, beq_eq_false_iff_ne] at hv
+  obtain ⟨⟨ho, -⟩, hf⟩ := hv
+  obtain ⟨h6, h7, -, -, -⟩ := hI.src ho
+  unfold fl_theByte
+  rcases bv3_cases (fr_srcR s) with h | h | h | h | h | h | h | h
+  · have hfr : fr_freshR s = true := by
+      rcases hf with hf | hf
+      · exact hf
+      · simp [h] at hf
+    simp [vmux, h, hL.sec ho hfr h]
+  · simp [vmux, h]
+  · simp [vmux, h]
+  · simp [vmux, h, hL.ps ho (Or.inl h)]
+  · simp [vmux, h, hL.ps ho (Or.inr h)]
+  · have hfr : fr_freshR s = true := by
+      rcases hf with hf | hf
+      · exact hf
+      · simp [h] at hf
+    simp [vmux, h, hL.wk ho hfr h]
+  · exact absurd h h6
+  · exact absurd h h7
+
+/-- THE RELATION between two FORS states: equal up to `nrm` (registers, adapter, memories; `doneR`, `sDataR` without a
+    pending write, `cR`/`qR`/`jR`/`ptrR` while idle, and the latches ignored), and the read latches the next step may
+    consume (the conditions of `Lat`) agree. -/
+def FSim (s s' : FSt) : Prop :=
+  nrm s = nrm s' ∧
+  (fr_opRunR s = true → fr_freshR s = true → fr_srcR s = 0#3 → s.Dsec = s'.Dsec) ∧
+  (fr_opRunR s = true → fr_freshR s = true → fr_srcR s = 5#3 → s.Dwk = s'.Dwk) ∧
+  (fr_opRunR s = true → (fr_srcR s = 3#3 ∨ fr_srcR s = 4#3) → s.Dps = s'.Dps)
+
+/-- States equal up to `nrm` that both satisfy `Lat` are `FSim`. -/
+theorem fsim_of_lat {s s' : FSt} (h : nrm s = nrm s') (hL : Lat s) (hL' : Lat s') : FSim s s' := by
+  have hop : fr_opRunR s = fr_opRunR s' := by have := congrArg fr_opRunR h; exact this
+  have hfr : fr_freshR s = fr_freshR s' := by have := congrArg fr_freshR h; exact this
+  have hsr : fr_srcR s = fr_srcR s' := by have := congrArg fr_srcR h; exact this
+  have had : fr_addrR s = fr_addrR s' := by have := congrArg fr_addrR h; exact this
+  have hra : raNow s = raNow s' := by have := congrArg raNow h; exact this
+  have hm1 : s.Msec = s'.Msec := by have := congrArg FSt.Msec h; exact this
+  have hm2 : s.Mwk = s'.Mwk := by have := congrArg FSt.Mwk h; exact this
+  have hm4 : s.Mps = s'.Mps := by have := congrArg FSt.Mps h; exact this
+  refine ⟨h, fun a b c => ?_, fun a b c => ?_, fun a b => ?_⟩
+  · rw [hL.sec a b c, hL'.sec (hop ▸ a) (hfr ▸ b) (hsr ▸ c), hm1, had]
+  · rw [hL.wk a b c, hL'.wk (hop ▸ a) (hfr ▸ b) (hsr ▸ c), hm2, had]
+  · rw [hL.ps a b, hL'.ps (hop ▸ a) (hsr ▸ b), hm4, hra]
+
 end Sparkle.IP.PQC.Proof.ForsSplit
