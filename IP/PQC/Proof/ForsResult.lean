@@ -11,7 +11,12 @@
   `rdData` is `okR ? sigLatch : 0` where the sig latch is the signature memory at the external `rdAddr` of the cycle
   before (kernel `rfl`). `top_fors_result`: FORS in the top and a dedicated FORS circuit are `FSim` and show the same
   seven outputs at every cycle of that stretch (in particular `done` and the public key at the done pulse), and hold the
-  same signature memory there; `rdData` then agrees whenever the two are given the same `rdAddr`.
+  same signature memory there. `top_fors_rddata`: if the stretch covers a read cycle and both sides are given the same
+  `rdAddr` there, `rdData` agrees at the next cycle. `top_fors_idle` / `top_fors_idle_rddata`: from the first idle
+  cycle, while neither side is given a command (`start`, `loadEn`, `loadIdxEn` low), the states stay equal up to `nrm`
+  (`f_idle_run`, iterating `f_idle_hold`), so the signature memory and `okR` are held and `rdData` agrees for equal
+  `rdAddr`. Left to the sequencer side (not proved here): the same `rdAddr` on both sides during the copy, and no FORS
+  command between the first idle cycle and the last copy read.
   As in `top_fors_chain`, the comparison is between completions of the same rank and the command sequences need only be
   prefix-compatible.
 -/
@@ -159,15 +164,9 @@ theorem f_outs (i : FIn dom) (t : Nat) :
 /-- The sig latch is the signature memory at the external `rdAddr` of the cycle before. -/
 theorem f_sig_latch (x : Nat → FInV) (t : Nat) : (R x (t + 1)).Dsig = (R x t).Msig (x t).rdAddr := rfl
 
-/-- FORS'S RESULTS: FORS in the top and a dedicated FORS circuit `i1` (wired to a dedicated sponge as in
-    `top_fors_chain`), after their `n`-th port `done`s, are `FSim` and show the same seven outputs (`busy`, `done`,
-    `stage`, `pkLo`, `pkMid`, `pkHi`, `rdOk`) and hold the same signature memory at every cycle until either launches a
-    hash operation again or becomes idle (included: the first idle cycle, which carries `done` after the roots hash). -/
-theorem top_fors_result (x : SpArbiterTop.TIn dom) (busy : Nat → Bool)
-    (F : BitVec 8 → BitVec 16 → List (BitVec 8 × Bool) → List (BitVec 8))
-    (hS : (SpArbiterTopArb.tArb (SpArbiterTop.tInt x) busy F).S.OK)
-    (hO : SvcOrdered (SpArbiterTopArb.tArb (SpArbiterTop.tInt x) busy F).S) :
-    ∃ i : FIn dom, (SpArbiterTop.tInt x).fors = fU i ∧
+/-- The body of `top_fors_result` for any FORS run `i` satisfying the run contract. -/
+theorem f_result_core (i : FIn dom) (F : BitVec 8 → BitVec 16 → List (BitVec 8 × Bool) → List (BitVec 8))
+    (hok2 : FRunOK (fInAt i) F) :
     ∀ (i1 : FIn dom) (S' : Svc dom), S'.OK → SvcOrdered S' → FDedWired (fInAt i1) S' → S'.F = F →
       (∀ T1 T2, fcmds (fInAt i1) T1 <+: fcmds (fInAt i) T2 ∨ fcmds (fInAt i) T2 <+: fcmds (fInAt i1) T1) →
       ∀ d1 d2, (fInAt i1 d1).dn = true → (fInAt i d2).dn = true → fndone (fInAt i1) d1 = fndone (fInAt i) d2 →
@@ -175,8 +174,7 @@ theorem top_fors_result (x : SpArbiterTop.TIn dom) (busy : Nat → Bool)
         FSim (fState i1 (d1 + 1 + k)) (fState i (d2 + 1 + k)) ∧
         fOuts (fU i1) (d1 + 1 + k) = fOuts (fU i) (d2 + 1 + k) ∧
         (fState i1 (d1 + 1 + k)).Msig = (fState i (d2 + 1 + k)).Msig := by
-  obtain ⟨i, hfors, hok2⟩ := top_fors_runOK x busy F hS hO
-  refine ⟨i, hfors, fun i1 S' hS' hO' hW hF hext d1 d2 hd1 hd2 hn k hk => ?_⟩
+  intro i1 S' hS' hO' hW hF hext d1 d2 hd1 hd2 hn k hk
   have hok1 : FRunOK (fInAt i1) F := hF ▸ f_ded_runOK (fInAt i1) S' hS' hO' hW
   have hq1 : ∀ t, fReq (R (fInAt i1) t) = false → (fInAt i1 t).dn = false := fun t h => (hok1.quiet t h).2
   have hq2 : ∀ t, fReq (R (fInAt i) t) = false → (fInAt i t).dn = false := fun t h => (hok2.quiet t h).2
@@ -214,6 +212,166 @@ theorem top_fors_result (x : SpArbiterTop.TIn dom) (busy : Nat → Bool)
     simp only [fOutsS, fl_isIDLE, hst, hcur, hok, ed]
   · have := congrArg FSt.Msig e; exact this
 
+/-- FORS'S RESULTS: FORS in the top and a dedicated FORS circuit `i1` (wired to a dedicated sponge as in
+    `top_fors_chain`), after their `n`-th port `done`s, are `FSim` and show the same seven outputs (`busy`, `done`,
+    `stage`, `pkLo`, `pkMid`, `pkHi`, `rdOk`) and hold the same signature memory at every cycle until either launches a
+    hash operation again or becomes idle (included: the first idle cycle, which carries `done` after the roots hash). -/
+theorem top_fors_result (x : SpArbiterTop.TIn dom) (busy : Nat → Bool)
+    (F : BitVec 8 → BitVec 16 → List (BitVec 8 × Bool) → List (BitVec 8))
+    (hS : (SpArbiterTopArb.tArb (SpArbiterTop.tInt x) busy F).S.OK)
+    (hO : SvcOrdered (SpArbiterTopArb.tArb (SpArbiterTop.tInt x) busy F).S) :
+    ∃ i : FIn dom, (SpArbiterTop.tInt x).fors = fU i ∧
+    ∀ (i1 : FIn dom) (S' : Svc dom), S'.OK → SvcOrdered S' → FDedWired (fInAt i1) S' → S'.F = F →
+      (∀ T1 T2, fcmds (fInAt i1) T1 <+: fcmds (fInAt i) T2 ∨ fcmds (fInAt i) T2 <+: fcmds (fInAt i1) T1) →
+      ∀ d1 d2, (fInAt i1 d1).dn = true → (fInAt i d2).dn = true → fndone (fInAt i1) d1 = fndone (fInAt i) d2 →
+      ∀ k, (∀ j, j < k → fr_stR (fState i1 (d1 + 1 + j)) ≠ 0#6 ∧ fLaunchH (fState i1 (d1 + 1 + j)) = false) →
+        FSim (fState i1 (d1 + 1 + k)) (fState i (d2 + 1 + k)) ∧
+        fOuts (fU i1) (d1 + 1 + k) = fOuts (fU i) (d2 + 1 + k) ∧
+        (fState i1 (d1 + 1 + k)).Msig = (fState i (d2 + 1 + k)).Msig := by
+  obtain ⟨i, hfors, hok2⟩ := top_fors_runOK x busy F hS hO
+  exact ⟨i, hfors, f_result_core i F hok2⟩
+
+/-- `rdData` AT THE CYCLE AFTER A READ: in the setting of `top_fors_result`, if the stretch covers the read cycle
+    (`d1 + 1 + k` / `d2 + 1 + k`, that is the window hypothesis up to `k + 1`) and both sides are given the same
+    `rdAddr` there, then `rdData` agrees at the next cycle (the sig latch is the signature memory at `rdAddr` of the
+    read cycle, `f_sig_latch`; the memories agree at `k` and `okR` at `k + 1`). -/
+theorem top_fors_rddata (x : SpArbiterTop.TIn dom) (busy : Nat → Bool)
+    (F : BitVec 8 → BitVec 16 → List (BitVec 8 × Bool) → List (BitVec 8))
+    (hS : (SpArbiterTopArb.tArb (SpArbiterTop.tInt x) busy F).S.OK)
+    (hO : SvcOrdered (SpArbiterTopArb.tArb (SpArbiterTop.tInt x) busy F).S) :
+    ∃ i : FIn dom, (SpArbiterTop.tInt x).fors = fU i ∧
+    ∀ (i1 : FIn dom) (S' : Svc dom), S'.OK → SvcOrdered S' → FDedWired (fInAt i1) S' → S'.F = F →
+      (∀ T1 T2, fcmds (fInAt i1) T1 <+: fcmds (fInAt i) T2 ∨ fcmds (fInAt i) T2 <+: fcmds (fInAt i1) T1) →
+      ∀ d1 d2, (fInAt i1 d1).dn = true → (fInAt i d2).dn = true → fndone (fInAt i1) d1 = fndone (fInAt i) d2 →
+      ∀ k, (∀ j, j < k + 1 → fr_stR (fState i1 (d1 + 1 + j)) ≠ 0#6 ∧ fLaunchH (fState i1 (d1 + 1 + j)) = false) →
+        (fInAt i1 (d1 + 1 + k)).rdAddr = (fInAt i (d2 + 1 + k)).rdAddr →
+        (fU i1).rdData.val (d1 + 1 + k + 1) = (fU i).rdData.val (d2 + 1 + k + 1) := by
+  obtain ⟨i, hfors, hok2⟩ := top_fors_runOK x busy F hS hO
+  have H := f_result_core i F hok2
+  refine ⟨i, hfors, fun i1 S' hS' hO' hW hF hext d1 d2 hd1 hd2 hn k hk hA => ?_⟩
+  have h0 := H i1 S' hS' hO' hW hF hext d1 d2 hd1 hd2 hn k (fun j hj => hk j (by omega))
+  have h1 := H i1 S' hS' hO' hW hF hext d1 d2 hd1 hd2 hn (k + 1) hk
+  have hok : fr_okR (fState i1 (d1 + 1 + k + 1)) = fr_okR (fState i (d2 + 1 + k + 1)) := by
+    have := congrArg fr_okR h1.1.1; exact this
+  have hD : (fState i1 (d1 + 1 + k + 1)).Dsig = (fState i (d2 + 1 + k + 1)).Dsig := by
+    rw [← f_R i1, ← f_R i, f_sig_latch, f_sig_latch, f_R, f_R, h0.2.2, hA]
+  rw [(f_outs i1 _).2, (f_outs i _).2, hok, hD]
+
+/-- No command at an input: `start`, `loadEn`, `loadIdxEn` low. -/
+def fNoCmd (y : FInV) : Prop := y.start = false ∧ y.loadEn = false ∧ y.loadIdxEn = false
+
+/-- At a reachable idle state no launch pulse, no operation and no request are pending. -/
+theorem idle_ctl (s : FSt) (hI : InvF s) (h0 : fr_stR s = 0#6) :
+    fr_launchR s = false ∧ fr_opRunR s = false ∧ fReq s = false := by
+  have hla : fr_launchR s = false := by
+    cases hx : fr_launchR s
+    · rfl
+    · have := (hI.la hx).1; unfold fIsW at this; rw [h0] at this
+      rcases this with h|h|h|h|h|h|h|h|h <;> exact absurd h (by decide)
+  have hop : fr_opRunR s = false := by
+    cases hx : fr_opRunR s
+    · rfl
+    · have := (hI.op hx).1; unfold fIsW at this; rw [h0] at this
+      rcases this with h|h|h|h|h|h|h|h|h <;> exact absurd h (by decide)
+  exact ⟨hla, hop, by rw [hI.req, hop]; rfl⟩
+
+/-- IDLE HOLD ON A RUN: from an idle cycle `t` of a run whose port gives no `done` outside requests, as long as no
+    command is presented the state holds up to `nrm` (registers, adapter, all four memories, in particular `Msig` and
+    `okR`; `f_idle_hold`). -/
+theorem f_idle_run (x : Nat → FInV) (hq : ∀ t, fReq (R x t) = false → (x t).dn = false) (t : Nat)
+    (h0 : fr_stR (R x t) = 0#6) :
+    ∀ m, (∀ j, j < m → fNoCmd (x (t + j))) → nrm (R x (t + m)) = nrm (R x t) := by
+  intro m
+  induction m with
+  | zero => intro _; rfl
+  | succ m ih =>
+    intro h
+    have e := ih (fun j hj => h j (by omega))
+    obtain ⟨hs, hl, hli⟩ := h m (by omega)
+    have hst : fr_stR (R x (t + m)) = 0#6 := by
+      have := congrArg fr_stR e; rw [← h0]; exact this
+    obtain ⟨hla, hop, hrq⟩ := idle_ctl _ (run_invF x hq _) hst
+    have hsw := run_sw x hq _ hst
+    have s1 : R x (t + (m + 1)) = fP (R x (t + m)) (x (t + m)) := rfl
+    rw [s1, f_idle_hold _ _ hst hla hop hsw hrq hs hl hli (hq _ hrq), e]
+
+/-- The body of `top_fors_idle` for any FORS run `i` satisfying the run contract. -/
+theorem f_idle_core (i : FIn dom) (F : BitVec 8 → BitVec 16 → List (BitVec 8 × Bool) → List (BitVec 8))
+    (hok2 : FRunOK (fInAt i) F) :
+    ∀ (i1 : FIn dom) (S' : Svc dom), S'.OK → SvcOrdered S' → FDedWired (fInAt i1) S' → S'.F = F →
+      (∀ T1 T2, fcmds (fInAt i1) T1 <+: fcmds (fInAt i) T2 ∨ fcmds (fInAt i) T2 <+: fcmds (fInAt i1) T1) →
+      ∀ d1 d2, (fInAt i1 d1).dn = true → (fInAt i d2).dn = true → fndone (fInAt i1) d1 = fndone (fInAt i) d2 →
+      ∀ k, (∀ j, j < k → fr_stR (fState i1 (d1 + 1 + j)) ≠ 0#6 ∧ fLaunchH (fState i1 (d1 + 1 + j)) = false) →
+        fr_stR (fState i1 (d1 + 1 + k)) = 0#6 →
+      ∀ m, (∀ j, j < m → fNoCmd (fInAt i1 (d1 + 1 + k + j)) ∧ fNoCmd (fInAt i (d2 + 1 + k + j))) →
+        nrm (fState i1 (d1 + 1 + k + m)) = nrm (fState i (d2 + 1 + k + m)) ∧
+        (fState i1 (d1 + 1 + k + m)).Msig = (fState i (d2 + 1 + k + m)).Msig ∧
+        fr_okR (fState i1 (d1 + 1 + k + m)) = fr_okR (fState i (d2 + 1 + k + m)) := by
+  have H := f_result_core i F hok2
+  intro i1 S' hS' hO' hW hF hext d1 d2 hd1 hd2 hn k hk h0 m hm
+  have hok1 : FRunOK (fInAt i1) F := hF ▸ f_ded_runOK (fInAt i1) S' hS' hO' hW
+  have hq1 : ∀ t, fReq (R (fInAt i1) t) = false → (fInAt i1 t).dn = false := fun t h => (hok1.quiet t h).2
+  have hq2 : ∀ t, fReq (R (fInAt i) t) = false → (fInAt i t).dn = false := fun t h => (hok2.quiet t h).2
+  have e0 := (H i1 S' hS' hO' hW hF hext d1 d2 hd1 hd2 hn k hk).1.1
+  have h0' : fr_stR (fState i (d2 + 1 + k)) = 0#6 := by
+    have := congrArg fr_stR e0; rw [← h0]; exact this.symm
+  have e1 := f_idle_run (fInAt i1) hq1 (d1 + 1 + k) (by rw [f_R]; exact h0) m (fun j hj => (hm j hj).1)
+  have e2 := f_idle_run (fInAt i) hq2 (d2 + 1 + k) (by rw [f_R]; exact h0') m (fun j hj => (hm j hj).2)
+  rw [f_R, f_R] at e1 e2
+  have e : nrm (fState i1 (d1 + 1 + k + m)) = nrm (fState i (d2 + 1 + k + m)) := by rw [e1, e2, e0]
+  refine ⟨e, ?_, ?_⟩
+  · have := congrArg FSt.Msig e; exact this
+  · have := congrArg fr_okR e; exact this
+
+/-- FORS IDLE AFTER ITS RESULT: in the setting of `top_fors_result`, from the first idle cycle `d1 + 1 + k` /
+    `d2 + 1 + k`, as long as neither side is given a command (`start`, `loadEn`, `loadIdxEn` low; the port gives no
+    `done` there by the run contract), the two FORS states stay equal up to `nrm`; in particular the signature memory
+    and `okR` agree. -/
+theorem top_fors_idle (x : SpArbiterTop.TIn dom) (busy : Nat → Bool)
+    (F : BitVec 8 → BitVec 16 → List (BitVec 8 × Bool) → List (BitVec 8))
+    (hS : (SpArbiterTopArb.tArb (SpArbiterTop.tInt x) busy F).S.OK)
+    (hO : SvcOrdered (SpArbiterTopArb.tArb (SpArbiterTop.tInt x) busy F).S) :
+    ∃ i : FIn dom, (SpArbiterTop.tInt x).fors = fU i ∧
+    ∀ (i1 : FIn dom) (S' : Svc dom), S'.OK → SvcOrdered S' → FDedWired (fInAt i1) S' → S'.F = F →
+      (∀ T1 T2, fcmds (fInAt i1) T1 <+: fcmds (fInAt i) T2 ∨ fcmds (fInAt i) T2 <+: fcmds (fInAt i1) T1) →
+      ∀ d1 d2, (fInAt i1 d1).dn = true → (fInAt i d2).dn = true → fndone (fInAt i1) d1 = fndone (fInAt i) d2 →
+      ∀ k, (∀ j, j < k → fr_stR (fState i1 (d1 + 1 + j)) ≠ 0#6 ∧ fLaunchH (fState i1 (d1 + 1 + j)) = false) →
+        fr_stR (fState i1 (d1 + 1 + k)) = 0#6 →
+      ∀ m, (∀ j, j < m → fNoCmd (fInAt i1 (d1 + 1 + k + j)) ∧ fNoCmd (fInAt i (d2 + 1 + k + j))) →
+        nrm (fState i1 (d1 + 1 + k + m)) = nrm (fState i (d2 + 1 + k + m)) ∧
+        (fState i1 (d1 + 1 + k + m)).Msig = (fState i (d2 + 1 + k + m)).Msig ∧
+        fr_okR (fState i1 (d1 + 1 + k + m)) = fr_okR (fState i (d2 + 1 + k + m)) := by
+  obtain ⟨i, hfors, hok2⟩ := top_fors_runOK x busy F hS hO
+  exact ⟨i, hfors, f_idle_core i F hok2⟩
+
+/-- `rdData` WHILE FORS IS IDLE AFTER ITS RESULT: in the setting of `top_fors_idle`, a read at `d1 + 1 + k + m` /
+    `d2 + 1 + k + m` (with no command on either side from the first idle cycle up to and including the read cycle)
+    with the same `rdAddr` on both sides gives the same `rdData` at the next cycle. -/
+theorem top_fors_idle_rddata (x : SpArbiterTop.TIn dom) (busy : Nat → Bool)
+    (F : BitVec 8 → BitVec 16 → List (BitVec 8 × Bool) → List (BitVec 8))
+    (hS : (SpArbiterTopArb.tArb (SpArbiterTop.tInt x) busy F).S.OK)
+    (hO : SvcOrdered (SpArbiterTopArb.tArb (SpArbiterTop.tInt x) busy F).S) :
+    ∃ i : FIn dom, (SpArbiterTop.tInt x).fors = fU i ∧
+    ∀ (i1 : FIn dom) (S' : Svc dom), S'.OK → SvcOrdered S' → FDedWired (fInAt i1) S' → S'.F = F →
+      (∀ T1 T2, fcmds (fInAt i1) T1 <+: fcmds (fInAt i) T2 ∨ fcmds (fInAt i) T2 <+: fcmds (fInAt i1) T1) →
+      ∀ d1 d2, (fInAt i1 d1).dn = true → (fInAt i d2).dn = true → fndone (fInAt i1) d1 = fndone (fInAt i) d2 →
+      ∀ k, (∀ j, j < k → fr_stR (fState i1 (d1 + 1 + j)) ≠ 0#6 ∧ fLaunchH (fState i1 (d1 + 1 + j)) = false) →
+        fr_stR (fState i1 (d1 + 1 + k)) = 0#6 →
+      ∀ m, (∀ j, j < m + 1 → fNoCmd (fInAt i1 (d1 + 1 + k + j)) ∧ fNoCmd (fInAt i (d2 + 1 + k + j))) →
+        (fInAt i1 (d1 + 1 + k + m)).rdAddr = (fInAt i (d2 + 1 + k + m)).rdAddr →
+        (fU i1).rdData.val (d1 + 1 + k + m + 1) = (fU i).rdData.val (d2 + 1 + k + m + 1) := by
+  obtain ⟨i, hfors, hok2⟩ := top_fors_runOK x busy F hS hO
+  have H := f_idle_core i F hok2
+  refine ⟨i, hfors, fun i1 S' hS' hO' hW hF hext d1 d2 hd1 hd2 hn k hk h0 m hm hA => ?_⟩
+  have h0m := H i1 S' hS' hO' hW hF hext d1 d2 hd1 hd2 hn k hk h0 m (fun j hj => hm j (by omega))
+  have h1m := H i1 S' hS' hO' hW hF hext d1 d2 hd1 hd2 hn k hk h0 (m + 1) hm
+  have ha : d1 + 1 + k + (m + 1) = d1 + 1 + k + m + 1 := by omega
+  have hb : d2 + 1 + k + (m + 1) = d2 + 1 + k + m + 1 := by omega
+  rw [ha, hb] at h1m
+  have hD : (fState i1 (d1 + 1 + k + m + 1)).Dsig = (fState i (d2 + 1 + k + m + 1)).Dsig := by
+    rw [← f_R i1, ← f_R i, f_sig_latch, f_sig_latch, f_R, f_R, h0m.2.1, hA]
+  rw [(f_outs i1 _).2, (f_outs i _).2, h1m.2.2, hD]
+
 end Sparkle.IP.PQC.Proof.ForsResult
 
 #print axioms Sparkle.IP.PQC.Proof.ForsSplit.f_after
@@ -221,3 +379,7 @@ end Sparkle.IP.PQC.Proof.ForsResult
 #print axioms Sparkle.IP.PQC.Proof.ForsSplit.f_latch_insens
 #print axioms Sparkle.IP.PQC.Proof.ForsResult.f_outs
 #print axioms Sparkle.IP.PQC.Proof.ForsResult.top_fors_result
+#print axioms Sparkle.IP.PQC.Proof.ForsResult.top_fors_rddata
+#print axioms Sparkle.IP.PQC.Proof.ForsResult.f_idle_run
+#print axioms Sparkle.IP.PQC.Proof.ForsResult.top_fors_idle
+#print axioms Sparkle.IP.PQC.Proof.ForsResult.top_fors_idle_rddata
