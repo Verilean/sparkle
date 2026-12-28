@@ -89,3 +89,6 @@ theorem stutter_acc (τ : Nat → Nat) (hτ0 : τ 0 = 0) (hτ : ∀ t, τ t < τ
     · simp only [h]; rfl
 
 end Sparkle.IP.PQC.Proof.Stutter
+
+#print axioms Sparkle.IP.PQC.Proof.Stutter.stutter
+#print axioms Sparkle.IP.PQC.Proof.Stutter.stutter_acc

@@ -144,3 +144,8 @@ theorem d_stutter_model (x1 x2 : Nat → DInV) (τ : Nat → Nat) (hτ0 : τ 0 =
     ⟨(hwait t u h1 h2).1, d_latch x1 (t + 1) (hwait t u h1 h2).1, (hwait t u h1 h2).2⟩)
 
 end Sparkle.IP.PQC.Proof.DigestModel
+
+#print axioms Sparkle.IP.PQC.Proof.DigestModel.d_hold
+#print axioms Sparkle.IP.PQC.Proof.DigestModel.d_pred
+#print axioms Sparkle.IP.PQC.Proof.DigestModel.d_latch
+#print axioms Sparkle.IP.PQC.Proof.DigestModel.d_stutter_model
