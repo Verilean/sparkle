@@ -429,6 +429,121 @@ theorem invF_step (s : FSt) (x : FInV) (hI : InvF s) (hq : fReq s = false → x.
     show fn_stR s x = 0#6
     simp [fn_stR, fl_isIDLE, fl_isSC_L, fl_isSC_W, fl_isSC_D, fl_isJ, fl_isCS_L, fl_isCS_W, fl_isCS_D, fl_isWS_L, fl_isWS_W, fl_isWS_D, fl_isLF_L, fl_isLF_W, fl_isLF_D, fl_isEV, fl_isPW_L, fl_isPW_W, fl_isPW_D, fl_isEV2, fl_isND_L, fl_isND_W, fl_isND_D, fl_isSP_L, fl_isSP_W, fl_isSP_D, fl_isNX, fl_isRW_L, fl_isRW_W, fl_isRW_D, fl_isTN, fl_isRT_L, fl_isRT_W, fl_isRT_D, fl_isFE, vmux, h]
 
+/-! ## The read latches: restored before use -/
+
+/-- The address `psMem` reads for the registers as they are (no accept in the cycle). -/
+def raNow (s : FSt) : BitVec 7 :=
+  vmux (fr_srcR s == 3#3) (((0#2 : BitVec 2) ++ fr_pPR s) : BitVec 7) ((((0#2 : BitVec 2) ++ fr_pSR s) : BitVec 7) + 20#7)
+
+/-- The latches a step may consume hold the memory word at the current read address: secBuf when the feeder reads it
+    (source 0, `freshR` set, an operation running), wk likewise (source 5), P||S whenever an operation reads it
+    (sources 3 / 4). The sig latch is not here: it follows the external `rdAddr` and feeds only `rdData`. -/
+structure Lat (s : FSt) : Prop where
+  sec : fr_opRunR s = true → fr_freshR s = true → fr_srcR s = 0#3 → s.Dsec = s.Msec ((fr_addrR s).extractLsb' 0 13)
+  wk : fr_opRunR s = true → fr_freshR s = true → fr_srcR s = 5#3 → s.Dwk = s.Mwk ((fr_addrR s).extractLsb' 0 10)
+  ps : fr_opRunR s = true → (fr_srcR s = 3#3 ∨ fr_srcR s = 4#3) → s.Dps = s.Mps (raNow s)
+
+theorem lat_init : Lat fS0 := ⟨fun h => by simp [fS0, fL0] at h, fun h => by simp [fS0, fL0] at h,
+  fun h => by simp [fS0, fL0] at h⟩
+
+theorem opRun_step (s : FSt) (x : FInV) : fn_opRunR s x = (fr_launchR s || (!fl_opDone s x && fr_opRunR s)) := by
+  simp only [fn_opRunR, vmux]; cases fr_launchR s <;> cases fl_opDone s x <;> simp
+
+theorem fresh_step (s : FSt) (x : FInV) :
+    fn_freshR s x = !(fr_launchR s || (fl_accept s x && (fl_srcMem s || fl_segEnd s x))) := rfl
+
+theorem src_step (s : FSt) (x : FInV) :
+    fn_srcR s x = (if (fr_launchR s || fl_segEnd s x) = true then fl_dSrc s else fr_srcR s) := rfl
+
+theorem addr_step (s : FSt) (x : FInV) : fn_addrR s x = (if (fr_launchR s || fl_segEnd s x) = true then fl_dAddr s
+    else if (fl_accept s x && fl_srcMem s) = true then fr_addrR s + 1#15 else fr_addrR s) := rfl
+
+theorem segEnd_acc (s : FSt) (x : FInV) (h : fl_segEnd s x = true) : fl_accept s x = true := by
+  simp only [fl_segEnd, band_def, Bool.and_eq_true] at h; exact h.1
+
+/-- After a step with `freshR` set and an operation running: no launch, the operation was running, no segment end,
+    the source and (when nothing was accepted from a memory) the address are unchanged. -/
+theorem fresh_facts (s : FSt) (x : FInV) (ho : fn_opRunR s x = true) (hf : fn_freshR s x = true) :
+    fr_launchR s = false ∧ fr_opRunR s = true ∧ fl_segEnd s x = false ∧ fn_srcR s x = fr_srcR s ∧
+    (fl_srcMem s = true → fl_accept s x = false ∧ fn_addrR s x = fr_addrR s) := by
+  rw [fresh_step] at hf
+  rw [opRun_step] at ho
+  have hl : fr_launchR s = false := by cases h : fr_launchR s <;> simp_all
+  have hse : fl_segEnd s x = false := by
+    cases h : fl_segEnd s x
+    · rfl
+    · have := segEnd_acc s x h; simp_all
+  have hop : fr_opRunR s = true := by simp_all
+  refine ⟨hl, hop, hse, by rw [src_step, hl, hse]; rfl, fun hm => ?_⟩
+  have ha : fl_accept s x = false := by cases h : fl_accept s x <;> simp_all
+  exact ⟨ha, by rw [addr_step, hl, hse, ha]; rfl⟩
+
+/-- Every state after a step satisfies `Lat` (the latch at `t + 1` is the memory at `t` at the address at `t`; the
+    conditions of `Lat` exclude a change of the address and a write to it in that step). -/
+theorem lat_step (s : FSt) (x : FInV) (hI : InvF s) : Lat (fP s x) := by
+  refine ⟨fun ho hf hs => ?_, fun ho hf hs => ?_, fun ho hs => ?_⟩
+  · rw [fr_opRunR_fP] at ho; rw [fr_freshR_fP] at hf; rw [fr_srcR_fP] at hs
+    obtain ⟨hl, hop, hse, hsrc, hm⟩ := fresh_facts s x ho hf
+    have hs0 : fr_srcR s = 0#3 := hsrc ▸ hs
+    obtain ⟨-, haddr⟩ := hm (by simp [fl_srcMem, hs0])
+    have hsw : fr_sWenR s = false := by
+      cases h : fr_sWenR s
+      · rfl
+      · exact absurd hs0 ((hI.src hop).2.2.1 (hI.sw h)).1
+    simp only [fP_Dsec, fP_Msec, fr_addrR_fP, haddr, hsw, Bool.false_and, Bool.false_eq_true, ite_false]
+  · rw [fr_opRunR_fP] at ho; rw [fr_freshR_fP] at hf; rw [fr_srcR_fP] at hs
+    obtain ⟨hl, hop, hse, hsrc, hm⟩ := fresh_facts s x ho hf
+    have hs5 : fr_srcR s = 5#3 := hsrc ▸ hs
+    obtain ⟨-, haddr⟩ := hm (by simp [fl_srcMem, hs5])
+    have hwr : fl_wrActive s = false := by
+      cases h : fl_wrActive s
+      · rfl
+      · simp only [fl_wrActive, fl_kWR, band_def, Bool.and_eq_true, beq_iff_eq] at h
+        have := (hI.src hop).2.2.2.2 h.2
+        rw [hs5] at this; exact absurd this (by decide)
+    simp only [fP_Dwk, fP_Mwk, fr_addrR_fP, haddr, hwr, Bool.false_and, Bool.false_eq_true, ite_false]
+  · rw [fr_opRunR_fP] at ho; rw [fr_srcR_fP] at hs
+    rw [opRun_step] at ho
+    have hlo : fr_launchR s = true ∨ fr_opRunR s = true := by
+      cases h : fr_launchR s
+      · simp [h] at ho; exact Or.inr ho.2
+      · exact Or.inl rfl
+    have hW : fIsW s := by rcases hlo with h | h; exact (hI.la h).1; exact (hI.op h).1
+    have hid : fl_isIDLE s = false := by
+      simp only [fl_isIDLE, beq_eq_false_iff_ne]; unfold fIsW at hW
+      rcases hW with h|h|h|h|h|h|h|h|h <;> rw [h] <;> decide
+    simp only [fP_Dps, fP_Mps, hid, Bool.false_and, Bool.false_eq_true, ite_false]
+    congr 1
+    -- the read address of the step is the current address of the next state
+    have hN : fl_srcN s x = fn_srcR s x := by
+      rw [src_step]
+      by_cases hh : fl_isHash s = true
+      · have : fl_segEndM s x = fl_segEnd s x := by
+          simp [fl_segEndM, fl_segEnd, fl_accept, fl_accM, fl_acceptHash, fl_inValidS, vmux, hh]
+        simp only [fl_srcN, vmux, this, bor_def]
+      · have hM : fl_segEndM s x = false := by simp [fl_segEndM, fl_accM, hh]
+        simp only [fl_srcN, vmux, hM, Bool.or_false]
+        by_cases hl : fr_launchR s = true
+        · simp [hl]
+        · by_cases hse : fl_segEnd s x = true
+          · exfalso
+            have hop : fr_opRunR s = true := by simpa [hl] using hlo
+            have hk : fr_kindR s = 4#3 ∨ fr_kindR s = 5#3 := by
+              simp only [fl_isHash, fl_kCOPY, fl_kWR, bnot_def, band_def, Bool.and_eq_true, Bool.not_eq_eq_eq_not,
+                Bool.not_true, beq_eq_false_iff_ne, not_and, ne_eq, Decidable.not_not] at hh
+              by_cases h4 : fr_kindR s = 4#3
+              · exact Or.inl h4
+              · exact Or.inr (hh h4)
+            rw [src_step] at hs
+            simp only [hse, Bool.or_true, ite_true] at hs
+            obtain ⟨-, -, -, d4, d5⟩ := dSrc_ok s
+            rcases hk with hk | hk
+            · rw [d4 hk] at hs; rcases hs with hs | hs <;> exact absurd hs (by decide)
+            · rw [d5 hk] at hs; rcases hs with hs | hs <;> exact absurd hs (by decide)
+          · simp only [Bool.not_eq_true] at hl hse
+            simp [hl, hse]
+    simp only [fp_psMem_ra, raNow, fr_srcR_fP, fr_pPR_fP, fr_pSR_fP, fn_pPR, fn_pSR, hN]
+
 end Sparkle.IP.PQC.Proof.ForsSplit
 
 #print axioms Sparkle.IP.PQC.Proof.ForsSplit.f_phi_split
