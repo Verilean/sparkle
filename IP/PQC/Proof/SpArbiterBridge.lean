@@ -20,7 +20,8 @@
   WHAT STAYS A HYPOTHESIS: `hS : (hArb x busy F).S.OK` — the abstract sponge contract (Keccak/SHAKE correctness,
   the handshake discipline of the narrow sponge, the ghost `busy` and the result function `F`); the per-request
   premises of `transparency` (grant at `g`, empty buffer at `g`, first `done` at `d`, well-formed input).
-  NOT PROVED: anything about the 7-client signer top or its units; Keccak correctness; liveness; the signature.
+  NOT PROVED here: anything about the 7-client signer top (its bridge: IP/PQC/Proof/SpArbiterTop.lean) or its units;
+  Keccak correctness; liveness; the signature.
 -/
 import IP.PQC.SpongeHWNarrow
 import IP.PQC.SpPort

@@ -340,7 +340,7 @@ Not run: the official-profile warm run (it needs the single 65,536-line kept arr
 
 Proved: the arbiter's transparency for any number of clients (the 7-client top is an instance), the priority select returns the
 lowest requesting client, exclusivity, no byte lost/added/reordered, buffer empty after the response; axioms `propext`,
-`Quot.sound`; no `sorry`. NOT proved: (1) that the generated circuit text satisfies `Spec` / `hsel` (later proved for the 3-client harness only: section 13; for the 7-client top it is still open) (the bridge from the
+`Quot.sound`; no `sorry`. NOT proved: (1) that the generated circuit text satisfies `Spec` / `hsel` (later proved for the 3-client harness: section 13, and for the 7-client top `signerTopHWSharedAllKept3Tm`: section 14, the step from every fixpoint to `Signal.loop` under the strict-causality hypothesis `hc`) (the bridge from the
 generated Lean circuit, now the 7-client `signerTopHWSharedAllKept3` and its units, to the equations; the Verilog is not related to
 the Lean text by a theorem either); (2) liveness (a request is eventually granted and answered; the proof is about requests that
 are granted and answered; in the tests no unit hung, the monitor of the arbiter test found no violation); (3) Keccak/SHAKE correctness
@@ -358,7 +358,8 @@ the seed and message and reads the stream, as before. The arbiter adds no softwa
 - Place and route (section 10.5): no placed design, no Fmax, no bitstream. Reducing the FFs and re-running is the next step.
 - The official-profile warm RTL run; the bench injections 1 to 7 on the shared top; a b >= 9 JIT/RTL run exercising bank 1 of the
   kept memory.
-- The Lean bridge from the generated circuit to `Spec` (3-client harness: done in section 13; 7-client signer top: open); liveness.
+- The Lean bridge from the generated circuit to `Spec`: done for the 3-client harness (section 13) and the 7-client signer top
+  (section 14; open there: the strict causality `hc` of the top's next-state function); liveness.
 - Merging the sign-demo branch into this one (see 10.5).
 - Board flashing: not done, no bitstream.
 
@@ -562,7 +563,108 @@ before the cycle, through its five control registers), `sp_agree` (the sponge's 
 
 ### 13.4 Not proved
 
-- Anything about the 7-client signer top (`signerTopHWSharedAll*`) or its units: the bridge is for the 3-client harness only
-  (the generator text is the same `arb_head`/`arb_tail`, but no theorem relates the top to `Spec`).
+- The 7-client signer top is not covered here: its bridge is section 14 (`signerTopHWSharedAllKept3Tm` only; the other
+  `--shared-all` variants are not bridged).
 - That the narrow sponge satisfies `Svc.OK`; Keccak/SHAKE correctness; liveness (a request is eventually granted/answered);
   the signature; the Verilog (no theorem relates it to the Lean text).
+
+## 14. Arbiter bridge (the 7-client signer top)
+
+The bridge of section 13, now for the real top `signerTopHWSharedAllKept3Tm` (`gen_signer_top_hw.py --shared-all --kept3
+--topmem --umem`): its 7-client selection and response wiring is connected to `Arb.Spec` (`w = 3`, `n = 7`). Files (main tree,
+no Mathlib, no `sorry`, no new axiom):
+
+- `IP/PQC/Proof/SpArbiterTopArb.lean` (hand-written): `TInt` (the internal signals the bridge reads), `tArb V busy F : Arb dom 3`
+  (the ten arbiter registers, `S` = the ports of the narrow sponge, clients 0..6 = K, D, F, E, S, P, L read from the units'
+  `spReq/spDs/spLen/spInValid/spInByte/spInLast` and the layer's `e/s/p/l` outputs; index 7 never requests; `sel = selIdx`,
+  `cg = canGrant`), `TF V` (the register equations of the generated arbiter lines, over the fields of `V`), and the theorems
+  that are generic in the view `V`.
+- `IP/PQC/Proof/SpArbiterTop.lean`: the link to the real top and the main results.
+
+### 14.1 How the proof is tied to the generated text
+
+No text is copied. Three small commands in `SpArbiterTop.lean` read the ELABORATED definition of the generated top
+(`circuit do` elaborates to `runCircuitH inits body`) and add kernel-checked definitions that reuse its terms:
+`#cdo_regs` (`TS`, the register types), `#cdo_body` (`topBody`, `topInits`), `#cdo_widen` (`topBodyW`: the same body,
+register writes untouched, with the final `return r` replaced by `return (TInt.mk ... r)`, the fields read by NAME from
+the binders in scope at the return: `aActR` .. `aEndR`, `shSp`, `kg`, `dig`, `fors`, `lay`, `canGrant`, `selIdx`; a
+generator change that renames or removes one of them makes the command fail).
+
+- `top_run : tOut x = viewOf (tI x) (tB x) (Signal.loop (nextOf (tI x) (tB x)))` — the generated top IS the view of its
+  body at the loop of its next-state function; `tInt x` is the widened view at that same loop, and
+  `tOut_eq : tOut x = (tInt x).out`.
+- `TS_eq` — the register types are the 42 slots listed (32 sequencer registers, then aActR .. aEndR).
+- For ANY state signal `live` (no hypothesis): `tview` (the arbiter registers of the view are slots 32..41 of the state),
+  `tnext0` (reset values), `tnextS` (each arbiter slot of the next-state signal at `t + 1` is the generated `aXxx <~ ...` line read
+  at `t`), `tcomb` (`canGrant`, `selIdx`, the shared sponge), `tunits` (each unit with the port arguments it is called with):
+  all `Eq.refl`, checked by the kernel.
+- `tf_fix`: at any fixpoint of the top's next-state function `tN x` (any state signal that satisfies all 42 register
+  equations of the generated top), the view satisfies `TF`.
+
+### 14.2 What is proved
+
+Generic in a view `V` with `TF V` (`SpArbiterTopArb.lean`):
+
+- `tArb_spec_of : TF V → (tArb V busy F).Spec`; `tArb_sel` (`hsel`, priority chain over 7 clients), `tArb_none` (`hnone`, index 7);
+  `tArb_transparency` (`Arb.transparency_N` with `n = 7`, `w = 3`).
+- `tArb_clients` — client `k` reads exactly the unit's own request outputs (keygen 0, digest 1, FORS 2, layer e/s/p/l 3..6).
+- `port_eq` — the port arguments a unit is called with (`PortOK`: the generated `rdyX`, `ovX`, `shByte`, `dnX`) are
+  `A.rdy k`, `A.ov k`, `A.S.outByte`, `A.dn k` at every cycle; `port_wait` — while client `k` does not own the grant, the unit
+  sees no `inReady`, `outValid`, `done` (the wait; `Arb.excl_*`: at most one unit sees each of them);
+  `port_outs` / `port_ins` — the response bytes and accepted bytes of client `k` are those on the unit's own port.
+- `client_transparency` — for client `k` granted at `g` and answered by the first `done` at `d`: the bytes it receives are
+  `F ds len ins` of its own latched `ds`/`len` and of the bytes it got accepted; the shared sponge accepted exactly those bytes;
+  and for ANY dedicated sponge `S'` with the same contract (`S'.OK`, `S'.F = F`) given the same `ds`, `len` and accepted input
+  list, `S'.outs = A.cOuts k`: the unit receives the same byte list after the replacement as before it.
+
+For the top (`SpArbiterTop.lean`):
+
+- `top_spec_fix`: at any fixpoint of the top's register equations, `(tArb (tV x live) busy F).Spec` (no hypothesis).
+- `top_spec`, `top_sel`, `top_none`, `top_transparency`: the same for the actual signals `tInt x` of the generated top, under
+  `hc` (below).
+- `top_units` (no hypothesis): the shared sponge is `spongeHWNarrow` fed by the arbiter registers, and keygen / digest / FORS /
+  layer are called with the port signals of clients 0 / 1 / 2 / 3..6 (`PortOK`).
+- `top_client_transparency`: `client_transparency` for the top, any client `k`.
+- `top_digest`: the per-unit statement written out for the digest (client 1) on its own port signals: no `inReady`/`outValid`/`done`
+  while not owner; for each granted and answered request, the bytes on its `spOutValid`/`spOutByte` inputs are
+  `F spDs spLen ins` of its own outputs. The other six clients are the same instantiation of `client_transparency`,
+  `port_outs`, `port_wait`, `top_units` with `k = 0#3, 2#3 .. 6#3`.
+
+### 14.3 Axioms
+
+`tArb_spec_of`, `tArb_sel`, `tArb_transparency`, `port_eq`, `port_wait`, `port_outs`, `port_ins`,
+`client_transparency` (`SpArbiterTopArb.lean`) and `top_run`, `tOut_eq`, `tview`, `tnext0`, `tnextS`, `tcomb`, `tunits`,
+`tf_fix`, `top_spec_fix`, `top_fix`, `tf_top`, `top_spec`, `top_sel`, `top_none`, `top_transparency`, `top_units`,
+`top_digest`, `top_client_transparency` (`SpArbiterTop.lean`): `[propext, Classical.choice, Quot.sound]`.
+`tArb_none`: `[propext, Quot.sound]`. `tArb_clients`, `TS_eq`: no axioms. No `sorryAx`. As in 13.2, `Classical.choice`
+enters through the definitions of the generated circuits, not through a proof step.
+
+### 14.4 What stays a hypothesis
+
+- `hc : StrictlyCausal (nextOf (tI x) (tB x))` — the top's next-state function is strictly causal (every feedback path through
+  the units, memories and the sponge passes through a register). It is what makes `Signal.loop` a fixpoint
+  (`Sparkle.Verification.LoopProps.loop_unfold`) and is needed only to move from "every fixpoint of the register equations"
+  (`top_spec_fix`, no hypothesis) to the Lean value `Signal.loop` of the top. It is not proved: it needs the causality of every
+  unit (keygen, digest, FORS, the layer with its WOTS sub-units, their memories), which section 13 did by hand for the small
+  harness only. Plan: a generic causality lemma set (`register`, `memory`, `mux`, the pointwise operators, `Signal.loop` of a
+  strictly causal body = `loop_proj_agree`) and a tactic that walks the elaborated unit terms with a cache (each `let` and each
+  sub-circuit once), proving `StrictlyCausal (nextOf ...)` for each unit and then for the top; no unit-specific transcription.
+- `hS : (tArb ... ).S.OK` — the abstract sponge contract (section 6): Keccak/SHAKE correctness and the handshake discipline of
+  the narrow sponge.
+- The per-request premises of `transparency` (grant at `g`, empty buffer at `g`, first `done` at `d`, well-formed input).
+- That each unit's behaviour depends on its sponge only through the port contract and is latency-insensitive (the units are
+  correct with a dedicated sponge whatever its latency / wait states): the theorems give the same byte lists, not the same
+  cycle timing as a dedicated sponge.
+
+### 14.5 Not proved
+
+- `hc` (above); that the narrow sponge satisfies `Svc.OK`; Keccak/SHAKE correctness; liveness; the units' own functions;
+  whole-signature equivalence (not claimed); the Verilog (no theorem relates it to the Lean text).
+
+### 14.6 Note on the proof method
+
+The facts about the generated text are `Eq.refl` proofs handed to the kernel by two tactics of `SpArbiterTop.lean`,
+`kernel_rfl` and `kernel_app`, which skip the ELABORATOR's own definitional-equality check (on this circuit it unfolds the
+whole top: a textual copy compared by `rfl` ran for more than 40 minutes without finishing); the kernel checks every
+declaration as usual (a false statement is rejected with a kernel error: checked with two deliberately wrong statements).
+No axiom is added. The whole module builds in about 15 s after the top (the top itself: about 4.5 min).
