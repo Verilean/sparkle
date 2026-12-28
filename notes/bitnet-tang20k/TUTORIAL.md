@@ -56,7 +56,7 @@ UART → link → sequencer → SDRAM controller → behavioural SDRAM model, at
 **B. Lean tests (JIT simulation of the Sparkle design), CI group `bitnet`:** `tiled-linear-test`, `bitnet-nonlinear-test`,
 `layer-seq-test` (every intermediate vector bit-exact with fxref), `bitnet-memmap-test`, `sdram-test`,
 `bitnet-sdram-write-test`, `bitnet-weightbind-test`, `bitnet-generate-test` (whole model through the SDRAM path, synthetic
-config), `bitnet-kv-test` (context beyond the old 16 positions). All pass on every commit of the branch (CI) and on the head of
+config), `bitnet-kv-test` (context beyond the old 16 positions). All pass in CI on the verified head `22f83399e` and on the head of
 this branch with output identical to `988c850f1` (`named-io.md` section 6); acceptance predicates with injected faults and
 negative controls are part of each test.
 
