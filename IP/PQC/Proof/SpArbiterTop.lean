@@ -19,11 +19,12 @@
   kernel (`kernel_rfl`, `kernel_app`: the proof terms are given to the kernel without the elaborator's own defeq
   check, which unfolds the whole top; the kernel checks every one of them).
 
-  WHAT STAYS A HYPOTHESIS: `hc : StrictlyCausal (nextOf (tI x) (tB x))` (the top's next-state function is strictly
-  causal; needed only to pass from "every fixpoint" to `Signal.loop`); `hS : _.S.OK` (the abstract sponge contract:
+  WHAT STAYS A HYPOTHESIS HERE: `hc : StrictlyCausal (nextOf (tI x) (tB x))` (the top's next-state function is strictly
+  causal; needed only to pass from "every fixpoint" to `Signal.loop`; PROVED in IP/PQC/Proof/SpArbiterCausal.lean,
+  `top_hc`, where the theorems below are restated without it); `hS : _.S.OK` (the abstract sponge contract:
   Keccak/SHAKE and the handshake of the narrow sponge); the per-request premises of `transparency`; that each unit
   depends on its sponge only through the port contract and is latency-insensitive.
-  NOT PROVED: `hc`; Keccak; liveness; the units' functions; the signature; the Verilog.
+  NOT PROVED (here): `hc` (see SpArbiterCausal.lean); Keccak; liveness; the units' functions; the signature; the Verilog.
 -/
 import IP.PQC.SignerTopHWSharedAllKept3Tm
 import IP.PQC.Proof.SpArbiterTopArb

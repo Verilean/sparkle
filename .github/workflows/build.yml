@@ -134,8 +134,8 @@ jobs:
     - name: Build Counter Formal Proofs (verilog! macro + auto-assert)
       run: lake build Sparkle.Verification.CounterProps
 
-    - name: Build PQC shared-sponge arbiter proofs (arbiter theorems, the bridge from the generated 3-client harness and from the generated 7-client signer top)
-      run: lake build IP.PQC.Proof.SpArbiter IP.PQC.Proof.SpArbiterBridge IP.PQC.Proof.SpArbiterTopArb IP.PQC.Proof.SpArbiterTop
+    - name: Build PQC shared-sponge arbiter proofs (arbiter theorems, the bridge from the generated 3-client harness and from the generated 7-client signer top, the top's causality hc, the digest's stutter theorem)
+      run: lake build IP.PQC.Proof.SpArbiter IP.PQC.Proof.SpArbiterBridge IP.PQC.Proof.SpArbiterTopArb IP.PQC.Proof.SpArbiterTop IP.PQC.Proof.Causal IP.PQC.Proof.CausalWalk IP.PQC.Proof.CausalUnits IP.PQC.Proof.SpArbiterCausal IP.PQC.Proof.Stutter IP.PQC.Proof.CdoRead IP.PQC.Proof.DigestStep IP.PQC.Proof.DigestModel IP.PQC.Proof.DigestStutter
 
     # ---- Synthesis Tests ----
 

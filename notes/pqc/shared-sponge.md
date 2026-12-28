@@ -340,7 +340,7 @@ Not run: the official-profile warm run (it needs the single 65,536-line kept arr
 
 Proved: the arbiter's transparency for any number of clients (the 7-client top is an instance), the priority select returns the
 lowest requesting client, exclusivity, no byte lost/added/reordered, buffer empty after the response; axioms `propext`,
-`Quot.sound`; no `sorry`. NOT proved: (1) that the generated circuit text satisfies `Spec` / `hsel` (later proved for the 3-client harness: section 13, and for the 7-client top `signerTopHWSharedAllKept3Tm`: section 14, the step from every fixpoint to `Signal.loop` under the strict-causality hypothesis `hc`) (the bridge from the
+`Quot.sound`; no `sorry`. NOT proved: (1) that the generated circuit text satisfies `Spec` / `hsel` (later proved for the 3-client harness: section 13, and for the 7-client top `signerTopHWSharedAllKept3Tm`: section 14, the step from every fixpoint to `Signal.loop` under the strict-causality hypothesis `hc`, which is a theorem since section 15) (the bridge from the
 generated Lean circuit, now the 7-client `signerTopHWSharedAllKept3` and its units, to the equations; the Verilog is not related to
 the Lean text by a theorem either); (2) liveness (a request is eventually granted and answered; the proof is about requests that
 are granted and answered; in the tests no unit hung, the monitor of the arbiter test found no violation); (3) Keccak/SHAKE correctness
@@ -359,7 +359,7 @@ the seed and message and reads the stream, as before. The arbiter adds no softwa
 - The official-profile warm RTL run; the bench injections 1 to 7 on the shared top; a b >= 9 JIT/RTL run exercising bank 1 of the
   kept memory.
 - The Lean bridge from the generated circuit to `Spec`: done for the 3-client harness (section 13) and the 7-client signer top
-  (section 14; open there: the strict causality `hc` of the top's next-state function); liveness.
+  (section 14; its strict causality `hc` is proved in section 15); liveness.
 - Merging the sign-demo branch into this one (see 10.5).
 - Board flashing: not done, no bitstream.
 
@@ -641,24 +641,21 @@ enters through the definitions of the generated circuits, not through a proof st
 
 ### 14.4 What stays a hypothesis
 
-- `hc : StrictlyCausal (nextOf (tI x) (tB x))` — the top's next-state function is strictly causal (every feedback path through
-  the units, memories and the sponge passes through a register). It is what makes `Signal.loop` a fixpoint
-  (`Sparkle.Verification.LoopProps.loop_unfold`) and is needed only to move from "every fixpoint of the register equations"
-  (`top_spec_fix`, no hypothesis) to the Lean value `Signal.loop` of the top. It is not proved: it needs the causality of every
-  unit (keygen, digest, FORS, the layer with its WOTS sub-units, their memories), which section 13 did by hand for the small
-  harness only. Plan: a generic causality lemma set (`register`, `memory`, `mux`, the pointwise operators, `Signal.loop` of a
-  strictly causal body = `loop_proj_agree`) and a tactic that walks the elaborated unit terms with a cache (each `let` and each
-  sub-circuit once), proving `StrictlyCausal (nextOf ...)` for each unit and then for the top; no unit-specific transcription.
+- `hc : StrictlyCausal (nextOf (tI x) (tB x))` — no longer a hypothesis: proved in section 15 (`top_hc`,
+  IP/PQC/Proof/SpArbiterCausal.lean), and `top_spec'`, `top_sel'`, `top_transparency'`, `top_client_transparency'` are the
+  theorems above without it. (Originally: the top's next-state function is strictly causal, i.e. every feedback path through
+  the units, memories and the sponge passes through a register; it is what makes `Signal.loop` a fixpoint, `loop_unfold`.)
 - `hS : (tArb ... ).S.OK` — the abstract sponge contract (section 6): Keccak/SHAKE correctness and the handshake discipline of
   the narrow sponge.
 - The per-request premises of `transparency` (grant at `g`, empty buffer at `g`, first `done` at `d`, well-formed input).
 - That each unit's behaviour depends on its sponge only through the port contract and is latency-insensitive (the units are
   correct with a dedicated sponge whatever its latency / wait states): the theorems give the same byte lists, not the same
-  cycle timing as a dedicated sponge.
+  cycle timing as a dedicated sponge. For the digest, section 15.2 proves the unit side (`digest_stutter`: inserted wait
+  cycles with no port event change nothing the digest does); keygen, FORS and the layer remain as stated here.
 
 ### 14.5 Not proved
 
-- `hc` (above); that the narrow sponge satisfies `Svc.OK`; Keccak/SHAKE correctness; liveness; the units' own functions;
+- that the narrow sponge satisfies `Svc.OK`; Keccak/SHAKE correctness; liveness; the units' own functions;
   whole-signature equivalence (not claimed); the Verilog (no theorem relates it to the Lean text).
 
 ### 14.6 Note on the proof method
@@ -668,3 +665,115 @@ The facts about the generated text are `Eq.refl` proofs handed to the kernel by 
 whole top: a textual copy compared by `rfl` ran for more than 40 minutes without finishing); the kernel checks every
 declaration as usual (a false statement is rejected with a kernel error: checked with two deliberately wrong statements).
 No axiom is added. The whole module builds in about 15 s after the top (the top itself: about 4.5 min).
+
+## 15. Round 4: `hc` for the real top, and the digest's transaction trace modulo waits
+
+Files (main tree, no Mathlib, no `sorry`, no new axiom, no `debug.skipKernelTC`; circuits and Verilog unchanged):
+
+- `IP/PQC/Proof/Causal.lean`: the relation `J dom R α a b` ("`a` and `b` agree at every cycle `t` with `R t`"), contexts `R`
+  (monotone predicates on cycles), and the rules: `J_reg` (a register shifts the context by one cycle, `Sh`), `J_loop` (a
+  `Signal.loop` whose body is causal in its inputs and strictly causal in its own state is causal; context `RL`), `J_memory`,
+  `J_memoryComboRead`, `J_memoryWithInit` (the contents at `t` depend on the write port strictly before `t`), `J_imp`, `J_refl`,
+  and `strict_of_J` (a loop body that is `J` in the context `RL (fun _ => True) s1 s2` is `StrictlyCausal`).
+- `IP/PQC/Proof/CausalWalk.lean`: a meta program that BUILDS `J` proofs over the elaborated terms (no text copy): `#causal_lemma c`
+  adds `L.c` for a hardware definition `c` ("in any monotone context, if the signal inputs of two instances agree, every
+  signal output agrees"), walking `c`'s body (`circuit do` = `runCircuitH` = a `Signal.loop` of registers; lets, the Circuit
+  monad, matchers and instances are reduced by `whnf`), with one generic POINTWISE rule (any `⟨fun t => body⟩` whose body reads
+  the varying signals only as `X.val t`, closed by a `congr` chain) besides the register/loop/memory rules. Sub-definitions met
+  on the way get their own lemma first and are reused at each instance. `causal_body` closes the strict causality of a loop
+  body. The walker is not trusted: every declaration it builds is added with `addDecl` and checked by the kernel.
+- `IP/PQC/Proof/CausalUnits.lean`: `L.spClient`, `L.spongeHWNarrow` (with `L.wKeccakNarrow`, `L.keccakF1600NarrowSt`,
+  `L.keccakRcHW`), `L.digestHWPortMem`, `L.forsSignHWPortMem`, `L.keygenHWKept3PortMem`, `L.htLayerHWPortMem` (with
+  `L.wotsEncodeHWPort`, `L.wotsSignHWPortMem`, `L.wotsHWPortMem`).
+- `IP/PQC/Proof/SpArbiterCausal.lean`: the top.
+- `IP/PQC/Proof/Stutter.lean`: the stutter theorem for any state machine.
+- `IP/PQC/Proof/CdoRead.lean`: `#cdo_regs'`, `#cdo_body'`, `#cdo_widen_into` (the commands of section 14.1 for any unit and any
+  wrapper record), `kernel_rfl'`.
+- `IP/PQC/Proof/DigestStep.lean` (GENERATED by `scripts/pqc/gen_unit_step.py`, not trusted), `IP/PQC/Proof/DigestModel.lean`,
+  `IP/PQC/Proof/DigestStutter.lean`: the digest.
+
+### 15.1 A: `hc` is a theorem
+
+Which primitives the units use (read in the generated files and in the elaborated terms the walker meets): `Signal.reg`
+(registers of `circuit do`), `Signal.mux`, `Signal.pure`, `===`, `.map`, the bit/Bool operators (instances that unfold to
+`Functor.map`/`Seq.seq`), `Signal.memory` (19 uses, registered read), `kLut!` (a mux chain), sub-circuits (`spClient`,
+`spongeHWNarrow`, `keccakF1600NarrowSt`, `keccakRcHW`, the units, the WOTS units). No `Signal.loop` outside `runCircuitH`, no
+`memoryComboRead` or `registerWithEnable` in this tree (the rules exist anyway). Nothing blocks causality.
+
+Proved (kernel-checked):
+
+- `top_body_causal x : ∀ s1 s2, J dom (RL dom (fun _ => True) (HList TS) s1 s2) (HList TS) (nextOf (tI x) (tB x) s1)
+  (nextOf (tI x) (tB x) s2)` and `top_hc x : StrictlyCausal (nextOf (tI x) (tB x))`: the `hc` of section 14.4, for the
+  generated top `signerTopHWSharedAllKept3Tm` itself (its body read by `#cdo_body`).
+- `top_loop_fix`: the top's `Signal.loop` satisfies all its register equations.
+- `top_spec'`, `top_sel'`, `top_transparency'`, `top_client_transparency'`: section 14's theorems with `hc` discharged.
+
+Checks that the proofs are not vacuous (run here): a deliberately wrong `kernel_rfl'` statement (initial state 1 instead of 0)
+is rejected by the kernel, and `causal_body` on a combinational loop (`fun s => s.map not`) is refused by the walker ("a signal
+is used outside its context"); even a term the walker built wrongly would be rejected by the kernel.
+
+Build (measured, this machine, `MEM=24G memlimit lake build <the CI targets>`, exit 0): `CausalUnits` 172 s (the walks; the
+kernel checks are small: the digest's lemma is about 60 thousand shared objects and is checked in under a second),
+`SpArbiterCausal` 9 s (`causal_body` on the top: about 4,000 walk steps), `DigestStutter` 13 s, `DigestModel` about 15 s.
+A first version of the walker put the child proofs under the binders of each pointwise step; `mkLambdaFVars`/`abstract` then
+duplicated shared subproofs per binder depth (17.6 million objects for the digest, 2 to 6 minutes of kernel time per unit, and the
+`CausalUnits` olean ran out of 24 GB): the pointwise rule now builds `ap (.. (ap (pure G) X1) ..) Xn` with the proofs as
+arguments of `J_ap` (no binder around them).
+
+### 15.2 B: the digest's request / byte / result lists do not change when waits are inserted
+
+The reviewer's point: `client_transparency` compares the shared run with a dedicated sponge that is given the same `ds`/`len`/
+`ins`, so it cannot exclude that a unit drops an input byte while it waits (the comparison premise would simply be false). What is
+proved now, for the digest unit `digestHWPortMem` (client 1):
+
+- The model (`DigestModel.lean`, `DigestStutter.lean`): the digest's whole state is `DSt` = its 20 registers, the 3 registers of its
+  `spClient`, the contents of its memory, and the memory's read latch; one cycle is `dPhi` (the generated register function
+  `dStep`, `clNext`, the memory write port, the registered read). `d_run_eq i : ∀ t, run dPhi dS0 (inAt i) t = dState i t`: at
+  every cycle the generated circuit's state IS the run of `dPhi` on its inputs (links: `d_step`, `d_init`, `d_mem`, `d_sp`, `c_step`
+  by kernel `rfl` against the elaborated circuit; the loop fixpoints from `d_body_causal`, `c_body_causal`, built by the walker).
+- `d_hold : dW s x → dPhi s x = s`: a waiting cycle (state OW or RW, no `launchR`/`doneR` pulse, the read latch holding the word at
+  the waiting address) in which the port shows no event (no accepted byte `inValid && inReady`, no `outValid`, no `done`) leaves the
+  WHOLE state unchanged, whatever the other inputs (`start`, `loadEn`, `loadData`, `bIn`, `attemptCap`, `outByte`) are. So in a
+  wait the offered byte, `inValid`, `inLast`, `req`, `ds`, `len` stay as they are and nothing advances.
+- `d_latch`: in every run from reset, whenever the digest waits, its read latch holds the word at the waiting address (from `d_pred`:
+  the cycle into a waiting state writes no memory word and reads at the waiting address).
+- `Stutter.stutter`, `Stutter.stutter_acc` (any state machine): inserting cycles at which the machine holds does not change the
+  states at the corresponding cycles, nor any observation list that is empty on the inserted cycles.
+- `digest_stutter i1 i2 τ ...` (the generated unit): for two runs from reset where `i2` is `i1` with cycles inserted (`τ`
+  strictly increasing, `τ 0 = 0`, all nine inputs of `i2` at `τ t` equal to those of `i1` at `t`), and at each inserted cycle
+  the first run's digest is waiting (`dWaitR`) and the second run's port shows it no event: the digest's whole state at `τ t` is the
+  first run's at `t`; its six port outputs (`spReq`, `spDs`, `spLen`, `spInValid`, `spInByte`, `spInLast`) too; and the list of
+  accepted (byte, last) pairs, the list of received bytes, and the list of requests (the `(ds, len)` latched at each launch) over
+  `0 .. τ T - 1` of the second run equal those over `0 .. T - 1` of the first run.
+
+Explicit hypotheses of `digest_stutter` (nothing hidden): (H1) the event correspondence `inAt i2 (τ t) = inAt i1 t` — the two
+environments present the same inputs at corresponding cycles; (H2) the inserted cycles are waits of the digest with no port event.
+How to read it against the arbiter: the arbiter's slice of the port (`port_eq`, `port_wait`, section 14) shows the digest no
+event while it does not own the grant, and `client_transparency` gives the received bytes as `F ds len ins` of what the digest
+offered; `digest_stutter` gives that such waits do not change what the digest offers or does. What it does NOT give: that a
+dedicated sponge and the shared arbiter produce their events at corresponding cycles (H1). The abstract contract `Svc` leaves the
+sponge's timing free (and does not even order `outValid` after the last accepted byte), so H1 cannot follow from `Svc.OK`; it is
+a statement about the two environments, kept as a hypothesis.
+
+### 15.3 Axioms
+
+`#print axioms`, recorded by the build: `L.spClient`: `[propext, Quot.sound]`; `L.keccakF1600NarrowSt`, `L.spongeHWNarrow`,
+`L.digestHWPortMem`, `L.forsSignHWPortMem`, `L.keygenHWKept3PortMem`, `L.htLayerHWPortMem`: `[propext, Classical.choice,
+Quot.sound]`; `top_body_causal`, `top_hc`, `top_loop_fix`, `top_spec'`, `top_sel'`, `top_transparency'`,
+`top_client_transparency'`: `[propext, Classical.choice, Quot.sound]`; `Stutter.stutter`: `[propext, Classical.choice,
+Quot.sound]`, `Stutter.stutter_acc`: `[propext, Quot.sound]`; `d_hold`, `d_pred`, `d_latch`, `d_stutter_model`, `d_out`,
+`d_body_causal`, `d_step`, `d_mem`, `d_sp`, `d_run_eq`, `d_ports_state`, `digest_stutter`: `[propext, Classical.choice,
+Quot.sound]`. No `sorryAx`, no new axiom (`Classical.choice` enters through the generated circuit definitions and `by_cases`,
+as in 13.2 / 14.3).
+
+### 15.4 Not done
+
+- B for keygen, FORS and the layer's four ports (e/s/p/l). The method is the digest's: generate the value-level register function
+  (`gen_unit_step.py`; it needs the memory data widths of those files and the layer's sub-unit calls, not yet handled), link it by
+  kernel `rfl`, choose the unit's waiting predicate, prove the hold lemma (case analysis on the transcription, as `d_hold`) and the
+  latch invariant of each memory read latch, then instantiate `Stutter.stutter`. Estimate: FORS and keygen about half a day each
+  (34 and 33 registers, several memories); the layer more (its four ports are driven by three sub-units, each with its own
+  `spClient`, memories and wait states, plus the layer's own sequencer).
+- H1 for any pair of environments (it needs a model of the narrow sponge's timing, or a contract that fixes the event order).
+- Liveness; Keccak/SHAKE (`F`); the signature; the Verilog.
+
