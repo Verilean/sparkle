@@ -47,31 +47,31 @@ structure WPSt where
   DmemByte : BitVec 8
   DpsMem : BitVec 8
 
-@[reducible] def wpr_stR (s : HList wpS) : BitVec 5 := s.1
-@[reducible] def wpr_launchR (s : HList wpS) : Bool := s.2.1
-@[reducible] def wpr_opRunR (s : HList wpS) : Bool := s.2.2.1
-@[reducible] def wpr_freshR (s : HList wpS) : Bool := s.2.2.2.1
-@[reducible] def wpr_kindR (s : HList wpS) : BitVec 3 := s.2.2.2.2.1
-@[reducible] def wpr_segR (s : HList wpS) : BitVec 3 := s.2.2.2.2.2.1
-@[reducible] def wpr_srcR (s : HList wpS) : BitVec 3 := s.2.2.2.2.2.2.1
-@[reducible] def wpr_addrR (s : HList wpS) : BitVec 10 := s.2.2.2.2.2.2.2.1
-@[reducible] def wpr_remR (s : HList wpS) : BitVec 10 := s.2.2.2.2.2.2.2.2.1
-@[reducible] def wpr_curR (s : HList wpS) : BitVec 160 := s.2.2.2.2.2.2.2.2.2.1
-@[reducible] def wpr_adrsSh (s : HList wpS) : BitVec 176 := s.2.2.2.2.2.2.2.2.2.2.1
-@[reducible] def wpr_layerR (s : HList wpS) : BitVec 8 := s.2.2.2.2.2.2.2.2.2.2.2.1
-@[reducible] def wpr_treeR (s : HList wpS) : BitVec 64 := s.2.2.2.2.2.2.2.2.2.2.2.2.1
-@[reducible] def wpr_leafR (s : HList wpS) : BitVec 32 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-@[reducible] def wpr_typeR (s : HList wpS) : BitVec 3 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-@[reducible] def wpr_w2R (s : HList wpS) : BitVec 6 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-@[reducible] def wpr_hR (s : HList wpS) : BitVec 6 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-@[reducible] def wpr_ptrR (s : HList wpS) : BitVec 10 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-@[reducible] def wpr_wptrR (s : HList wpS) : BitVec 10 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-@[reducible] def wpr_sWenR (s : HList wpS) : Bool := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-@[reducible] def wpr_sDataR (s : HList wpS) : BitVec 8 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-@[reducible] def wpr_doneR (s : HList wpS) : Bool := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-@[reducible] def wpr_wpR (s : HList wpS) : BitVec 7 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-@[reducible] def wpr_pPR (s : HList wpS) : BitVec 5 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-@[reducible] def wpr_pSR (s : HList wpS) : BitVec 5 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+@[reducible] def wpg_stR (s : HList wpS) : BitVec 5 := s.1
+@[reducible] def wpg_launchR (s : HList wpS) : Bool := s.2.1
+@[reducible] def wpg_opRunR (s : HList wpS) : Bool := s.2.2.1
+@[reducible] def wpg_freshR (s : HList wpS) : Bool := s.2.2.2.1
+@[reducible] def wpg_kindR (s : HList wpS) : BitVec 3 := s.2.2.2.2.1
+@[reducible] def wpg_segR (s : HList wpS) : BitVec 3 := s.2.2.2.2.2.1
+@[reducible] def wpg_srcR (s : HList wpS) : BitVec 3 := s.2.2.2.2.2.2.1
+@[reducible] def wpg_addrR (s : HList wpS) : BitVec 10 := s.2.2.2.2.2.2.2.1
+@[reducible] def wpg_remR (s : HList wpS) : BitVec 10 := s.2.2.2.2.2.2.2.2.1
+@[reducible] def wpg_curR (s : HList wpS) : BitVec 160 := s.2.2.2.2.2.2.2.2.2.1
+@[reducible] def wpg_adrsSh (s : HList wpS) : BitVec 176 := s.2.2.2.2.2.2.2.2.2.2.1
+@[reducible] def wpg_layerR (s : HList wpS) : BitVec 8 := s.2.2.2.2.2.2.2.2.2.2.2.1
+@[reducible] def wpg_treeR (s : HList wpS) : BitVec 64 := s.2.2.2.2.2.2.2.2.2.2.2.2.1
+@[reducible] def wpg_leafR (s : HList wpS) : BitVec 32 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+@[reducible] def wpg_typeR (s : HList wpS) : BitVec 3 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+@[reducible] def wpg_w2R (s : HList wpS) : BitVec 6 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+@[reducible] def wpg_hR (s : HList wpS) : BitVec 6 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+@[reducible] def wpg_ptrR (s : HList wpS) : BitVec 10 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+@[reducible] def wpg_wptrR (s : HList wpS) : BitVec 10 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+@[reducible] def wpg_sWenR (s : HList wpS) : Bool := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+@[reducible] def wpg_sDataR (s : HList wpS) : BitVec 8 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+@[reducible] def wpg_doneR (s : HList wpS) : Bool := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+@[reducible] def wpg_wpR (s : HList wpS) : BitVec 7 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+@[reducible] def wpg_pPR (s : HList wpS) : BitVec 5 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+@[reducible] def wpg_pSR (s : HList wpS) : BitVec 5 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
 
 /-- A transcribed let / port at one cycle, from the registers, the inputs and the memory outputs. -/
 abbrev wppp {α : Type} (f : HList wpS → Bool → Bool → BitVec 8 → BitVec 8 → BitVec 64 → BitVec 32 → Bool → Bool → BitVec 8 → Bool → BitVec 8 → BitVec 8 → α) (L : HList wpS) (x : WPInV) (m0 : BitVec 8) (m1 : BitVec 8) : α :=
@@ -221,7 +221,7 @@ def wpOuts (o : WotsOut dom) (t : Nat) :=
 
 /-- The same read from a state. -/
 def wpOutsS (s : WPSt) :=
-  (wpr_doneR s.L, (wpr_curR s.L).extractLsb' 0 64, (wpr_curR s.L).extractLsb' 64 64, (wpr_curR s.L).extractLsb' 128 32)
+  (wpg_doneR s.L, (wpg_curR s.L).extractLsb' 0 64, (wpg_curR s.L).extractLsb' 64 64, (wpg_curR s.L).extractLsb' 128 32)
 
 /-- The outputs the HT layer reads are functions of the unit's state (kernel `rfl`). -/
 theorem wp_outs (i : WPIn dom) (t : Nat) : wpOuts (wpU i) t = wpOutsS (wpState i t) := by kernel_rfl'

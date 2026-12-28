@@ -44,25 +44,25 @@ structure WESt where
   L : HList weS
   C : HList CS
 
-@[reducible] def wer_stR (s : HList weS) : BitVec 3 := s.1
-@[reducible] def wer_launchR (s : HList weS) : Bool := s.2.1
-@[reducible] def wer_opRunR (s : HList weS) : Bool := s.2.2.1
-@[reducible] def wer_idxR (s : HList weS) : BitVec 7 := s.2.2.2.1
-@[reducible] def wer_phR (s : HList weS) : BitVec 2 := s.2.2.2.2.1
-@[reducible] def wer_endR (s : HList weS) : Bool := s.2.2.2.2.2.1
-@[reducible] def wer_pR (s : HList weS) : BitVec 160 := s.2.2.2.2.2.2.1
-@[reducible] def wer_mR (s : HList weS) : BitVec 160 := s.2.2.2.2.2.2.2.1
-@[reducible] def wer_adrsSh (s : HList weS) : BitVec 176 := s.2.2.2.2.2.2.2.2.1
-@[reducible] def wer_layerR (s : HList weS) : BitVec 8 := s.2.2.2.2.2.2.2.2.2.1
-@[reducible] def wer_treeR (s : HList weS) : BitVec 64 := s.2.2.2.2.2.2.2.2.2.2.1
-@[reducible] def wer_leafR (s : HList weS) : BitVec 32 := s.2.2.2.2.2.2.2.2.2.2.2.1
-@[reducible] def wer_cntR (s : HList weS) : BitVec 33 := s.2.2.2.2.2.2.2.2.2.2.2.2.1
-@[reducible] def wer_capR (s : HList weS) : BitVec 33 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-@[reducible] def wer_sumR (s : HList weS) : BitVec 10 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-@[reducible] def wer_digR (s : HList weS) : BitVec 160 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-@[reducible] def wer_foundR (s : HList weS) : Bool := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-@[reducible] def wer_failR (s : HList weS) : Bool := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-@[reducible] def wer_doneR (s : HList weS) : Bool := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+@[reducible] def weg_stR (s : HList weS) : BitVec 3 := s.1
+@[reducible] def weg_launchR (s : HList weS) : Bool := s.2.1
+@[reducible] def weg_opRunR (s : HList weS) : Bool := s.2.2.1
+@[reducible] def weg_idxR (s : HList weS) : BitVec 7 := s.2.2.2.1
+@[reducible] def weg_phR (s : HList weS) : BitVec 2 := s.2.2.2.2.1
+@[reducible] def weg_endR (s : HList weS) : Bool := s.2.2.2.2.2.1
+@[reducible] def weg_pR (s : HList weS) : BitVec 160 := s.2.2.2.2.2.2.1
+@[reducible] def weg_mR (s : HList weS) : BitVec 160 := s.2.2.2.2.2.2.2.1
+@[reducible] def weg_adrsSh (s : HList weS) : BitVec 176 := s.2.2.2.2.2.2.2.2.1
+@[reducible] def weg_layerR (s : HList weS) : BitVec 8 := s.2.2.2.2.2.2.2.2.2.1
+@[reducible] def weg_treeR (s : HList weS) : BitVec 64 := s.2.2.2.2.2.2.2.2.2.2.1
+@[reducible] def weg_leafR (s : HList weS) : BitVec 32 := s.2.2.2.2.2.2.2.2.2.2.2.1
+@[reducible] def weg_cntR (s : HList weS) : BitVec 33 := s.2.2.2.2.2.2.2.2.2.2.2.2.1
+@[reducible] def weg_capR (s : HList weS) : BitVec 33 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+@[reducible] def weg_sumR (s : HList weS) : BitVec 10 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+@[reducible] def weg_digR (s : HList weS) : BitVec 160 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+@[reducible] def weg_foundR (s : HList weS) : Bool := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+@[reducible] def weg_failR (s : HList weS) : Bool := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+@[reducible] def weg_doneR (s : HList weS) : Bool := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
 
 /-- A transcribed let / port at one cycle, from the registers, the inputs and the memory outputs. -/
 abbrev wepp {α : Type} (f : HList weS → Bool → Bool → BitVec 8 → BitVec 8 → BitVec 64 → BitVec 32 → BitVec 33 → Bool → Bool → BitVec 8 → Bool → α) (L : HList weS) (x : WEInV) : α :=
@@ -181,7 +181,7 @@ def weOuts (o : WotsEncodeOut dom) (t : Nat) :=
 
 /-- The same read from a state. -/
 def weOutsS (s : WESt) :=
-  (wer_foundR s.L, wer_failR s.L, (wer_cntR s.L).extractLsb' 0 32, (wer_digR s.L).extractLsb' 0 64, (wer_digR s.L).extractLsb' 64 64, (wer_digR s.L).extractLsb' 128 32)
+  (weg_foundR s.L, weg_failR s.L, (weg_cntR s.L).extractLsb' 0 32, (weg_digR s.L).extractLsb' 0 64, (weg_digR s.L).extractLsb' 64 64, (weg_digR s.L).extractLsb' 128 32)
 
 /-- The outputs the HT layer reads are functions of the unit's state (kernel `rfl`). -/
 theorem we_outs (i : WEIn dom) (t : Nat) : weOuts (weU i) t = weOutsS (weState i t) := by kernel_rfl'

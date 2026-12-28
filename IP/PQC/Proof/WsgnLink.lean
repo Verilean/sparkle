@@ -49,34 +49,34 @@ structure WSSt where
   DmemByte : BitVec 8
   DpsMem : BitVec 8
 
-@[reducible] def wsr_stR (s : HList wsS) : BitVec 5 := s.1
-@[reducible] def wsr_launchR (s : HList wsS) : Bool := s.2.1
-@[reducible] def wsr_opRunR (s : HList wsS) : Bool := s.2.2.1
-@[reducible] def wsr_freshR (s : HList wsS) : Bool := s.2.2.2.1
-@[reducible] def wsr_kindR (s : HList wsS) : BitVec 3 := s.2.2.2.2.1
-@[reducible] def wsr_segR (s : HList wsS) : BitVec 3 := s.2.2.2.2.2.1
-@[reducible] def wsr_srcR (s : HList wsS) : BitVec 3 := s.2.2.2.2.2.2.1
-@[reducible] def wsr_addrR (s : HList wsS) : BitVec 10 := s.2.2.2.2.2.2.2.1
-@[reducible] def wsr_remR (s : HList wsS) : BitVec 10 := s.2.2.2.2.2.2.2.2.1
-@[reducible] def wsr_curR (s : HList wsS) : BitVec 160 := s.2.2.2.2.2.2.2.2.2.1
-@[reducible] def wsr_adrsSh (s : HList wsS) : BitVec 176 := s.2.2.2.2.2.2.2.2.2.2.1
-@[reducible] def wsr_layerR (s : HList wsS) : BitVec 8 := s.2.2.2.2.2.2.2.2.2.2.2.1
-@[reducible] def wsr_treeR (s : HList wsS) : BitVec 64 := s.2.2.2.2.2.2.2.2.2.2.2.2.1
-@[reducible] def wsr_leafR (s : HList wsS) : BitVec 32 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-@[reducible] def wsr_typeR (s : HList wsS) : BitVec 3 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-@[reducible] def wsr_w2R (s : HList wsS) : BitVec 6 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-@[reducible] def wsr_hR (s : HList wsS) : BitVec 6 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-@[reducible] def wsr_ptrR (s : HList wsS) : BitVec 10 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-@[reducible] def wsr_wptrR (s : HList wsS) : BitVec 10 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-@[reducible] def wsr_sWenR (s : HList wsS) : Bool := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-@[reducible] def wsr_sDataR (s : HList wsS) : BitVec 8 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-@[reducible] def wsr_doneR (s : HList wsS) : Bool := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-@[reducible] def wsr_digR (s : HList wsS) : BitVec 160 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-@[reducible] def wsr_cntR (s : HList wsS) : BitVec 32 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-@[reducible] def wsr_okR (s : HList wsS) : Bool := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-@[reducible] def wsr_wpR (s : HList wsS) : BitVec 7 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-@[reducible] def wsr_pPR (s : HList wsS) : BitVec 5 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-@[reducible] def wsr_pSR (s : HList wsS) : BitVec 5 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+@[reducible] def wsg_stR (s : HList wsS) : BitVec 5 := s.1
+@[reducible] def wsg_launchR (s : HList wsS) : Bool := s.2.1
+@[reducible] def wsg_opRunR (s : HList wsS) : Bool := s.2.2.1
+@[reducible] def wsg_freshR (s : HList wsS) : Bool := s.2.2.2.1
+@[reducible] def wsg_kindR (s : HList wsS) : BitVec 3 := s.2.2.2.2.1
+@[reducible] def wsg_segR (s : HList wsS) : BitVec 3 := s.2.2.2.2.2.1
+@[reducible] def wsg_srcR (s : HList wsS) : BitVec 3 := s.2.2.2.2.2.2.1
+@[reducible] def wsg_addrR (s : HList wsS) : BitVec 10 := s.2.2.2.2.2.2.2.1
+@[reducible] def wsg_remR (s : HList wsS) : BitVec 10 := s.2.2.2.2.2.2.2.2.1
+@[reducible] def wsg_curR (s : HList wsS) : BitVec 160 := s.2.2.2.2.2.2.2.2.2.1
+@[reducible] def wsg_adrsSh (s : HList wsS) : BitVec 176 := s.2.2.2.2.2.2.2.2.2.2.1
+@[reducible] def wsg_layerR (s : HList wsS) : BitVec 8 := s.2.2.2.2.2.2.2.2.2.2.2.1
+@[reducible] def wsg_treeR (s : HList wsS) : BitVec 64 := s.2.2.2.2.2.2.2.2.2.2.2.2.1
+@[reducible] def wsg_leafR (s : HList wsS) : BitVec 32 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+@[reducible] def wsg_typeR (s : HList wsS) : BitVec 3 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+@[reducible] def wsg_w2R (s : HList wsS) : BitVec 6 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+@[reducible] def wsg_hR (s : HList wsS) : BitVec 6 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+@[reducible] def wsg_ptrR (s : HList wsS) : BitVec 10 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+@[reducible] def wsg_wptrR (s : HList wsS) : BitVec 10 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+@[reducible] def wsg_sWenR (s : HList wsS) : Bool := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+@[reducible] def wsg_sDataR (s : HList wsS) : BitVec 8 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+@[reducible] def wsg_doneR (s : HList wsS) : Bool := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+@[reducible] def wsg_digR (s : HList wsS) : BitVec 160 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+@[reducible] def wsg_cntR (s : HList wsS) : BitVec 32 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+@[reducible] def wsg_okR (s : HList wsS) : Bool := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+@[reducible] def wsg_wpR (s : HList wsS) : BitVec 7 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+@[reducible] def wsg_pPR (s : HList wsS) : BitVec 5 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+@[reducible] def wsg_pSR (s : HList wsS) : BitVec 5 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
 
 /-- A transcribed let / port at one cycle, from the registers, the inputs and the memory outputs. -/
 abbrev wspp {α : Type} (f : HList wsS → Bool → Bool → BitVec 8 → Bool → BitVec 8 → BitVec 64 → BitVec 32 → BitVec 10 → Bool → Bool → BitVec 8 → Bool → BitVec 8 → BitVec 8 → α) (L : HList wsS) (x : WSInV) (m0 : BitVec 8) (m1 : BitVec 8) : α :=
@@ -228,7 +228,7 @@ def wsOuts (o : WotsSignOut dom) (t : Nat) :=
 
 /-- The same read from a state. -/
 def wsOutsS (s : WSSt) :=
-  (wsr_cntR s.L, wsr_okR s.L, vmux (wsr_okR s.L) s.DmemByte 0#8)
+  (wsg_cntR s.L, wsg_okR s.L, vmux (wsg_okR s.L) s.DmemByte 0#8)
 
 /-- The outputs the HT layer reads are functions of the unit's state (kernel `rfl`). -/
 theorem ws_outs (i : WSIn dom) (t : Nat) : wsOuts (wsU i) t = wsOutsS (wsState i t) := by kernel_rfl'

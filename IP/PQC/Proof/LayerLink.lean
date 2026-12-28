@@ -79,40 +79,55 @@ structure LSt where
   G : WSSt
   K : WPSt
 
-@[reducible] def lr_stR (s : HList lS) : BitVec 5 := s.1
-@[reducible] def lr_launchR (s : HList lS) : Bool := s.2.1
-@[reducible] def lr_opRunR (s : HList lS) : Bool := s.2.2.1
-@[reducible] def lr_idxR (s : HList lS) : BitVec 7 := s.2.2.2.1
-@[reducible] def lr_phR (s : HList lS) : BitVec 2 := s.2.2.2.2.1
-@[reducible] def lr_endR (s : HList lS) : Bool := s.2.2.2.2.2.1
-@[reducible] def lr_pR (s : HList lS) : BitVec 160 := s.2.2.2.2.2.2.1
-@[reducible] def lr_mR (s : HList lS) : BitVec 160 := s.2.2.2.2.2.2.2.1
-@[reducible] def lr_leftR (s : HList lS) : BitVec 160 := s.2.2.2.2.2.2.2.2.1
-@[reducible] def lr_valR (s : HList lS) : BitVec 160 := s.2.2.2.2.2.2.2.2.2.1
-@[reducible] def lr_rootR (s : HList lS) : BitVec 160 := s.2.2.2.2.2.2.2.2.2.2.1
-@[reducible] def lr_adrsSh (s : HList lS) : BitVec 176 := s.2.2.2.2.2.2.2.2.2.2.2.1
-@[reducible] def lr_layerR (s : HList lS) : BitVec 8 := s.2.2.2.2.2.2.2.2.2.2.2.2.1
-@[reducible] def lr_treeR (s : HList lS) : BitVec 64 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-@[reducible] def lr_leafR (s : HList lS) : BitVec 32 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-@[reducible] def lr_hR (s : HList lS) : BitVec 5 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-@[reducible] def lr_capR (s : HList lS) : BitVec 33 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-@[reducible] def lr_jR (s : HList lS) : BitVec 6 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-@[reducible] def lr_zR (s : HList lS) : BitVec 5 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-@[reducible] def lr_iR (s : HList lS) : BitVec 10 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-@[reducible] def lr_sjR (s : HList lS) : BitVec 5 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-@[reducible] def lr_surR (s : HList lS) : Bool := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-@[reducible] def lr_cntR (s : HList lS) : BitVec 6 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-@[reducible] def lr_lcR (s : HList lS) : BitVec 6 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-@[reducible] def lr_aR (s : HList lS) : BitVec 10 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-@[reducible] def lr_vR (s : HList lS) : Bool := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-@[reducible] def lr_wAR (s : HList lS) : BitVec 11 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-@[reducible] def lr_kphR (s : HList lS) : BitVec 2 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-@[reducible] def lr_kLvR (s : HList lS) : BitVec 5 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-@[reducible] def lr_kIxR (s : HList lS) : BitVec 10 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-@[reducible] def lr_kBR (s : HList lS) : BitVec 5 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-@[reducible] def lr_failR (s : HList lS) : Bool := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-@[reducible] def lr_okR (s : HList lS) : Bool := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-@[reducible] def lr_doneR (s : HList lS) : Bool := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+/-! The sub-units' outputs the layer reads, from the layer's state. -/
+@[reducible] def LSt.eFound (s : LSt) := (weOutsS s.E).1
+@[reducible] def LSt.eFail (s : LSt) := (weOutsS s.E).2.1
+@[reducible] def LSt.eCounter (s : LSt) := (weOutsS s.E).2.2.1
+@[reducible] def LSt.eDLo (s : LSt) := (weOutsS s.E).2.2.2.1
+@[reducible] def LSt.eDMid (s : LSt) := (weOutsS s.E).2.2.2.2.1
+@[reducible] def LSt.eDHi (s : LSt) := (weOutsS s.E).2.2.2.2.2
+@[reducible] def LSt.gCounter (s : LSt) := (wsOutsS s.G).1
+@[reducible] def LSt.gRdOk (s : LSt) := (wsOutsS s.G).2.1
+@[reducible] def LSt.gRdData (s : LSt) := (wsOutsS s.G).2.2
+@[reducible] def LSt.kDone (s : LSt) := (wpOutsS s.K).1
+@[reducible] def LSt.kPkLo (s : LSt) := (wpOutsS s.K).2.1
+@[reducible] def LSt.kPkMid (s : LSt) := (wpOutsS s.K).2.2.1
+@[reducible] def LSt.kPkHi (s : LSt) := (wpOutsS s.K).2.2.2
+
+@[reducible] def lg_stR (s : HList lS) : BitVec 5 := s.1
+@[reducible] def lg_launchR (s : HList lS) : Bool := s.2.1
+@[reducible] def lg_opRunR (s : HList lS) : Bool := s.2.2.1
+@[reducible] def lg_idxR (s : HList lS) : BitVec 7 := s.2.2.2.1
+@[reducible] def lg_phR (s : HList lS) : BitVec 2 := s.2.2.2.2.1
+@[reducible] def lg_endR (s : HList lS) : Bool := s.2.2.2.2.2.1
+@[reducible] def lg_pR (s : HList lS) : BitVec 160 := s.2.2.2.2.2.2.1
+@[reducible] def lg_mR (s : HList lS) : BitVec 160 := s.2.2.2.2.2.2.2.1
+@[reducible] def lg_leftR (s : HList lS) : BitVec 160 := s.2.2.2.2.2.2.2.2.1
+@[reducible] def lg_valR (s : HList lS) : BitVec 160 := s.2.2.2.2.2.2.2.2.2.1
+@[reducible] def lg_rootR (s : HList lS) : BitVec 160 := s.2.2.2.2.2.2.2.2.2.2.1
+@[reducible] def lg_adrsSh (s : HList lS) : BitVec 176 := s.2.2.2.2.2.2.2.2.2.2.2.1
+@[reducible] def lg_layerR (s : HList lS) : BitVec 8 := s.2.2.2.2.2.2.2.2.2.2.2.2.1
+@[reducible] def lg_treeR (s : HList lS) : BitVec 64 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+@[reducible] def lg_leafR (s : HList lS) : BitVec 32 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+@[reducible] def lg_hR (s : HList lS) : BitVec 5 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+@[reducible] def lg_capR (s : HList lS) : BitVec 33 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+@[reducible] def lg_jR (s : HList lS) : BitVec 6 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+@[reducible] def lg_zR (s : HList lS) : BitVec 5 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+@[reducible] def lg_iR (s : HList lS) : BitVec 10 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+@[reducible] def lg_sjR (s : HList lS) : BitVec 5 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+@[reducible] def lg_surR (s : HList lS) : Bool := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+@[reducible] def lg_cntR (s : HList lS) : BitVec 6 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+@[reducible] def lg_lcR (s : HList lS) : BitVec 6 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+@[reducible] def lg_aR (s : HList lS) : BitVec 10 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+@[reducible] def lg_vR (s : HList lS) : Bool := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+@[reducible] def lg_wAR (s : HList lS) : BitVec 11 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+@[reducible] def lg_kphR (s : HList lS) : BitVec 2 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+@[reducible] def lg_kLvR (s : HList lS) : BitVec 5 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+@[reducible] def lg_kIxR (s : HList lS) : BitVec 10 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+@[reducible] def lg_kBR (s : HList lS) : BitVec 5 := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+@[reducible] def lg_failR (s : HList lS) : Bool := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+@[reducible] def lg_okR (s : HList lS) : Bool := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+@[reducible] def lg_doneR (s : HList lS) : Bool := s.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
 
 /-- A transcribed let / port / sub-unit argument at one cycle, from the registers, the inputs, the signature memory's
     output and the sub-units' outputs (as the tuples `weOutsS`, `wsOutsS`, `wpOutsS`). -/

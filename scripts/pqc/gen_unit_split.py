@@ -14,6 +14,7 @@ record `InV`:
   <P>n_<reg> s x      : the register's next value
   <P>p_<mem>_<port> s x : a memory port
   <P>StepS s x        : the tuple of next values
+  <P>u_<sub>_<k> s x  : argument k of a sub-unit call (from `<P>Sub_<sub>_<k>`; only the HT layer has them)
 The output is NOT trusted: the Lean side checks by kernel `rfl` that the step function of the state machine IS the
 split one (a wrong split is a kernel error).
 
@@ -78,7 +79,7 @@ def main():
     # ports and lets
     ports = []
     for j, l in enumerate(src):
-        m = re.match(rf"def {P}(Port_\w+|Let_\w+) ", l)
+        m = re.match(rf"def {P}(Port_\w+|Let_\w+|Sub_\w+) ", l)
         if m:
             kk = j + 1
             while src[kk].startswith("  let "):
@@ -123,7 +124,7 @@ def main():
         out.append(f"/-- The next value of the register `{n}`. -/")
         out.append(f"def {P}n_{n} (s : {ST}) (x : {IN}) := {tr(e)}")
     for pn, e in ports:
-        nm = pn.replace("Port_", "p_").replace("Let_", "q_")
+        nm = pn.replace("Port_", "p_").replace("Let_", "q_").replace("Sub_", "u_")
         out.append(f"/-- `{pn}` at one cycle. -/")
         out.append(f"def {P}{nm} (s : {ST}) (x : {IN}) := {tr(e)}")
     tupS = "()"
