@@ -994,7 +994,8 @@ Proved (kernel-checked):
   rising edge of FORS's `req`, `ds`/`len` its latched `spDs`/`spLen`, its input stream FORS's `inValid`/`inByte`/
   `inLast`, FORS's port inputs the sponge's outputs) satisfies `FRunOK`.
 - `f_ports_state`, `fPort_circuit`, `top_fors_runOK`, `top_fors_chain` (TopForsChain.lean); `f_after`, `f_outs`,
-  `top_fors_result`, `f_sdata_insens`, `f_latch_insens` (ForsResult.lean).
+  `top_fors_result`, `f_sdata_insens`, `f_latch_insens`, `top_fors_rddata`, `idle_ctl`, `f_idle_run`,
+  `top_fors_idle`, `top_fors_idle_rddata` (ForsResult.lean).
 
 Main theorems (one line each):
 - `top_fors_chain`: for the FORS instance `i` of `signerTopHWSharedAllKept3Tm` (client 2) and any dedicated
@@ -1005,6 +1006,25 @@ Main theorems (one line each):
   launches a hash operation again or becomes idle (the first idle cycle included: after the roots hash it carries
   FORS's `done`), the two are `FSim`, show the same `busy`, `done`, `stage`, `pkLo`, `pkMid`, `pkHi`, `rdOk`, and hold
   the same signature memory.
+- `top_fors_rddata`: in that setting, if the stretch covers the read cycle (window up to `k + 1`) and both sides get
+  the same `rdAddr` at `d1 + 1 + k` / `d2 + 1 + k`, then `rdData` agrees at the next cycle.
+- `top_fors_idle`: from the first idle cycle `d1 + 1 + k` / `d2 + 1 + k`, for `m` cycles in which neither side gets a
+  command (`start`, `loadEn`, `loadIdxEn` low), the two states stay equal up to `nrm` (signature memory and `okR`
+  included). `top_fors_idle_rddata`: a read at `k + m` with no command on either side from `k` up to and including
+  `k + m` and the same `rdAddr` gives the same `rdData` at `k + m + 1`.
+
+`rdData` during the top's copy (`isCP_F` writes `fors.rdData` into the signature buffer). `fOuts` has no `rdData`;
+`f_outs` gives `rdData = okR ? sigLatch : 0` and `f_sig_latch` the sig latch at `t + 1` as `Msig` at `t` at `rdAddr`
+of `t`. `top_fors_rddata` combines these with `top_fors_result` (memories equal at `k`, `okR` at `k + 1`); no
+unconditional `Dsig` equality is claimed (the latch follows each side's own `rdAddr`). Reads past the first idle cycle:
+`f_idle_run` (ForsResult.lean) iterates `f_idle_hold` along a run from any idle cycle while no command is presented;
+its other side conditions are discharged from the run: `launchR`, `opRunR` and `req` low at a reachable idle state
+(`idle_ctl`, from `InvF`), no pending secBuf write (`run_sw`), and the port's `dn` low (`FRunOK.quiet`, as `req` is
+low). So `Msig` and `okR` are held, and `rdData` agrees for equal `rdAddr`, from the first idle cycle until the next
+command (`top_fors_idle`, `top_fors_idle_rddata`). Remaining obligation on the sequencer side: in both configurations
+the copy's reads are given the same `rdAddr` (cycle by cycle, relative to the `n`-th done), and no FORS command
+(`start`/`loadEn`/`loadIdxEn`) is issued between FORS's first idle cycle and the last copy read; neither is proved here
+(it is part of "the top's sequencer presents the same inputs to FORS in both configurations", below).
 
 Scope (as in `top_digest_chain`): `fndone` counts the port's `done`s (`sp.dn`), so the theorems compare completions of
 the same rank that both sides have reached; the command sequences need only be prefix-compatible (one side's tail may
@@ -1021,12 +1041,14 @@ Axioms (`#print axioms`, recorded by the build): `f_phi_split`, `invF_step`, `la
 `settle_congr`, `theByte_fresh`, `fsim_of_lat`, `wait_step`, `f_noev`, `f_acc`, `f_out`, `f_outdone`, `f_request`,
 `canon_wf`, `f_request2`, `f_det`, `f_idle_det`, `f_idle_hold`, `launch_step`, `fnext_req`, `f_chain`, `f_ds_const`,
 `f_ded_runOK`, `f_ports_state`, `top_fors_runOK`, `top_fors_chain`, `f_after`, `f_sdata_insens`, `f_latch_insens`,
-`f_outs`, `top_fors_result`: `[propext, Classical.choice, Quot.sound]`. No `sorryAx`, no new axiom.
+`f_outs`, `top_fors_result`, `top_fors_rddata`, `f_idle_run`, `top_fors_idle`, `top_fors_idle_rddata`:
+`[propext, Classical.choice, Quot.sound]`. No `sorryAx`, no new axiom.
 
 Hypotheses left (all explicit in the statements): `Svc.OK` and `SvcOrdered` for the top's shared sponge and for the
 dedicated sponge, the same `F`; the dedicated wiring `FDedWired`; prefix-compatible idle command sequences.
 
-Not proved: that the top's sequencer presents the same idle commands to FORS in both configurations; `SvcOrdered` (and
+Not proved: that the top's sequencer presents the same idle commands to FORS in both configurations (and, for the
+copy, the same `rdAddr` and no command until the last read); `SvcOrdered` (and
 `Svc.OK`) for the narrow sponge; liveness; `F` (Keccak/SHAKE); a FORS analogue of `digest_stutter` (15.2, superseded for
 the digest too by the two-environment theorems); the layer's four ports (keygen: 15.9).
 
