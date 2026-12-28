@@ -24,7 +24,7 @@ open Sparkle.IP.PQC.Proof.SpArbiterBridge (clInits clNext CS)
 @[simp] theorem fr_stR_nrm (s : FSt) : fr_stR (nrm s) = fr_stR s := rfl
 @[simp] theorem fr_launchR_nrm (s : FSt) : fr_launchR (nrm s) = fr_launchR s := rfl
 @[simp] theorem fr_opRunR_nrm (s : FSt) : fr_opRunR (nrm s) = fr_opRunR s := rfl
-@[simp] theorem fr_freshR_nrm (s : FSt) : fr_freshR (nrm s) = fr_freshR s := rfl
+@[simp] theorem fr_freshR_nrm (s : FSt) : fr_freshR (nrm s) = (if fl_isIDLE s then true else fr_freshR s) := rfl
 @[simp] theorem fr_kindR_nrm (s : FSt) : fr_kindR (nrm s) = fr_kindR s := rfl
 @[simp] theorem fr_segR_nrm (s : FSt) : fr_segR (nrm s) = fr_segR s := rfl
 @[simp] theorem fr_srcR_nrm (s : FSt) : fr_srcR (nrm s) = fr_srcR s := rfl
@@ -346,6 +346,9 @@ theorem fn_pPR_cD (s : FSt) (x : FInV) : fn_pPR (cD s x) x = fn_pPR s x := by
 theorem fn_pSR_cD (s : FSt) (x : FInV) : fn_pSR (cD s x) x = fn_pSR s x := by
   simp only [fn_pSR, fr_stR_cD, fr_launchR_cD, fr_opRunR_cD, fr_freshR_cD, fr_kindR_cD, fr_segR_cD, fr_srcR_cD, fr_addrR_cD, fr_remR_cD, fr_curR_cD, fr_adrsSh_cD, fr_idxsR_cD, fr_treeR_cD, fr_leafR_cD, fr_nTR_cD, fr_cR_cD, fr_qR_cD, fr_jR_cD, fr_ptrR_cD, fr_zR_cD, fr_iR_cD, fr_lptrR_cD, fr_typeR_cD, fr_wptrR_cD, fr_wtgtR_cD, fr_skipR_cD, fr_sbWR_cD, fr_sWenR_cD, fr_sDataR_cD, fr_doneR_cD, fr_okR_cD, fr_wpR_cD, fr_pPR_cD, fr_pSR_cD, fl_isIDLE_cD, fl_isSC_L_cD, fl_isSC_W_cD, fl_isSC_D_cD, fl_isJ_cD, fl_isCS_L_cD, fl_isCS_W_cD, fl_isCS_D_cD, fl_isWS_L_cD, fl_isWS_W_cD, fl_isWS_D_cD, fl_isLF_L_cD, fl_isLF_W_cD, fl_isLF_D_cD, fl_isEV_cD, fl_isPW_L_cD, fl_isPW_W_cD, fl_isPW_D_cD, fl_isEV2_cD, fl_isND_L_cD, fl_isND_W_cD, fl_isND_D_cD, fl_isSP_L_cD, fl_isSP_W_cD, fl_isSP_D_cD, fl_isNX_cD, fl_isRW_L_cD, fl_isRW_W_cD, fl_isRW_D_cD, fl_isTN_cD, fl_isRT_L_cD, fl_isRT_W_cD, fl_isRT_D_cD, fl_isFE_cD, fl_kSEC_cD, fl_kLEAF_cD, fl_kNODE_cD, fl_kROOTS_cD, fl_kCOPY_cD, fl_kWR_cD, fl_isHash_cD, fl_srcMem_cD, fl_freshEff_cD, fl_cShift_cD, fl_w3_cD, fl_adrsC_cD, fl_rootsLen_cD, fl_segSel_cD, fl_desc_cD, fl_dSrc_cD, fl_dAddr_cD, fl_dLen_cD, fl_lastIdx_cD, fl_isLastSeg_cD, fl_wrActive_cD, fl_curByte_cD, fl_accM_cD, fl_segEndM_cD, fl_srcN_cD, fl_sN_cD, fl_pN_cD, fl_inValidS_cD, fl_inLastS_cD, fl_spDs_cD, fl_spOutLen_cD, fl_acceptHash_cD, fl_accept_cD, fl_segEnd_cD, fl_opDone_cD, fl_capCur_cD, fl_capSec_cD, fl_skipZero_cD, fl_copyCur_cD, fl_rotCur_cD, fl_rotP_cD, fl_rotS_cD, fl_ldP_cD, fl_ldI_cD, fl_sSel_cD, fl_jEqS_cD, fl_sShr_cD, fl_sib_cD, fl_zIs10_cD, fl_sibMatch_cD, fl_iOdd_cD, fl_chunkEnd_cD, fl_cNext_cD, fl_lastTree_cD, fl_z20_cD, fl_sigBase_cD, fl_rootsAddr_cD]
 
+/-- `cD` without the secBuf latch (the lets do not read latches). -/
+def cD0 (s : FSt) : FSt := ⟨csL s, s.C, s.Msec, s.Mwk, s.Msig, s.Mps, 0#8, 0#8, 0#8, 0#8⟩
+
 theorem fStep_cD (s : FSt) (x : FInV) : fStepS s x = fStepS (cD s x) x := by
   simp only [fStepS, Prod.mk.injEq]
   refine ⟨(fn_stR_cD s x).symm, (fn_launchR_cD s x).symm, (fn_opRunR_cD s x).symm, (fn_freshR_cD s x).symm, (fn_kindR_cD s x).symm, (fn_segR_cD s x).symm, (fn_srcR_cD s x).symm, (fn_addrR_cD s x).symm, (fn_remR_cD s x).symm, ?_, (fn_adrsSh_cD s x).symm, (fn_idxsR_cD s x).symm, (fn_treeR_cD s x).symm, (fn_leafR_cD s x).symm, (fn_nTR_cD s x).symm, (fn_cR_cD s x).symm, (fn_qR_cD s x).symm, (fn_jR_cD s x).symm, (fn_ptrR_cD s x).symm, (fn_zR_cD s x).symm, (fn_iR_cD s x).symm, (fn_lptrR_cD s x).symm, (fn_typeR_cD s x).symm, (fn_wptrR_cD s x).symm, (fn_wtgtR_cD s x).symm, (fn_skipR_cD s x).symm, (fn_sbWR_cD s x).symm, (fn_sWenR_cD s x).symm, (fn_sDataR_cD s x).symm, (fn_doneR_cD s x).symm, (fn_okR_cD s x).symm, (fn_wpR_cD s x).symm, (fn_pPR_cD s x).symm, (fn_pSR_cD s x).symm, trivial⟩
@@ -416,9 +419,16 @@ theorem f_congr (s s' : FSt) (x : FInV) (h : nrm s = nrm s')
       simp only [nrm, nrmL, csL, hi', hi'', Bool.false_eq_true, ite_false] at this ⊢
       exact this
     have hcc : fl_copyCur s x = fl_copyCur s' x := by
-      have e1 : fl_copyCur s x = fl_copyCur (nrm s) x := rfl
-      have e2 : fl_copyCur s' x = fl_copyCur (nrm s') x := rfl
-      rw [e1, e2, h]
+      have e1 : fl_copyCur s x = fl_copyCur (cD0 s) x := (fl_copyCur_cD s x x).symm
+      have e2 : fl_copyCur s' x = fl_copyCur (cD0 s') x := (fl_copyCur_cD s' x x).symm
+      have e3 : cD0 s = cD0 s' := by
+        unfold cD0
+        rw [hcs, show s.C = s'.C by have := congrArg FSt.C h; exact this,
+          show s.Msec = s'.Msec by have := congrArg FSt.Msec h; exact this,
+          show s.Mwk = s'.Mwk by have := congrArg FSt.Mwk h; exact this,
+          show s.Msig = s'.Msig by have := congrArg FSt.Msig h; exact this,
+          show s.Mps = s'.Mps by have := congrArg FSt.Mps h; exact this]
+      rw [e1, e2, e3]
     have hD : cD s x = cD s' x := by
       unfold cD
       rw [hcs, hcc, show s.C = s'.C by have := congrArg FSt.C h; exact this, show s.Msec = s'.Msec by have := congrArg FSt.Msec h; exact this,
@@ -502,8 +512,6 @@ def fOffer (s : FSt) : BitVec 8 × Bool := (fl_theByte (fresh s), fl_inLastS s)
 /-- The offered pair does not read what `nrm` clears. -/
 theorem fOffer_nrm (s : FSt) : fOffer s = fOffer (nrm s) := rfl
 
-theorem inValid_nrm (s : FSt) : fl_inValidS s = fl_inValidS (nrm s) := rfl
-
 /-- When FORS offers a byte (`inValidS`), the byte it offers is the one read from the current addresses (the latch
     was restored before this use). -/
 theorem theByte_fresh (s : FSt) (hI : InvF s) (hL : Lat s) (hv : fl_inValidS s = true) :
@@ -541,18 +549,26 @@ def FSim (s s' : FSt) : Prop :=
   (fr_opRunR s = true → (fr_srcR s = 3#3 ∨ fr_srcR s = 4#3) → s.Dps = s'.Dps)
 
 /-- States equal up to `nrm` that both satisfy `Lat` are `FSim`. -/
-theorem fsim_of_lat {s s' : FSt} (h : nrm s = nrm s') (hL : Lat s) (hL' : Lat s') : FSim s s' := by
+theorem fsim_of_lat {s s' : FSt} (h : nrm s = nrm s') (hI : InvF s) (hL : Lat s) (hL' : Lat s') : FSim s s' := by
   have hop : fr_opRunR s = fr_opRunR s' := by have := congrArg fr_opRunR h; exact this
-  have hfr : fr_freshR s = fr_freshR s' := by have := congrArg fr_freshR h; exact this
+  have hst : fr_stR s = fr_stR s' := by have := congrArg fr_stR h; exact this
+  have hfr0 := congrArg fr_freshR h
+  simp only [fr_freshR_nrm, fl_isIDLE, ← hst] at hfr0
   have hsr : fr_srcR s = fr_srcR s' := by have := congrArg fr_srcR h; exact this
   have had : fr_addrR s = fr_addrR s' := by have := congrArg fr_addrR h; exact this
   have hra : raNow s = raNow s' := by have := congrArg raNow h; exact this
   have hm1 : s.Msec = s'.Msec := by have := congrArg FSt.Msec h; exact this
   have hm2 : s.Mwk = s'.Mwk := by have := congrArg FSt.Mwk h; exact this
   have hm4 : s.Mps = s'.Mps := by have := congrArg FSt.Mps h; exact this
+  have hfr : fr_opRunR s = true → fr_freshR s = fr_freshR s' := by
+    intro ho
+    have hW := (hI.op ho).1
+    have hni : (fr_stR s == 0#6) = false := by
+      unfold fIsW at hW; rcases hW with h|h|h|h|h|h|h|h|h <;> rw [h] <;> decide
+    simpa [hni] using hfr0
   refine ⟨h, fun a b c => ?_, fun a b c => ?_, fun a b => ?_⟩
-  · rw [hL.sec a b c, hL'.sec (hop ▸ a) (hfr ▸ b) (hsr ▸ c), hm1, had]
-  · rw [hL.wk a b c, hL'.wk (hop ▸ a) (hfr ▸ b) (hsr ▸ c), hm2, had]
+  · rw [hL.sec a b c, hL'.sec (hop ▸ a) (hfr a ▸ b) (hsr ▸ c), hm1, had]
+  · rw [hL.wk a b c, hL'.wk (hop ▸ a) (hfr a ▸ b) (hsr ▸ c), hm2, had]
   · rw [hL.ps a b, hL'.ps (hop ▸ a) (hsr ▸ b), hm4, hra]
 
 end Sparkle.IP.PQC.Proof.ForsSplit

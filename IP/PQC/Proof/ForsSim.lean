@@ -48,9 +48,12 @@ theorem f_run_split (x : Nat → FInV) (s0 : FSt) : ∀ t, run fPhi s0 x t = run
     * `doneR` (the one-cycle done pulse: an output only);
     * `sDataR` while no secBuf write is pending (`sWenR` low): it is read only as the write data, under `sWenR`;
     * `cR`, `qR`, `jR`, `ptrR` while idle (state IDLE): the idle step resets each of them and nothing else reads them
-      there (with no launch pulse and no operation running, which the control invariant `InvF` gives). -/
+      there (with no launch pulse and no operation running, which the control invariant `InvF` gives);
+    * `freshR` while idle: it is read only through `freshEff`, under a running operation (it is false only in the
+      reset state, and true at every later idle cycle). Outside IDLE `freshR` is kept: the bubble after an accept from
+      a memory is part of the compared state. -/
 def nrmL (s : FSt) : HList fS :=
-  (fr_stR s, fr_launchR s, fr_opRunR s, fr_freshR s, fr_kindR s, fr_segR s, fr_srcR s, fr_addrR s, fr_remR s, fr_curR s, fr_adrsSh s, fr_idxsR s, fr_treeR s, fr_leafR s, fr_nTR s, (if fl_isIDLE s then 0#5 else fr_cR s), (if fl_isIDLE s then 0#4 else fr_qR s), (if fl_isIDLE s then 0#10 else fr_jR s), (if fl_isIDLE s then 0#15 else fr_ptrR s), fr_zR s, fr_iR s, fr_lptrR s, fr_typeR s, fr_wptrR s, fr_wtgtR s, fr_skipR s, fr_sbWR s, fr_sWenR s, (if fr_sWenR s then fr_sDataR s else 0#8), false, fr_okR s, fr_wpR s, fr_pPR s, fr_pSR s, ())
+  (fr_stR s, fr_launchR s, fr_opRunR s, (if fl_isIDLE s then true else fr_freshR s), fr_kindR s, fr_segR s, fr_srcR s, fr_addrR s, fr_remR s, fr_curR s, fr_adrsSh s, fr_idxsR s, fr_treeR s, fr_leafR s, fr_nTR s, (if fl_isIDLE s then 0#5 else fr_cR s), (if fl_isIDLE s then 0#4 else fr_qR s), (if fl_isIDLE s then 0#10 else fr_jR s), (if fl_isIDLE s then 0#15 else fr_ptrR s), fr_zR s, fr_iR s, fr_lptrR s, fr_typeR s, fr_wptrR s, fr_wtgtR s, fr_skipR s, fr_sbWR s, fr_sWenR s, (if fr_sWenR s then fr_sDataR s else 0#8), false, fr_okR s, fr_wpR s, fr_pPR s, fr_pSR s, ())
 
 /-- The state with the ignored parts cleared: `nrmL`, and the four read latches. The latches are not dropped
     silently: `Dsig` follows the external `rdAddr` and feeds only the output `rdData`; the other three are consumed only
