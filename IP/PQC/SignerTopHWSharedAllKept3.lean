@@ -5,8 +5,8 @@
 
   Units wired here: IP.PQC.KeygenHW (the kept memory; cold start), IP.PQC.DigestHW, IP.PQC.ForsSignHW and one
   IP.PQC.HtLayerHW that runs three times (layers 0, 1, 2; layer 2 reads the keygen kept memory through the
-  keygen read port, warm). SPONGE COUNT: seven Keccak-f sponges (keygen 1, digest 1, FORS 1, layer 4); they are
-  not shared.
+  keygen read port, warm). SPONGE COUNT: ONE shared narrow Keccak-f sponge (spongeHWNarrow) behind a 7-client
+  arbiter (keygen, digest, FORS and the layer's four sponge ports); no unit has a sponge of its own.
 
   Host protocol (all inputs registered by the caller, one clock; commands only while `busy` = 0):
     loadEn / loadData     shift one byte of the seed S (32 bytes, first byte first); also forwarded to keygen.

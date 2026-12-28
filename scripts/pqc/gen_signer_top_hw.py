@@ -417,6 +417,15 @@ if SHARED:
             ("namespace Sparkle.IP.PQC.SignerTopHW\n", f"namespace Sparkle.IP.PQC.SignerTopHW{SUF}\n"),
             ("def signerTopHW {dom", f"def signerTopHW{SUF} {{dom"),
             ("end Sparkle.IP.PQC.SignerTopHW", f"end Sparkle.IP.PQC.SignerTopHW{SUF}")]
+    sc_old = ("SPONGE COUNT: seven Keccak-f sponges (keygen 1, digest 1, FORS 1, layer 4); they are\n"
+              "  not shared.")
+    if ALL:
+        sc_new = ("SPONGE COUNT: ONE shared narrow Keccak-f sponge (spongeHWNarrow) behind a 7-client\n"
+                  "  arbiter (keygen, digest, FORS and the layer's four sponge ports); no unit has a sponge of its own.")
+    else:
+        sc_new = ("SPONGE COUNT: six Keccak-f sponges: keygen 1 and layer 4 (private), and ONE shared narrow\n"
+                  "  sponge (spongeHWNarrow) behind a 2-client arbiter (digest, FORS).")
+    reps += [(sc_old, sc_new)]
     if ALL:
         reps += [("import IP.PQC.KeygenHW\n", ("import IP.PQC.KeygenHWKept3" + PM + "\n") if K3 else ("import IP.PQC.KeygenHW" + PM + "\n")), ("import IP.PQC.HtLayerHW\n", "import IP.PQC.HtLayerHW" + PM + "\n")]
     for a, b in reps:
