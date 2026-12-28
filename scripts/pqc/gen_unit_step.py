@@ -11,6 +11,11 @@ at cycle t + 1 IS `<P>Step` of the state and inputs at cycle t (a wrong transcri
 Translation (textual, on the generator's regular output): `Signal dom T` -> `T`, `Signal.pure x` -> `x`,
 `Signal.mux` -> `vmux`, `===` -> `==`, `X.map (F)` -> `(F X)`, `sp.f` -> the argument passed for the
 pass-through field `f` of `spClient`, `Signal.memory ...` lets -> step parameters.
+Sub-unit calls (a let `u := Sparkle.IP.PQC.<Mod>.<fn> args`, other than `spClient`; only the HT layer has them):
+every field `u.f` the body reads becomes a step parameter `u_f` (its type read from the sub-unit's output structure in
+IP/PQC/<Mod>.lean), and for every argument `k` of the call a definition `<P>Sub_<u>_<k>` (the argument's value at one
+cycle) is printed, so the Lean side can state, by kernel `rfl`, with which inputs each sub-unit is called. Files
+without sub-unit calls are printed exactly as before.
 
 usage: gen_unit_step.py FILE DEFNAME PREFIX [--let NAME ...]
 """
@@ -85,6 +90,9 @@ def rw_map(s):
         s = s[:a] + "(" + fn + " " + recv + ")" + s[f1 + 1:]
 
 
+SUBS = {}  # sub-unit let name -> {field: type}
+
+
 def translate(e, sp_args, mems):
     e = re.sub(r"Signal dom \(BitVec (\d+)\)", r"(BitVec \1)", e)
     e = e.replace("Signal dom Bool", "Bool")
@@ -100,6 +108,8 @@ def translate(e, sp_args, mems):
         return "(" + sp_args[PASS[f]] + ")"
     if sp_args is not None:
         e = re.sub(r"\bsp\.(\w+)", sp_sub, e)
+    for u in SUBS:
+        e = re.sub(rf"\b{u}\.(\w+)", rf"{u}_\1", e)
     if "Signal" in e:
         raise ValueError("untranslated: " + e[:200])
     return e
@@ -142,6 +152,12 @@ def main():
     sp_args = None
     mems = []
     body = []
+    subcalls = []
+    for n, e in lets:
+        m = re.match(r"Sparkle\.IP\.PQC\.(\w+)\.(\w+) (.*)$", e)
+        if m and m.group(1) != "SpPort":
+            subcalls.append((n, split_args(m.group(3))))
+            SUBS[n] = sub_fields(m.group(1))
     for n, e in lets:
         if "Sparkle.IP.PQC.SpPort.spClient" in e:
             sp_args = split_args(e.split("Sparkle.IP.PQC.SpPort.spClient", 1)[1].strip())
@@ -154,11 +170,19 @@ def main():
     pty = lambda t: t.replace("(BitVec", "(BitVec")
     plist = " ".join(f"({p} : {t})" for p, t in params)
     mlist = " ".join(f"({n} : BitVec {w})" for n, w in [(n, mem_width(e, regs, params, lets)) for n, e in mems])
+    if subcalls:
+        used = []
+        text = " ".join(e for _, e in lets) + " " + " ".join(writes.values())
+        for u, _ in subcalls:
+            for f, t in SUBS[u].items():
+                if re.search(rf"\b{u}\.{f}\b", text):
+                    used.append(f"({u}_{f} : {t})")
+        mlist = (mlist + " " + " ".join(used)).strip()
     hdr = []
     for idx, (r, _) in enumerate(regs):
         hdr.append(f"  let {r} := s" + ".2" * idx + ".1")
     for n, e in lets:
-        if "Sparkle.IP.PQC.SpPort.spClient" in e or e.startswith("Signal.memory "):
+        if "Sparkle.IP.PQC.SpPort.spClient" in e or e.startswith("Signal.memory ") or n in SUBS:
             continue
         hdr.append(f"  let {n} := {translate(e, sp_args, mems)}")
     tup = ""
@@ -169,6 +193,13 @@ def main():
     out.append(f"def {prefix}Step (s : HList {prefix}S) {plist} {mlist} : HList {prefix}S :=")
     out += hdr
     out.append("  " + tup)
+    for u, args in subcalls:
+        for k, a in enumerate(args):
+            out.append("")
+            out.append(f"/-- Argument {k} of the sub-unit call `{u}` of `{dname}` at one cycle (generated). -/")
+            out.append(f"def {prefix}Sub_{u}_{k} (s : HList {prefix}S) {plist} {mlist} :=")
+            out += hdr
+            out.append("  " + translate(a, sp_args, mems))
     for wl in want_lets:
         if "." not in wl:
             # a plain let: its value at one cycle
@@ -189,6 +220,16 @@ def main():
         out += hdr
         out.append("  " + val)
     print("\n".join(out))
+
+
+def sub_fields(mod):
+    """the fields of the output structure of IP/PQC/<mod>.lean (name -> value type)"""
+    src = open(f"IP/PQC/{mod}.lean").read()
+    m = re.search(r"structure \w+ \(dom : DomainConfig\) where\n((?:  .*\n)+)", src)
+    out = {}
+    for f, t in re.findall(r"^\s+(\w+)\s*: Signal dom ((?:\(BitVec \d+\))|Bool)", m.group(1), re.M):
+        out[f] = t
+    return out
 
 
 def mem_width(e, regs, params, lets=()):
