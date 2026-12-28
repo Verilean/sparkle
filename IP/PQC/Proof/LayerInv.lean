@@ -23,6 +23,7 @@
 import IP.PQC.Proof.LayerPhi
 
 set_option linter.unusedVariables false
+set_option linter.unusedSimpArgs false
 
 namespace Sparkle.IP.PQC.Proof.LayerInv
 

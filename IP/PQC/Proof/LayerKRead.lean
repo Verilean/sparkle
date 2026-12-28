@@ -24,6 +24,7 @@
 import IP.PQC.Proof.LayerInv
 
 set_option linter.unusedVariables false
+set_option linter.unusedSimpArgs false
 
 namespace Sparkle.IP.PQC.Proof.LayerKRead
 
