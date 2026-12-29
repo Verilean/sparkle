@@ -2234,6 +2234,95 @@ STILL ASSUMED / OPEN (precisely):
 - `LCmdPre` (the layer's command data); `FCmdPre`, `DCmdPre`; the dedicated `CopySeq` and `RD` read; the dedicated
   message / digest data path (`dE`'s `g` separate, `lxD` reads only `ext`); a concrete layer request; liveness; `F`.
 
+### 15.19 Round 13: the outcome form with the short `LCmdPre`; the last-layer flag (`BPre17`) discharged by a count
+
+Files (no Mathlib, no `sorry`, no new axiom, no `debug.skipKernelTC`, no `native_decide`; circuits, generators and
+Verilog unchanged; no existing statement changed), new, in `IP/PQC/Proof/`: `LayerOutB.lean`, `TopLyView.lean`,
+`LyCount.lean`, `Bpre17.lean`. CI: the step "Build PQC shared-sponge arbiter proofs ..." builds them; every main
+theorem prints its axioms. Build cost (measured, `MEM=24G memlimit lake env lean`, dependencies built): LayerOutB
+about 3 s, TopLyView about 8 s (kernel `rfl` view facts), LyCount about 23 s, Bpre17 about 3 s.
+
+Reviewer's points (round 12): both deviations of 15.18 accepted; `BPre16` is discharged under `BPre8` / `BPre17`,
+`EPre`, `LCmdPre`. Two tasks: (1) shorten `LCmdPre` in `layer_outcome_b`; (2) remove `BPre17` without depending on
+`bpre_ext` up to the same exit, by aligning the history before the current exit and comparing `lyR` through the
+number of copy ends at `CP_L` since the sign start.
+
+1. THE OUTCOME FORM WITH `LCmdPre` UP TO THE COMPLETIONS (LayerOutB). `lcmdpre_result_b`: `bpre_ext` at `d1 + 1` /
+   `d2 + 1` (`LCmdPre` there; `EPre`, `BPre8`, `BPre17` shrunk from the result bounds) gives `BPre` there;
+   `top_layer_chain_ra` (with `EPre` / `BPre` shrunk to `d1` / `d2`) gives equal observations, so (field `cm`) equal
+   accepted command lists at `d1 + 1` / `d2 + 1`; the existing `lcmdpre_extend` with `hfirst` gives `LCmdPre` up to
+   `e1` / `e2 = d2 + (e1 - d1)`. `layer_outcome_b'`: `layer_outcome_b` at the result bounds with that `LCmdPre`, so
+   its hypothesis is `LCmdPre` up to `d1 + 1` / `d2 + 1` only. (`lcmdpre_result`, which needs the long `BPre`, is not
+   used.)
+2. A KERNEL-`rfl` VIEW OF THE `lyR` LINE (TopLyView, the sixth view, TopSeqView's `#cdo_widen_rl`, nothing copied):
+   `lyR` is state slot 7; `lyR <~ cmdSign ? 0 : (isCP_L & cpEnd) ? lyR + 1 : lyR`; reset 0; `isCP_L` = (`stR` ==
+   17); `stR`, `lyR`, `cpEnd`, `cmdSign` are the sequencer view's (`ly_regs`, `ly_next`, `ly_init`, `ly_comb`,
+   `ly_same`, `ly_run`).
+3. THE COUNT (LyCount, for ANY sequencer `W`). `sgn W t = cSOk || cSNo` (the generated `cmdSign`), `cpl W t = (st ==
+   17 && cp)`, and `lyc W t`: the number of copy ends at `CP_L` since the last accepted sign command (0 at reset and
+   just after a sign command). THE CONDITION ON A DEDICATED MODEL'S FLAG, stated precisely:
+   `LyOK W := ∀ t, W.st t = 17 → W.cp t = true → W.ly2 t = decide (lyc W t % 4 = 2)`,
+   i.e. at every copy end at `CP_L` the flag is "the count of copy ends at `CP_L` since the sign command == 2", read
+   through the top's two-bit register (`lyc % 4 = 2` is exactly `lyR == 2`; within one sign the counts at the copy
+   ends are 0, 1, 2 when the flag is so defined, so the `% 4` does not matter there, but that bound is not proved
+   and not needed).
+   - TOP SIDE (`lyR_top`): `lyR = BitVec.ofNat 2 (lyc (topW x) t)` at every cycle (induction on the `ly_run` line;
+     `cmdSign = cmdSignOk || cmdSignNo` from `sq_comb`); `top_lyOK`: `LyOK (topW x)`.
+   - THE COUNT IS A FUNCTION OF THE HISTORY (`lyc_hist`, any configuration with `SeqOK` + `SeqE`): `lyc W T = lyH
+     (shist W D E T)` (`lyH`: reset at an accepted sign command event, plus one at a transition out of 17); a sign
+     command is an accepted `IDLE` event (`sgn_idle`), a copy end at `CP_L` is exactly a transition out of 17
+     (`cp17`, `cp17_iff`: in `CP_L`, `stNext` gives 18 with the flag, 14 without, 17 without `cp`).
+   - EQUAL HISTORIES IN `CP_L` (`shist_eq17`): two configurations in `CP_L` at `c1` / `c2`, with compatible histories
+     there and the same number of earlier transitions out of 17, have EQUAL histories at `c1` / `c2`: the abstract
+     sequencer is deterministic in its end state (`vstep_det`, `vrun_det`, `vrun_split`), it is in `CP_L` after the
+     shorter history, and any further event from `CP_L` is a transition out of 17 (`step17`), which would make the
+     counts differ.
+   - THE CLOSED MODEL: `clR sp ext` runs the dedicated model (DedModel) and the top's `lyR` line side by side, feeding
+     back `ly2 = (counter == 2)`; `extC sp ext` is the model's input with that flag. `dR_extC`, `lyc_extC` (the
+     counter is `BitVec.ofNat 2 (lyc (WD sp (extC sp ext)) t)`), `ded_lyOK`: `LyOK (WD sp (extC sp ext))` for ANY
+     sponge definition and ANY `ext`. The model definition itself (DedModel) is unchanged; the closed model is the
+     same model on a particular input stream.
+4. `BPre17` DISCHARGED (Bpre17). `exits17` (strong induction on the index `k` of the transitions out of 17,
+   dedicated configuration vs top): at the `k`-th transitions out of 17 at `c1 < B1` / `c2 < B2`, using only the
+   EARLIER ones: equal outcome lists before them (induction hypothesis), so `BPre17` up to `c1` / `c2`
+   (`bpreS_of_exits`); with `BPre8`, `bpre16_ext` AT `c1` / `c2` gives `BPre16` there, so compatible histories up to
+   `c1` / `c2` (`shist_pre3`); both in `CP_L` with `k` earlier exits, so the histories just before the exits are
+   EQUAL (`shist_eq17`); so equal counts (`lyc_hist`), so equal flags (`LyOK` on the dedicated side, `top_lyOK` on
+   the top); both exits are copy ends (`out17_cp`), so the same transition (`cp17`); appended: equal outcome lists.
+   `bpre_ext` is not applied up to the current exit. `bpre17_ext`: `BPre17` up to the bounds from `LCmdPre`, `EPre`,
+   `BPre8` and `LyOK W`; `bpre_ext8`: `BPre` from `BPre8` (+ `LyOK W`, `LCmdPre`, `EPre`).
+5. THE FORMS WITH `BPre8` ONLY: `top_layer_chain_b8` (chain), `layer_outcome_b8` (outcome, `LCmdPre` only up to
+   `d1 + 1` / `d2 + 1`: `bpre17_ext` at the completions, `bpre_ext`, the chain, `lcmdpre_extend`, `bpre17_ext` at the
+   result cycles, `layer_outcome_b`), `top_layer_chain_elive_b8` (the model on the live sponge, any input stream with
+   `LyOK` of the model's sequencer), `top_layer_chain_eclosed` (the closed model `extC`: `LyOK` proved, so the only
+   branch-outcome hypothesis is `BPre8`).
+
+Main theorems (one line each):
+- `lcmdpre_result_b`, `layer_outcome_b'`: `LCmdPre` up to `d1 + 1` / `d2 + 1` extends / suffices in the outcome form.
+- `ly_run`: the top's `lyR` line (kernel `rfl` view: slot 7, reset 0, `cmdSign ? 0 : (CP_L & cpEnd) ? +1 : hold`).
+- `lyR_top`, `top_lyOK`: the top's `lyR` is the count (mod 4) of copy ends at `CP_L` since the sign command.
+- `lyc_hist`: the count is a function of the sequencer history.
+- `shist_eq17`: compatible histories in `CP_L` with equal earlier exit counts are equal.
+- `ded_lyOK`: the closed dedicated model's flag satisfies `LyOK`.
+- `exits17`, `bpre17_ext`: `BPre17` discharged from `LCmdPre` + `EPre` + `BPre8` + `LyOK`.
+- `bpre_ext8`: `BPre` from `BPre8` (+ `LyOK`).
+- `top_layer_chain_b8`, `layer_outcome_b8`, `top_layer_chain_elive_b8`, `top_layer_chain_eclosed`: chain / outcome /
+  live-model forms with `BPre8` only.
+
+Axioms (`#print axioms`, recorded by the build): every theorem above: `[propext, Classical.choice, Quot.sound]`. No
+`sorryAx`, no `Lean.ofReduceBool`, no new axiom.
+
+DISCHARGED this round: the long `LCmdPre` bound in `layer_outcome_b` (now `d1 + 1` / `d2 + 1`); `BPre17` (the
+last-layer flag), for any dedicated sequencer with `LyOK`, and outright for the closed model `extC`.
+
+STILL ASSUMED / OPEN (precisely):
+- `BPre8` (`BPreS 8#5`): the digest's found / fail at `D_W` agree up to the bounds (the model leaves the digest free).
+- `LyOK W` for a dedicated sequencer other than the closed model (an explicit hypothesis of the generic forms;
+  proved for the top and for `extC`).
+- `LCmdPre` (the layer's command data up to `d1 + 1` / `d2 + 1`); `FCmdPre`, `DCmdPre`; the dedicated `CopySeq` and
+  `RD` read (in the model `cp` and the RD address are still free inputs); the dedicated message / digest data path
+  (`dE`'s `g` separate, `lxD` reads only `ext`); a concrete layer request; liveness; `F`.
+
 ### 15.4 Not done
 
 - B (the stutter variant) for keygen, FORS and the layer's four ports (for keygen and FORS superseded by the
@@ -2277,7 +2366,11 @@ STILL ASSUMED / OPEN (precisely):
   (15.16); the result / outcome forms need `LCmdPre` only up to the completions `d1 + 1` / `d2 + 1` (15.17);
   the exact equality of the sequencer histories at every layer-run boundary and the layer's done / fail part of
   `BPre` (`BPre16`, all runs up to the bounds) are done, so `BPre` reduces to `BPre8` + `BPre17` (15.18);
-  the digest's found / fail (`BPre8`), the last-layer flag (`BPre17`), `LCmdPre` (the layer's command data),
+  the outcome form with `LCmdPre` only up to the completions, a kernel-`rfl` view of the top's `lyR` line, the
+  top-side count invariant (`lyR` = copy ends at `CP_L` since the sign command, mod 4), the condition `LyOK` on a
+  dedicated flag (proved for the closed model `extC`) and `BPre17` from it are done, so `BPre` reduces to `BPre8`
+  (+ `LyOK`) (15.19);
+  the digest's found / fail (`BPre8`), `LyOK` for a dedicated sequencer other than `extC`, `LCmdPre` (the layer's command data),
   FORS's / digest's same idle commands (`FCmdPre` / `DCmdPre`), the dedicated copy phase (`CopySeq`), the dedicated
   `RD` read, the connection of the model's layer to a dedicated message / digest data path (`dE`: `g` separate,
   `lxD` reads only `ext`) and a concrete layer request are not.
