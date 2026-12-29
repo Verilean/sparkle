@@ -3276,6 +3276,49 @@ STILL OPEN (precisely):
 - A concrete layer request; liveness; `F`.
 - `EPre` itself is the comparison hypothesis (scope: 15.25 item 8).
 
+### 15.29 Round 23: the `CP_L` copy with its exit and the layer counter
+
+Files (no Mathlib, no `sorry`, no new axiom, no `debug.skipKernelTC`, no `native_decide`; circuits, generators and
+Verilog unchanged; no existing Lean file or statement changed), new, in `IP/PQC/Proof/`: `CopyLExit.lean`. CI: the step
+"Build PQC shared-sponge arbiter proofs ..." builds it; every main theorem prints its axioms. Build cost (measured,
+`MEM=24G memlimit lake env lean`, dependencies built): about 50 s.
+
+Task (reviewer, informal check of 15.28 accepted; small follow-up): `cpl_copy_agree` drops both sides' exit
+disjunctions and the local equal counter; state a form that keeps them: both sides leave `CP_L` to `LD_L`, or both to
+`OUT`, plus the equal layer counter at the `CP_L` stretch (the length `lLenV lyR h` alone cannot tell `lyR = 0` from
+`lyR = 1`), without later `LCmdPre` or `BPre17`.
+
+1. GENERIC (`cpl_keep`, `cpl_exit`; any sequencer with `SeqOK` and `LyOK`). After an `L_W` exit at `c` (state 16 at
+   `c`), `n >= 1` cycles of `CP_L` over `c + 1 .. c + n` and a state other than `CP_L` at `c + 1 + n`: `lyc` is the same
+   at `c` and at the last `CP_L` cycle `c + n` (no sign command outside `IDLE`, `sgn_off`; no copy end before the last
+   cycle, since in `CP_L` the state changes exactly at a copy end, `cp17_iff`; the last copy end counts only from
+   `c + n + 1`), so the flag at the last cycle is `lyc c % 4 = 2` (`LyOK`) and the state at `c + 1 + n` is `OUT` (18)
+   if `lyc c % 4 = 2`, else `LD_L` (14) (`cp17`). Only cycles up to `c + 1 + n` are used.
+2. EQUAL COUNTS (`cpl_lyc_x`). At matched layer completions (the hypotheses of `cpl_copy_agree`): `lyc` equal at the
+   result cycles `e1` / `e2 = d2 + (e1 - d1)` (`lyc_hist` and the equal histories in `L_W`, `shist_eq16`; the same
+   derivation as inside `cpl_copy_agree`), with both sequencers in `L_W` and both layers `done` there.
+3. `cpl_copy_agree'`. `cpl_copy_agree`'s conclusion, plus: the closed model's `lyR` equals the top's at the result
+   cycles, `lyc` equal there, `lyc` unchanged up to the last `CP_L` cycles `e1 + 4 L` / `e2 + 4 L`, and either both
+   sides are in `OUT` at `e1 + 1 + 4 L` / `e2 + 1 + 4 L` with `lyc % 4 = 2`, or both in `LD_L` there with
+   `lyc % 4 <> 2`. The closed side's `LyOK` is FeedClosed's `ded_lyOK_F` (the model's flag is its own counter), the
+   top's `top_lyOK`.
+
+Main theorems (one line each):
+- `cpl_keep`: `lyc` unchanged from the `L_W` exit to the last `CP_L` cycle (any sequencer, `SeqOK`).
+- `cpl_exit`: `CP_L` is left to `OUT` iff `lyc % 4 = 2` at the `L_W` exit, else to `LD_L` (`SeqOK`, `LyOK`).
+- `cpl_lyc_x`: equal `lyc` at matched layer result cycles, top vs closed model `cxR`.
+- `cpl_copy_agree'`: the `CP_L` copy with equal `lyR` / `lyc` and the same exit state (`OUT` / `LD_L`) on both sides.
+
+Axioms (`#print axioms`, recorded by the build): every theorem above: `[propext, Classical.choice, Quot.sound]`. No
+`sorryAx`, no `Lean.ofReduceBool`, no new axiom.
+
+DISCHARGED this round: 15.28's NOT STATED item (the two `CP_L` stretches are left to the same state); the equal layer
+counter at the `CP_L` stretch is stated.
+
+REMAINING HYPOTHESES of `cpl_copy_agree'`: those of `cpl_copy_agree` (15.28), unchanged. NOT DONE: the byte comparison
+of `CP_R` (its timing is aligned over 20 cycles, 15.28 item 1); the following layer run (from `LD_L`) or the output
+phase (from `OUT`); the items of 15.28's STILL OPEN.
+
 ### 15.4 Not done
 
 - B (the stutter variant) for keygen, FORS and the layer's four ports (for keygen and FORS superseded by the
@@ -3361,6 +3404,9 @@ STILL OPEN (precisely):
   real copy address `aR[10:0]` from the start with the `CP_L` copy end and `L_W` length by construction, the layer
   result form for it, and the equality of the `CP_L` byte lists of the top and the closed model at matched layer
   completions (same run index, history, `lLenV lyR h`) are done (15.28);
+  the `CP_L` exit kept: both sides leave `CP_L` to the same state (`OUT` iff the count since the sign command is
+  2 mod 4, else `LD_L`), with equal `lyR` / `lyc` at the stretch, from the history up to the exit only, are done
+  (15.29);
   `LyOK` / `DigOK` for a dedicated sequencer other than `extC` / `extD` / `extF`, `LCmdPre` (the layer's command
   data), the dedicated output phase, the connection of the model's layer to a dedicated data path (`lxD` reads only
   `ext`, except `rdAddr`) and a concrete layer request are not.
