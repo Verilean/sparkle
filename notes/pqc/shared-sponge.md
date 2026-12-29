@@ -2532,6 +2532,117 @@ STILL ASSUMED / OPEN (precisely):
   the top and for `extC` / `extD`); the dedicated `CopySeq` and `RD` read; the rest of the dedicated data path; a
   concrete layer request; liveness; `F`.
 
+### 15.22 Round 16: the load-phase windows (`WinPre`) derived from the history up to the `LD_D` entry
+
+Files (no Mathlib, no `sorry`, no new axiom, no `debug.skipKernelTC`, no `native_decide`; circuits, generators and
+Verilog unchanged; no existing statement changed), new, in `IP/PQC/Proof/`: `TopMemView.lean`, `MemWin.lean`,
+`TopMemFeed.lean`, `WinFeed.lean`. CI: the step "Build PQC shared-sponge arbiter proofs ..." builds them; every main
+theorem prints its axioms. Build cost (measured, `MEM=24G memlimit lake env lean`, dependencies built): TopMemView
+about 6 s (kernel `rfl` view facts), MemWin about 9 s (the `decide +kernel` facts over the 287 `RD` offsets included),
+TopMemFeed about 75 s (`top_mfeed`: case analysis on the generated lets), WinFeed about 3 s.
+
+Task (reviewer, round 15; the `DCmdPre` derivation of 15.21 accepted): derive `WinPre` (the 112 bytes compared at each
+`RD -> LD_D` step `u < B`, read from the memories at `u + 1`): (1) from the ENTRY SNAPSHOT, the history up to the entry
+only; (2) `mMem` / `mP` with the simultaneous offers at `IDLE`, the sweep at `SWP` and the pointer's return after
+`LD_D`'s 40 rotations, the window as a function of the message offers since the last sweep (external offers only); (3)
+the `bMem` key / PRF bytes written in `RD` (`kdR` from keygen's kept memory), with the one-cycle gap between the last
+`RD` write and the read at the entry, connected to the key word through `sign_key` / `top_rd_read`, so a function of
+keygen's state at the last keygen completion before the sign start; (4) the `dcmdpre` / chain / outcome forms with
+`WinPre` replaced; (5) if cheap, a dedicated feeder for `extD`.
+
+1. A NINTH KERNEL-`rfl` VIEW (TopMemView, TopSeqView's `#cdo_widen_rl`, nothing copied): `kphR` (slot 3) and `swR`
+   (slot 10) with their generated lines (`kphR <~ changed ? 0 : (isRD | isCP_F | isCP_L) ? kphR + 1 : ..`,
+   `swR <~ changed ? 0 : isSWP ? swR + 1 : swR`), `kph3 = (kphR == 3)`, `sweepEnd = (swR == 8191)`, the reset values
+   of `fP`, `pP`, `tP`, `mP`, `swR` (0), and the registers / lets shared with the feeder and sequencer views.
+2. THE MEMORY-WIRING CONDITION (MemWin, `MFeed W E kx F M`, for ANY sequencer; `M` = the `RD` byte phase `kph`, the
+   keygen read register `kd`, the sweep counter `sw`): pointer reset values and `inc20` / hold steps; `RD` entered
+   with `seg = c = kph = 0`, `kph` counting mod 4, the byte counters stepping at `kph = 3` (segment ends 19 / 19 / 31,
+   `lvR`), the step end at `kph = 3` of the end of segment 2; at `kph = 3` the byte `kd` written into `bM` at
+   `pP + 32` / `tP + 64` / `fP` (segment 0 / 1 / 2, `addrRD`) and that pointer advanced; keygen's read address in `RD`
+   level 12 / 14 / 13 by segment, index 0, byte `c[4:0]` (`lvlR`); `kd (t + 1)` = keygen's read data at `t`; at `IDLE`
+   an offered message byte (`mLd`, WHATEVER command comes with it) written at `mP`, `mP` advanced mod 40; at `SWP` the
+   byte at `sw[6:0]` cleared; elsewhere `mM` held and `mP` advanced only in `LD_D` segment 3; `sw` restarted on
+   entering `SWP`, counting there, `sweepEnd = (sw == 8191)`. `top_mfeed` (TopMemFeed): the generated top satisfies
+   it (`bMem` / `mMem` write ports, `mP` / `pP` / `tP` / `fP` lines, `kdR <~ kg.rdData`, keygen's `RD` read mux).
+3. POINTERS AND SWEEP (`ptr_lt`, `sweep_end`): `pP`, `tP` < 20 and `mP` < 40 always (`inc20` / `inc40` iterated are
+   `+ i` mod 20 / 40, so `inc20^20` / `inc40^40` are the identity); at the step `SWP -> IDLE` every `mM` byte is 0
+   (in `SWP`, every address below `sw` holds 0; `sw` reaches 8191 > 127).
+4. THE MESSAGE WINDOW (the reviewer's item 2; `mStep`, `mwin`, `mq`, `mem_entry`). A machine over the external offer
+   history `eoff`: the idle machine `sgS` (15.21), the window `w` of the 40 last message bytes, and a pending-sweep
+   flag. One offer: a pending sweep clears `w`; an offered byte is shifted in (whatever command comes with it: a
+   simultaneous sign is preceded by the write, a simultaneous clear is followed by the sweep); the sweep becomes
+   pending unless the offer's target is `IDLE` or `KG_S` (clear, sign-OK, sign-NO, keygen-NO all return through
+   `SWP`: `SWP`, `ERR`, `OUT` lead to `SWP`; `IDLE` is entered only from `SWP`, `KG_W` or `IDLE`, `into1`). Invariant
+   (`MQ`): outside `SWP` and `LD_D` the 40 bytes of `mM` from `mP` on are `w` (0 at an `IDLE` after a sweep), the flag
+   is clear in `KG_S` / `KG_W` and set outside `IDLE` / `KG_S` / `KG_W`; across a load phase (`ld_run`) `mM` is
+   unchanged and `mP` returns after its 40 rotations. `mem_entry`: at an `LD_D` entry `t0 + 1` the 40 bytes are
+   `mwin (eoff W E (t0 + 1))`, a function of the EXTERNAL offers only (no branch outcome).
+5. THE `RD` PHASE AND THE KEY BYTES (the reviewer's item 3; `rd_run`, `addrR_ne`, `bC_look`, `g_rd_word`). From its
+   entry the `RD` phase lasts 288 cycles (72 bytes, 4 cycles each; counters by `decide +kernel` over the 287 offsets),
+   pointers in closed form; at the `LD_D` entry the pointers are back at their `RD`-entry values and `bM` is the chain
+   of the 72 writes at 72 DISTINCT addresses (`pP + 32 + i mod 20`, `tP + 64 + i mod 20`, `fP + i mod 32`). The last
+   write (byte 71, `fP`) is made AT the `RD -> LD_D` step `t0`, so it is in `bM (t0 + 1)`, the contents at the entry;
+   the read at the entry is registered (from the contents before `t0`'s write) at the next address `fP + 1`, and the
+   window byte 31 (address `fP (t0)`) is read 31 cycles later from `bM (t0 + 1)` (the one-cycle gap; DigFeed's
+   `ld_byte`). The byte written at `kph = 3` of `RD` byte `j` is `kd`, keygen's read data two cycles after the address
+   presented at `kph = 0` of the same byte (same `seg`, `c`), which is the kept word of keygen's state at `d`
+   (`g_rd_word`: the read-port argument of `top_rd_read` for any `SeqOK` configuration, with keygen held up to `nrm`
+   from `d` by `g_sign_key`).
+6. MAIN (`win_entry`): at an `LD_D` entry `t0 + 1` (`RD -> LD_D` at `t0`), with `GKey W kx (t0 + 1) s0 d` (`s0` the
+   sign start, `d` the last keygen completion before it),
+   `winL F (t0 + 1) = winSpec (KR kx d) (mwin (eoff W E (t0 + 1)))`: offsets 0..31 are `kWord` at level 13 bytes
+   0..31, 32..51 level 12 bytes 0..19, 52..71 level 14 bytes 0..19, 72..111 the message window. Every quantity is at
+   or before the entry: the memories at `t0 + 1`, the offers before `t0 + 1`, keygen's state at `d < s0 < t0 + 1`
+   (the ENTRY SNAPSHOT, the reviewer's item 1). `top_win_entry`: the top's form with `SignKey` and `kState`.
+7. TWO CONFIGURATIONS (`eoff_entry`, `eq_of_last`, `winpre_of`, `dcmdpre_mem`). The offer history up to the `k`-th load
+   phase ends with its sign-OK offer, the `k + 1`-th accepted one (`setl_sacc`, `sacc_eoff`), so two prefix-compatible
+   offer histories (`EPre`) up to the `k`-th load phases are EQUAL. With `KeyEq` (the keys at the load phases with the
+   same index equal up to `nrm`), `winpre_of` gives `WinPre`; `dcmdpre_mem` gives `DCmdPre` from `EPre` + `KeyEq`.
+8. THE FORMS (WinFeed; the reviewer's item 4). `KeyPairD` (the form of DedKeys' `KeyPair`, at the load phases with the
+   same index: the same number of keygen port `done`s before the two sign starts, keygen idle commands prefix-compatible
+   up to them); `keyeq_ded`: `KeyEq` from it by DedKeys' `same_key`; `winpre_ded`: `WinPre W FD (topW x) (topF x)` for
+   the top vs a dedicated configuration (own keygen `i1` on its own sponge, `SeqOK`, `SeqE`, `DFeed`, `MFeed`);
+   `dcmdpre_m`, `bpre_ext_m`, `top_layer_chain_m`, `layer_outcome_m`: the 15.21 forms with `WinPre` replaced by
+   `MFeed` + `KeyPairD` at the same bounds as `EPre`.
+9. NOT DONE (the reviewer's item 5): a dedicated feeder for the closed model `extD` (its digest still reads the free
+   stream `gD`); building one needs the model's own `bMem` / `mMem`, sweep and `RD` phase and proofs of `DFeed` /
+   `MFeed` for it, not cheap. `KeyPairD` is a new hypothesis of the existing key-pairing kind (stated at the load
+   phases instead of the layer captures; not derived from `KeyPair`). The live-model form (`top_layer_chain_elive_f`)
+   was not restated (its keygen is not given as a `KIn`).
+
+Main theorems (one line each):
+- `mv_dec`, `mv_regs`, `mv_next`, `mv_init`, `mv_same`: the ninth view (kernel `rfl`).
+- `ptr_lt`: the memory pointers stay below 20 / 20 / 40.
+- `sweep_end`: at `SWP -> IDLE` the message memory is clear.
+- `into1`: `IDLE` is entered only from `SWP`, `KG_W` or `IDLE`.
+- `mq`, `mem_entry`: the 40 message bytes at an `LD_D` entry are the window of the external offers (`mwin`).
+- `rd_run`: an `RD` phase lasts 288 cycles; at the `LD_D` entry `bM` is the chain of its 72 writes, pointers returned.
+- `addrR_ne`: the 72 `RD` write addresses are distinct.
+- `g_rd_word`: a read in the sign returns the kept word of keygen's state at the last completion before the sign start.
+- `win_entry`: the window at an `LD_D` entry is `winSpec` of keygen's key state and the offer window.
+- `eoff_entry`: the offer history up to the `k`-th load phase ends with the `k + 1`-th accepted sign-OK offer.
+- `winpre_of`, `dcmdpre_mem`: `WinPre` / `DCmdPre` from `EPre` + `KeyEq` (+ `SeqOK`, `SeqE`, `DFeed`, `MFeed`, quiet keygens).
+- `top_mem_run`, `top_mfeed`: the generated top satisfies `MFeed`.
+- `signkey_of_gkey`, `top_win_entry`: the top's window at an `LD_D` entry from its history up to the entry.
+- `keyeq_ded`, `winpre_ded`: `KeyEq` / `WinPre` for the top vs the dedicated configuration from `KeyPairD`.
+- `dcmdpre_m`, `bpre_ext_m`, `top_layer_chain_m`, `layer_outcome_m`: the forms without `WinPre`.
+
+Axioms (`#print axioms`, recorded by the build): every theorem above: `[propext, Classical.choice, Quot.sound]`. No
+`sorryAx`, no `Lean.ofReduceBool`, no new axiom.
+
+DISCHARGED this round: `WinPre` as a hypothesis, replaced by the dedicated side's memory-wiring condition `MFeed`
+(proved for the top) and the key pairing at the load phases (`KeyPairD`, or `KeyEq` in the generic form); the message
+bytes from the external offers alone (since the last sweep, simultaneous offers included), the key / PRF bytes from
+keygen's state at the last keygen completion before the sign start; the top's `RD` phase in closed form.
+
+STILL ASSUMED / OPEN (precisely):
+- `DFeed` and `MFeed` for a dedicated configuration (explicit hypotheses; proved for the top; no closed dedicated
+  feeder: `extD` reads the free `gD`).
+- `KeyPairD` (the key pairing at the load phases; same kind as `KeyPair`).
+- `LCmdPre` data (the layer's command data); `FCmdPre`; `LyOK` / `DigOK` of other dedicated sequencers; the
+  dedicated `CopySeq` and the dedicated `RD` read beyond `MFeed`; the rest of the dedicated data path; a concrete
+  layer request; liveness; `F`.
+
 ### 15.4 Not done
 
 - B (the stutter variant) for keygen, FORS and the layer's four ports (for keygen and FORS superseded by the
@@ -2587,9 +2698,13 @@ STILL ASSUMED / OPEN (precisely):
   the top's digest feeder (`DFeed`: `LD_D` counters, pointer sequence, registered reads of `bMem` / `mMem`), the
   sign settings from the external offers alone, and `DCmdPre` from `EPre` + the memory windows (`WinPre`) + a
   dedicated feeder of the same shape are done (15.21);
+  a ninth kernel-`rfl` view (`kphR`, `swR`), the memory-wiring condition `MFeed` (proved for the top), the `RD` phase
+  in closed form, and the windows `WinPre` derived at each `LD_D` entry from the history up to the entry (message bytes
+  from the external offers since the last sweep, key / PRF bytes from keygen's state at the last keygen completion
+  before the sign start; `KeyEq` / `KeyPairD` across configurations) are done (15.22);
   `LyOK` / `DigOK` for a dedicated sequencer other than `extC` / `extD`, `LCmdPre` (the layer's command data),
-  FORS's same idle commands (`FCmdPre`), the memory windows `WinPre` (key / message bytes in `bMem` / `mMem`), a
-  dedicated feeder (`DFeed`) for a closed model, the dedicated copy phase (`CopySeq`), the dedicated
+  FORS's same idle commands (`FCmdPre`), a dedicated feeder and memory wiring (`DFeed`, `MFeed`) for a closed model,
+  the key pairing at the load phases (`KeyPairD`), the dedicated copy phase (`CopySeq`), the dedicated
   `RD` read, the connection of the model's layer and digest to a dedicated message / digest data path (`dE`: `g`
   separate, `lxD` reads only `ext`, the dedicated digest's data `gD` free) and a concrete layer request are not.
 - Liveness; Keccak/SHAKE (`F`); the signature; the Verilog.
