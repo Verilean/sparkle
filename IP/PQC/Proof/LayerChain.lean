@@ -838,4 +838,210 @@ theorem caseN (x1 x2 : Nat → LInV) (F : BitVec 8 → BitVec 16 → List (BitVe
   · rw [lobs_winN x1 F ok1 (t1 + 1) d1 (by omega) W1 dn1 dp1, lobs_winN x2 F ok2 (t2 + 1) d2 (by omega) W2 dn2 dp2,
       hO, i, o]
 
+
+theorem lcmd_parts (s : LSt) (y : LInV) (hi : ll_isIDLE s = true) (h : lIsCmd s y = false) :
+    y.start = false ∧ y.loadEn = false ∧ y.mLoadEn = false := by
+  simp only [lIsCmd, lxn, hi, Bool.true_and, Bool.or_eq_false_iff] at h
+  exact ⟨h.1.1, h.1.2, h.2⟩
+
+set_option maxHeartbeats 8000000 in
+/-- ONE MORE COMPLETION: from related boundaries up to the next completion (on any port) of each run. -/
+theorem lnext (x1 x2 : Nat → LInV) (F : BitVec 8 → BitVec 16 → List (BitVec 8 × Bool) → List (BitVec 8))
+    (kw : BitVec 5 → BitVec 10 → BitVec 5 → BitVec 8) (ok1 : LRunOK x1 F) (ok2 : LRunOK x2 F)
+    (hk1 : LKRd x1 kw) (hk2 : LKRd x2 kw)
+    (hext : ∀ T1 T2, lcmds x1 T1 <+: lcmds x2 T2 ∨ lcmds x2 T2 <+: lcmds x1 T1) :
+    ∀ m t1 t2 d1 d2, (d1 - t1) + (d2 - t2) = m → LRel x1 x2 t1 t2 → t1 ≤ d1 → t2 ≤ d2 →
+      lDn (x1 d1) = true → (∀ u, t1 ≤ u → u < d1 → lDn (x1 u) = false) →
+      lDn (x2 d2) = true → (∀ u, t2 ≤ u → u < d2 → lDn (x2 u) = false) →
+      LRel x1 x2 (d1 + 1) (d2 + 1) := by
+  intro m
+  induction m using Nat.strongRecOn with
+  | _ m ih =>
+  intro t1 t2 d1 d2 hm hR h1 h2 hd1 hf1 hd2 hf2
+  have hI1 := run_inv x1 F ok1 t1
+  have hI2 := run_inv x2 F ok2 t2
+  have hn1 := hR.nreq
+  have hn2 := lsim_noreq hR.sim hn1
+  have hq1 := ok1.quiet t1
+  have hq2 := ok2.quiet t2
+  have hz1 : lDn (x1 t1) = false := ldn_q _ _ hn1 hq1
+  have hz2 : lDn (x2 t2) = false := ldn_q _ _ hn2 hq2
+  have hlt1 : t1 < d1 := by
+    rcases Nat.lt_or_ge t1 d1 with h | h
+    · exact h
+    · have : t1 = d1 := by omega
+      subst this; rw [hd1] at hz1; exact absurd hz1 (by decide)
+  have hlt2 : t2 < d2 := by
+    rcases Nat.lt_or_ge t2 d2 with h | h
+    · exact h
+    · have : t2 = d2 := by omega
+      subst this; rw [hd2] at hz2; exact absurd hz2 (by decide)
+  obtain ⟨l1, l2, l3, l4⟩ := lsim_launch hR.sim
+  have lock : lxn (R x1 t1) (x1 t1) = lxn (R x2 t2) (x2 t2) →
+      LSim (R x1 (t1 + 1)) (R x2 (t2 + 1)) ∧ lobs x1 (t1 + 1) = lobs x2 (t2 + 1) := fun hx => by
+    have hS := lsim_step _ _ _ _ hI1.1 hI2.1 hR.sim hx
+    exact ⟨hS, lobs_lock x1 x2 t1 t2 hI1.1 hI2.1 hn1 hn2 hq1 hq2 hR.sim hS hx hR.obs⟩
+  have nid : lr_stR (R x1 t1) ≠ 0#5 → lxn (R x1 t1) (x1 t1) = lxn (R x2 t2) (x2 t2) := fun h0 =>
+    lxn_nidle x1 x2 kw hk1 hk2 t1 t2 hI1.1 hI2.1 hR.sim hn1 hn2 hq1 hq2 h0
+  by_cases hE : eL (R x1 t1) = true
+  · have h0 : lr_stR (R x1 t1) ≠ 0#5 := by
+      have := hI1.1.eB (by rw [(hI1.1.E.la hE).1]; decide); rw [this]; decide
+    obtain ⟨hS, hO⟩ := lock (nid h0)
+    exact caseE x1 x2 F ok1 ok2 t1 t2 d1 d2 hn1 hn2 hE (l1 ▸ hE) hS hO hlt1 hd1 hf1 hlt2 hd2 hf2
+  by_cases hG : gL (R x1 t1) = true
+  · have h0 : lr_stR (R x1 t1) ≠ 0#5 := by
+      have := hI1.1.gB (g_w_noidle (hI1.1.G.la (Bool.and_eq_true _ _ |>.mp hG).1).1); rw [this]; decide
+    obtain ⟨hS, hO⟩ := lock (nid h0)
+    exact caseG x1 x2 F ok1 ok2 t1 t2 d1 d2 hn1 hn2 hG (l2 ▸ hG) hS hO hlt1 hd1 hf1 hlt2 hd2 hf2
+  by_cases hK : kL (R x1 t1) = true
+  · have h0 : lr_stR (R x1 t1) ≠ 0#5 := by
+      have := hI1.1.kB (k_w_noidle (hI1.1.K.la (Bool.and_eq_true _ _ |>.mp hK).1).1); rw [this]; decide
+    obtain ⟨hS, hO⟩ := lock (nid h0)
+    exact caseK x1 x2 F ok1 ok2 t1 t2 d1 d2 hn1 hn2 hK (l3 ▸ hK) hS hO hlt1 hd1 hf1 hlt2 hd2 hf2
+  by_cases hN : nL (R x1 t1) = true
+  · have h0 : lr_stR (R x1 t1) ≠ 0#5 := by
+      have := (hI1.1.la hN).1; rw [this]; decide
+    obtain ⟨hS, hO⟩ := lock (nid h0)
+    exact caseN x1 x2 F ok1 ok2 t1 t2 d1 d2 hn1 hn2 hN (l4 ▸ hN) hS hO hlt1 hd1 hf1 hlt2 hd2 hf2
+  have le1 : eL (R x1 t1) = false := by simpa using hE
+  have lg1 : gL (R x1 t1) = false := by simpa using hG
+  have lk1 : kL (R x1 t1) = false := by simpa using hK
+  have ln1 : nL (R x1 t1) = false := by simpa using hN
+  have le2 : eL (R x2 t2) = false := l1 ▸ le1
+  have lg2 : gL (R x2 t2) = false := l2 ▸ lg1
+  have lk2 : kL (R x2 t2) = false := l3 ▸ lk1
+  have ln2 : nL (R x2 t2) = false := l4 ▸ ln1
+  have nr1 := noreq_step _ _ hn1 hq1 le1 lg1 lk1 ln1
+  have nr2 := noreq_step _ _ hn2 hq2 le2 lg2 lk2 ln2
+  by_cases h0 : lr_stR (R x1 t1) = 0#5
+  · have h0' : lr_stR (R x2 t2) = 0#5 := by rw [← lsim_st hR.sim]; exact h0
+    have hi1 : ll_isIDLE (R x1 t1) = true := by simp [ll_isIDLE, h0]
+    have hi2 : ll_isIDLE (R x2 t2) = true := by simp [ll_isIDLE, h0']
+    by_cases c1 : lIsCmd (R x1 t1) (x1 t1) = true
+    · by_cases c2 : lIsCmd (R x2 t2) (x2 t2) = true
+      · have hc : lxn (R x1 t1) (x1 t1) = lxn (R x2 t2) (x2 t2) := by
+          have e1 : lcmds x1 (t1 + 1) = lcmds x1 t1 ++ [lxn (R x1 t1) (x1 t1)] := by
+            unfold lcmds; rw [acc_step]; simp only [c1, ite_true]
+          have e2 : lcmds x2 (t2 + 1) = lcmds x2 t2 ++ [lxn (R x2 t2) (x2 t2)] := by
+            unfold lcmds; rw [acc_step]; simp only [c2, ite_true]
+          have e0 : lcmds x1 t1 = lcmds x2 t2 := congrArg LObs.cm hR.obs
+          have := hext (t1 + 1) (t2 + 1)
+          rw [e1, e2, e0] at this
+          exact prefix_last _ _ _ this
+        obtain ⟨hS, hO⟩ := lock hc
+        exact ih _ (by omega) (t1 + 1) (t2 + 1) d1 d2 rfl ⟨hS, nr1, hO⟩ (by omega) (by omega) hd1
+          (fun u a b => hf1 u (by omega) b) hd2 (fun u a b => hf2 u (by omega) b)
+      · have c2' : lIsCmd (R x2 t2) (x2 t2) = false := by simpa using c2
+        obtain ⟨s2, l2', m2⟩ := lcmd_parts _ _ hi2 c2'
+        have hold := l_idle_hold _ _ hI2.1 hI2.2 h0' s2 l2' m2 (quiet_of _ _ hq2)
+        have hR' : LRel x1 x2 t1 (t2 + 1) :=
+          ⟨lsim_trans hR.sim (lsim_symm hold), hn1, hR.obs.trans (lobs_hold x2 t2 hI2.1 hn2 hq2 h0' c2').symm⟩
+        exact ih _ (by omega) t1 (t2 + 1) d1 d2 rfl hR' h1 (by omega) hd1 hf1 hd2
+          (fun u a b => hf2 u (by omega) b)
+    · have c1' : lIsCmd (R x1 t1) (x1 t1) = false := by simpa using c1
+      obtain ⟨s1, l1', m1⟩ := lcmd_parts _ _ hi1 c1'
+      have hold := l_idle_hold _ _ hI1.1 hI1.2 h0 s1 l1' m1 (quiet_of _ _ hq1)
+      have hR' : LRel x1 x2 (t1 + 1) t2 :=
+        ⟨lsim_trans hold hR.sim, nr1, (lobs_hold x1 t1 hI1.1 hn1 hq1 h0 c1').trans hR.obs⟩
+      exact ih _ (by omega) (t1 + 1) t2 d1 d2 rfl hR' (by omega) h2 hd1
+        (fun u a b => hf1 u (by omega) b) hd2 hf2
+  · obtain ⟨hS, hO⟩ := lock (nid h0)
+    exact ih _ (by omega) (t1 + 1) (t2 + 1) d1 d2 rfl ⟨hS, nr1, hO⟩ (by omega) (by omega) hd1
+      (fun u a b => hf1 u (by omega) b) hd2 (fun u a b => hf2 u (by omega) b)
+
+/-- The number of completions (over the four ports) before cycle `T`. -/
+def lnd (x : Nat → LInV) (T : Nat) : Nat := (ltags x T).length
+
+theorem lnd_zero (x : Nat → LInV) : ∀ d, lnd x d = 0 → ∀ u, u < d → lDn (x u) = false := by
+  intro d
+  induction d with
+  | zero => intro _ u h; omega
+  | succ d ih =>
+    intro h u hu
+    unfold lnd ltags at h
+    rw [acc_step] at h
+    simp only [List.length_append] at h
+    have h1 : lnd x d = 0 := by unfold lnd ltags; omega
+    by_cases hud : u < d
+    · exact ih h1 u hud
+    · have : u = d := by omega
+      subst this
+      cases hx : lDn (x u)
+      · rfl
+      · rw [hx] at h; simp at h
+
+theorem lnd_last (x : Nat → LInV) : ∀ d j, lnd x d = j + 1 →
+    ∃ p, p < d ∧ lDn (x p) = true ∧ lnd x p = j ∧ ∀ u, p < u → u < d → lDn (x u) = false := by
+  intro d
+  induction d with
+  | zero => intro j h; simp [lnd, ltags, acc] at h
+  | succ d ih =>
+    intro j h
+    unfold lnd ltags at h
+    rw [acc_step] at h
+    simp only [List.length_append] at h
+    by_cases hx : lDn (x d) = true
+    · rw [if_pos hx] at h
+      refine ⟨d, by omega, hx, by unfold lnd ltags; simp at h; omega, fun u a b => by omega⟩
+    · rw [if_neg hx] at h
+      simp only [List.length_nil, Nat.add_zero] at h
+      obtain ⟨p, hp, hpd, hpn, hpf⟩ := ih j h
+      refine ⟨p, by omega, hpd, hpn, fun u a b => ?_⟩
+      by_cases hud : u < d
+      · exact hpf u a hud
+      · have : u = d := by omega
+        subst this; simpa using hx
+
+/-- THE HT LAYER, COMPLETION AFTER COMPLETION (see the header): for every `n`, after the `n`-th completion (over the
+    union of the four ports) of each run, the two states are `LSim`, no port requests, the completion was on the SAME
+    port (derived, not assumed), and up to there the two runs made the same requests (`ds` / `len`) on every port, had
+    the same pairs accepted and received the same bytes on every port, and presented the same idle commands. -/
+theorem l_chain (x1 x2 : Nat → LInV) (F : BitVec 8 → BitVec 16 → List (BitVec 8 × Bool) → List (BitVec 8))
+    (kw : BitVec 5 → BitVec 10 → BitVec 5 → BitVec 8) (ok1 : LRunOK x1 F) (ok2 : LRunOK x2 F)
+    (hk1 : LKRd x1 kw) (hk2 : LKRd x2 kw)
+    (hext : ∀ T1 T2, lcmds x1 T1 <+: lcmds x2 T2 ∨ lcmds x2 T2 <+: lcmds x1 T1) :
+    ∀ d1 d2, lDn (x1 d1) = true → lDn (x2 d2) = true → lnd x1 d1 = lnd x2 d2 →
+      LSim (R x1 (d1 + 1)) (R x2 (d2 + 1)) ∧ LNoReq (R x1 (d1 + 1)) ∧ tagOf (x1 d1) = tagOf (x2 d2) ∧
+      lobs x1 (d1 + 1) = lobs x2 (d2 + 1) := by
+  have key : ∀ d1 d2, lDn (x1 d1) = true → lDn (x2 d2) = true → lnd x1 d1 = lnd x2 d2 →
+      LRel x1 x2 (d1 + 1) (d2 + 1) := by
+    intro d1
+    induction d1 using Nat.strongRecOn with
+    | _ d1 ih =>
+    intro d2 hd1 hd2 hn
+    cases hk : lnd x1 d1 with
+    | zero =>
+      have z1 := lnd_zero x1 d1 hk
+      have z2 := lnd_zero x2 d2 (hn ▸ hk)
+      exact lnext x1 x2 F kw ok1 ok2 hk1 hk2 hext _ 0 0 d1 d2 rfl (lrel_init x1 x2) (Nat.zero_le _)
+        (Nat.zero_le _) hd1 (fun u _ b => z1 u b) hd2 (fun u _ b => z2 u b)
+    | succ j =>
+      obtain ⟨p1, hp1, hpd1, hpn1, hpf1⟩ := lnd_last x1 d1 j hk
+      obtain ⟨p2, hp2, hpd2, hpn2, hpf2⟩ := lnd_last x2 d2 j (hn ▸ hk)
+      have hR := ih p1 hp1 p2 hpd1 hpd2 (by rw [hpn1, hpn2])
+      exact lnext x1 x2 F kw ok1 ok2 hk1 hk2 hext _ (p1 + 1) (p2 + 1) d1 d2 rfl hR (by omega) (by omega)
+        hd1 (fun u a b => hpf1 u (by omega) b) hd2 (fun u a b => hpf2 u (by omega) b)
+  intro d1 d2 hd1 hd2 hn
+  have hR := key d1 d2 hd1 hd2 hn
+  refine ⟨hR.sim, hR.nreq, ?_, hR.obs⟩
+  have ht := congrArg LObs.tg hR.obs
+  simp only [lobs] at ht
+  unfold ltags at ht
+  rw [acc_step, acc_step] at ht
+  simp only [hd1, hd2, ite_true] at ht
+  have hlen : (ltags x1 d1).length = (ltags x2 d2).length := hn
+  unfold ltags at hlen
+  obtain ⟨-, hb⟩ := List.append_inj ht hlen
+  simpa using hb
+
 end Sparkle.IP.PQC.Proof.LayerChain
+
+#print axioms Sparkle.IP.PQC.Proof.LayerChain.lobs_lock
+#print axioms Sparkle.IP.PQC.Proof.LayerChain.lobs_hold
+#print axioms Sparkle.IP.PQC.Proof.LayerChain.lxn_nidle
+#print axioms Sparkle.IP.PQC.Proof.LayerChain.caseE
+#print axioms Sparkle.IP.PQC.Proof.LayerChain.caseG
+#print axioms Sparkle.IP.PQC.Proof.LayerChain.caseK
+#print axioms Sparkle.IP.PQC.Proof.LayerChain.caseN
+#print axioms Sparkle.IP.PQC.Proof.LayerChain.lnext
+#print axioms Sparkle.IP.PQC.Proof.LayerChain.l_chain
