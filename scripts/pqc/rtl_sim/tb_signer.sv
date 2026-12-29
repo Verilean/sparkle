@@ -9,7 +9,7 @@
 //        (a backdoor into the generated Verilog: also the keygen's latched b; the keygen is NOT run in that run: `warm` is stated in RESULT)
 //   +DUMPKEPT=<file> (cold) write the kept memory after the keygen ($writememh; reusable as +KEPT)
 //   +OUT=<file> the captured stream, one byte per line   +STALL=1 a back-pressure pattern on outReady
-//   +LIM=<cycle limit of the sign>   +CAPN=<attemptCap, default 2^32>
+//   +LIM=<cycle limit of the sign>   +KLIM=<cycle limit of the keygen, default 100000000>   +CAPN=<attemptCap, default 2^32>
 //   +INJ=<1..8> an injection into the observed signals (negative controls, each must give RESULT FAIL; see the wires below)
 //   +SEEDCHK=1 after the stream: load one changed seed byte, keyValid must drop and a sign must be refused (err code 3)
 // Checks: the public key output after the keygen (cold), every stream byte equals EXP, the stream length, outData = 0 and
@@ -38,7 +38,7 @@ module tb_signer;
   always #5 clk = ~clk;
   reg [7:0] seed [0:31]; reg [7:0] msg [0:39]; reg [7:0] pkm [0:39]; reg [7:0] exp [0:8191]; reg [7:0] got [0:8191];
   reg [8*1024-1:0] fSeed, fMsg, fExp, fPk, fKept, fOut;
-  integer i, b, bd, h, nt, lim, stall, warm, haveOut, haveExp, havePk, n, cyc, kgCyc, first, last, bad, gateBad, holdBad;
+  integer i, b, bd, h, nt, lim, klim, stall, warm, haveOut, haveExp, havePk, n, cyc, kgCyc, first, last, bad, gateBad, holdBad;
   integer commitBad, errSeen, lenExp, signCyc, fd, prevStage, mism, ready_i, stCount, waitc, idleN;
   reg [7:0] held; reg haveHeld;
   reg [319:0] pkGot, pkWant;
@@ -74,6 +74,7 @@ module tb_signer;
     if (!$value$plusargs("H=%d", h)) h = 5;
     if (!$value$plusargs("NT=%d", nt)) nt = 17;
     if (!$value$plusargs("LIM=%d", lim)) lim = 40000000;
+    if (!$value$plusargs("KLIM=%d", klim)) klim = 100000000;
     if (!$value$plusargs("STALL=%d", stall)) stall = 0;
     if (!$value$plusargs("CAPN=%h", capIn)) capIn = 33'h100000000;
     $readmemh(fSeed, seed); $readmemh(fMsg, msg);
@@ -108,7 +109,10 @@ module tb_signer;
     end else begin
       kgStart <= 1; @(posedge clk); kgStart <= 0; #1;
       cyc = 1;
-      while (busy && cyc < 100000000) begin @(posedge clk); #1; cyc = cyc + 1; end
+      while (busy && cyc < klim) begin
+        @(posedge clk); #1; cyc = cyc + 1;
+        if (cyc % 10000000 == 0) begin $display("KEYGEN progress %0d cycles", cyc); $fflush; end
+      end
       kgCyc = cyc;
       pkGot = {pHi, pMid, pLo, rootHi, rootMid, rootLo};
       for (i = 0; i < 40; i = i + 1) pkWant[319 - 8*i -: 8] = pkm[i];
@@ -179,7 +183,7 @@ module tb_signer;
   reg mon = 0; integer mcyc = 0;
   always @(posedge clk) if (mon) begin
     mcyc = mcyc + 1;
-    if (stage != prevStage) begin $display("PHASE stage %0d at cycle %0d", stage, mcyc); prevStage = stage; end
+    if (stage != prevStage) begin $display("PHASE stage %0d at cycle %0d", stage, mcyc); $fflush; prevStage = stage; end
     if (!outValidO && (outDataO !== 8'h00 || outLastO)) gateBad = gateBad + 1;
     if (outValidO && stage != 18) commitBad = commitBad + 1;
     if (outValidO && n >= lenExp) lateBad = lateBad + 1;

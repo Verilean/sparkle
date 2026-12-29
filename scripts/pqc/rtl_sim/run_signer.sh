@@ -17,6 +17,7 @@
 #   --msgflip K flips one bit of message byte K in the reference and the bench input (negative control, with --mutate absent)
 #   --dumpkept F  (cold) write the kept memory after the keygen to F (reusable as ref/kept.hex of a warm run)
 #   --ref DIR   reuse a reference directory made by `pqc-signer-ref dump` (default: made in OUTDIR/ref)
+# Environment LIM / KLIM override the sign / keygen cycle limits (default 60000000 / 100000000).
 # Needs iverilog and vvp on PATH. Exit status 0 only if RESULT PASS and the verifier reference accepts (profile).
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -103,7 +104,7 @@ printf '`define KEPT %s\n`define KVALID %s\n`define KGB %s\n`define KGB2 %s\n' "
 { iverilog -V 2>&1 || true; } | head -1 > "$O/iverilog.txt"
 DEF=; [ $PROFILE = 1 ] && DEF=-DPROFILE
 iverilog -g2012 $DEF -I "$O" -o "$O/tb.vvp" "$HERE/tb_signer.sv" "$SV" > "$O/iverilog.log" 2>&1 || die "iverilog failed ($O/iverilog.log)"
-args=(+SEED="$REF/seed.hex" +MSG="$REF/msg.hex" +EXP="$EXP" +PK="$REF/pk.hex" +B=$B +BD=$BD +H=$H +NT=$NT +OUT="$O/got.hex" +STALL=$STALL +LIM=60000000 +INJ=$INJ +SEEDCHK=$SEEDCHK)
+args=(+SEED="$REF/seed.hex" +MSG="$REF/msg.hex" +EXP="$EXP" +PK="$REF/pk.hex" +B=$B +BD=$BD +H=$H +NT=$NT +OUT="$O/got.hex" +STALL=$STALL +LIM=${LIM:-60000000} +KLIM=${KLIM:-100000000} +INJ=$INJ +SEEDCHK=$SEEDCHK)
 [ $WARM = 1 ] && args+=(+KEPT="$REF/kept.hex")
 [ -n "$DUMPKEPT" ] && args+=(+DUMPKEPT="$DUMPKEPT")
 cp "$REF/pk.hex" "$O/pk.hex" 2>/dev/null || true
