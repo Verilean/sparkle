@@ -1,0 +1,98 @@
+header keys ['tensors', 'format_version', 'full_dtype', 'config', 'inference_config', 'meta', 'tied_head', 'counts']
+config {'vocab': 4096, 'd': 320, 'n_layer': 8, 'n_head': 8, 'mult': 4, 'weight_mode': 'ternary', 'act_bits': 8, 'embed_mode': 'ternary'}
+inference_config {'vocab': 4096, 'd': 320, 'n_layer': 8, 'n_head': 8, 'mult': 4, 'weight_mode': 'none', 'act_bits': 8, 'embed_mode': 'none'}
+meta {'val_loss': 2.310712154706319, 'tokens_trained': 19996672, 'dataset': '<dataset-repository>', 'bits_per_weight': 1.6, 'note': 'ternary body and ternary tied embedding, both QAT. norms at fp32.'}
+counts {'ternary_weights': 11141120, 'full_precision_weights': 18240, 'full_dtype': 'fp32'} format 2 tied True full_dtype fp32
+header bytes 12009 blob bytes 2301184
+pt top keys ['model', 'config', 'val_loss', 'packed', 'note']
+  val_loss 2.310712154706319
+  note 'ternary body AND ternary embedding, both trained through the STE. 98.4% of the packed file is 1.58-bit; the only fp16 parameters are 41 RMSNorm vectors. Beyond BitNet, which holds embeddings at bf16.
+name                         shape          dtype        count | kind            -1         0        +1      scale pt-vs-packed
+embed.weight                 (4096, 320)    uint8x5    1310720 | ternary     329902    625305    355513   0.074748 states_equal=True scale_pt=0.0747482553 diff=0.00e+00
+blocks.0.attn_norm.weight    (320,)         float32        320 | fp32                                              maxabsdiff=0.00e+00
+blocks.0.q.weight            (320, 320)     uint8x5     102400 | ternary      34576     33647     34177   0.031387 states_equal=True scale_pt=0.0313868187 diff=0.00e+00
+blocks.0.k.weight            (320, 320)     uint8x5     102400 | ternary      34252     34226     33922   0.030367 states_equal=True scale_pt=0.0303674843 diff=3.73e-09
+blocks.0.v.weight            (320, 320)     uint8x5     102400 | ternary      35312     32344     34744   0.021955 states_equal=True scale_pt=0.0219550878 diff=1.86e-09
+blocks.0.o.weight            (320, 320)     uint8x5     102400 | ternary      33992     34453     33955   0.018962 states_equal=True scale_pt=0.0189624839 diff=0.00e+00
+blocks.0.subln.weight        (320,)         float32        320 | fp32                                              maxabsdiff=0.00e+00
+blocks.0.ffn_norm.weight     (320,)         float32        320 | fp32                                              maxabsdiff=0.00e+00
+blocks.0.up.weight           (1280, 320)    uint8x5     409600 | ternary     138865    128473    142262   0.022646 states_equal=True scale_pt=0.0226457957 diff=3.73e-09
+blocks.0.down.weight         (320, 1280)    uint8x5     409600 | ternary     141786    129933    137881   0.016945 states_equal=True scale_pt=0.0169450641 diff=1.86e-09
+blocks.0.ffn_subln.weight    (1280,)        float32       1280 | fp32                                              maxabsdiff=0.00e+00
+blocks.1.attn_norm.weight    (320,)         float32        320 | fp32                                              maxabsdiff=0.00e+00
+blocks.1.q.weight            (320, 320)     uint8x5     102400 | ternary      34913     32910     34577   0.025366 states_equal=True scale_pt=0.025365686 diff=0.00e+00
+blocks.1.k.weight            (320, 320)     uint8x5     102400 | ternary      34918     32681     34801   0.024831 states_equal=True scale_pt=0.0248305853 diff=1.86e-09
+blocks.1.v.weight            (320, 320)     uint8x5     102400 | ternary      34125     33944     34331   0.022788 states_equal=True scale_pt=0.0227879435 diff=1.86e-09
+blocks.1.o.weight            (320, 320)     uint8x5     102400 | ternary      34426     33925     34049   0.016110 states_equal=True scale_pt=0.0161104798 diff=0.00e+00
+blocks.1.subln.weight        (320,)         float32        320 | fp32                                              maxabsdiff=0.00e+00
+blocks.1.ffn_norm.weight     (320,)         float32        320 | fp32                                              maxabsdiff=0.00e+00
+blocks.1.up.weight           (1280, 320)    uint8x5     409600 | ternary     128379    135488    145733   0.022965 states_equal=True scale_pt=0.0229652748 diff=1.86e-09
+blocks.1.down.weight         (320, 1280)    uint8x5     409600 | ternary     133538    144005    132057   0.016503 states_equal=False scale_pt=0.0165034924 diff=1.86e-09
+blocks.1.ffn_subln.weight    (1280,)        float32       1280 | fp32                                              maxabsdiff=0.00e+00
+blocks.2.attn_norm.weight    (320,)         float32        320 | fp32                                              maxabsdiff=0.00e+00
+blocks.2.q.weight            (320, 320)     uint8x5     102400 | ternary      35092     32717     34591   0.027512 states_equal=True scale_pt=0.0275119636 diff=1.86e-09
+blocks.2.k.weight            (320, 320)     uint8x5     102400 | ternary      34797     32956     34647   0.026348 states_equal=True scale_pt=0.0263476912 diff=0.00e+00
+blocks.2.v.weight            (320, 320)     uint8x5     102400 | ternary      34192     33172     35036   0.023471 states_equal=True scale_pt=0.0234713368 diff=1.86e-09
+blocks.2.o.weight            (320, 320)     uint8x5     102400 | ternary      34451     33618     34331   0.018416 states_equal=True scale_pt=0.0184155758 diff=1.86e-09
+blocks.2.subln.weight        (320,)         float32        320 | fp32                                              maxabsdiff=0.00e+00
+blocks.2.ffn_norm.weight     (320,)         float32        320 | fp32                                              maxabsdiff=0.00e+00
+blocks.2.up.weight           (1280, 320)    uint8x5     409600 | ternary     131319    134970    143311   0.024265 states_equal=True scale_pt=0.0242648367 diff=0.00e+00
+blocks.2.down.weight         (320, 1280)    uint8x5     409600 | ternary     134258    143506    131836   0.017708 states_equal=True scale_pt=0.0177082196 diff=0.00e+00
+blocks.2.ffn_subln.weight    (1280,)        float32       1280 | fp32                                              maxabsdiff=0.00e+00
+blocks.3.attn_norm.weight    (320,)         float32        320 | fp32                                              maxabsdiff=0.00e+00
+blocks.3.q.weight            (320, 320)     uint8x5     102400 | ternary      34762     33175     34463   0.029029 states_equal=True scale_pt=0.0290288646 diff=1.86e-09
+blocks.3.k.weight            (320, 320)     uint8x5     102400 | ternary      34325     33531     34544   0.028126 states_equal=True scale_pt=0.0281262882 diff=1.86e-09
+blocks.3.v.weight            (320, 320)     uint8x5     102400 | ternary      34886     32842     34672   0.023732 states_equal=True scale_pt=0.0237323642 diff=3.73e-09
+blocks.3.o.weight            (320, 320)     uint8x5     102400 | ternary      34043     33925     34432   0.020405 states_equal=True scale_pt=0.0204053931 diff=0.00e+00
+blocks.3.subln.weight        (320,)         float32        320 | fp32                                              maxabsdiff=0.00e+00
+blocks.3.ffn_norm.weight     (320,)         float32        320 | fp32                                              maxabsdiff=0.00e+00
+blocks.3.up.weight           (1280, 320)    uint8x5     409600 | ternary     132828    134094    142678   0.026134 states_equal=True scale_pt=0.0261336472 diff=0.00e+00
+blocks.3.down.weight         (320, 1280)    uint8x5     409600 | ternary     133954    142146    133500   0.020434 states_equal=True scale_pt=0.0204344559 diff=0.00e+00
+blocks.3.ffn_subln.weight    (1280,)        float32       1280 | fp32                                              maxabsdiff=0.00e+00
+blocks.4.attn_norm.weight    (320,)         float32        320 | fp32                                              maxabsdiff=0.00e+00
+blocks.4.q.weight            (320, 320)     uint8x5     102400 | ternary      34781     32815     34804   0.031006 states_equal=True scale_pt=0.0310055986 diff=0.00e+00
+blocks.4.k.weight            (320, 320)     uint8x5     102400 | ternary      34670     32938     34792   0.030017 states_equal=True scale_pt=0.0300168879 diff=3.73e-09
+blocks.4.v.weight            (320, 320)     uint8x5     102400 | ternary      34760     32786     34854   0.023845 states_equal=True scale_pt=0.023844609 diff=0.00e+00
+blocks.4.o.weight            (320, 320)     uint8x5     102400 | ternary      34502     33224     34674   0.023777 states_equal=True scale_pt=0.0237766337 diff=0.00e+00
+blocks.4.subln.weight        (320,)         float32        320 | fp32                                              maxabsdiff=0.00e+00
+blocks.4.ffn_norm.weight     (320,)         float32        320 | fp32                                              maxabsdiff=0.00e+00
+blocks.4.up.weight           (1280, 320)    uint8x5     409600 | ternary     134523    133258    141819   0.027466 states_equal=True scale_pt=0.0274663251 diff=0.00e+00
+blocks.4.down.weight         (320, 1280)    uint8x5     409600 | ternary     135666    140822    133112   0.022857 states_equal=True scale_pt=0.0228566173 diff=0.00e+00
+blocks.4.ffn_subln.weight    (1280,)        float32       1280 | fp32                                              maxabsdiff=0.00e+00
+blocks.5.attn_norm.weight    (320,)         float32        320 | fp32                                              maxabsdiff=0.00e+00
+blocks.5.q.weight            (320, 320)     uint8x5     102400 | ternary      34672     32715     35013   0.031690 states_equal=True scale_pt=0.0316900015 diff=0.00e+00
+blocks.5.k.weight            (320, 320)     uint8x5     102400 | ternary      35082     32767     34551   0.031046 states_equal=True scale_pt=0.0310456324 diff=0.00e+00
+blocks.5.v.weight            (320, 320)     uint8x5     102400 | ternary      34906     32518     34976   0.023737 states_equal=True scale_pt=0.0237365607 diff=1.86e-09
+blocks.5.o.weight            (320, 320)     uint8x5     102400 | ternary      35017     33218     34165   0.025528 states_equal=True scale_pt=0.025528485 diff=0.00e+00
+blocks.5.subln.weight        (320,)         float32        320 | fp32                                              maxabsdiff=0.00e+00
+blocks.5.ffn_norm.weight     (320,)         float32        320 | fp32                                              maxabsdiff=0.00e+00
+blocks.5.up.weight           (1280, 320)    uint8x5     409600 | ternary     133564    133413    142623   0.028653 states_equal=True scale_pt=0.0286528487 diff=0.00e+00
+blocks.5.down.weight         (320, 1280)    uint8x5     409600 | ternary     137047    137093    135460   0.024602 states_equal=True scale_pt=0.0246022884 diff=0.00e+00
+blocks.5.ffn_subln.weight    (1280,)        float32       1280 | fp32                                              maxabsdiff=0.00e+00
+blocks.6.attn_norm.weight    (320,)         float32        320 | fp32                                              maxabsdiff=0.00e+00
+blocks.6.q.weight            (320, 320)     uint8x5     102400 | ternary      34986     32718     34696   0.033224 states_equal=True scale_pt=0.0332236663 diff=0.00e+00
+blocks.6.k.weight            (320, 320)     uint8x5     102400 | ternary      34754     33240     34406   0.031706 states_equal=True scale_pt=0.0317062251 diff=7.45e-09
+blocks.6.v.weight            (320, 320)     uint8x5     102400 | ternary      35004     32511     34885   0.023939 states_equal=True scale_pt=0.0239389092 diff=1.86e-09
+blocks.6.o.weight            (320, 320)     uint8x5     102400 | ternary      34242     32936     35222   0.027621 states_equal=True scale_pt=0.0276211053 diff=1.86e-09
+blocks.6.subln.weight        (320,)         float32        320 | fp32                                              maxabsdiff=0.00e+00
+blocks.6.ffn_norm.weight     (320,)         float32        320 | fp32                                              maxabsdiff=0.00e+00
+blocks.6.up.weight           (1280, 320)    uint8x5     409600 | ternary     133752    133891    141957   0.029334 states_equal=True scale_pt=0.0293336269 diff=0.00e+00
+blocks.6.down.weight         (320, 1280)    uint8x5     409600 | ternary     136542    135504    137554   0.026576 states_equal=True scale_pt=0.0265762582 diff=0.00e+00
+blocks.6.ffn_subln.weight    (1280,)        float32       1280 | fp32                                              maxabsdiff=0.00e+00
+blocks.7.attn_norm.weight    (320,)         float32        320 | fp32                                              maxabsdiff=0.00e+00
+blocks.7.q.weight            (320, 320)     uint8x5     102400 | ternary      34032     33988     34380   0.035277 states_equal=True scale_pt=0.0352767855 diff=3.73e-09
+blocks.7.k.weight            (320, 320)     uint8x5     102400 | ternary      34340     33556     34504   0.032460 states_equal=True scale_pt=0.0324596129 diff=0.00e+00
+blocks.7.v.weight            (320, 320)     uint8x5     102400 | ternary      34608     33303     34489   0.023994 states_equal=True scale_pt=0.023993779 diff=1.86e-09
+blocks.7.o.weight            (320, 320)     uint8x5     102400 | ternary      33411     35036     33953   0.032479 states_equal=True scale_pt=0.0324787274 diff=3.73e-09
+blocks.7.subln.weight        (320,)         float32        320 | fp32                                              maxabsdiff=0.00e+00
+blocks.7.ffn_norm.weight     (320,)         float32        320 | fp32                                              maxabsdiff=0.00e+00
+blocks.7.up.weight           (1280, 320)    uint8x5     409600 | ternary     134371    133469    141760   0.029510 states_equal=True scale_pt=0.0295099616 diff=0.00e+00
+blocks.7.down.weight         (320, 1280)    uint8x5     409600 | ternary     136587    133468    139545   0.027899 states_equal=True scale_pt=0.0278991833 diff=0.00e+00
+blocks.7.ffn_subln.weight    (1280,)        float32       1280 | fp32                                              maxabsdiff=0.00e+00
+final_norm.weight            (320,)         float32        320 | fp32                                              maxabsdiff=0.00e+00
+packed tensors 82 ternary elems 11141120 fp32 elems 18240 total 11159360
+pt tensors not in packed: ['head.weight']
+pt tensor dtypes: ['torch.float32']
+pt shapes of extra {'head.weight': ((4096, 320), 'torch.float32')}
+total hist -1/0/+1 [np.int64(3593710), np.int64(3863173), np.int64(3684237)] zero frac 0.3467
+pt-state scale vs file scale max diff 7.450580596923828e-09

@@ -35,6 +35,31 @@ def signExtendSignal (ext : Nat) (x : Signal dom (BitVec n))
   Signal.map (BitVec.signExtend (ext + n) ·) x
 
 -- ============================================================================
+-- Exact-width multiplication (no 64-bit operand padding)
+-- ============================================================================
+
+/-- Exact product of a signed `n`-bit and an unsigned `m`-bit value, as an `(n+m)`-bit result (the product always fits).
+    Built as the unsigned `n x m` product (both operands zero-extended, which the synthesis tool trims to an `n x m` multiplier)
+    minus `b << n` when `a` is negative.  Equal, bit for bit, to `signExtend (a) * zeroExtend (b)` at any width >= n+m. -/
+@[reducible] def mulSU (a : Signal dom (BitVec n)) (b : Signal dom (BitVec m)) : Signal dom (BitVec (n + m)) :=
+  let au : Signal dom (BitVec (n + m)) := Signal.map (BitVec.zeroExtend (n + m) ·) a
+  let bu : Signal dom (BitVec (n + m)) := Signal.map (BitVec.zeroExtend (n + m) ·) b
+  let neg : Signal dom Bool := Signal.slt a (Signal.pure (BitVec.ofNat n 0) : Signal dom (BitVec n))
+  let corr : Signal dom (BitVec (n + m)) := bu <<< (Signal.pure (BitVec.ofNat (n + m) n) : Signal dom (BitVec (n + m)))
+  au * bu - Signal.mux neg corr (Signal.pure (BitVec.ofNat (n + m) 0) : Signal dom (BitVec (n + m)))
+
+/-- Exact product of two signed values (`n` and `m` bits) as an `(n+m)`-bit result. -/
+@[reducible] def mulSS (a : Signal dom (BitVec n)) (b : Signal dom (BitVec m)) : Signal dom (BitVec (n + m)) :=
+  let au : Signal dom (BitVec (n + m)) := Signal.map (BitVec.zeroExtend (n + m) ·) a
+  let bu : Signal dom (BitVec (n + m)) := Signal.map (BitVec.zeroExtend (n + m) ·) b
+  let na : Signal dom Bool := Signal.slt a (Signal.pure (BitVec.ofNat n 0) : Signal dom (BitVec n))
+  let nb : Signal dom Bool := Signal.slt b (Signal.pure (BitVec.ofNat m 0) : Signal dom (BitVec m))
+  let ca : Signal dom (BitVec (n + m)) := au <<< (Signal.pure (BitVec.ofNat (n + m) m) : Signal dom (BitVec (n + m)))
+  let cb : Signal dom (BitVec (n + m)) := bu <<< (Signal.pure (BitVec.ofNat (n + m) n) : Signal dom (BitVec (n + m)))
+  let z : Signal dom (BitVec (n + m)) := Signal.pure (BitVec.ofNat (n + m) 0)
+  au * bu - Signal.mux nb ca z - Signal.mux na cb z
+
+-- ============================================================================
 -- List-based tree reduction (synthesizable)
 -- ============================================================================
 

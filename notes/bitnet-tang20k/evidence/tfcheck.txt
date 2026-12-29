@@ -1,0 +1,4 @@
+torch 2.11.0
+'Once upon a time' prompt len 4 full-forward argmax vs incremental greedy disagree at generated idx [] min top1-top2 gap during greedy 0.04066 at idx 19
+'One day, a little girl named Lily found a' prompt len 10 full-forward argmax vs incremental greedy disagree at generated idx [] min top1-top2 gap during greedy 0.00411 at idx 107
+'The big dog and the small cat were' prompt len 8 full-forward argmax vs incremental greedy disagree at generated idx [] min top1-top2 gap during greedy 0.03009 at idx 12

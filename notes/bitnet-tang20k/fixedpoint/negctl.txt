@@ -1,0 +1,18 @@
+[PASS] run_all wrong model hash: exit=1 (wanted non-zero); stderr: run_all: FATAL: model_packed.bin sha256 f95230961ffbd592c861bfa87516ffa287f84bf0760a18fcb5207bf770cab81d != expected 48083ec5aac44ff28dbc50525802ce90740b3bc42eafd7e792e3609fae2075da 
+[PASS] no output file written by any refused run_all
+[PASS] run_all missing model file: exit=1 (wanted non-zero); stderr: run_all: FATAL: missing /tmp/tmp.uj297yEWlP/emptydir/model_packed.bin 
+[PASS] run_all tie-check log hash != evidence/SHA256SUMS: exit=1 (wanted non-zero); stderr: run_all: FATAL: ../evidence/tiecheck_torch2.11.txt sha256 3c187baf81c37d017ec3072cb861c57b8a5a1d56409da0010f67e964873321be != ../evidence/SHA256SUMS 74797e3c3ba127d56ec0b7782b3c18cb2efbe893c85aec5c4b17e16bce7ba942 
+[PASS] no output file written by any refused run_all
+[PASS] evalfx cache with matching fingerprint accepted (positive control): exit=0 (wanted zero); stderr: 
+[PASS] evalfx legacy cache without fingerprint: exit=2 (wanted non-zero); stderr: evalfx: REFUSED: float cache /tmp/tmp.uj297yEWlP/c_old.npz fingerprint mismatch (stale or foreign): cache=None current={"N": 128, "fref": "823d31fe0880d8498d3131ca2dc7f1a690111d0be3849b866cda5f124a333225", "fxref": "296b444aaa2cb8ef4ef76891dd7e296f3a8b64d1fac28563ed0b8b26158c1b49", "model": "48083ec
+[PASS] evalfx cache built before fref.py changed (stale code): exit=2 (wanted non-zero); stderr: evalfx: REFUSED: float cache /tmp/tmp.uj297yEWlP/c_stale.npz fingerprint mismatch (stale or foreign): cache={"N": 128, "fref": "823d31fe0880d8498d3131ca2dc7f1a690111d0be3849b866cda5f124a333225", "fxref": "296b444aaa2cb8ef4ef76891dd7e296f3a8b64d1fac28563ed0b8b26158c1b49", "model": "48083ec5aac44ff28d
+[PASS] evalfx cache from a different model file: exit=2; evalfx: REFUSED: float cache /tmp/tmp.uj297yEWlP/c_good.npz fingerprint mismatch (stale or foreign): cache={"N": 128, "f
+[PASS] verify_exact with a deliberately perturbed int64 path: exit=1 (wanted non-zero); stderr: verify_exact: MISMATCH 
+[PASS] verify_exact unperturbed, 2 tokens (positive control): exit=0 (wanted zero); stderr: 
+
+-- meta control: rerun with NEGCTL_FLIP=1 (one expectation inverted); it must exit non-zero
+  inner: [WRONG] evalfx cache with matching fingerprint accepted (positive control): exit=0 (wanted non-zero); stderr: 
+  inner: negctl: SOME CONTROL WRONG
+[PASS] meta control: inner negctl exit=1 (non-zero as required)
+
+negctl: ALL CONTROLS BEHAVED AS REQUIRED
