@@ -3319,6 +3319,109 @@ REMAINING HYPOTHESES of `cpl_copy_agree'`: those of `cpl_copy_agree` (15.28), un
 of `CP_R` (its timing is aligned over 20 cycles, 15.28 item 1); the following layer run (from `LD_L`) or the output
 phase (from `OUT`); the items of 15.28's STILL OPEN.
 
+### 15.30 Round 24: from the `CP_L` exit to the next layer run (chain over the three layers), and the output phase
+
+Files (no Mathlib, no `sorry`, no new axiom, no `debug.skipKernelTC`, no `native_decide`; circuits, generators and
+Verilog unchanged; no existing Lean file or statement changed), new, in `IP/PQC/Proof/`: `CopyLNext.lean`,
+`TopOutView.lean`, `OutPhase.lean`. CI: the step "Build PQC shared-sponge arbiter proofs ..." builds them; every main
+theorem prints its axioms. Build cost (measured, `MEM=24G memlimit lake env lean`, dependencies built): CopyLNext about
+3 min 20 s (two uses of `cpl_copy_agree'`; `maxHeartbeats 4000000`), TopOutView about 25 s (kernel `rfl` against the
+generated top), OutPhase about 17 s.
+
+Task (coordinator; reviewer's informal check of 15.29 accepted, with a follow-up): (1) from `LD_L` after a `CP_L`
+exit to 14, the 72-cycle `LD_L` phase and `L_S` on both sides at the same offsets, and a chained theorem over the layer
+index (the `k`-th layer run of the same sign) without anticipating results decided after each bound; the reviewer's
+follow-up: on both sides the count after the `CP_L` copy end is the entry value + 1 (needed for the next layer's
+settings); (2) from `OUT` after a `CP_L` exit to 18: characterize the top's output phase and either prove agreement of
+the byte stream or state precisely what the closed model lacks.
+
+1. GENERIC (CopyLNext; any sequencer with `SeqOK`, plus `LyOK` / `SFeed` where named). `lyc_hold`: `lyc` is unchanged
+   over cycles in neither `IDLE` nor `CP_L`. `cpl_succ`: after an `L_W` exit at `c`, `n >= 1` cycles of `CP_L` and a
+   state other than `CP_L` at `c + 1 + n`, `lyc (c + 1 + n) = lyc c + 1` (the last `CP_L` cycle is a copy end, no
+   sign command there). `cpl_next`: if moreover `lyc c % 4 <> 2`, `LD_L` covers `c + 1 + n .. c + n + 72`, `L_S` is at
+   `c + 1 + n + 72` (SeedWin's `ll_run`), and `lyc` is `lyc c + 1` over the phase and at `L_S`.
+2. ONE RUN TO THE NEXT, TOP vs CLOSED MODEL (`cpl_next_x`). The hypotheses of `cpl_copy_agree` are bundled as `RunH`
+   (`LCmdPre` up to the completions, the matched completions, the closed run's end and `done`, `EPre` up to the result
+   cycles). Conclusion: `cpl_copy_agree'`'s stretches, lengths (`cL = tL`) and equal byte lists, equal `lyc` at the
+   result cycles; THE REVIEWER's COROLLARY: `lyc` at `e + 1 + 4 L` is the entry value + 1 on both sides (the same
+   value), and both `lyR` registers there are `ofNat 2 (lyc + 1)` (closed: CopyLay `lyX`; top: `lyR_top`); and either
+   both sides are in `OUT` with `lyc % 4 = 2`, or both run the 72-cycle `LD_L` phase and are in `L_S` at
+   `e + 1 + 4 L + 72` (`SFeed`: SeedClosed `ded_sfeed_G` on `extC (extX ..)`, TopSeedFeed `top_sfeed`), with `lyc + 1`
+   on both sides there.
+3. THE CHAIN OVER THE LAYER RUNS OF ONE SIGN (`cpl_chain`). Runs `j = 0 .. K`, `K <= 2`, given by `d1 j`, `d2 j`,
+   `e1 j`, each with its OWN `RunH` (only up to its own bounds); the count is 0 at the first closed result cycle
+   (`lyc (e1 0) = 0`); run `j + 1` is the closed model's next run: `sX j = e1 j + 1 + 4 L_j + 72 < e1 (j + 1)` and the
+   closed sequencer is in `L_W` over `sX j + 1 .. e1 (j + 1)` (a closed-model fact before run `j + 1`'s bound). For every
+   `j <= K`: `lyc = j` on both sides at the result cycles (closed by induction with `cpl_next_x` and `lyc_hold`, top by
+   the equal counts), both `lyR` registers `ofNat 2 j` (so the length `lLenV lyR h` and the layer index the next layer
+   is given agree), equal `CP_L` length and byte lists; for `j < 2` both sides run `LD_L` and reach `L_S` at
+   `e + 1 + 4 L + 72`, for `j = 2` both are in `OUT` at `e + 1 + 4 L`. Run `j`'s conclusion uses only run `j`'s
+   hypotheses and, for the count, the earlier runs' `RunH` and the closed-model ordering before `e1 j`.
+   The top's side of "the next run" is not assumed: the top's count follows from the equal histories at its own result
+   cycle (`cpl_lyc_x`), so the top's `L_W` stretch between `L_S` and `e2 (j + 1)` is not needed.
+4. THE TOP's OUTPUT PHASE (TopOutView, OutPhase). Kernel-`rfl` view of the generated top (`ov_regs`, `ov_next`,
+   `ov_init`, `ov_comb`, `ov_mem`, `ov_same`, `ov_run`): the signature buffer `sigByte = Signal.memory wAddr wData wEn
+   oaR` (registered read at `oaR`; written at `dR` in `CP_R` / `CP_F` / `CP_L`, zero in `SWP`), `oaR` (0 on a state
+   change, + 1 on `outAcc`), `totR` (`dR + 1` at the last-layer copy end `CP_L & cpEnd & lyR == 2`), `outValidR`
+   (in `OUT`: low on `outAcc`, else set by `outValidR | kph3`; low outside `OUT`), `outAcc = OUT & outValidR & outReady`,
+   `outLastV = outValidR & (oaR + 1 == totR)`, `doneLast = outAcc & outLastV`, and the ports `outValid = outValidR`,
+   `outData = outValidR ? sigByte : 0`, `outLast = outValidR & outLastV`. `out_step` (any `SeqOK`): in `OUT` the next
+   state is `SWP` if `dl`, else `OUT`. `top_out`: over an `OUT` stretch `u + 1 .. u + n` (`u` not in `OUT`), with
+   `Mb` = the buffer contents after the writes of cycles `<= u` (no buffer write in `OUT`): `outValid` low at the entry;
+   `oaR` at `u + 1 + m` is the number `k` of bytes accepted over `u + 1 .. u + m`; THE ACCEPTED BYTES are `Mb` at
+   addresses `0 .. k - 1` in order (a byte is shown only after `oaR` was stable for a cycle, so the registered read
+   returns the current address); `totR` is constant; `outLast = outValid & (k + 1 == totR)`; the state goes to `SWP`
+   exactly at the accepted byte with `k + 1 == totR`, else stays in `OUT`. `outReady` is a free external input.
+5. THE CLOSED MODEL IN `OUT` (OutPhase `wx_dl`, `out_align`, `out_align_x`). The closed model `cxR` has NO signature
+   buffer, no `oaR` / `totR` / `outValidR`, and its `kph` holds in `OUT`; its `dl` is `OUT & dlIn` with the EXTERNAL
+   `dlIn` (`wx_dl`, by `rfl`). `out_align_x`: at the `OUT` branch of `cpl_next_x`, with `OPre` (the closed model's
+   `dlIn` equals the top's `doneLast` over `n` cycles of the phase, the extended comparison of the output handshake),
+   both stay in `OUT` up to the first `doneLast` and both are in `SWP` just after it, at the same offset. The byte
+   stream cannot be compared: WHAT IS NEEDED is a closed output feeder by construction, as for the copies: the buffer
+   (written as the top's in `SWP` / `CP_R` / `CP_F` / `CP_L` at a closed `dR`), `oaR`, `totR`, `outValidR` and the
+   `OUT` branch of `kph`, with `outReady` as an external input compared by `OPre` (then `dlIn` is no longer needed);
+   and, for equal buffer contents, the `CP_R` bytes (still open) besides the `CP_F` / `CP_L` byte lists (done) and the
+   copy addresses `dR` on both sides.
+
+Main theorems (one line each):
+- `lyc_hold`: `lyc` unchanged outside `IDLE` / `CP_L` (any sequencer, `SeqOK`).
+- `cpl_succ`: `lyc` after a `CP_L` stretch is the entry value + 1 (`SeqOK`).
+- `cpl_next`: `CP_L` exit -> 72-cycle `LD_L` -> `L_S`, `lyc + 1` throughout, when `lyc % 4 <> 2` (`SeqOK`, `LyOK`, `SFeed`).
+- `cpl_next_x`: one layer run to the next, top vs closed model: `lyc + 1` / `lyR` on both sides, `OUT` both or `L_S` both.
+- `cpl_chain`: the layer runs 0 .. K (K <= 2) of one sign: count `j`, `lyR = j`, equal `CP_L` bytes, `L_S` / `OUT` aligned.
+- `ov_regs`, `ov_next`, `ov_init`, `ov_comb`, `ov_mem`, `ov_same`, `ov_run`: the top's output registers / ports (kernel `rfl`).
+- `stNext18`, `out_step`, `out_align`: `OUT` exits to `SWP` exactly at `dl`; two sequencers with the same `dl` agree.
+- `memState_hold`: a memory without writes keeps its contents.
+- `top_out`: the top's output stream = the buffer at the `OUT` entry, addresses `0 ..` in order, with `outLast` / exit at `totR`.
+- `wx_dl`: the closed model's `dl` is `OUT & dlIn` (external).
+- `out_align_x`: the output phase, top vs closed model, aligned in state under `OPre` (`dlIn` = the top's `doneLast`).
+
+Axioms (`#print axioms`, recorded by the build): every theorem above: `[propext, Classical.choice, Quot.sound]`. No
+`sorryAx`, no `Lean.ofReduceBool`, no new axiom.
+
+DISCHARGED this round: 15.29's NOT DONE "the following layer run (from `LD_L`)" (timing to `L_S` and the count; the
+chain over the three layers of one sign); the reviewer's corollary (`lyc` + 1 after the copy end on both sides, with
+the `lyR` registers); the top's output phase characterized; the closed model's output phase aligned in state under
+`OPre`.
+
+FREE INPUTS (changed from 15.28): the top's `outReady` (characterized in `top_out`, not compared); the closed model's
+`dlIn` (compared to the top's `doneLast` by `OPre` in `out_align_x`); otherwise as 15.28.
+
+REMAINING HYPOTHESES: `cpl_next_x`: `RunH` (= those of `cpl_copy_agree`). `cpl_chain`: `RunH` per run, `lyc (e1 0) = 0`
+(the first run of the sign), the closed run order (`sX j < e1 (j + 1)`, `L_W` in between), `K <= 2`. `top_out`: the `OUT`
+stretch. `out_align_x`: `RunH`, `lyc % 4 = 2`, `OPre` over the phase. The shared sponge's contracts (`hS`, `hO`).
+
+NOT DONE: that the run after `L_S` actually reaches matched completions (`RunH` of run `j + 1`; it needs `LCmdPre`, what
+the layer loads in `LD_L`); `lyc (e1 0) = 0` derived from the sign start; the closed output feeder and the byte-stream
+comparison (item 5); the `CP_R` byte comparison.
+
+STILL OPEN (precisely):
+- `LCmdPre` (the layer's command data; the layer's loads and settings are still free in `ext`).
+- The `CP_R` byte comparison (timing aligned, 15.28 item 1).
+- The closed model's output feeder (item 5) and the byte-stream comparison.
+- A concrete layer request; liveness; `F`.
+- `EPre` itself is the comparison hypothesis (scope: 15.25 item 8).
+
 ### 15.4 Not done
 
 - B (the stutter variant) for keygen, FORS and the layer's four ports (for keygen and FORS superseded by the
@@ -3407,8 +3510,14 @@ phase (from `OUT`); the items of 15.28's STILL OPEN.
   the `CP_L` exit kept: both sides leave `CP_L` to the same state (`OUT` iff the count since the sign command is
   2 mod 4, else `LD_L`), with equal `lyR` / `lyc` at the stretch, from the history up to the exit only, are done
   (15.29);
+  the `CP_L` exit to the next layer run (the count + 1 after the copy end on both sides, the 72-cycle `LD_L` and `L_S`
+  at the same offsets), the chain over the three layer runs of one sign (count `j`, `lyR = j`, equal `CP_L` bytes, each
+  run from its own bounds), the top's output phase (the stream is the signature buffer at the `OUT` entry at
+  addresses `0 ..` in order, `outLast` / exit at `totR`, kernel-`rfl` view) and the closed model's output phase aligned
+  in state with the top's under `OPre` (`dlIn` = the top's `doneLast`) are done (15.30);
   `LyOK` / `DigOK` for a dedicated sequencer other than `extC` / `extD` / `extF`, `LCmdPre` (the layer's command
-  data), the dedicated output phase, the connection of the model's layer to a dedicated data path (`lxD` reads only
-  `ext`, except `rdAddr`) and a concrete layer request are not.
+  data), the `CP_R` byte comparison, the closed model's output feeder (buffer, `oaR`, `totR`, `outValidR`; the byte
+  stream comparison), the connection of the model's layer to a dedicated data path (`lxD` reads only `ext`, except
+  `rdAddr`) and a concrete layer request are not.
 - Liveness; Keccak/SHAKE (`F`); the signature; the Verilog.
 
