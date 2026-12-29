@@ -1181,7 +1181,7 @@ Build cost (measured wall time of `MEM=24G memlimit lake build <module>` on this
 KeygenStep 42 s, KeygenModel 8 s, KeygenLink 34 s, KeygenSplit 6 s, KeygenSim 18 s, KeygenCongr 37 s, KeygenEvents 22 s,
 KeygenRequest 6 s, KeygenPhases 12 s, KeygenChain 48 s, KeygenEnv and TopKeygenChain 55 s together, KeygenResult 13 s.
 
-### 15.10 The HT layer: model, port exclusivity, keygen read port (stage 1 of the layer; chain and result NOT done)
+### 15.10 The HT layer: model, port exclusivity, keygen read port, the four request windows (chain and result NOT done)
 
 Files (main tree, no Mathlib, no `sorry`, no new axiom, no `debug.skipKernelTC`; circuits, generator output semantics
 and Verilog unchanged), all in `IP/PQC/Proof/`: `WencStep.lean`, `WsgnStep.lean`, `WpkStep.lean`, `LayerStep.lean`
@@ -1274,30 +1274,127 @@ Axioms (`#print axioms`, recorded by the build): every theorem listed above, inc
 
 Hypotheses: none for `top_layer_inv` and the LayerKRead lemmas; `LQuiet` for `l_inv_circuit` (discharged in the top).
 
-NOT proved (the remaining plan; `top_layer_chain` and `top_layer_result` do NOT exist yet):
-1. Per engine, the request-window lemmas in the shape of FORS / keygen (relation `nrm` + latches, congruence, event
-   lemmas from `settle`, one request under `ClientOK`, two windows from related states): the encoding and the layer's
-   own node hash are digest-like (registers only: `idxR`, `phR`, `endR`, the shift registers; no memory read inside a
-   hash); the sign and public-key units are keygen-like (`freshR` bubble, pending output write `sWenR` / `sDataR`
-   committed lazily, chain-memory and P || S read latches with the `Lat` invariant; the sign unit's chain-memory latch
-   also follows `rdAddr` = the layer's `aR` while idle, read by the layer's copy only after `rdOk`). Each sub-unit's
-   relation must list what it ignores (as `nrm` does for keygen: `doneR`, `sDataR` without a pending write, `freshR`
-   while idle, the latches where no step reads them) with the insensitivity lemma and the restoration argument.
-2. The layer relation `LSim` = the layer's registers (ignoring `doneR`, and the signature latch where no step reads it:
-   it is read by `POP` and by `rdData` only), its adapter, the signature memory, and the three sub-unit relations.
-   Interference is handled by `LInv`: while one engine waits, the others are idle without commands, so their idle
-   steps (no command) must be shown to hold up to their relations (`*_idle_hold`; the sign unit's latch follows `aR`,
-   constant outside `CP_M`); the layer's registers are held (the wait states change only on the completion signal).
-3. The composite chain `top_layer_chain`: walk both runs over the layer's phases (idle: commands; deterministic
-   stretches: no input read; a wait: the active engine's window lemma, with the other engines held), counting completions
-   of the same rank over the union of the four ports; then `LDedWired` (four dedicated sponges, one per port) and the
-   run contract for the top from `arb_clientOK` per client (3..6), as `top_keygen_runOK`.
-4. `top_layer_result`: after the last completion, the deterministic stretch to the layer's `done` (`FE`), with the
-   outputs `done`, `fail`, `rdOk`, `root`, and a `rdData` corollary like `top_fors_rddata` (same `rdAddr`, same data,
-   from the signature memory equality and `rdOk`).
-5. The external-input obligations: the same idle command sequence (as for the other units) and the `kRdData`
-   obligation above, both not proved for the top's sequencer.
-Estimate for 1..4: about one week (two digest-like and two keygen-like engines, then the composite chain).
+#### 15.10.1 Round 2: the four request windows, sub-unit idle hold, capture history, keygen reads with independent delays
+
+Files (main tree, no Mathlib, no `sorry`, no new axiom, no `debug.skipKernelTC`; circuits, generators and Verilog
+unchanged), all in `IP/PQC/Proof/`: `KeygenIdleRd.lean`, `LayerKCap.lean`, `ReqWindow.lean`, `WencWin.lean`,
+`LayerNodeWin.lean`, `WsgnWin.lean`, `WpkWin.lean`, `SubIdle.lean`. CI: the same step builds them and prints the axioms
+of every main theorem. `KeygenResult.lean`, `ForsResult.lean` and sections 15.8 / 15.9 are not changed.
+
+The window argument, once (`ReqWindow`). The one-request proofs of FORS and keygen (`f_request`, `k_request`,
+`k_request2`) are the same argument over different state machines. `ReqWindow` states it once over an abstract
+`Engine` (step `P`, normal form `nrm` = what the relation keeps, `settle` = lazy writes committed and the accept bubble
+set, `Wait`, the port's `inValid` and offered pair, a canonical pair `cOffer`, canonical inputs) with the engine's
+event lemmas as the hypotheses `EngineOK` (wait kept without `done`; `settle` congruent and idempotent; congruence of
+a waiting step; no event = `settle`; accept / output / output with `done` = the canonical step from `settle`; the
+offered pair at an accept = `cOffer (settle s)` under an auxiliary invariant `Aux`; `cOffer` reads only what `nrm`
+keeps; `Aux` kept by every waiting cycle without an output byte). The window runs along ANY trace
+(`S (t + 1) = P (S t) (X t)`), not only a run from reset, because the layer's sub-units are driven by the layer.
+`w_request` (one window under `ClientOK`), `canon_wf`, `w_request2` (two windows from states equal up to `nrm`: same
+accepted pairs, same received bytes = `F ds len ins`, equal up to `nrm` after `done`).
+
+The four engines (plan item 1, done), each with its relation and exactly what it ignores:
+- Encoding (client 3), `WencWin`: registers only; relation = EQUALITY of the whole state (`nrm = id`, `settle = id`):
+  it ignores nothing. `we_noev` (a cycle without event keeps the state exactly), `we_in` (a waiting step reads the
+  inputs only through `rdy` under `inValid`, `ov`, `ob` under `ov`, `dn`), `weEngine_ok`, `we_request2`.
+- The layer's own node hash (client 6), `LayerNodeWin`: state = the whole `LSt`, relation `ndNrm` = the layer's 34
+  registers, its adapter and the signature memory. Ignored: the signature latch `Dsig` (read only by `POP` and
+  `rdData`, not in `ND_W`) and the three sub-units' states. Why dropping the sub-units is sound for this window:
+  `nd_in` (in `ND_W` the layer's step reads neither the sub-units' outputs nor `Dsig`: every such read is guarded by
+  another layer state; and the inputs only through the node port's events); the sub-units are held separately
+  (`SubIdle`, below). `nd_nowrite` (no signature-memory write in `ND_W` with `vR` low), `nd_noev_L`, `ndEngine_ok`,
+  `nd_request2`. Waiting predicate `ndWait`: `ND_W`, operation running, no launch pulse, `vR` low, no done pulse.
+- Sign unit (client 4), `WsgnWin`, keygen-like: relation `gNrm` = every register, the adapter, the chain memory and
+  the P || S memory. Ignored: `sDataR` while `sWenR` is low (read only as the chain-memory write data under `sWenR`;
+  restored by `capSec`, which loads it from the output byte both runs share); the chain-memory latch `DmemByte` (no
+  hash consumes it: `g_dSrc`, the descriptor source is never 0 for a hash kind; only the copy reads it); the P || S
+  latch `DpsMem` (`GLat`: it is the word at the current P || S address after every waiting step, `g_lat_step`; the
+  offered byte is `gOffer` of the state, `g_off_port`). `settle` commits the lazy secret write (`sWenR`) and sets
+  `freshR` (not read in a hash: the source is never 0). Lemmas: `g_U` (the step does not read what `gNrm` clears),
+  `g_S` (the step from `settle s` = from `s`), `g_V` (inputs only through the events), `g_N` (no event = `settle`),
+  `g_settle_congr`, `g_settle_idem`, `gEngine_ok`, `g_request2`. `gWait`: a W state, operation running, no launch,
+  a hash kind, source register not 0, no done pulse.
+- Public-key unit (client 5), `WpkWin`, keygen-like with a memory read in the hash: the PKH hash's third segment reads
+  800 bytes of the chain memory (source 0) through `DmemByte` with the `freshR` bubble. Relation `pNrm` as `gNrm`
+  (ignores `sDataR` without a pending write, `DmemByte`, `DpsMem`). `PLat` (carried while no output byte has come):
+  `DpsMem` restored, no pending write, and (`freshR` and source 0) -> `DmemByte` = chain memory at `addrR`;
+  `p_lat_step` (kept by every waiting step without an output byte: no chain-memory write then, and an accept from
+  the memory clears `freshR`), `p_off_port` (at an accept `inValid` means `freshR` or a non-memory source).
+  `p_S` needs the accept to be the same from `s` and `settle s` (true at an accept and with `rdy` low; the output
+  cases go through `p_V` first). `pEngine_ok`, `p_request2`.
+
+Sub-units idle during another port's wait (plan item 2, the idle-hold part, done), `SubIdle`: `we_idle_hold` (the
+encoding unit idle, no `start` / `loadEn`, no `done`, done pulse low: state kept EXACTLY), `we_idle_done`;
+`ws_idle_hold` / `wp_idle_hold` (idle, no command, no `done`, no launch / operation / pending write, `freshR` set,
+done pulse low: kept up to `gNrm` / `pNrm`); `ws_idle_ctl` / `wp_idle_ctl` (with `InvG` / `InvK`: a unit becomes idle
+only from `FE` / `IDLE`, so no pending write and `freshR` set at an idle state; the reset state is idle with `freshR`
+low and is the same in both configurations); `ws_idle_latch` (idle: the sign unit's chain latch is the chain memory at
+`rdAddr` = the layer's `aR`). These are per sub-unit; the layer's whole state is NOT assumed held during a wait.
+
+Keygen reads with independent delays (reviewer), `KeygenIdleRd`: `top_keygen_idle_rddata2`: as
+`top_keygen_idle_rddata` but the read is presented `m1` cycles after the dedicated side's first idle cycle and `m2`
+after the top's (each side: no keygen command from its first idle cycle up to and including its own read); with the
+same `rdLevel` / `rdIdx` / `rdByte` the `rdData` two cycles after each side's own read agree (both sides' kept banks
+are those of their first idle cycle, `k_idle_two`, which agree). Sequencer obligation left: same read inputs at the
+two read cycles, no keygen command in between on each side.
+
+Capture history (reviewer), `LayerKCap`: `l_enter_rd` (`T_RD` / `R_RD` are entered only from `T_NX` / `R_NX` /
+`T_RD` / `R_RD`), `l_rd_hist` (along any run starting with `kphR = 0`: in `T_RD` / `R_RD` with `kphR = k` the `k`
+cycles before were in the same state with `kphR = 0 .. k - 1` and the same address), `l_cap_hist` / `l_cap_circuit`
+(at every capture cycle `t` of the generated layer, on any inputs: `t >= 3`, `kphR = 0` at `t - 3`, state and read
+address constant over `t - 3 .. t`). So every capture is preceded by its own phase-0 address cycle; each configuration
+has its own `c = t - 3`.
+
+Axioms (`#print axioms`, recorded by the build): `top_keygen_idle_rddata2`, `k_idle_two`, `l_enter_rd`, `l_rd_hist`,
+`l_cap_hist`, `l_cap_circuit`, `w_request`, `w_request2`, `we_wait_step`, `we_noev`, `we_in`, `weEngine_ok`,
+`we_request2`, `nd_in`, `nd_wait_step`, `nd_noev_L`, `nd_nrm_step`, `nd_ev`, `ndEngine_ok`, `nd_request2`,
+`g_dSrc`, `g_wait_step`, `g_U`, `g_S`, `g_V`, `g_N`, `g_settle_congr`, `g_settle_idem`, `g_off_port`, `g_lat_step`,
+`gEngine_ok`, `g_request2`, the `p_*` analogues, `pEngine_ok`, `p_request2`, and the `SubIdle` lemmas:
+`[propext, Classical.choice, Quot.sound]`; `canon_wf`: `[propext, Quot.sound]`. No `sorryAx`, no new axiom.
+
+Hypotheses of the window theorems (explicit in the statements): `ClientOK` on both windows with the same `F`, `ds`,
+`len`; the trace equations; the waiting predicate and (sign / public-key) `GLat` / `PLat` at the window start; equality
+up to the relation at the window start. Discharging them in the top is the chain (item 3).
+
+#### 15.10.2 NOT proved (the remaining plan; `top_layer_chain` and `top_layer_result` do NOT exist yet)
+
+1. Per-engine request windows: DONE (15.10.1). Item 2 is done only for its idle-hold part (`SubIdle`).
+2. The layer relation `LSim` and its congruence. Planned shape: `ndNrm` (layer registers, adapter, signature memory)
+   with `doneR` and the signature latch `Dsig` ignored where no step reads them (`Dsig` is read by `POP` with
+   `cntR != 0` and by `rdData`; `POP` follows `PUSH` / `EV2` which refresh it, to be shown as a latch invariant like
+   `Lat`), plus the encoding unit's state up to its done pulse, and the sign / public-key units up to `gNrm` / `pNrm`
+   with `doneR` ignored and their latches restored before use (the sign unit's `DmemByte` follows `aR` while idle,
+   `ws_idle_latch`, and the layer's copy `CP_C` / `CP_M` reads it only after `rdOk`; the copy's `freshR` bubble
+   refreshes it inside the unit). Still to prove: the insensitivity of the whole layer step to each ignored part in
+   every layer state (24 states), the congruence of the deterministic stretches (no input read), the idle commands
+   (`start` / `loadEn` / `mLoadEn` with the data they read), and the bridge from `LSim` at a wait start to each
+   window's start condition (`eWait` / `ndWait` / `gWait` + `GLat` / `pWait` + `PLat`, from `LInv` and the launch step).
+3. `top_layer_chain`: walk both runs over the layer's phases; at each wait use the waited-for port's `*_request2`
+   with the other sub-units held (`SubIdle`, `l_wait_cmds`) and the layer's registers held (`nd_in`-style lemmas for
+   `E_W` / `S_W` / `L_W`: there the layer's step reads only the completion signal of the waited-for unit) and no
+   signature-memory write (`l_sig_nowrite`). Count completions over the union of the four ports; by `l_excl` and
+   `LQuiet` they are never simultaneous. The port tag of the `n`-th completion must be DERIVED to be the same in both
+   runs (induction: `LSim` at the previous completion fixes which port the layer waits on next), not assumed. Then
+   `LDedWired` (four dedicated sponges) and the run contract from `arb_clientOK` for clients 3..6 in the top, and the
+   quiet / run contract derived for the DEDICATED side too (`svc_clientOK` per port, as `k_ded_runOK`).
+4. `top_layer_result` (`done`, `fail`, `rdOk`, `root`, ...) from the last completion to the layer's `done` (`FE`), and
+   the `rdData` corollary (same `rdAddr` -> same data, from the signature memory and `rdOk`) like
+   `top_fors_rddata` / `top_fors_idle_rddata`.
+5. External-input obligations, NOT proved for the top's sequencer:
+   * the same idle command sequence to the layer in both configurations (as for the other units);
+   * the keygen read connection: at every capture cycle `t` of the layer (each configuration its own; `l_cap_circuit`
+     gives `c = t - 3` with `kphR = 0` and the address held over `c .. t`), `kRdData` at `t` is keygen's kept word at
+     the layer's address of cycle `c`. In the top this needs: (a) non-conflict: while the layer is in `T_RD` / `R_RD`
+     the top is not in its own read state `isRD` (top `stR = 4`), so keygen's read inputs are the layer's
+     `kRdLevel` / `kRdIdx` / `kRdByte` (the top's mux selects them when `isRD` is low), from `c` to `t - 2`;
+     (b) keygen idle and without command over `c .. t - 1` (then `k_rd_port`: `rdData` at `c + 2` is the kept word at
+     the address of `c`, with the banks of `c + 1`); (c) the wiring `kdR <~ kg.rdData` (one edge: `kRdData` at
+     `c + 3` = `rdData` at `c + 2`), which is the generated text; (d) the same kept memory in both configurations
+     (`top_keygen_result` / `top_keygen_idle`, and `top_keygen_idle_rddata2` for different delays). (a) and (b) need
+     an invariant of the top's sequencer relating its state to the layer's (the layer is busy only in the top's
+     `L_S` / `L_W`, keygen idle then), not proved here.
+Estimate for 2..4: four to six days (the layer step's insensitivity over 24 states and the composite induction are
+the bulk; the per-port windows and the idle holds are done).
 
 ### 15.4 Not done
 
@@ -1322,7 +1419,8 @@ Estimate for 1..4: about one week (two digest-like and two keygen-like engines, 
   sequencer keep running and may write the shared memories; the per-port window argument has to carry the local state of
   the waiting sub-unit and the interference through the shared memories (reviewer, round 4). `arb_clientOK` and
   `svc_clientOK` are generic and are reused as they are.
-- The HT layer: stage 1 (model, port exclusivity, keygen read port) is done (15.10); its request / chain / result
-  theorems are not (plan in 15.10).
+- The HT layer: stage 1 (model, port exclusivity, keygen read port), the four per-port request windows, the sub-unit
+  idle holds and the capture history are done (15.10, 15.10.1); `LSim`, the chain and the result theorems are not
+  (plan in 15.10.2).
 - Liveness; Keccak/SHAKE (`F`); the signature; the Verilog.
 
