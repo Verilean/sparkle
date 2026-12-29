@@ -1917,6 +1917,106 @@ Remaining (precisely):
 - The dedicated copy phase (`CopySeq` for the dedicated configuration) and the dedicated `RD`-phase read.
 - A layer request / `done` in a concrete run (needs a whole key generation first). Liveness; Keccak/SHAKE (`F`).
 
+### 15.15 Round 9: the sequencer's history derived from external inputs, stage by stage
+
+Files (no Mathlib, no `sorry`, no new axiom, no `debug.skipKernelTC`, no `native_decide`; circuits, generators and
+Verilog unchanged; `KeygenResult.lean`, `ForsResult.lean`, 15.8 / 15.9 not changed; no existing statement changed), all
+new, in `IP/PQC/Proof/`: `TopExtView.lean`, `ExtHist.lean`, `ExtChain.lean`. CI: the step "Build PQC shared-sponge
+arbiter proofs ..." builds them; every module prints the axioms of its theorems. Build cost (measured, `MEM=24G
+memlimit lake env lean`, dependencies built): TopExtView about 15 s (kernel `rfl` view facts), ExtHist about 50 s
+(of which about 20 s are one kernel evaluation, `nidle_key`), ExtChain about 12 s.
+
+Reviewer's point (round 8): `XHistPre` contained internal events (the layer's commands, the sequencer's branches, the
+captures) and was assumed. This round derives the sequencer's part of that history from EXTERNAL inputs, stage by
+stage, and states precisely what is still assumed at unit level.
+
+1. EXTERNAL INPUTS AND THEIR WIRING. `EIn`: the top-level command inputs with their data (`clr`, `kgStart`,
+   `signStart`, `loadEn` with the seed byte, `bIn`), the message load (`mLoadEn` with its byte) and the sign settings
+   (`bDig`, `hIn`, `nTIn`, `attemptCap`) — no internal event. In the generated top every one of them is read only
+   while the sequencer is `IDLE` (the command lets, the seed and message loads and the settings latched at `cmdSign`
+   are gated by `idle`), so the external offer history `eoff W E T` is the list of the offers presented at the `IDLE`
+   cycles before `T`, data masked by their own enables (`mask`, external fields only). The offers are taken at each
+   configuration's own `IDLE` cycles: `EPre` says the environment presents the same sequence of offers to both
+   whenever each is ready (the ready/valid handshake of the command interface; inputs presented outside `IDLE` are
+   ignored by both circuits). `SeqE` is the wiring of the command lets (`cmdClr`, `cmdKg`, `cmdKgNo`, `cmdSignOk`,
+   `cmdSignNo`, the seed load), the seed counter `seedCntR` (`seedFull` = 32 bytes) and the command data to `EIn`.
+   `top_seqE` (ExtChain): the generated top satisfies it, from `sq_comb` and the new view TopExtView (`seedCntR` slot
+   15, its register line, `seedFull = (seedCntR == 32)`, by kernel `rfl`); `ded_seqE`: the concrete dedicated model
+   satisfies it with its own `DIn` fields as command inputs (`rfl`; the message load and settings, which the model
+   does not consume, are carried as `MIn`). So the model's sequencer is driven by the external inputs, not free.
+2. THE SEQUENCER'S HISTORY AS A RUN (ExtHist). `shist W D E T`: per cycle with an offer at `IDLE` or a state change,
+   the event `SEv` = (the masked offer, the ACCEPTED command with its data — decided by `keyValidR` and `seedCntR` —,
+   the transition (from, to)). `VStep` / `VRun`: an abstract sequencer over (`st`, `keyValidR`, `seedCntR`): at `IDLE`
+   a step consumes the next offer (`idleEv` / `idleNext`: the generated command lets, `stNext` at `IDLE`
+   (`stNext_idle`), the `keyValidR` and `seedCntR` lines); outside `IDLE` a step is a transition, to the ONE successor
+   `fsucc` unless the state is a branch state `D_W` (8: found / fail), `L_W` (16: done / fail) or `CP_L` (17: last
+   layer or not) (`stNext_nidle`, from `nidle_key`: a kernel evaluation of `stNext` over the 32 states and the eleven
+   remaining inputs; `keyValidR` is set exactly at the `KG_W -> IDLE` transition). `sstep` / `shist_vrun`: for every
+   configuration with `SeqOK` + `SeqE`, each event is one step and a cycle without an event leaves (`st`, `keyValidR`,
+   `seedCntR`) unchanged, so `shist` is a run from the reset state. `step_det` / `vrun_compat`: two runs from the same
+   state whose offer lists and outcome lists (`outOf`: the transitions out of branch states) are prefix-compatible are
+   prefix-compatible — induction over the stages, one step per stage: at `IDLE` the same offer gives the same
+   accepted command and the same next state; in a branch state the same outcome; elsewhere the one successor.
+   `eoff_of_shist`, `bout_of_shist`, `hist_of_shist`: the offers, outcomes and accepted commands are the projections
+   of the history. MAIN: `shist_pre`: `EPre` (external offers) + `BPre` (branch outcomes) up to the bounds give
+   `SHistPre` — the keygen phase, the sign starts, the digest / FORS / copy / layer phases, retries and failures;
+   `histpre_of_ext`: `HistPre` of CmdHist follows (so `KeyPair` up to `SignPair`, 15.13).
+3. STAGE ORDER (the reviewer's item 3). The history up to `T` uses only the outcomes before `T` (`bout W T`, cycles
+   `< T`). For a layer run with its last port completion `d` and first idle cycle `e` of the layer:
+   - `l16_hold`: while the layer is busy the sequencer stays in `L_W`, up to and including `e` (the layer's `done` /
+     `fail` registers are high only when it is idle: `LInv2.lD`, `l_fail_run`); so the history up to `e` does NOT
+     contain the run's outcome;
+   - `top_layer_result_ext` (the result theorem, history up to `e1` / `e2 = d2 + (e1 - d1)` only) gives the same
+     `lOutR`, so the same `done` / `fail`;
+   - `layer_outcome_ext`: hence the SAME TRANSITION out of `L_W` (`l16_out`: `st (e + 1) = out16 done fail`), with
+     the explicit statement that both sequencers are in `L_W` over `d1 + 1 .. e1` / `d2 + 1 .. e2`;
+   - `stage_append`: equal histories before a non-`IDLE` cycle and the same next state give equal histories after it.
+   Not closed: the induction over ALL runs (it needs, at each run, the two histories EQUAL at the run's start, i.e.
+   the run index aligned — the same information as `RunPair` below).
+4. `SignPair` WITHOUT THE CAPTURE HISTORY. `nsign_of_run` (generic): two configurations in `L_W` at `t1` / `t2` below
+   the bounds, with `SHistPre` and the same number of layer runs started (`nrun`: `L_S -> L_W` transitions), whose key
+   histories start at `s1` / `s2`, had the same number of accepted sign commands at `s1` / `s2` (`enter16`: the last
+   entry into `L_W`; the histories closed by that entry are equal, `eq_of_pre_last'`; no command is accepted in the
+   sign states). `signpair_of_ext`: `SignPair` from `SHistPre` + `RunPair` (paired captures lie in layer runs with the
+   same index). `top_layer_chain_ext` / `top_layer_result_ext`: `top_layer_chain_hist` / `top_layer_result_hist` with
+   `HistPre` + `SignPair` replaced by `EPre` + `BPre` + `RunPair` (+ `SeqE` on the dedicated side);
+   `top_layer_chain_elive`: the same for the concrete model on the live sponge, driven by its external inputs
+   (`ext`, `g`).
+
+Main theorems (one line each):
+- `ev_regs`, `ev_next`, `ev_init`, `ev_comb`, `ev_same`, `ev_run`: the top's seed counter and `seedFull` (kernel `rfl`).
+- `nidle_key`, `stNext_nidle`, `stNext_16_in`: outside `IDLE` and the branch states one successor; `L_W` only from `L_S`.
+- `sstep`, `shist_vrun`: each configuration's sequencer history is a run of the abstract sequencer.
+- `vrun_compat`: runs with prefix-compatible offers and branch outcomes are prefix-compatible.
+- `shist_pre`: `EPre` + `BPre` -> `SHistPre` (the sequencer's internal history from external inputs).
+- `histpre_of_ext`: `EPre` + `BPre` -> `HistPre`.
+- `l16_hold`, `l16_out`, `stage_append`: the stage of a layer run (outcome not in the history before it; appended).
+- `enter16`, `nsign_of_run`: the sign of a capture from the sequencer history and the run index.
+- `top_seqE`, `ded_seqE`: the top and the model are driven by their external inputs.
+- `signpair_of_ext`: `SHistPre` + `RunPair` -> `SignPair`.
+- `top_layer_chain_ext`, `top_layer_result_ext`: the top's layer vs the dedicated configuration from external inputs.
+- `layer_outcome_ext`: result before transition: same `done` / `fail`, same transition out of `L_W`.
+- `top_layer_chain_elive`: the top's layer vs the live model driven by its external inputs.
+
+Axioms (`#print axioms`, recorded by the build): every theorem above: `[propext, Classical.choice, Quot.sound]`. No
+`sorryAx`, no `Lean.ofReduceBool` (`nidle_key` is `decide +kernel`, checked by the kernel, not `native_decide`), no new
+axiom.
+
+DISCHARGED this round: `HistPre` (from `EPre` + `BPre`); `SignPair` (from `EPre` + `BPre` + `RunPair`); the model's
+command inputs tied to the external inputs (`ded_seqE`); the per-run layer outcome (`layer_outcome_ext`).
+
+ASSUMED, at unit level (precisely):
+- `BPre`: the k-th branch outcomes agree, where the outcomes are: the digest's found / fail at `D_W` (the model leaves
+  the digest free: `dig.found` / `dig.fail` are `DIn` fields), the layer's done / fail at `L_W` (derived per run by
+  `layer_outcome_ext`; the induction over all runs not closed), the last-layer flag at a layer copy's end at `CP_L`
+  (`lyR == 2` in the top, the free `ly2` in the model). Only outcomes BEFORE the bound enter.
+- `RunPair`: paired captures lie in layer runs with the same index (the layer's captures per run; derivable from the
+  layer chain run by run together with the run-index alignment above, not done).
+- `LCmdPre`: the layer's command data (loads, layer, tree, leaf, height, attempt cap) — from the message / digest /
+  FORS data path in the top, free inputs of the model (only its `start` is the sequencer's).
+Still open: `FCmdPre`, `DCmdPre`; the dedicated copy phase (`CopySeq`) and `RD` read (the model leaves them free); a
+layer request in a concrete run; liveness; Keccak/SHAKE (`F`).
+
 ### 15.4 Not done
 
 - B (the stutter variant) for keygen, FORS and the layer's four ports (for keygen and FORS superseded by the
@@ -1951,7 +2051,11 @@ Remaining (precisely):
   the dedicated-side wiring, FORS's hold over `CP_F` and the copy length / whole copied sequence for the top are done
   (15.13); a responding sponge with `SpongeOK` and a concrete run of the model completing a keygen request, `SignPair`
   / `HistPre` / `LCmdPre` from one extended event history (`XHistPre`), and the profile's copy lengths (`nTR = 17` at
-  FORS's `done`, layer length <= 1204 < 2048) are done (15.14); `XHistPre` itself, FORS's / digest's same idle
-  commands, the dedicated copy phase and the dedicated `RD` read are not.
+  FORS's `done`, layer length <= 1204 < 2048) are done (15.14); the sequencer's history (accepted commands,
+  sign starts, phases, branches) derived from external inputs (`EPre`) and branch outcomes (`BPre`), `HistPre` and
+  `SignPair` (with `RunPair`) from them, both configurations driven by their external inputs, and the per-run layer
+  outcome (result before transition) are done (15.15); `BPre` (digest outcome, last-layer flag; the induction over
+  all layer runs), `RunPair`, `LCmdPre` (the layer's command data), FORS's / digest's same idle commands, the
+  dedicated copy phase and the dedicated `RD` read are not.
 - Liveness; Keccak/SHAKE (`F`); the signature; the Verilog.
 
