@@ -18,6 +18,11 @@
      `wEn`), if over `a .. a + n - 1` every write is at `dR`, `dR` counts the writes and `dR a = 0`, and at most 8192
      bytes are written, then the memory at `a + n` at addresses `0 .. L - 1` IS the list of written bytes (`L` its
      length) and `dR (a + n) = L`.
+  6. THE OUTPUT PHASE OF TWO SEQUENCERS (`OutF`: the top's `outValidR`, `oaR`, `totR`, `kphR` in `OUT`, the buffer's
+     registered read at `oaR`, no write in `OUT`, `doneLast = outAcc & outLastV`). `out_agree`: entered together with
+     the same `totR = N` (`1 <= N < 8192`), buffers equal at `0 .. N - 1` and the same `outReady` stream, both stay in
+     `OUT` with equal `outValid`, `oaR` (the accepted count, `< N`), `kphR`, `outAcc`, `outLast`, `doneLast` and
+     `outData` up to the first `doneLast`, and both are in `SWP` just after it.
 -/
 import IP.PQC.Proof.OutPhase
 import IP.PQC.Proof.TopRView

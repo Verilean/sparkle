@@ -3422,6 +3422,132 @@ STILL OPEN (precisely):
 - A concrete layer request; liveness; `F`.
 - `EPre` itself is the comparison hypothesis (scope: 15.25 item 8).
 
+### 15.31 Round 25: the `CP_R` bytes, the closed output feeder, and the output byte stream of one signature
+
+Files (no Mathlib, no `sorry`, no new axiom, no `debug.skipKernelTC`, no `native_decide`; circuits, generators and
+Verilog unchanged; no existing Lean file or statement changed), new, in `IP/PQC/Proof/`: `TopRView.lean`,
+`OutGen.lean`, `OutClosed.lean`, `TopOutFeed.lean`, `CprAgree.lean`, `OutHist.lean`, `OutSig.lean`, `OutAgree.lean`.
+CI: the step "Build PQC shared-sponge arbiter proofs ..." builds them; every main theorem prints its axioms. Build cost
+(measured, `MEM=24G memlimit lake env lean`, dependencies built): TopRView about 22 s (kernel `rfl` against the
+generated top), OutGen about 5 s, OutClosed about 10 s, TopOutFeed about 23 s, CprAgree about 1 min 50 s, OutHist about
+50 s, OutSig about 4 s, OutAgree about 12 s. (Two kernel pitfalls, avoided: unifying `?t + 1` with
+`d + 21 + 4 * 3740 + 72 + 1` normalizes the offset to a literal and the kernel then unfolds `Nat.add` 15054 times, "deep
+recursion"; and checking `dE (eX ..) g = dE (extO ..) g` by unfolding takes minutes. Explicit arguments, the rfl
+lemmas `dE_extG` / `dE_extC` / `dE_extX` / `dE_extO` and `topW_st` by rewriting avoid both.)
+
+Task (coordinator; reviewer's informal check of 15.30: `cpl_next_x`, `cpl_chain` accepted, with specifics): (1) the
+`CP_R` bytes: what they are in the top, the same writes in the closed model, agreement at matched `F_W` exits from data
+agreed before the bound; (2) a closed output feeder on top of `cxR` (buffer written at a closed `dR` as the top's in
+`CP_R` / `CP_F` / `CP_L`, `oaR` / `totR` / `outValidR`, the `OUT` branch of `kph`, `outReady` external), all earlier
+closed results still applying; (3) the output byte stream: buffer contents at the `OUT` entry after layer 2, equal
+streams under equal `outReady`, ending in `SWP` together. Reviewer: (a) `hnext` constrains only the closed side; show
+for the shared side too that from `L_S` to the next exit it is the same run with no other writes; (b) the buffer and
+`totR` from the write sequence including `CP_R`; at the official profile `totR = 20 + 3740 + 904 + 904 + 1204 = 6772 <
+8192` (13-bit index, no wrap); (c) from a common `outReady` stream, the accepted count, `outValid` / `outLast` and
+`doneLast` agree, DISCHARGING `OPre`.
+
+1. WHAT THE `CP_R` BYTES ARE (TopRView, kernel `rfl`). In `CP_R` (state 12, the 20 cycles after the `F_W` exit) the
+   buffer is written (`wEn` = `SWP | CP_R | (CP_F | CP_L) & kph3`) at `wAddr = SWP ? swR : dR` with
+   `wData = rR[159:152]`, and `rR` rotates left by one byte per cycle (`rR[151:0] ++ rR[159:152]`). `rR` is loaded at
+   `D_W & found` with the digest's `rHi ++ rMid ++ rLo` (the randomizer `R`, 20 bytes big-endian; the digest's own
+   `rR` register gated by `foundR`: `dig_r`, `dRS` of the digest state), cleared in `SWP`, else held. `dR` is 0 at
+   `cmdSign` and + 1 at every buffer write outside `SWP`. So the 20 `CP_R` bytes are `R` from the digest at its found
+   exit, most significant first (`rBytes`), at addresses `0 .. 19` (`dR = 0` from the sign command through `F_W`:
+   `dr_zero`).
+2. GENERIC (OutGen; any sequencer with `SeqOK`). `fnd_inv`: the `D_W -> LD_I` (found) exits before `T` are the `F_W`
+   exits before `T` plus one while in `LD_I` / `F_S` / `F_W`; `exit_fnd`, `rr_exit`: an `F_W` exit `d` has a last found
+   exit `c` (9 .. 11 in between) with as many found exits before `c` as `F_W` exits before `d`, and `rR (d + 1)` is
+   `dRS` of the digest at `c` (`RRFeed`); `cpr_bytes`: the 20 `CP_R` writes are `rBytes (rR (d + 1))` (`RFeed`);
+   `count_pos`, `cnt89`: in prefix-compatible `D_W` outcome lists, found exits of equal count sit at equal positions;
+   `dr_zero` (`DRFeed`); `wr_buf`: a `Signal.memState`-shaped buffer written at a pointer counting the writes from 0
+   holds, at addresses `0 .. L - 1`, exactly the `L <= 8192` written bytes; `out_agree` (`OutF`: the output registers
+   as generated): two sequencers entering `OUT` with the same `totR = N` (`1 <= N < 8192`), buffers equal at
+   `0 .. N - 1` and the same `outReady` stream have, at every offset up to the first `doneLast`, both `OUT`, equal
+   `outValid`, `oaR` (`< N`), `kphR`, `outAcc`, `outLast`, `doneLast`, `outData`, and both `SWP` just after it.
+3. THE `CP_R` BYTES, TOP vs CLOSED (CprAgree `cpr_agree`). At the `k`-th `F_W` exits, from `EPre` up to the exits only:
+   the last found exits `c1` / `c2` have EQUAL digest states (found exits of equal count, `exit_fnd`; positions equal
+   by `count_pos` in the outcome lists made compatible by `bpre8_of` from `DCmdPre` (FeedLive `dcmdpre_c`); ForsBlk
+   `exits8_st`), both are in `CP_R` over `d + 1 .. d + 20`, and the 20 bytes are EQUAL, `rBytes (dRS ..)`.
+4. THE CLOSED OUTPUT FEEDER (OutClosed; `coR sp ext g r`, `r` the external `outReady`). CopyLay's `cxR` with the
+   generated output lines from the model's own state: `rR` (from `dRS` of its own digest), `dR` (0 at `cSignD`), the
+   buffer `Mb` (enable / address / data as the top's: data `rR[159:152]` in `CP_R`, FORS's `rdData` in `CP_F`, the
+   layer's `rdData` in `CP_L`, 0 at the sweep address in `SWP`), its registered read `rd` at `oa`, `oa`, `tot`, `ov`,
+   and `kph` with the top's full line including the `OUT` handshake; the sequencer's `dl` is the model's own
+   `doneLast` (`setO` overrides `dlIn`; `dlWO`). `co_x`: the closed component IS `cxR` on `extO`, so every earlier
+   closed-model theorem applies with `ext := extO` (offers unchanged, `dE_extO`); `kph_eq`: outside `OUT` the model's
+   `kph` is the component's, so its copy writes are CopyLay's (`wO_cpf`, `wO_cpl`). Feeder conditions by construction:
+   `co_outF`, `co_rrfeed`, `co_drfeed`, `co_mem`, `co_cpr`, `co_tot`; for the top (TopOutFeed): `top_outF`,
+   `top_rrfeed`, `top_drfeed`, `top_mem`, `top_cpr`, `top_tot`.
+5. THE SHARED SIDE BETWEEN THE RUNS (OutHist; the reviewer's point (a)). `gap_gen`: two sequencers with equal
+   histories at `a1` / `a2`, the same states over `a + 0 .. a + n`, the second changing state at its last step, and equal
+   histories again at `b1` / `b2` where the first waits in `L_W` over `a1 + n .. b1`: then `a2 + n <= b2` and the
+   second waits in `L_W` over `a2 + n .. b2` (the history length grows at every state change). Equal histories:
+   `hist_eq_x` at matched result cycles (the step inside CopyLExit's `cpl_lyc_x`, stated), `hist_exit` at the matched
+   `F_W` exits (from the run-0 equality: both prefixes of one history, with equal `F_W` exit counts, `eq_of_preS`).
+   OutAgree `top_gaps`: the top is in `L_S` after the `CP_F` stretch's `LD_L` and after each `CP_L` stretch's `LD_L`
+   and then stays in `L_W` up to its own next result cycle `e2 (j + 1)` (so no other state and no buffer write in
+   between); the closed side's waits remain the closed run order hypotheses.
+6. THE OUTPUT BYTE STREAM (OutSig, OutAgree `sig_out_agree`; the reviewer's (b), (c)). With the three runs' `RunH`, the
+   closed run order (`hord0`: after the `CP_F` `L_S` it waits in `L_W` up to `e1 0`; `hnext` as in `cpl_chain`),
+   `EPre` up to the `F_W` exits, the exit rank and `nTIn = 17`: `lyc (e1 0) = 0` is derived (`lyc_zero`: 0 from the
+   sign command through `F_W`; no `CP_L` up to `e1 0`); over `d + 1 .. U` (`U` the last `CP_L` cycle) all states are
+   12 .. 17 (`seg_states`); the write list is `CP_R ++ CP_F ++ CP_L0 ++ CP_L1 ++ CP_L2` (`acc_whole`) and EQUAL on both
+   sides; the buffer at the `OUT` entry `U + 1` at addresses `0 .. N - 1` IS that list on both sides (`side_buf`),
+   `N = 20 + 3740 + L0 + L1 + L2 <= 7372`, and `totR = dR = N` on both (`side_tot`); with equal `outReady` streams from
+   the `OUT` entries, `out_agree`'s conclusion (equal `outValid`, `oaR` (the accepted count, `< N`), `outAcc`,
+   `outLast`, `doneLast`, `outData`; both `SWP` after the first `doneLast`). The closed `doneLast` is the model's own,
+   so `OPre` is a conclusion, not a hypothesis. `profile_len`: with `hIn = 5` (`hR_profile`: `hR = 5` in a sign) the
+   lengths are 904, 904, 1204 and `N = 6772`.
+
+Main theorems (one line each):
+- `rv_regs`, `rv_next`, `rv_init`, `rv_comb`, `rv_same`, `rv_run`, `dig_r`: the top's `rR`, `dR`, `wAddr`, digest `R` (kernel `rfl`).
+- `fnd_inv`, `last_fnd`, `exit_fnd`: found exits vs `F_W` exits (any `SeqOK`).
+- `rr_exit`, `cpr_bytes`: `rR` at an `F_W` exit is the digest's `R` at the last found exit; the 20 `CP_R` bytes.
+- `count_pos`, `cnt89`: equal found counts give equal positions in compatible outcome lists.
+- `dr_zero`, `wr_buf`: the write pointer is 0 through `F_W`; the buffer after a write sequence is the written list.
+- `out_agree`: two output phases with equal buffers / `totR` / `outReady` emit the same stream and end together.
+- `cpr_agree`: the `CP_R` bytes, top vs closed, at matched `F_W` exits, from `EPre` before them.
+- `co_x`, `stWO`, `dlWO`, `kph_eq`: the closed output feeder is `cxR` on `extO`; its `dl` is its own `doneLast`.
+- `co_outF`, `co_rrfeed`, `co_drfeed`, `co_mem`, `co_cpr`, `co_tot`, `wO_cpf`, `wO_cpl`, `wO_off`: its feeder conditions.
+- `top_outF`, `top_rrfeed`, `top_drfeed`, `top_mem`, `top_addr`, `top_cpr`, `top_tot`, `top_off`, `top_wcp`: the top's.
+- `hl_mono`, `no_change`, `hl_const`, `hl_same`, `gap_gen`, `eq_of_preS`, `nexit_bout`, `hist_exit`, `hist_eq_x`: histories.
+- `seg_states`, `acc_whole`, `side_buf`, `side_tot`, `lyc_zero`: one signature's states, write list, buffer, `totR`.
+- `run_facts`, `pre_facts`, `top_gaps`: per run / from the exit / the top between the runs, top vs closed.
+- `sig_out_agree`: the buffer at the `OUT` entry and the output byte stream of one signature, top vs closed.
+- `hR_profile`, `profile_len`: at the official profile `N = 6772`.
+
+Axioms (`#print axioms`, recorded by the build): every theorem above: `[propext, Classical.choice, Quot.sound]`
+(`acc_add`: `[propext]`; `same_cp`, `same_run`: `[propext, Quot.sound]`). No `sorryAx`, no `Lean.ofReduceBool`, no new
+axiom.
+
+DISCHARGED this round: the `CP_R` byte comparison; the closed model's output feeder (buffer, `rR`, `dR`, `oaR`,
+`totR`, `outValidR`, `kph`'s `OUT` branch); `OPre` (the closed `dlIn` is no longer an input: its `dl` is its own
+`doneLast`, and the two `doneLast` streams are proved equal); the byte-stream comparison of one signature (buffer
+contents at the `OUT` entry, `totR`, the stream under equal `outReady`, `SWP` together); the top's side of "the next
+run" (`L_S` -> `L_W` up to its own next result cycle, from the histories); `lyc (e1 0) = 0` given the closed run order
+to run 0; the profile's `totR = 6772`.
+
+FREE INPUTS (changed from 15.30): the closed model's `outReady` stream `r` (compared to the top's `outReady` from the
+`OUT` entries on, `hr`); the closed `dlIn` is no longer read. Otherwise as 15.28: in `ext` the commands and seed loads
+(`clr`, `kgStart`, `signStart`, `loadEn`, `loadData`, `bIn`; compared by `EPre`), `cp` outside the copy states, the
+layer's data inputs `lLd`, `lByte`, `lMLd`, `lLayer`, `lTree`, `lLeaf`, `lH`, `lCap`; in `g` the message bytes and the
+sign settings. Overridden: `fd`, `sw`, `se`, `df`, `dfl`, `ly2`, `rdL`, `rdI`, `rdB`, `cp` in the copy states, `lRd`,
+`dlIn`.
+
+REMAINING HYPOTHESES: `cpr_agree`: `EPre` up to the exits, the two exits, equal exit counts. `sig_out_agree`: in
+addition `nTIn = 17`, `RunH` for each of the three runs (`LCmdPre` up to each run's completions, the matched
+completions, the closed run's end, `EPre` up to its result cycles), the closed run order (`hord0`, `hnext`: closed-model
+facts before each run's bound) and equal `outReady` streams from the `OUT` entries (`hr`). `profile_len`: in addition
+`hIn = 5`. The shared sponge's contracts (`hS`, `hO`).
+
+STILL OPEN (precisely):
+- `LCmdPre` (the layer's command data; the layer's loads and settings are still free in `ext`).
+- The closed run order (`hord0`, `hnext`: that the closed model, after each `L_S`, waits in `L_W` up to the next
+  matched result cycle; `lyc (e1 0) = 0` is reduced to it), and that the run after each `L_S` reaches matched
+  completions (`RunH` of runs 1, 2).
+- A concrete layer request; liveness; `F`.
+- `EPre` itself is the comparison hypothesis (scope: 15.25 item 8).
+
 ### 15.4 Not done
 
 - B (the stutter variant) for keygen, FORS and the layer's four ports (for keygen and FORS superseded by the
@@ -3515,9 +3641,14 @@ STILL OPEN (precisely):
   run from its own bounds), the top's output phase (the stream is the signature buffer at the `OUT` entry at
   addresses `0 ..` in order, `outLast` / exit at `totR`, kernel-`rfl` view) and the closed model's output phase aligned
   in state with the top's under `OPre` (`dlIn` = the top's `doneLast`) are done (15.30);
+  the `CP_R` bytes (the digest's `R` at its found exit, equal at matched `F_W` exits from `EPre` before them), a closed
+  output feeder over `cxR` (`rR`, `dR`, the signature buffer, `oaR`, `totR`, `outValidR`, `kph`'s `OUT` branch,
+  `outReady` external, `dl` = its own `doneLast`), the top between the layer runs (`L_S` -> `L_W` up to its own next
+  result cycle, from the histories), and the output byte stream of one signature (the buffer at the `OUT` entry is
+  `CP_R ++ CP_F ++ CP_L0 ++ CP_L1 ++ CP_L2` on both sides, `totR = N <= 7372`, 6772 at the profile; equal streams and
+  `SWP` together under equal `outReady`; `OPre` discharged) are done (15.31);
   `LyOK` / `DigOK` for a dedicated sequencer other than `extC` / `extD` / `extF`, `LCmdPre` (the layer's command
-  data), the `CP_R` byte comparison, the closed model's output feeder (buffer, `oaR`, `totR`, `outValidR`; the byte
-  stream comparison), the connection of the model's layer to a dedicated data path (`lxD` reads only `ext`, except
-  `rdAddr`) and a concrete layer request are not.
+  data), the closed run order between the layer runs (`hord0`, `hnext`), the connection of the model's layer to a
+  dedicated data path (`lxD` reads only `ext`, except `rdAddr`) and a concrete layer request are not.
 - Liveness; Keccak/SHAKE (`F`); the signature; the Verilog.
 
