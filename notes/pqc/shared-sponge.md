@@ -2323,6 +2323,116 @@ STILL ASSUMED / OPEN (precisely):
   `RD` read (in the model `cp` and the RD address are still free inputs); the dedicated message / digest data path
   (`dE`'s `g` separate, `lxD` reads only `ext`); a concrete layer request; liveness; `F`.
 
+### 15.20 Round 14: the digest's found / fail (`BPre8`) discharged; a closed model with its own digest unit
+
+Files (no Mathlib, no `sorry`, no new axiom, no `debug.skipKernelTC`, no `native_decide`; circuits, generators and
+Verilog unchanged; DedModel unchanged; no existing statement changed), new, in `IP/PQC/Proof/`: `TopDigView.lean`,
+`DigRun.lean`, `TopDigRun.lean`, `Bpre8.lean`, `BpreD.lean`, `DigClosed.lean`. CI: the step "Build PQC shared-sponge
+arbiter proofs ..." builds them; every main theorem prints its axioms. Build cost (measured, `MEM=24G memlimit lake
+env lean`, dependencies built): TopDigView about 8 s (kernel `rfl` view facts), DigRun about 5 s, TopDigRun about
+40 s (the run contract of the top's digest on its explicit record: the proof of `top_digest_runOK`, generic in the
+record), Bpre8 about 4 s, BpreD about 3 s, DigClosed about 3 s.
+
+Task (reviewer, round 13): remove `BPre8` as `BPre16` / `BPre17` were removed; connect the top's REAL digest outputs
+and the model's `df` / `dfl` (the model condition or a closed model is required); derive `BPre8` using only the
+history and `DCmdPre` BEFORE the current `D_W` exit; keep the `LCmdPre` used for the digest outcome from anticipating
+the current digest result.
+
+1. WHAT DECIDES THE STATE-8 BRANCH (TopDigView, TopDigRun, Bpre8). `stNext` at `D_W` (8): `dig.found` -> 9 (`LD_I`),
+   else `dig.fail` -> 19 (`ERR`), else stay (`stNext8`, `st8`); `D_W` is entered only from `D_S` (7, any command
+   lets: `stNext_8_in`), and 7 -> 8 unconditionally (`st7`). A seventh kernel-`rfl` view (TopDigView, TopSeqView's
+   `#cdo_widen_rl`, nothing copied) shows which unit that is: `dig = digestHWPortMem isD_S isLD_D digByte bdR capR
+   rdyD ovD shByte dnD` (`dg_unit`), `isD_S` = (`stR` == 7), `isLD_D` = (`stR` == 5) (`dg_comb`), the sequencer
+   view's and the first view's `dig` are this instance (`dg_same`), its port is the arbiter's client 1 (`dg_port`).
+   With the explicit record `iD x`: `top_dig_runOK` (the run contract, `dig_runOK_of` = the proof of
+   `top_digest_runOK` for a given record), `top_df` (`(topW x).df` / `.dfl` are the `found` / `fail` registers of the
+   digest state, `found_fn`: the outputs ARE the registers), `top_dstart` (`start` = `st == 7`).
+   THE CONDITION on a sequencer `W` and a digest input stream `x`, stated precisely:
+   `DigOK W x := (∀ t, (x t).start = (W.st t == 7)) ∧ (∀ t, W.df t = dFo (R x t)) ∧ (∀ t, W.dfl t = dFa (R x t))`,
+   i.e. the digest is started exactly at `D_S` and the sequencer's `df` / `dfl` are the `found` / `fail` registers
+   of the digest run on `x`; on the dedicated side `x` runs on its own sponge (`DedWired x SD`, `SD.OK`,
+   `SvcOrdered SD`, `SD.F = F`; bundled as `DigCfg`). `top_digOK`: the top satisfies it.
+2. ONE DIGEST RUN AND TWO RUNS (DigRun, generic in input streams with `RunOK`). Step facts from the generated step
+   (`d_st0` .. `d_st7`, `fo_step` / `fa_step` by `rfl`): the digest becomes idle only from FE / FAIL
+   (`d_busy_idle`); in every run `found` = `fail` = false while busy (`d_ff`: cleared by the accepted `start`, set by
+   FE / FAIL on the way to idle). With `RunOK`: no request, launch or port `done` while idle (`d_idle_q`). A run
+   `DRun x u e` (idle with `start` at `u`, busy over `u + 1 .. e - 1`, idle at `e`) contains a port `done`
+   (`run_has_done`: OL / OW are left only through one), has a last one `d` (`last_done`), and is busy and launch-free
+   over `d + 1 .. e - 1` (`after_last`: a launch opens a window that only a `done` closes). `d_run_out`: two runs with
+   equal `ndone` at their starts and `DCmdPre` up to `B1 >= e1`, `B2 >= e2` end with the SAME STATE at `e1` / `e2`
+   and equal `ndone` there (leader / follower by the rank of the last `done`, `ndone_hit`, `d_chain_loc`, `d_after`
+   in lockstep; the argument of `top_digest_result_loc` for two arbitrary runs).
+3. THE RUNS IN THE SEQUENCER AND THE INDUCTION (Bpre8, any `W` with `SeqOK`, `x` with `DigOK` + `RunOK`).
+   `dig_inv`: outside `D_W` the digest is idle, in `D_W` it is busy or shows `found` / `fail`. `run8`: the run ending
+   with the transition out of `D_W` at `c` is `DRun x u c` with `u` the entry (state 7); the sequencer leaves `D_W`
+   at the digest's first idle cycle. `nd_entry`: from the previous transition out of `D_W` (or reset) to the entry
+   the digest is idle, so `ndone` at the entry = `ndone` at the previous exit (0 for the first run).
+   `exits8` (strong induction on the exit index `k`, two configurations), at the `k`-th transitions out of 8 at
+   `c1 < B1` / `c2 < B2`, using only the EARLIER exits: the `ndone` at the entries agree (induction hypothesis at the
+   previous exits, or 0); `d_run_out` with `DCmdPre` LOCALIZED TO `c1` / `c2` gives the same digest state at
+   `c1` / `c2`, so the same `found` / `fail`, so (`DigOK`) the same `df` / `dfl`, so the same transition (`st8`);
+   appended: equal outcome lists; and equal `ndone` at `c1` / `c2` for the next run. `bpre8_of`: `BPre8` up to the
+   bounds; `bpre8_ext`: dedicated `W` with `DigOK W xD` (`xD` on its own sponge) vs the top, from
+   `DCmdPre xD (inAt (iD x))` up to the bounds.
+   ON THE BOUNDS AND THE ORDER: the proof of the `k`-th digest outcome uses the digest's commands only up to that
+   exit (the loads at `LD_D` and the start at `D_S` of this and earlier signatures; the next signature's are not
+   compared), the digest's own count `ndone` at the earlier exits, and nothing decided by the current result. It uses
+   NO `LCmdPre`, NO `EPre`, NO sequencer history and no other branch outcome: the digest's result depends only on its
+   idle commands and its own sponge's responses (`d_chain`), so the alignment needed before the current exit is the
+   digest's (`ndone` at the entries, equal states at the results), not the sequencer's. (Deviation from the task's
+   wording "align the histories": the sequencer histories are not needed for this branch; their equality just
+   before a `D_W` exit would follow as for `CP_L` (`shist_eq17`) but is not stated.) So the layer's command data
+   after the digest (which depend on its result) cannot enter the digest outcome; `LCmdPre` enters only the layer
+   forms, at their own completions.
+4. THE CLOSED MODEL (DigClosed). `cdR sp ext gD` runs the model (DedModel), the top's `lyR` line (as `extC`) and a
+   dedicated digest unit `dPhi` on a sixth instance of the sponge definition `sp`, driven as in the top (`start` =
+   `st == 7`, `loadEn` = `st == 5`; data `loadData` / `bIn` / `attemptCap` from a separate free stream `gD`, since
+   the dedicated data path is not modelled), its port wired to its own sponge (request = rising edge of its `req`,
+   `ds` / `len`, offered pair); the flag and the digest's `found` / `fail` are fed back (`extD`: the model's input
+   with `ly2`, `df`, `dfl` replaced). PROVED for any `sp`, `ext`, `gD`: `ded_lyOK_D` (`LyOK`), `ded_digOK_D`
+   (`DigOK (WD sp (extD ..)) (xDc ..)`), `ded_dwired_D` (`DedWired`), `ded_digCfg_D` (with `SpongeOK`). The model
+   definition is unchanged; `extC` (15.19) replaced only `ly2`, `extD` replaces `ly2`, `df`, `dfl`.
+5. THE FORMS WITH `BPre` FULLY REMOVED (BpreD, DigClosed): `bpre_ext_d` (`BPre` up to the bounds),
+   `top_layer_chain_d` (chain), `layer_outcome_d` (outcome; `LCmdPre` up to `d1 + 1` / `d2 + 1`, `DCmdPre` up to the
+   result cycles), `top_layer_chain_elive_d` (model on the live sponge, any input stream with `LyOK` and `DigOK` of a
+   dedicated digest on its own sponge), `top_layer_chain_eclosed_d` (the closed model `extD` on the live sponge: only
+   `EPre`, `LCmdPre` and `DCmdPre` remain; no outcome hypothesis and no model condition).
+
+Main theorems (one line each):
+- `dg_unit`, `dg_comb`, `dg_same`, `dg_port`: the digest the sequencer reads (kernel `rfl`: start `st == 7`, port 1).
+- `top_dig_runOK`, `top_df`, `top_dstart`: the top's digest on `iD x`: run contract, `df` / `dfl` = its registers.
+- `d_busy_idle`, `d_ff`, `found_fn`: the digest becomes idle only from FE / FAIL; `found` / `fail` clear while busy.
+- `run_has_done`, `last_done`, `after_last`: one digest run (a `done`, the last one, launch-free after it).
+- `d_run_out`: two digest runs with equal `ndone` at their starts end in the same state with equal `ndone`.
+- `top_digOK`: the top satisfies `DigOK` with its own digest.
+- `stNext_8_in`, `st8`: `D_W` entered only from `D_S`; its transition is found -> 9, fail -> 19, else stay.
+- `dig_inv`, `run8`, `nd_entry`: the digest runs in the sequencer; `ndone` at an entry = at the previous exit.
+- `exits8`, `bpre8_of`, `bpre8_ext`: `BPre8` from `DigOK` + `DCmdPre` up to the current exit (earlier exits only).
+- `bpre_ext_d`: `BPre` from `LCmdPre` + `EPre` + `DCmdPre` + `LyOK` + `DigOK`.
+- `top_layer_chain_d`, `layer_outcome_d`, `top_layer_chain_elive_d`: chain / outcome / live forms without `BPre`.
+- `ded_lyOK_D`, `ded_digOK_D`, `ded_dwired_D`: the closed model with its own digest satisfies both model conditions.
+- `top_layer_chain_eclosed_d`: the closed model vs the top: only `EPre`, `LCmdPre`, `DCmdPre` remain.
+
+Axioms (`#print axioms`, recorded by the build): every theorem above: `[propext, Classical.choice, Quot.sound]`. No
+`sorryAx`, no `Lean.ofReduceBool`, no new axiom.
+
+DISCHARGED this round: `BPre8` (the digest's found / fail at `D_W`), for any dedicated sequencer with `DigOK` of a
+dedicated digest on its own sponge, and outright for the closed model `extD`; so `BPre` is removed from the chain /
+outcome / live forms; the connection of the top's real digest outputs to the sequencer's `df` / `dfl`
+(`top_df`, `top_dstart`).
+
+STILL ASSUMED / OPEN (precisely):
+- `DCmdPre` (the digest's idle commands: the loads at `LD_D` with `digByte` — message / key / randomizer bytes from
+  the top's data path — and the start at `D_S` with `bdR` / `capR`; prefix-compatible up to the bounds). Only the
+  start's timing comes from the sequencer; the loaded bytes come from the data path (message memory, keygen's key
+  bytes, the randomizer), which is not modelled on the dedicated side (`gD` free), so it is not derived.
+- `LCmdPre` (the layer's command data, up to `d1 + 1` / `d2 + 1`); `FCmdPre`.
+- `LyOK W` / `DigOK W xD` for a dedicated sequencer other than the closed models (explicit hypotheses of the
+  generic forms; proved for the top and for `extC` / `extD`).
+- The dedicated `CopySeq` and `RD` read (in the model `cp` and the RD address are still free inputs; `extD`
+  replaces only `ly2`, `df`, `dfl`), the dedicated message / digest / layer data path (`gD`, the layer's data inputs
+  free); a concrete layer request; liveness; `F`.
+
 ### 15.4 Not done
 
 - B (the stutter variant) for keygen, FORS and the layer's four ports (for keygen and FORS superseded by the
@@ -2370,9 +2480,14 @@ STILL ASSUMED / OPEN (precisely):
   top-side count invariant (`lyR` = copy ends at `CP_L` since the sign command, mod 4), the condition `LyOK` on a
   dedicated flag (proved for the closed model `extC`) and `BPre17` from it are done, so `BPre` reduces to `BPre8`
   (+ `LyOK`) (15.19);
-  the digest's found / fail (`BPre8`), `LyOK` for a dedicated sequencer other than `extC`, `LCmdPre` (the layer's command data),
+  a kernel-`rfl` view of the digest the sequencer reads at `D_W` (start `st == 7`, client-1 port), the condition
+  `DigOK` (the sequencer's `df` / `dfl` are a digest's `found` / `fail`, started at `D_S`; proved for the top and for
+  the closed model `extD`, which runs its own dedicated digest unit on its own sponge), `BPre8` from `DigOK` and
+  `DCmdPre` up to the current exit, and the chain / outcome / live / closed forms with `BPre` fully removed are done
+  (15.20);
+  `LyOK` / `DigOK` for a dedicated sequencer other than `extC` / `extD`, `LCmdPre` (the layer's command data),
   FORS's / digest's same idle commands (`FCmdPre` / `DCmdPre`), the dedicated copy phase (`CopySeq`), the dedicated
-  `RD` read, the connection of the model's layer to a dedicated message / digest data path (`dE`: `g` separate,
-  `lxD` reads only `ext`) and a concrete layer request are not.
+  `RD` read, the connection of the model's layer and digest to a dedicated message / digest data path (`dE`: `g`
+  separate, `lxD` reads only `ext`, the dedicated digest's data `gD` free) and a concrete layer request are not.
 - Liveness; Keccak/SHAKE (`F`); the signature; the Verilog.
 
