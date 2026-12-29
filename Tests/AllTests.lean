@@ -78,6 +78,7 @@ import Tests.Compiler.RtlStructureTest
 import Tests.CircuitDoTest
 import Tests.CircuitSeqTest
 import Tests.CircuitSeqCTest
+import Tests.CLikeTest
 import Tests.RunCircuitHTest
 import Tests.TestCppSim
 import Tests.TestCudaSim
@@ -536,6 +537,7 @@ def main : IO UInt32 := do
   IO.println ""
   Sparkle.Tests.CircuitSeqTest.main
   Sparkle.Tests.CircuitSeqCTest.main
+  Sparkle.Tests.CLikeTest.main
   IO.println ""
   Sparkle.Tests.RunCircuitHTest.main
   IO.println ""

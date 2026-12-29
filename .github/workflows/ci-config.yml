@@ -24,6 +24,8 @@ jobs:
       run: python3 -I scripts/ci/sim_names.py
     - name: "tutorial Markdown has no line that hangs xlean-convert --site (main-only site step)"
       run: python3 -I scripts/ci/tutorial_md_lines.py
+    - name: "I/O boundary netlist checker: fixture tests (notes/fpga/io-boundary-plan.md)"
+      run: python3 -I scripts/fpga/test_io_boundary.py
 
   bitnet-memmap-generator:
     # Python placement generator / image packer of the BitNet memory map (notes/bitnet-tang20k/memmap): seeded synthetic test incl. CLI

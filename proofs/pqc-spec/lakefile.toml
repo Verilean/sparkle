@@ -1,0 +1,23 @@
+name = "pqc-spec"
+reservoir = false
+version = "0.1.0"
+packagesDir = "../../.lake/packages"
+
+# Sidecar package, deliberately OUTSIDE the main `sparkle` build graph (same pattern as `proofs/`).
+# It connects the pinned upstream leanSPHINCS specification (which needs VCVio and Mathlib) to the
+# Sparkle circuit `IP.PQC.DigestHW`.  `lake build` at the repo root never builds or fetches it.
+#
+# Upstream is required BY PATH: the pinned checkout (commit 8cc0d76056d9a102bb08fd245d96bb08e77b3e0a of
+# the leanSPHINCS repository) must be at <repo root>/workspaces/lean-sphincs.  Its `formal/` is the
+# package root.  See notes/pqc/proof-b1.md for how to put it there.
+[[require]]
+name = "sparkle"
+path = "../../"
+
+[[require]]
+name = "leansphincs"
+path = "../../workspaces/lean-sphincs/formal"
+
+[[lean_lib]]
+name = "PqcSpec"
+leanOptions = { autoImplicit = false }
