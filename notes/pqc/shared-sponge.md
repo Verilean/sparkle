@@ -3894,6 +3894,107 @@ STILL OPEN (precisely):
 - A concrete layer request; liveness (in particular output completion needs `outReady`); `F`.
 - `EPre` itself is the comparison hypothesis (scope: 15.25 item 8).
 
+### 15.35 Round 29: the matched completions of the layer runs derived from two completed runs, `Hrun`'s waiting part restricted to the first `L_W` exit, and `sig_out_agree` without `RunM`
+
+Files (no Mathlib, no `sorry`, no new axiom, no `debug.skipKernelTC`, no `native_decide`; circuits, generators and
+Verilog unchanged; no existing Lean file or statement changed), new, in `IP/PQC/Proof/`: `LayRunPair.lean`,
+`LayRunM.lean`, `LaySig2.lean`. CI: the step "Build PQC shared-sponge arbiter proofs ..." builds them; every main
+theorem prints its axioms. Build cost (measured, `MEM=24G memlimit lake env lean`, dependencies built): LayRunPair
+about 50 s, LayRunM about 4 s, LaySig2 about 230 s.
+
+Task (coordinator; reviewer's informal check of 15.34 accepted: no anticipation of `hlen` / `hlater` / `LCmdPre`): weaken
+the matched-completion hypotheses: (1) for two COMPLETED runs carry equal `lnd` at the run entries, derive equal `lnd`
+at the exits (every run returning to idle has a port completion and a last one; `l_run_out`), hence the ranks of the
+two last completions agree, and construct `RunM` instead of assuming it; (2) restrict `Hrun`'s waiting part to "up to
+the corresponding first `L_W` exit" and keep the existence of that exit as a separate, explicit hypothesis (no
+liveness claim); (3) restate `sig_out_agree_cl` / `sig_out_agree_cl0` with `RunM` replaced by these weaker hypotheses.
+Done: all three.
+
+1. TWO RUNS WITH THE LOCKSTEP'S TIMING (LayRunPair `l_run_half2`, `l_run_out2`). LayerRun's `l_run_half` /
+   `l_run_out` with the timing exported: two runs started at `u1` / `u2` (idle, `start`) with EQUAL `lnd` there,
+   busy up to their first idle cycles `e1` / `e2`, within the bounds of `LCmdPre` / `LKAgree`, have completions `d1`
+   (the LAST completion of the first run: `run_dn` gives one, `lnd_last` the last) and `d2` with EQUAL `lnd`, and
+   `d2 + (e1 - d1) = e2` (the leader's last completion has a counterpart inside the follower's run, `l_chain_loc`,
+   then the lockstep `l_lock` up to the idle cycle). In the case where the second run leads, its counterpart in the
+   first run is the first run's last completion (counting: `lnd e1 = lnd e2 = lnd d2 + 1`). Equal `lOutR` and `lnd`
+   at the idle cycles.
+2. THE SEQUENCER LEVEL (LayRunPair `run_pair_m`, `run_pair_x`). Two `L_W` stretches entered from `L_S` at `s1` /
+   `s2` and left at their FIRST exits `c1` / `c2` (waiting over `(s, c]`, not in `L_W` at `c + 1`), `LCmdPre` and
+   `EPre` up to `c1` / `c2`, EQUAL `lnd` at `s1` / `s2`: `BPre8` / `BPre17` / `BPre` / `LKAgree` up to the exits are
+   derived exactly as in LayResX's `layer_result_m` (`keypaird_ext`, `winpre_ded`, `dcmdpre_top`, `bpre8_ext`,
+   `bpre17_ext`, `bpre_ext`, RunHist's `lka_ext`); RunHist's `run_shape` gives the run on each side (its entry is the
+   given `L_S`: the sequencer waits over `(s, c]`); `l_run_out2` gives `d1` (the closed run's last completion), `d2`
+   (the top's completion of the same rank), `d2 + (c1 - d1) = c2`, the layer idle at `c1` / `c2`, busy over
+   `(s1, c1)`, and equal `lnd` at the exits. `run_pair_x`: for the closed model `cxR (liveSponge F) ext g`, every
+   dedicated-side condition discharged (as `layer_result_x`).
+3. THE EXIT IS ONLY AN EXISTENCE (LayRunPair `first_exit`): for any sequencer with `SeqOK`, an `L_S` cycle `s` and
+   SOME later cycle outside `L_W` give a first exit `c` (waits over `(s, c]`, `st (c + 1) <> L_W`; `L_S -> L_W` is
+   forced). So the hypotheses below of the form "waits in `L_W` from the `L_S` cycle up to `E` and is not in `L_W` at
+   `E + 1`" say exactly that an exit exists (and name it); NO liveness is claimed or derived. `epre_ext`: `EPre` up
+   to `a1` / `a2` extends to `b1` / `b2` over stretches without `IDLE` on both sides (offers are recorded only in
+   `IDLE`, MemWin's `eoff_const`).
+4. `RunM` CONSTRUCTED FOR ONE STAGE (LayRunM `runm_cl`). At the `j`-th `LD_L` entries with LayNextCl's invariant
+   (equal lists, `PEqC`, equal `mCur`, equal `lyc`) plus EQUAL `lnd` and `EPre` at the entries, and the first `L_W`
+   exits `c1` / `c2` after the two `L_S` cycles: the blocks are equal and the lists after `L_S` equal (as `stage_cl`
+   (a)), so `LCmdPre` up to `c1 + 1` and any top bound (`lcmdpre_after`); `EPre` extends to the exits (`LD_L`, `L_S`,
+   `L_W` are not `IDLE`); the layer is idle over `LD_L` (busy only in `L_W`), so `lnd` at the `L_S` cycles is that at
+   the entries; `run_pair_x` gives `RunM d1 d2 c1` (its `EPre` up to `c1` / `d2 + (c1 - d1) = c2`), `d1` after the
+   closed `L_S`, the timing, equal `lnd` just after the exits and `EPre` up to the exits. Nothing after the exits is
+   used.
+5. THE RUNS OF A SIGN (LaySig2 `runs_cl2`). An induction over the stages carrying LayNextCl's invariant plus equal
+   `lnd` and `EPre` at the `LD_L` entries: the base from `first_inv_cl` (the layer is idle from the `F_W` exit to the
+   first entry: `F_W`, `CP_R`, `CP_F`; `lnd` there from `hlnd` at the `F_W` exits, `EPre` from `hep` by `epre_ext`);
+   the step: `runm_cl` (the closed exit from `done` at `E1 j`, the top exit from `ht`), then `stage_cl`, whose
+   successful branch gives the next entries `E + 1 + 4 L` on both sides; `lnd` and `EPre` are carried over the
+   `CP_L` stretch (layer idle, no `IDLE`), the top's next `L_S` is `sXt (j + 1) = E2 j + 1 + 4 tLe (E2 j) + 72` by
+   `d2 + (E1 j - d1) = E2 j`. Result: for every run `j <= 2`, matched completions `D1 j` / `D2 j` with CopyLNext's
+   `RunH` and `D2 j + (E1 j - D1 j) = E2 j`.
+6. `sig_out_agree` WITHOUT `RunM` (LaySig2 `sig_out_agree_cl2`, `sig_out_agree_cl02`). `sig_out_agree_cl2`: the
+   hypotheses of LaySig's `sig_out_agree_cl` with `HM` (`RunM` + `done` of the three runs) replaced by `done` at
+   `E1 j` only, the top's exits `E2 j` (`ht`), and `hlnd`; `hr` is stated at the top's exit `E2 2`. Conclusion: there
+   are `D1` / `D2` with `RunH` and `D2 j + (E1 j - D1 j) = E2 j` for `j <= 2`, and `sig_out_agree_cl`'s conclusion
+   (`SigOutC`, the same proposition) holds for them (OutAgree's `sig_out_agree` at `extL`). `sig_out_agree_cl02`: the
+   first sign (`nexit = 0` on both sides): `hbase` (LayFirstE's `lcmds_first`) and `hlnd` (`lnd_first`: no state
+   `CP_R` .. `CP_L`, so no `L_W`, before the first `F_W` exit; the layer is idle, no completion, `lnd = 0` on both
+   sides) discharged.
+
+Main theorems (one line each):
+- `l_run_half2`, `l_run_out2`: two runs from equal `lnd`: the last completion's counterpart, `d2 + (e1 - d1) = e2`.
+- `first_exit`: an `L_S` cycle with some later cycle outside `L_W` has a first `L_W` exit (existence only).
+- `epre_ext`: `EPre` extends over stretches without `IDLE`.
+- `run_pair_m`, `run_pair_x`: two completed layer runs (first `L_W` exits, equal `lnd` at the `L_S` cycles): matched completions derived.
+- `nodn_cl`, `nodn_top`: no port completion while the layer is idle (closed model, top).
+- `runm_cl`: `RunM` constructed at one stage from equal `lnd` / `EPre` at the entries and the two first `L_W` exits.
+- `runs_cl2`: `RunH` of the three runs of a sign with `D2 j + (E1 j - D1 j) = E2 j`, without `RunM`.
+- `lnd_first`: equal (zero) `lnd` at the first `F_W` exits.
+- `sig_out_agree_cl2`, `sig_out_agree_cl02`: `sig_out_agree` for `clR` with the matched completions derived (first sign: without `hbase` / `hlnd`).
+
+Axioms (`#print axioms`, recorded by the build): every theorem above: `[propext, Classical.choice, Quot.sound]`. No
+`sorryAx`, no `Lean.ofReduceBool`, no new axiom.
+
+DISCHARGED this round: `RunM` (the matched completions `d1` / `d2` with equal `lnd`, the closed result cycle, the
+closed run's busy / no-completion stretch, `EPre` up to the result cycles) in `runs_cl` / `sig_out_agree_cl` /
+`sig_out_agree_cl0`; the waiting part of `Hrun` beyond the first `L_W` exit (it is now the definition of the named
+exit, `first_exit`); `EPre` after the `F_W` exits (extended over the sign, no `IDLE`).
+
+REMAINING HYPOTHESES: `sig_out_agree_cl2`: `EPre` up to the `F_W` exits, the exit rank, `nTIn = 17`, `hbase`,
+`hlnd` (equal `lnd` at the `F_W` exits, the analogue of `hbase` for the completion count), the layer's `done` at the
+three closed result cycles `E1 j` (the sign does not abort), `hord0` / `hnext` (with `done`: `E1 j` IS the closed
+model's first `L_W` exit after its `L_S`; i.e. the EXISTENCE of the closed exits), `ht` (the top's first `L_W` exits
+`E2 j` after its `L_S` cycles `sXt j`, i.e. the EXISTENCE of the top's exits: the top's layer runs return), `hr`
+(`outReady` of the two sides after the `OUT` entries). `sig_out_agree_cl02`: the same without `hbase` / `hlnd`, with
+`nexit = 0`. The sponge contracts (`hS`, `hO`).
+
+STILL OPEN (precisely):
+- The closed run order: reduced to the EXISTENCE of the closed model's `L_W` exits (`hord0` / `hnext` with `done`
+  name the first exits); the existence of the closed and the top's `L_W` exits and the layer's `done` there are
+  assumed per run, not derived (this is liveness of the layer runs; nothing here claims it).
+- `hlnd` / `hbase` over all signs as one statement (an induction over the signs from `sig_out_agree_cl02` /
+  `lcmds_first` / `lnd_first` with `hbase_next_cl2` as its step; `lnd` after a sign is the `lnd` at its last exit,
+  carried like the lists; not stated).
+- A concrete layer request; liveness (in particular output completion needs `outReady`); `F`.
+- `EPre` itself is the comparison hypothesis (scope: 15.25 item 8).
+
 ### 15.4 Not done
 
 - B (the stutter variant) for keygen, FORS and the layer's four ports (for keygen and FORS superseded by the
@@ -4009,8 +4110,12 @@ STILL OPEN (precisely):
   `done`), no block after a failed run until the next `F_W` exit, `hbase` from one exit to the next without
   `hlen` / `hlater`, and `sig_out_agree` for the closed model with the layer feeder without `LCmdPre` (for the first
   sign also without `hbase`) are done (15.34);
-  `LyOK` / `DigOK` for a dedicated sequencer other than `extC` / `extD` / `extF`, the closed run order between the
-  layer runs (`hord0`, `hnext`, the waiting part of `Hrun`), the matched completions of the layer runs (`RunM`) and
-  a concrete layer request are not.
+  the matched completions of the layer runs (`RunM`) constructed from two completed runs (equal `lnd` at the run
+  entries, equal `lnd` at the exits and the ranks of the last completions agree, `d2 + (e1 - d1) = e2`), the waiting
+  part of `Hrun` restricted to the first `L_W` exit (whose existence is a separate hypothesis), and `sig_out_agree`
+  for the closed model without `RunM` (for the first sign also without `hbase` / `hlnd`) are done (15.35);
+  `LyOK` / `DigOK` for a dedicated sequencer other than `extC` / `extD` / `extF`, the existence of the `L_W`
+  exits of the layer runs (closed run order and the top's exits; liveness), `hbase` / `hlnd` over all signs as one
+  statement and a concrete layer request are not.
 - Liveness; Keccak/SHAKE (`F`); the signature; the Verilog.
 
