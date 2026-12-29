@@ -2804,6 +2804,131 @@ STILL ASSUMED / OPEN (precisely):
   `kphR` not modelled); a concrete layer request; liveness; `F`.
 - `EPre` itself (the external offers of the two sides) is the comparison hypothesis, not a gap.
 
+### 15.25 Round 19: FORS connected on both sides; FORS's idle commands (`FCmdPre`) derived up to the seed windows
+
+Files (no Mathlib, no `sorry`, no new axiom, no `debug.skipKernelTC`, no `native_decide`; circuits, generators and
+Verilog unchanged; no existing Lean file or statement changed), new, in `IP/PQC/Proof/`: `ForsFeed.lean`, `TopFView.lean`,
+`TopForsFeed.lean`, `ForsClosed.lean`, `ForsLive.lean`, `ForsBlk.lean`, `ForsLiveW.lean`, `ForsWin.lean`. CI: the step
+"Build PQC shared-sponge arbiter proofs ..." builds them; every main theorem prints its axioms. Build cost (measured,
+`MEM=24G memlimit lake env lean`, dependencies built): TopForsFeed about 145 s (`top_ffeed`: case analysis on the
+generated lets), TopFView about 6 s (kernel `rfl` view facts), ForsFeed about 7 s, the others 2 .. 5 s each.
+
+Task (coordinator, after the informal check of 15.24): (1) connect FORS's `done` (`fd`, free in `ext`) to a real FORS
+output on both sides: in the top the FORS unit the sequencer reads, in the closed model its own FORS unit on its own
+sponge started from the same sequencer state; (2) derive `FCmdPre` without using the current FORS result or later
+layer inputs, from `EPre`, the digest outputs already agreed before the FORS start and a FORS-feeder condition both
+sides satisfy; (3) hold `h` / `nT` latched at the sign acceptance in the closed model, as the top does; (4) state the
+scope of `EPre` for a simultaneous `g.mB` / `loadData` offer. `LCmdPre` was not started this round.
+
+1. FORS READ BY THE SEQUENCER (ForsFeed, `FOK W xf`): FORS's `start` = (`st` == 10, `F_S`) and the sequencer's `fd`
+   = FORS's `doneR`. `f_st_idle` / `f_busy_idle` (FORS step facts: an idle FORS goes to `SC_L` on `start` and stays
+   idle otherwise; a busy FORS becomes idle only from `FE`, which sets `doneR`), `fors_inv`: outside `F_W` (11) FORS
+   is idle, in `F_W` it is busy or shows `done`. `top_fOK` (TopForsFeed): the top satisfies it (`sq_fors`,
+   `fors_done_eq`).
+2. THE FORS FEEDER CONDITION (ForsFeed, `FFeed W E xf F G xD`; `F` the digest feeder's `FdS`, `G` the FORS-side
+   signals `GS` = seed buffer pointer `sP` and contents `sM`, index register `idx`, settings `nT`, `h`; `xD` the
+   digest input stream): `loadEn` = `LD_F` (6), `loadIdxEn` = `LD_I` (9), `loadIdx` = `idx[175:166]`, tree / leaf =
+   `0 ++` the digest's `tree0` / `leaf0` as functions of the digest state (`dTreeS`, `dLeafS`), `nTIn` = `nT`;
+   `nT` / `h` latched at `cSOk || cSNo` from the offer; `idx` cleared at `SWP`, loaded with the digest's 176 index
+   bits (`dBitsS`) at `D_W` with `found`, shifted by 10 in `LD_I`; the segment ends in `LD_F` (19 / 31) and `LD_I`
+   (16); the `LD_D -> LD_F` step restarts the counters and leaves `pP`, `sP`, `bM`, `sM` unchanged; in `LD_F` `pP`
+   advances mod 20 in segment 0, `sP` (+1) in segment 1, no memory is written; the byte loaded in `LD_F` is the
+   registered read of `bM` at `pP + 32` (segment 0) / `sM` at `sP` (segment 1). The top satisfies it
+   (`top_ffeed`, from the tenth kernel-`rfl` view TopFView: `sP`, `sMem` as `Signal.memory` of its generated ports,
+   `idxSh`, `nTR`, `hR`, `wipeR` lines, `forsByte`, `treeF`, `leafF`; `dig_outs`: the digest's `tree0`, `leaf0`,
+   `bitHi ++ bitMid ++ bitLo` are `dTreeS`, `dLeafS`, `dBitsS` of its state).
+3. THE PHASES AND THE COMMAND LIST (ForsFeed). `lf_run` / `lf_byte`: an `LD_F` phase lasts 52 cycles, its bytes are
+   `fwinAt` (contents at the entry: 20 bytes of `bM` from `pP + 32`, 32 bytes of `sM` from `sP`). `li_run` /
+   `li_idx0`: an `LD_I` phase lasts 17 cycles, its indices are the 10-bit chunks of the digest's index bits at the
+   `D_W -> LD_I` step; `fs_cmd`: `F_S` follows, with the digest's `tree0` / `leaf0` AT THAT STEP (`dig_hold`: the
+   digest is idle there and given no command) and the latched `nT`. `fisCmd_feed`: FORS's idle commands are exactly the
+   cycles in 6, 9, 10. `phF`, `fcmds_pre_blocks`: `fcmds` is a prefix of the concatenation of the blocks of the phase
+   entries before `T` (`pent`: the `LD_D -> LD_F` and `D_W -> LD_I` steps; an `LD_F` block = 52 loads, an `LD_I`
+   block = 17 index loads and the start). `fcmdpre_feed`: `FBlkPre` (the blocks of the phase entries with the same
+   index before the bounds are equal) gives `FCmdPre`. Every block of an entry `t0 < B` is determined at or before
+   `t0 + 1` (window contents at the entry, digest state and `nT` at the step itself), so nothing after the bound is
+   compared, in particular no FORS result and no layer input.
+4. THE CLOSED MODEL WITH ITS OWN FORS (ForsClosed, `cgR sp ext g`): FeedClosed's state plus FORS (`fP`) on its own
+   sponge instance with its edge register, the seed buffer (`sM`, `sP`, previous contents `psM` for the registered
+   read, wipe flag `wp`), `idx`, and `nT` / `h` latched from `g.nT` / `g.h` at the accepted sign command (item 3 of
+   the task). `fd` is fed back as FORS's `doneR` (`setFd`), so the closed component IS `cfR sp (extG sp ext g) g`
+   (`cg_q`) and every FeedClosed / FeedLive theorem applies to `extG`; the offers are unchanged (`dE_extG`). FORS's
+   inputs are the top's wiring as value-level functions of the closed state; DEVIATION: `rdAddr` (the copy read
+   address) is 0, the copy phase is not modelled (not read by the commands, the run contract or `FDedWired`).
+   `ded_fOK_G`, `ded_ffeed_G`, `ded_fwired_G`, `ded_fRunOK_G`: `FOK`, `FFeed`, `FDedWired`, FORS's run contract, by
+   construction, for any sponge definition, `ext`, `g`.
+5. THE BLOCKS DERIVED (ForsBlk). `pk_form`: the kinds of the phase entries are `Fl (boutS 8 W T)` (per transition
+   out of `D_W`: `[5, 8]` found, `[5]` fail) plus a pending `LD_F`, and `|ent W T| = |boutS 8 W T| + [st in 5..8]`;
+   `pk_compat_of`: `BPre8` gives compatible kinds. `exits8_st`: the digest STATES are equal at the `k`-th exits of
+   `D_W` below the bounds (with `DCmdPre` up to the bounds). `ent_last`, `nT_eoff`, `last_sign`: an `LD_I` entry
+   lies in the attempt of the last `RD -> LD_D` step, with no `IDLE` in between, so its offer history is the one at
+   that entry, which ends with the attempt's sign-OK offer (`eoff_entry`), and the latched `nT` is a fold over the
+   offers. `fblkpre_of`: `EPre` + `DCmdPre` + `FWinPreK` (the `LD_F` windows of the `k`-th phase entries) give
+   `FBlkPre`.
+6. THE KEY BYTES DERIVED (ForsWin). `lf_att`: an `LD_D -> LD_F` step is 112 cycles after its attempt's `RD -> LD_D`
+   step; `fwin_key`: the first 20 `LD_F` bytes are the `LD_D` window's bytes 32 .. 51 of the same attempt (`bM` is
+   written below 32 only in `LD_D`, not in `LD_F`; `pP` returns after 20 increments, `ptr_lt`); `fwinpre_of`:
+   `WinPre` + `SWinPreK` (the 32 seed bytes `sM` from `sP` at the `LD_F` entries) give `FWinPreK`.
+7. THE FORMS (ForsLive, ForsLiveW, ForsWin). `fcmdpre_cg` (from `FBlkPre`), `fcmdpre_cgw` (from `EPre` +
+   `FWinPreK`), `fcmdpre_cgs` (from `EPre` + `SWinPreK`): `FCmdPre (xfG ..) (fInAt (fI0 x)) B1 B2` for the top vs the
+   closed model on the live sponge (`DCmdPre`, `WinPre` from `EPre`, FeedLive). `top_fors_chain_cg` / `_cgw` / `_cgs`:
+   FORS in the top vs the closed model's FORS at port completions of the same rank (`FSim`, same requests, accepted
+   pairs and received bytes; `ForsLoc.f_chain_loc`), the hypotheses only up to `d1 + 1` / `d2 + 1`.
+   `top_layer_chain_cg`, `layer_outcome_cg`: FeedLive's chain / outcome forms for the closed model whose `fd` is its
+   own FORS's `done` (remaining hypotheses unchanged: `EPre`, `LCmdPre` up to the completions, matched completions).
+8. THE SCOPE OF `EPre` FOR SIMULTANEOUS SEED / MESSAGE BYTES (item 4). In the top the seed byte and the message byte
+   share the input `loadData` (`topE`: `ldD = mB = loadData`); in `dE ext g` the seed byte is `ext.loadData` and the
+   message byte is `g.mB`, separate fields. `EPre` compares the MASKED offers field by field (`mask`: `ldD` kept iff
+   `ld`, `mB` kept iff `mLd`). So when an offer has both `loadEn` and `mLoadEn`, `EPre` compares the top's `loadData`
+   with `ext.loadData` (seed field) AND with `g.mB` (message field): `EPre` against the top then forces the model's
+   two bytes to be equal at that offer; a model input with different bytes there is not related to any top input by
+   `EPre`. With only one of the two enables, only that field is compared and the other datum is ignored (masked to
+   0). The closed model writes `sM` from `ext.loadData` and `mM` from `g.mB`, the top writes both from `loadData`.
+
+Main theorems (one line each):
+- `f_st_idle`, `f_busy_idle`: FORS's idle step and its only way back to idle (through `FE`, setting `doneR`).
+- `fors_inv`: FORS idle outside `F_W`, busy or done in `F_W` (`FOK` + quiet port).
+- `fisCmd_feed`, `fcmds_step`: FORS's idle commands are the cycles in `LD_F`, `LD_I`, `F_S`.
+- `lf_run`, `lf_byte`: an `LD_F` phase in closed form; its bytes are the window at the entry.
+- `li_run`, `li_idx0`, `fs_cmd`: an `LD_I` phase, its indices, and the start with the digest's outputs at the exit.
+- `dig_hold`: an idle digest without a command keeps its state (up to the latch and the done pulse).
+- `phF`, `fcmds_pre_blocks`: FORS's commands are a prefix of the phase blocks.
+- `fcmdpre_feed`: `FBlkPre` -> `FCmdPre`.
+- `fv_dec`, `fv_s`, `fv_out`, `fv_smem`, `fv_regs`, `fv_next`, `fv_same`: the tenth view (kernel `rfl`).
+- `dig_outs`: the digest's `tree0`, `leaf0`, index bits as functions of its state.
+- `top_fOK`, `top_ffeed`: the generated top satisfies `FOK` and `FFeed`.
+- `cg_q`, `dE_extG`, `fR_G`: the closed run with FORS is FeedClosed's run on `extG`; same offers; FORS's run.
+- `ded_fOK_G`, `ded_ffeed_G`, `ded_fwired_G`, `ded_fRunOK_G`: the closed model's FORS conditions by construction.
+- `pk_form`, `pk_compat_of`: phase kinds and attempt count from the digest outcomes; compatible under `BPre8`.
+- `ent_last`, `nT_eoff`: the attempt of an `LD_I` entry and its `nT` from the offers.
+- `exits8_st`: equal digest states at matched exits of `D_W`.
+- `fblkpre_of`: `EPre` + `DCmdPre` + `FWinPreK` -> `FBlkPre`.
+- `lf_att`, `fwin_key`, `fwinpre_of`: the key bytes from `WinPre`; `WinPre` + `SWinPreK` -> `FWinPreK`.
+- `fcmdpre_cg`, `fcmdpre_cgw`, `fcmdpre_cgs`: `FCmdPre` for the top vs the closed model (from `FBlkPre` / `EPre` +
+  `FWinPreK` / `EPre` + `SWinPreK`).
+- `top_fors_chain_cg`, `top_fors_chain_cgw`, `top_fors_chain_cgs`: FORS's chain, top vs closed model.
+- `top_layer_chain_cg`, `layer_outcome_cg`: the layer forms with `fd` connected to FORS.
+
+Axioms (`#print axioms`, recorded by the build): every theorem above: `[propext, Classical.choice, Quot.sound]`. No
+`sorryAx`, no `Lean.ofReduceBool` (the `decide +kernel` facts are checked by the kernel), no new axiom.
+
+DISCHARGED this round: FORS's `fd` free in the closed model (now its own FORS's `doneR`, FORS on its own sponge);
+`FCmdPre` as a hypothesis of FORS's chain, replaced by `EPre` + `SWinPreK`; the closed model's `h` / `nT` latches.
+
+STILL ASSUMED / OPEN (precisely):
+- `SWinPreK`: the 32 seed-buffer bytes `sM` from `sP` at the `k`-th `LD_F` entries. Deriving it from the external
+  seed loads needs (a) a seed-buffer wiring condition in all states (`sP` advances at `idle & loadEn` and in `LD_F` /
+  `LD_L` segment 1, `sM` written at `idle & loadEn` and at `SWP` with `wipeR`), (b) the `LD_L` phase in closed form
+  (so that `sP` returns after each `LD_F` / `LD_L` phase), and (c) the clear-sweep of `sM` (`wipeR` held over a
+  sweep entered by `clr`); not done.
+- FORS's own result in the closed form (`f_result_loc` is stated for signal-level records; a value-stream restatement
+  for the closed model's FORS, the public key at its `done` and the copy, not done).
+- `LCmdPre` (the layer's command data; the layer's loads `lLd` / `lByte` / `lMLd` and `lLayer`, `lTree`, `lLeaf`,
+  `lH`, `lCap`, `lRd` are still free in `ext`; the top drives them from `bMem` / `sMem` / `mCur` (FORS's public key or
+  the root below), `lyR`, the digest's tree / leaf outputs, `hR` / `bkR`, `capR`, `aR`), the dedicated `CopySeq` /
+  copy address (`rdAddr` 0 in the model), the output phase, a concrete layer request, liveness, `F`.
+- `EPre` itself is the comparison hypothesis (scope: item 8).
+
 ### 15.4 Not done
 
 - B (the stutter variant) for keygen, FORS and the layer's four ports (for keygen and FORS superseded by the
@@ -2869,8 +2994,13 @@ STILL ASSUMED / OPEN (precisely):
   a closed dedicated model with its own feeder (message memory, key buffer, pointers, counters, `RD` phase, sweep,
   driven from its sequencer state; the generated register lines) satisfying `DFeed` / `MFeed` by construction, and the
   live chain / outcome forms against it with only `EPre`, `LCmdPre` and the matched completions left are done (15.24);
+  FORS read by the sequencer in both configurations (`fd` connected to a real FORS unit: the top's, and in the closed
+  model its own FORS on its own sponge, with `h` / `nT` latched at the sign acceptance), FORS's feeder condition
+  (`FFeed`, proved for the top and the closed model), and FORS's idle commands (`FCmdPre`) derived from `EPre` and the
+  seed windows at the `LD_F` entries (`SWinPreK`; the key bytes from the digest's load windows, the index / tree /
+  leaf from the digest states at matched exits, `nT` from the offers) are done (15.25);
   `LyOK` / `DigOK` for a dedicated sequencer other than `extC` / `extD` / `extF`, `LCmdPre` (the layer's command
-  data), FORS's same idle commands (`FCmdPre`), the dedicated copy phase (`CopySeq`), the dedicated output phase, the
+  data), the seed windows `SWinPreK`, the dedicated copy phase (`CopySeq`), the dedicated output phase, the
   connection of the model's layer to a dedicated data path (`lxD` reads only `ext`) and a concrete layer request are
   not.
 - Liveness; Keccak/SHAKE (`F`); the signature; the Verilog.
