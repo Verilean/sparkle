@@ -3778,6 +3778,122 @@ STILL OPEN (precisely):
 - A concrete layer request; liveness (in particular output completion needs `outReady`); `F`.
 - `EPre` itself is the comparison hypothesis (scope: 15.25 item 8).
 
+### 15.34 Round 28: the later `LD_L` stages of a sign block by block, `hbase` from one `F_W` exit to the next without `hlen` / `hlater`, and `sig_out_agree` without `LCmdPre`
+
+Files (no Mathlib, no `sorry`, no new axiom, no `debug.skipKernelTC`, no `native_decide`; circuits, generators and
+Verilog unchanged; no existing Lean file or statement changed), new, in `IP/PQC/Proof/`: `LayNext.lean`,
+`LayNextCl.lean`, `LaySig.lean`. CI: the step "Build PQC shared-sponge arbiter proofs ..." builds them; every main
+theorem prints its axioms. Build cost (measured, `MEM=24G memlimit lake env lean`, dependencies built): LayNext about
+5 s, LayNextCl about 16 s, LaySig about 5 s.
+
+Task (coordinator; reviewer's informal check of 15.33 accepted: "first" means the first `F_W` exit of a sign, not
+necessarily of the first accepted sign; `hlen` / `hlater` were still the later-stage correspondence itself): (1)
+between consecutive `LD_L` entries the key / seed windows stay those of the first entry; (2) derive each next block
+from the previous layer's successful exit (`mCur` = its root at matched completions, `lyR = j`, tree / leaf / height
+for layer `j`), using only results completed before its entry; (3) after a failed exit no further block until the next
+`F_W`; (4) no circularity: do not assume `hlen` to get `RunH`, derive the stage count from the block-by-block
+induction, discharge `hlen` / `hlater`, and if feasible restate `sig_out_agree` without `LCmdPre`. Done: all four, with
+the remaining hypotheses listed below (the matched completions of each run and the closed run order).
+
+1. `bk` (LayNext `bk_hist`, `bk_eq`). The layer reads `bk` at `lyR = 2` (`hIn = 0 ++ bk`, `leafIn` masked by
+   `mB bk`). `bk` is the `b` of the last accepted keygen command, a fold over the accepted command history, which is a
+   fold over the offer history (KeyHist's `hist_eoff`); equal offer histories and equal reset values (0 on both sides,
+   the top's from TopHistView's `hv_run`) give equal `bk`.
+2. ONE CONFIGURATION BETWEEN TWO `LD_L` ENTRIES (LayNext `ent_hold`, any sequencer with `SeqOK`, `LFeed`, `SFeed`,
+   `MFeed`, `KStep`, `DigOK`, the digest's run contract and the settings' lines): from an entry `t0 + 1` through its
+   72-cycle phase, `L_S`, then only `L_W` / `CP_L` up to `v`: `pP` is back (20 increments in segment 0, `pP < 20`,
+   `itn20_20`), `bM` is unchanged (`LFeed.run14` in `LD_L`, `KStep.bm` elsewhere), the offer history, `h`, `bk`,
+   `cap` are unchanged (no `IDLE`), the digest state is held (no digest command, `dig_hold`). The seed window at any
+   `LD_L` entry is `swin` of the offer history (`seed_entryL`), so it is unchanged too. `mc_cpl`: `mCur` after a
+   `CP_L` stretch is `rootOfS` of the layer at the `L_W` exit.
+3. TWO CONFIGURATIONS (LayNext `PEq`, `peq_hold`, `blk_of_peq`, `dig_first`). `PEq` = the layer-independent part of
+   the entry data equal: key windows, offer histories, `treeOf` / `leafOf` for EVERY layer index, `h`, `bk`, `cap`.
+   `peq_hold` carries it from one entry pair to the next (item 2 on both sides); `blk_of_peq`: `PEq`, equal `mCur` and
+   equal `lyR` give equal blocks. `dig_first`: at the first entries after matched `F_W` exits the digest states are
+   `Sim` to the EQUAL states at the found exits of the same rank (LayEnt's argument, no longer specialized to
+   `lyR = 0`), so tree / leaf agree for layers 1 and 2 as well (`tree1` / `leaf1` / `leaf2` read the same state).
+4. AFTER A PHASE (LayNext `w_st16`, `no_lay_after`, `wait_back`, `lcmds_len_lt`, `quiet_of_eq`). From `L_W` the
+   sequencer goes to `CP_L` on the layer's `done`, to the abort state 19 on its `fail`, else stays (`stNext`; commands,
+   including `clr`, are taken only in `IDLE`, so nothing else interrupts a sign). From a state outside `CP_R` ..
+   `CP_L` (12 .. 17) none of them occurs before the next `F_W` exit (12 only from an exit, 13 from 12, 14 from 13 / 17,
+   15 from 14, 16 from 15, 17 from 16): after a failed run (19) or `OUT` (18) no layer command is issued until the next
+   `F_W` exit. Equal command lists at `T <= T'` mean no `LD_L` / `L_S` in `[T, T')`; `L_W` at `b` and no `L_S` in
+   `[a, b)` give `L_W` on `[a, b]`.
+5. THE FIRST STAGE (LayNextCl `first_inv_cl`): at the `k`-th exits (`EPre` up to them, rank, `nTIn = 17`, `hbase`):
+   entries at `u = d + 21 + 4 * 3740` from `CP_F`, equal lists at `u`, `PEqC` (= `PEq` for `clR` vs the top),
+   equal `mCur` (FORS's public key), `lyc = 0` on both sides.
+6. ONE STAGE (LayNextCl `stage_cl`). Input: the invariant at the `j`-th entries (equal lists before them, `PEqC`, equal
+   `mCur`, equal `lyc`), the run's matched completions `RunM` (= CopyLNext's `RunH` WITHOUT `hext` (`LCmdPre`) and
+   WITHOUT `hdone`), and the closed run order for THIS run (the closed model waits in `L_W` from just after its `L_S`
+   up to its last completion `d1`, which is after the `L_S`). Output, in this order of dependence: (a) equal blocks
+   (item 3) and equal lists after `L_S`; (b) `LCmdPre` up to `d1 + 1` / `d2 + 1` FROM these lists and the closed
+   quiet stretch (LayFeed's `lcmdpre_after`), not assumed; (c) LayResX's `layer_result_x` (needs only (b) and
+   `RunM`): `LSim` / `lOutR` at the result cycles, equal lists at the completions; (d) the top's completion is after
+   its own `L_S` (else the `L_S` command would make the top's list at `d2 + 1` shorter than at `L_S + 1`,
+   `lcmds_len_lt`), and the top waits in `L_W` from its `L_S` to its result cycle (`quiet_of_eq`, `wait_back`); (e) at
+   the result cycle the layer shows `done` or `fail` (LayerRun's `first_idle_out`), so both sides go to 17 or both to
+   19 (`layer_result_x`'s equal next state), with equal lists there; (f) after `done`: `RunH` holds, CopyLNext's
+   `cpl_next_x` gives the two `CP_L` stretches and either both in `OUT` (`lyc = 2 mod 4`) or both enter `LD_L` at
+   `e + 1 + 4 L`, where the invariant holds again: equal lists (quiet `L_W` / `CP_L`), `PEqC` (item 2 on both sides),
+   `mCur` = the two layer roots, equal by `lOutR` (`root_out`), counts `+ 1`. The next block is a function of data at
+   its own entry, which depend on results completed before it (the run's result cycle precedes the copy and the entry).
+7. THE STAGES OF A SIGN (LayNextCl `sign_cl`, `hbase_next_cl2`, `next_stage_cl2`). Induction over the stages from the
+   first one (the count is the stage index; at count 2 the copy end goes to `OUT`, so there are at most three); the
+   number of stages is NOT assumed: at each stage the top enters `LD_L` exactly when the closed model does (item 6 (e),
+   (f)), and after 19 / 18 neither side reaches 12 .. 17 before its next exit (item 4, `quiet_after`). Hypothesis on the
+   runs (`Hrun`), per closed `L_S` cycle `s` in `[u + 72, E1)`: there are matched completions (`RunM`) whose closed
+   completion is after `s` and for which the closed model waits in `L_W` from `s`. Result: with the next exits
+   `E1` / `E2` (no exit in between, after the first entries), equal lists at `E + 1` (= `hbase` for sign `k + 1`) and
+   `LCmdPre` up to the completions of EVERY layer run of the sign (any matched completions of any closed `L_S` there).
+   `next_stage_cl2`: LayBase's `next_stage_cl` without `hlen` / `hlater`.
+8. `sig_out_agree` WITHOUT `LCmdPre` (LaySig). `cl_sd`: a closed completion of a run is after its `L_S` (the layer is
+   busy at a completion and up to the result cycle, and busy only in `L_W`). `runs_cl`: with `sig_out_agree`'s closed
+   run order (`hord0`, `hnext`), `RunM` and the layer's `done` at the three closed result cycles, and `hbase`:
+   `RunH` of all three runs (items 5, 6 run by run). `sig_out_agree_cl`: OutAgree's `sig_out_agree` for the closed
+   model with the layer feeder (`clR` = `coR` on `extL`) with `RunH` replaced by `RunM` + `done` + `hbase`;
+   `sig_out_agree_cl0`: for the first sign (`nexit = 0`), `hbase` discharged too. For a later sign `hbase` is
+   `hbase_next_cl2` of the previous sign.
+
+Main theorems (one line each):
+- `bk_hist`, `bk_eq`: `bk` is a fold over the accepted command history; equal offer histories give equal `bk`.
+- `ent_hold`: from an `LD_L` entry through `L_S`, `L_W`, `CP_L`: `pP`, `bM`, offers, `h`, `bk`, `cap`, digest held.
+- `mc_cpl`: `mCur` after a `CP_L` stretch is the layer's root at the `L_W` exit.
+- `w_st16`, `no_lay_after`, `wait_back`, `lcmds_len_lt`, `quiet_of_eq`: `L_W` step; no 12 .. 17 before the next exit.
+- `peq_hold`, `blk_of_peq`, `dig_first`: the layer-independent entry data carried; equal blocks; digest for all layers.
+- `root_out`, `top_bk0`: equal `lOutR` give equal roots; the top's `bk` resets to 0.
+- `first_inv_cl`: the invariant at the first `LD_L` entries of a sign.
+- `stage_cl`: one stage and its run: `LCmdPre` derived, same exit from `L_W`, the invariant at the next entries.
+- `quiet_after`, `sign_cl`: no further stage after 18 / 19; the stages of a sign by induction.
+- `hbase_next_cl2`, `next_stage_cl2`: `hbase` at the next exits and `LCmdPre` for every run of the sign; the next sign's first stage.
+- `cl_sd`, `runs_cl`: a closed completion after its `L_S`; `RunH` of the three runs derived.
+- `sig_out_agree_cl`, `sig_out_agree_cl0`: `sig_out_agree` for `clR` without `LCmdPre` (first sign: without `hbase`).
+
+Axioms (`#print axioms`, recorded by the build): every theorem above: `[propext, Classical.choice, Quot.sound]`
+(`bk_hist`: `[propext, Quot.sound]`). No `sorryAx`, no `Lean.ofReduceBool`, no new axiom.
+
+DISCHARGED this round: LayBase's `hlen` / `hlater` (replaced by `Hrun`, a per-run hypothesis that does not mention
+the other side's stage count); the entry data of the later `LD_L` stages (key / seed windows, tree / leaf / height for
+layers 1, 2, `bk`, `cap`, `mCur` = the previous layer's root, `lyR = j`); the blocks issued after a failed run (none
+until the next `F_W` exit); `LCmdPre` for the layer runs of a sign (derived stage by stage); `sig_out_agree`'s
+`LCmdPre` (its `RunH` reduced to `RunM` + `done`), and for the first sign its `hbase`.
+
+REMAINING HYPOTHESES: `hbase_next_cl2`: `EPre` up to the `k`-th exits, the exit rank, `nTIn = 17`, `hbase` at the
+`k`-th exits, the next exits `E1` / `E2` (`isExit`, no exit in between, `u <= E`), `Hrun` (per closed `L_S` in the
+sign: `RunM` and the closed model's wait in `L_W` up to the run's last completion, after the `L_S`).
+`next_stage_cl2`: in addition `EPre` up to `E1` / `E2`, the rank at `E`, the closed quiet stretch `hq1`.
+`sig_out_agree_cl`: `EPre` up to the exits, rank, `nTIn = 17`, `hbase`, `RunM` and `done` of the three runs,
+`hord0` / `hnext`, `hr`; `sig_out_agree_cl0`: the same without `hbase`, with `nexit = 0`. The sponge contracts (`hS`,
+`hO`).
+
+STILL OPEN (precisely):
+- The closed run order (`hord0`, `hnext`, the waiting part of `Hrun`) and the existence of matched completions for
+  the runs (`RunM`: the top's completion with the same `lnd`, the closed result cycle, `EPre` up to the result
+  cycles), i.e. runs 1, 2 (and 0) reaching matched completions; the `done` of the three runs in `sig_out_agree_cl`.
+- `hbase` over all signs as one statement (an induction over the signs from `sig_out_agree_cl0` / `lcmds_first`
+  with `hbase_next_cl2` as its step needs `Hrun` of every earlier sign; not stated).
+- A concrete layer request; liveness (in particular output completion needs `outReady`); `F`.
+- `EPre` itself is the comparison hypothesis (scope: 15.25 item 8).
+
 ### 15.4 Not done
 
 - B (the stutter variant) for keygen, FORS and the layer's four ports (for keygen and FORS superseded by the
@@ -3887,8 +4003,14 @@ STILL OPEN (precisely):
   offer histories, from `EPre` up to the `F_W` exits), `first_stage_cl` without them, the empty layer command list up to
   the first `F_W` exit (`hbase` for the first sign), and the command list from one `F_W` exit to the next block by
   block (exactly the blocks issued; `hbase` for the next sign from the later stages' entry data) are done (15.33);
-  `LyOK` / `DigOK` for a dedicated sequencer other than `extC` / `extD` / `extF`, `LCmdPre` itself (the next `LD_L`
-  stages of a sign, so `hbase` for later signs without `hlen` / `hlater`), the closed run order between the layer runs
-  (`hord0`, `hnext`) and a concrete layer request are not.
+  the later `LD_L` stages of a sign block by block (the key / seed windows and the other layer-independent entry data
+  carried from the first entry, `mCur` = the previous layer's root at matched completions, `lyR = j`, `bk` from the
+  offers), `LCmdPre` for the layer runs of a sign derived stage by stage from `RunM` (`RunH` without `LCmdPre` and
+  `done`), no block after a failed run until the next `F_W` exit, `hbase` from one exit to the next without
+  `hlen` / `hlater`, and `sig_out_agree` for the closed model with the layer feeder without `LCmdPre` (for the first
+  sign also without `hbase`) are done (15.34);
+  `LyOK` / `DigOK` for a dedicated sequencer other than `extC` / `extD` / `extF`, the closed run order between the
+  layer runs (`hord0`, `hnext`, the waiting part of `Hrun`), the matched completions of the layer runs (`RunM`) and
+  a concrete layer request are not.
 - Liveness; Keccak/SHAKE (`F`); the signature; the Verilog.
 
