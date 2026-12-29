@@ -295,6 +295,51 @@ theorem cpl_copy_agree (x : TIn dom) (busy : Nat → Bool)
   rw [hLen] at s1 g1
   refine ⟨hLen, g1, s1, s2, by rw [w1, w2], w2⟩
 
+open Sparkle.IP.PQC.Proof.ForsExit (isExit nexit)
+open Sparkle.IP.PQC.Proof.ForsSplit (fr_okR)
+open Sparkle.IP.PQC.Proof.ForsLink (fState)
+open Sparkle.IP.PQC.Proof.TopSeqInv (fI0)
+
+set_option maxHeartbeats 4000000 in
+/-- THE FORS COPY FOR THE SAME CLOSED MODEL `cxR` (CopyFAgree's `cpf_copy_agree_p` on `extX`, written with the model's
+    states and copy writes `wEnX` / `wDataX`): from FORS's exit through `CP_R` and `CP_F` to the following `LD_L`, the
+    same byte list as the top, from `EPre` up to the exits, the exit rank and `nTIn = 17`. -/
+theorem cpf_copy_agree_x (x : TIn dom) (busy : Nat → Bool)
+    (F : BitVec 8 → BitVec 16 → List (BitVec 8 × Bool) → List (BitVec 8))
+    (hS : (tArb (tInt x) busy F).S.OK) (hO : SvcOrdered (tArb (tInt x) busy F).S)
+    (hn17 : ∀ t, x.nTIn.val t = 17#5)
+    (ext : Nat → DIn) (g : Nat → MIn) (d1 d2 : Nat)
+    (hep : EPre (WX (liveSponge F) ext g) (dE ext g) (topW x) (topE x) d1 d2)
+    (hx1 : isExit (WX (liveSponge F) ext g) d1 = true) (hx2 : isExit (topW x) d2 = true)
+    (hn : nexit (WX (liveSponge F) ext g) d1 = nexit (topW x) d2) :
+    (∀ r, r < 20 → stx (liveSponge F) ext g (d1 + 1 + r) = 12#5) ∧ stx (liveSponge F) ext g (d1 + 21) = 13#5 ∧
+    (∀ r, r < 20 → st x (d2 + 1 + r) = 12#5) ∧ st x (d2 + 21) = 13#5 ∧
+    (∀ m, m < 4 * 3740 → stx (liveSponge F) ext g (d1 + 21 + m) = 13#5) ∧
+    (∀ m, m < 4 * 3740 → st x (d2 + 21 + m) = 13#5) ∧
+    acc (wEnX (liveSponge F) ext g) (wDataX (liveSponge F) ext g) (d1 + 21) (4 * 3740) =
+      acc (fun t => (tCp x).wEn.val t) (fun t => (tCp x).wData.val t) (d2 + 21) (4 * 3740) ∧
+    acc (fun t => (tCp x).wEn.val t) (fun t => (tCp x).wData.val t) (d2 + 21) (4 * 3740) =
+      (List.range 3740).map (fun j => if fr_okR (fState (fI0 x) d2) then
+        (fState (fI0 x) d2).Msig ((BitVec.ofNat 12 j).extractLsb' 0 12) else 0#8) ∧
+    (∀ r, r < 72 → stx (liveSponge F) ext g (d1 + 21 + 4 * 3740 + r) = 14#5) ∧
+    stx (liveSponge F) ext g (d1 + 21 + 4 * 3740 + 72) = 15#5 ∧
+    (∀ r, r < 72 → st x (d2 + 21 + 4 * 3740 + r) = 14#5) ∧ st x (d2 + 21 + 4 * 3740 + 72) = 15#5 := by
+  obtain ⟨a1, b1, a2, b2, -, c1, c2, hEq, hT, l1, m1, l2, m2⟩ :=
+    Sparkle.IP.PQC.Proof.CopyFAgree.cpf_copy_agree_p x busy F hS hO hn17 (extX (liveSponge F) ext g) g d1 d2 hep hx1
+      hx2 hn
+  have hs := stc_X (liveSponge F) ext g
+  have hacc : acc (wEnX (liveSponge F) ext g) (wDataX (liveSponge F) ext g) (d1 + 21) (4 * 3740) =
+      acc (wEnC (liveSponge F) (extX (liveSponge F) ext g) g) (wDataC (liveSponge F) (extX (liveSponge F) ext g) g)
+        (d1 + 21) (4 * 3740) := by
+    apply Sparkle.IP.PQC.Proof.SpArbiter.acc_congr
+    intro k hk
+    have h13 : stx (liveSponge F) ext g (d1 + 21 + k) = 13#5 := by rw [← hs]; exact c1 k hk
+    obtain ⟨e1, e2⟩ := wX_cpf (liveSponge F) ext g _ h13
+    exact ⟨e1, fun _ => e2⟩
+  refine ⟨fun r h => by rw [← hs]; exact a1 r h, by rw [← hs]; exact b1, a2, b2,
+    fun m h => by rw [← hs]; exact c1 m h, c2, by rw [hacc]; exact hEq, hT,
+    fun r h => by rw [← hs]; exact l1 r h, by rw [← hs]; exact m1, l2, m2⟩
+
 end Sparkle.IP.PQC.Proof.CopyLAgree
 
 #print axioms Sparkle.IP.PQC.Proof.CopyLAgree.into16
@@ -308,3 +353,4 @@ end Sparkle.IP.PQC.Proof.CopyLAgree
 #print axioms Sparkle.IP.PQC.Proof.CopyLAgree.top_hR
 #print axioms Sparkle.IP.PQC.Proof.CopyLAgree.top_h0
 #print axioms Sparkle.IP.PQC.Proof.CopyLAgree.cpl_copy_agree
+#print axioms Sparkle.IP.PQC.Proof.CopyLAgree.cpf_copy_agree_x
