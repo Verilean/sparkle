@@ -136,16 +136,17 @@ theorem launch_none (x : Nat → LInV) (F : BitVec 8 → BitVec 16 → List (Bit
     phase structure (idle at `e2`, not idle and no completion over `d2 + 1 .. e2 - 1`), and at `e1` / `e2` the states
     are `LSim` and the register outputs the top reads are EQUAL (`done`, `fail`, `rdOk`, root, ...). The keygen
     captures in the stretch are covered by `LKAgree` up to `e1` / `e2`. -/
-theorem l_result (x1 x2 : Nat → LInV) (F : BitVec 8 → BitVec 16 → List (BitVec 8 × Bool) → List (BitVec 8))
+theorem l_result_loc (x1 x2 : Nat → LInV) (F : BitVec 8 → BitVec 16 → List (BitVec 8 × Bool) → List (BitVec 8))
     (ok1 : LRunOK x1 F) (ok2 : LRunOK x2 F)
-    (hext : ∀ T1 T2, lcmds x1 T1 <+: lcmds x2 T2 ∨ lcmds x2 T2 <+: lcmds x1 T1)
-    (d1 d2 e1 : Nat) (hd1 : lDn (x1 d1) = true) (hd2 : lDn (x2 d2) = true) (hn : lnd x1 d1 = lnd x2 d2)
+    (d1 d2 e1 : Nat) (hext : LCmdPre x1 x2 (d1 + 1) (d2 + 1)) (hd1 : lDn (x1 d1) = true) (hd2 : lDn (x2 d2) = true)
+    (hn : lnd x1 d1 = lnd x2 d2)
     (hde : d1 < e1) (hidle : lr_stR (R x1 e1) = 0#5) (hfirst : ∀ u, d1 < u → u < e1 → lr_stR (R x1 u) ≠ 0#5)
     (hlast : ∀ u, d1 < u → u < e1 → lDn (x1 u) = false) (hk : LKAgree x1 x2 e1 (d2 + (e1 - d1))) :
     d1 + 1 < e1 ∧ LSim (R x1 e1) (R x2 (d2 + (e1 - d1))) ∧ lOutR (R x1 e1) = lOutR (R x2 (d2 + (e1 - d1))) ∧
     lr_stR (R x2 (d2 + (e1 - d1))) = 0#5 ∧
     (∀ u, d2 < u → u < d2 + (e1 - d1) → lr_stR (R x2 u) ≠ 0#5 ∧ lDn (x2 u) = false) := by
-  obtain ⟨hS, hn1, -, -, hc⟩ := l_chain x1 x2 F ok1 ok2 hext d1 d2 hd1 hd2 hn (lkagree_mono hk (by omega) (by omega))
+  obtain ⟨hS, hn1, -, -, hc⟩ := l_chain_loc x1 x2 F ok1 ok2 (d1 + 1) (d2 + 1) hext d1 d2 (by omega) (by omega) hd1 hd2 hn
+    (lkagree_mono hk (by omega) (by omega))
   have hW : lWait (R x1 d1) := done_wait _ _ (run_inv x1 F ok1 d1).1 (ok1.quiet d1) hd1
   have hne : lr_stR (R x1 (d1 + 1)) ≠ 0#5 := l_wait_next (R x1 d1) (x1 d1) hW
   have hlt : d1 + 1 < e1 := by
@@ -175,6 +176,18 @@ theorem l_result (x1 x2 : Nat → LInV) (F : BitVec 8 → BitVec 16 → List (Bi
 
 theorem lz_okR (L : HList Sparkle.IP.PQC.Proof.LayerStep.lS) : lg_okR (lZ L) = lg_okR L := by
   by_cases h : lg_stR L = 0#5 <;> simp only [lZ, h, ↓reduceIte] <;> rfl
+
+/-- `l_result_loc` with the command sequences compared at every length. -/
+theorem l_result (x1 x2 : Nat → LInV) (F : BitVec 8 → BitVec 16 → List (BitVec 8 × Bool) → List (BitVec 8))
+    (ok1 : LRunOK x1 F) (ok2 : LRunOK x2 F)
+    (hext : ∀ T1 T2, lcmds x1 T1 <+: lcmds x2 T2 ∨ lcmds x2 T2 <+: lcmds x1 T1)
+    (d1 d2 e1 : Nat) (hd1 : lDn (x1 d1) = true) (hd2 : lDn (x2 d2) = true) (hn : lnd x1 d1 = lnd x2 d2)
+    (hde : d1 < e1) (hidle : lr_stR (R x1 e1) = 0#5) (hfirst : ∀ u, d1 < u → u < e1 → lr_stR (R x1 u) ≠ 0#5)
+    (hlast : ∀ u, d1 < u → u < e1 → lDn (x1 u) = false) (hk : LKAgree x1 x2 e1 (d2 + (e1 - d1))) :
+    d1 + 1 < e1 ∧ LSim (R x1 e1) (R x2 (d2 + (e1 - d1))) ∧ lOutR (R x1 e1) = lOutR (R x2 (d2 + (e1 - d1))) ∧
+    lr_stR (R x2 (d2 + (e1 - d1))) = 0#5 ∧
+    (∀ u, d2 < u → u < d2 + (e1 - d1) → lr_stR (R x2 u) ≠ 0#5 ∧ lDn (x2 u) = false) :=
+  l_result_loc x1 x2 F ok1 ok2 d1 d2 e1 (fun T1 T2 _ _ => hext T1 T2) hd1 hd2 hn hde hidle hfirst hlast hk
 
 /-- THE `rdData` READ: two idle related states read with the same address and no command step to related states with
     the same `rdData`. -/
@@ -234,6 +247,30 @@ theorem top_layer_result {dom : DomainConfig} (x : TIn dom) (busy : Nat → Bool
   rw [hRl] at h1 h2 h3
   exact ⟨h0, h1, h2, h3, fun u a b => by rw [← l_R i u]; exact h4 u a b⟩
 
+/-- THE RESULT FOR ANY LAYER RUN WITH THE RUN CONTRACT (in the top: `lInAt i` for an input record `i` of the layer
+    instance with `top_layer_runOK_of`), with the idle command sequences compared only up to the completions
+    (`LCmdPre x1 (lInAt i) (d1 + 1) (d2 + 1)`). -/
+theorem top_layer_result_of {dom : DomainConfig} (i : LIn dom)
+    (F : BitVec 8 → BitVec 16 → List (BitVec 8 × Bool) → List (BitVec 8)) (hok2 : LRunOK (lInAt i) F) :
+    ∀ (x1 : Nat → LInV) (SE SG SK SN : Svc dom), SE.OK → SG.OK → SK.OK → SN.OK →
+      SvcOrdered SE → SvcOrdered SG → SvcOrdered SK → SvcOrdered SN → LDedWired x1 SE SG SK SN →
+      SE.F = F → SG.F = F → SK.F = F → SN.F = F →
+      ∀ d1 d2 e1, LCmdPre x1 (lInAt i) (d1 + 1) (d2 + 1) →
+      lDn (x1 d1) = true → lDn (lInAt i d2) = true → lnd x1 d1 = lnd (lInAt i) d2 →
+      d1 < e1 → lr_stR (R x1 e1) = 0#5 → (∀ u, d1 < u → u < e1 → lr_stR (R x1 u) ≠ 0#5) →
+      (∀ u, d1 < u → u < e1 → lDn (x1 u) = false) → LKAgree x1 (lInAt i) e1 (d2 + (e1 - d1)) →
+        d1 + 1 < e1 ∧ LSim (R x1 e1) (lState i (d2 + (e1 - d1))) ∧
+        lOutR (R x1 e1) = lOutR (lState i (d2 + (e1 - d1))) ∧ lr_stR (lState i (d2 + (e1 - d1))) = 0#5 ∧
+        (∀ u, d2 < u → u < d2 + (e1 - d1) → lr_stR (lState i u) ≠ 0#5 ∧ lDn (lInAt i u) = false) := by
+  intro x1 SE SG SK SN hE hG hK hN oE oG oK oN hW fE fG fK fN d1 d2 e1 hext hd1 hd2 hn hde hidle hfirst hlast hka
+  have hok1 : LRunOK x1 F := fE ▸ l_ded_runOK x1 SE SG SK SN hE hG hK hN oE oG oK oN hW (fG.trans fE.symm)
+    (fK.trans fE.symm) (fN.trans fE.symm)
+  obtain ⟨h0, h1, h2, h3, h4⟩ :=
+    l_result_loc x1 (lInAt i) F hok1 hok2 d1 d2 e1 hext hd1 hd2 hn hde hidle hfirst hlast hka
+  have hRl : R (lInAt i) (d2 + (e1 - d1)) = lState i (d2 + (e1 - d1)) := l_R i _
+  rw [hRl] at h1 h2 h3
+  exact ⟨h0, h1, h2, h3, fun u a b => by rw [← l_R i u]; exact h4 u a b⟩
+
 /-- THE `rdData` COROLLARY for two layer runs with the run contract (in the top: `lInAt i` of `top_layer_result`):
     at two `LSim`-related idle cycles with the same `rdAddr` and no command, the next cycles are related and give the
     same `rdData`. -/
@@ -251,7 +288,9 @@ end Sparkle.IP.PQC.Proof.LayerResult
 #print axioms Sparkle.IP.PQC.Proof.LayerResult.lstep_L
 #print axioms Sparkle.IP.PQC.Proof.LayerResult.l_lock
 #print axioms Sparkle.IP.PQC.Proof.LayerResult.launch_none
+#print axioms Sparkle.IP.PQC.Proof.LayerResult.l_result_loc
 #print axioms Sparkle.IP.PQC.Proof.LayerResult.l_result
 #print axioms Sparkle.IP.PQC.Proof.LayerResult.l_rddata
 #print axioms Sparkle.IP.PQC.Proof.LayerResult.top_layer_result
+#print axioms Sparkle.IP.PQC.Proof.LayerResult.top_layer_result_of
 #print axioms Sparkle.IP.PQC.Proof.LayerResult.l_run_rddata

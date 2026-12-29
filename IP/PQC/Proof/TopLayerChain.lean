@@ -471,21 +471,23 @@ theorem top_layer_runOK (x : TIn dom) (busy : Nat → Bool)
   exact ⟨i, hlay, top_layer_runOK_of x busy F hS hO i hlay hp3 hp4 hp5 hp6⟩
 
 /-- THE CHAIN FOR ANY LAYER RUN WITH THE RUN CONTRACT (in the top: `lInAt i` for an input record `i` of the layer
-    instance with `top_layer_runOK_of`), against any dedicated configuration. -/
+    instance with `top_layer_runOK_of`), against any dedicated configuration, with the idle command sequences
+    compared only up to the target completions (`LCmdPre x1 (lInAt i) (d1 + 1) (d2 + 1)`). -/
 theorem top_layer_chain_of (i : LIn dom) (F : BitVec 8 → BitVec 16 → List (BitVec 8 × Bool) → List (BitVec 8))
     (hok2 : LRunOK (lInAt i) F) :
     ∀ (x1 : Nat → LInV) (SE SG SK SN : Svc dom), SE.OK → SG.OK → SK.OK → SN.OK →
       SvcOrdered SE → SvcOrdered SG → SvcOrdered SK → SvcOrdered SN → LDedWired x1 SE SG SK SN →
       SE.F = F → SG.F = F → SK.F = F → SN.F = F →
-      (∀ T1 T2, lcmds x1 T1 <+: lcmds (lInAt i) T2 ∨ lcmds (lInAt i) T2 <+: lcmds x1 T1) →
-      ∀ d1 d2, lDn (x1 d1) = true → lDn (lInAt i d2) = true → lnd x1 d1 = lnd (lInAt i) d2 →
+      ∀ d1 d2, LCmdPre x1 (lInAt i) (d1 + 1) (d2 + 1) →
+      lDn (x1 d1) = true → lDn (lInAt i d2) = true → lnd x1 d1 = lnd (lInAt i) d2 →
       LKAgree x1 (lInAt i) d1 d2 →
         LSim (R x1 (d1 + 1)) (lState i (d2 + 1)) ∧ tagOf (x1 d1) = tagOf (lInAt i d2) ∧
         lobs x1 (d1 + 1) = lobs (lInAt i) (d2 + 1) ∧ lncap x1 (d1 + 1) = lncap (lInAt i) (d2 + 1) := by
-  intro x1 SE SG SK SN hE hG hK hN oE oG oK oN hW fE fG fK fN hext d1 d2 hd1 hd2 hn hka
+  intro x1 SE SG SK SN hE hG hK hN oE oG oK oN hW fE fG fK fN d1 d2 hext hd1 hd2 hn hka
   have hok1 : LRunOK x1 F := fE ▸ l_ded_runOK x1 SE SG SK SN hE hG hK hN oE oG oK oN hW (fG.trans fE.symm)
     (fK.trans fE.symm) (fN.trans fE.symm)
-  obtain ⟨h1, -, h2, h3, h4⟩ := l_chain x1 (lInAt i) F hok1 hok2 hext d1 d2 hd1 hd2 hn hka
+  obtain ⟨h1, -, h2, h3, h4⟩ :=
+    l_chain_loc x1 (lInAt i) F hok1 hok2 (d1 + 1) (d2 + 1) hext d1 d2 (by omega) (by omega) hd1 hd2 hn hka
   have hRl : R (lInAt i) (d2 + 1) = lState i (d2 + 1) := l_R i (d2 + 1)
   rw [hRl] at h1
   exact ⟨h1, h2, h3, h4⟩

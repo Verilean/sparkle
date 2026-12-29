@@ -17,8 +17,10 @@
   * `sign_back`, `kv_inv`, `kv_hist`, `top_cap_key` ((d), top side): every capture belongs to the sign started by the
     last `cmdSignOk` at `s0` before it, and reads the kept word of keygen's state at `d`, the cycle at which the top
     saw the LAST keygen `done` before `s0` (`TopKey`); keygen gets no command from `d` to the read.
-  * `top_lkagree`: `LKAgree x1 (lInAt (lI0 x)) D1 D2` from a hypothesis on the OTHER run only (its paired captures
-    return the kept word of the top's key `kWord (kState (kI0 x) d)`).
+  * `top_lkagree`: `LKAgree x1 (lInAt (lI0 x)) D1 D2` from a hypothesis on the OTHER run only (`OtherKeys`: its
+    paired captures return the kept word of the top's key `kWord (kState (kI0 x) d)`).
+  * `top_layer_chain_seq`, `top_layer_result_seq`: `top_layer_chain_of` / `top_layer_result_of` for the top's layer
+    with `LKAgree` discharged by `top_lkagree`; left: `OtherKeys` and the command prefix up to the completion.
   NOT PROVED HERE: anything about the other (dedicated) configuration's captures; that corresponding keygen
   completions are paired with corresponding signs on the two sides (15.11).
 -/
@@ -576,6 +578,66 @@ theorem top_lkagree (x : TIn dom) (hq : ∀ t, kReq (R (kInAt (kI0 x)) t) = fals
   obtain ⟨s0, d, hk, hw, -⟩ := top_cap_key x hq t2 c2
   rw [hw, H t1 t2 s0 d h1 h2 c1 c2 hn ha hk]
 
+/-- `top_lkagree`'s hypothesis on the other run `x1` up to `D1` / `D2`: every capture of `x1` paired with a capture of
+    the top (same rank, same address) returns the kept word of the top's key for it. -/
+def OtherKeys (x : TIn dom) (x1 : Nat → LInV) (D1 D2 : Nat) : Prop :=
+  ∀ t1 t2 s0 d, t1 < D1 → t2 < D2 →
+    Sparkle.IP.PQC.Proof.LayerKRead.lCap (Sparkle.IP.PQC.Proof.LayerChain.R x1 t1) = true →
+    Sparkle.IP.PQC.Proof.LayerKRead.lCap (lState (lI0 x) t2) = true →
+    Sparkle.IP.PQC.Proof.LayerChain.lncap x1 t1 = Sparkle.IP.PQC.Proof.LayerChain.lncap (lInAt (lI0 x)) t2 →
+    Sparkle.IP.PQC.Proof.LayerChain.lKAddr (Sparkle.IP.PQC.Proof.LayerChain.R x1 t1) =
+      Sparkle.IP.PQC.Proof.LayerChain.lKAddr (lState (lI0 x) t2) →
+    TopKey x t2 s0 d →
+    (x1 t1).kRdData = kWord (kState (kI0 x) d) (Sparkle.IP.PQC.Proof.LayerChain.lKAddr (lState (lI0 x) t2))
+
+open Sparkle.IP.PQC.Proof.LayerChain Sparkle.IP.PQC.Proof.LayerSim Sparkle.IP.PQC.Proof.TopLayerChain
+  Sparkle.IP.PQC.Proof.ClientContract Sparkle.IP.PQC.Proof.SpArbiter in
+/-- THE TOP'S HT LAYER vs A DEDICATED CONFIGURATION with the top's keygen reads DISCHARGED: `top_layer_chain_of` for
+    the layer instance's explicit input record `lI0 x`, where `LKAgree` is derived (`top_lkagree`) and only
+    `OtherKeys` (about the dedicated run) and the command prefix up to the completions (`LCmdPre`) remain. -/
+theorem top_layer_chain_seq (x : TIn dom) (busy : Nat → Bool)
+    (F : BitVec 8 → BitVec 16 → List (BitVec 8 × Bool) → List (BitVec 8))
+    (hS : (tArb (tInt x) busy F).S.OK) (hO : SvcOrdered (tArb (tInt x) busy F).S) :
+    ∀ (x1 : Nat → LInV) (SE SG SK SN : Svc dom), SE.OK → SG.OK → SK.OK → SN.OK →
+      SvcOrdered SE → SvcOrdered SG → SvcOrdered SK → SvcOrdered SN → LDedWired x1 SE SG SK SN →
+      SE.F = F → SG.F = F → SK.F = F → SN.F = F →
+      ∀ d1 d2, LCmdPre x1 (lInAt (lI0 x)) (d1 + 1) (d2 + 1) →
+      lDn (x1 d1) = true → lDn (lInAt (lI0 x) d2) = true → lnd x1 d1 = lnd (lInAt (lI0 x)) d2 →
+      OtherKeys x x1 d1 d2 →
+        LSim (R x1 (d1 + 1)) (lState (lI0 x) (d2 + 1)) ∧ tagOf (x1 d1) = tagOf (lInAt (lI0 x) d2) ∧
+        lobs x1 (d1 + 1) = lobs (lInAt (lI0 x)) (d2 + 1) ∧ lncap x1 (d1 + 1) = lncap (lInAt (lI0 x)) (d2 + 1) := by
+  obtain ⟨-, hlay, -, h3, h4, h5, h6⟩ := seq_units x
+  have hok2 := top_layer_runOK_of x busy F hS hO (lI0 x) hlay h3 h4 h5 h6
+  have hq := top_kq x busy F hS hO
+  intro x1 SE SG SK SN hE hG hK hN oE oG oK oN hW fE fG fK fN d1 d2 hext hd1 hd2 hn hok
+  exact top_layer_chain_of (lI0 x) F hok2 x1 SE SG SK SN hE hG hK hN oE oG oK oN hW fE fG fK fN d1 d2 hext hd1 hd2
+    hn (top_lkagree x hq x1 d1 d2 hok)
+
+open Sparkle.IP.PQC.Proof.LayerChain Sparkle.IP.PQC.Proof.LayerSim Sparkle.IP.PQC.Proof.TopLayerChain
+  Sparkle.IP.PQC.Proof.LayerResult Sparkle.IP.PQC.Proof.ClientContract Sparkle.IP.PQC.Proof.SpArbiter in
+/-- THE TOP'S HT LAYER RESULT vs A DEDICATED CONFIGURATION with the top's keygen reads discharged (as
+    `top_layer_chain_seq`, for `top_layer_result_of`). -/
+theorem top_layer_result_seq (x : TIn dom) (busy : Nat → Bool)
+    (F : BitVec 8 → BitVec 16 → List (BitVec 8 × Bool) → List (BitVec 8))
+    (hS : (tArb (tInt x) busy F).S.OK) (hO : SvcOrdered (tArb (tInt x) busy F).S) :
+    ∀ (x1 : Nat → LInV) (SE SG SK SN : Svc dom), SE.OK → SG.OK → SK.OK → SN.OK →
+      SvcOrdered SE → SvcOrdered SG → SvcOrdered SK → SvcOrdered SN → LDedWired x1 SE SG SK SN →
+      SE.F = F → SG.F = F → SK.F = F → SN.F = F →
+      ∀ d1 d2 e1, LCmdPre x1 (lInAt (lI0 x)) (d1 + 1) (d2 + 1) →
+      lDn (x1 d1) = true → lDn (lInAt (lI0 x) d2) = true → lnd x1 d1 = lnd (lInAt (lI0 x)) d2 →
+      d1 < e1 → lr_stR (R x1 e1) = 0#5 → (∀ u, d1 < u → u < e1 → lr_stR (R x1 u) ≠ 0#5) →
+      (∀ u, d1 < u → u < e1 → lDn (x1 u) = false) → OtherKeys x x1 e1 (d2 + (e1 - d1)) →
+        d1 + 1 < e1 ∧ LSim (R x1 e1) (lState (lI0 x) (d2 + (e1 - d1))) ∧
+        lOutR (R x1 e1) = lOutR (lState (lI0 x) (d2 + (e1 - d1))) ∧
+        lr_stR (lState (lI0 x) (d2 + (e1 - d1))) = 0#5 ∧
+        (∀ u, d2 < u → u < d2 + (e1 - d1) → lr_stR (lState (lI0 x) u) ≠ 0#5 ∧ lDn (lInAt (lI0 x) u) = false) := by
+  obtain ⟨-, hlay, -, h3, h4, h5, h6⟩ := seq_units x
+  have hok2 := top_layer_runOK_of x busy F hS hO (lI0 x) hlay h3 h4 h5 h6
+  have hq := top_kq x busy F hS hO
+  intro x1 SE SG SK SN hE hG hK hN oE oG oK oN hW fE fG fK fN d1 d2 e1 hext hd1 hd2 hn hde hidle hfirst hlast hok
+  exact top_layer_result_of (lI0 x) F hok2 x1 SE SG SK SN hE hG hK hN oE oG oK oN hW fE fG fK fN d1 d2 e1 hext hd1
+    hd2 hn hde hidle hfirst hlast (top_lkagree x hq x1 e1 (d2 + (e1 - d1)) hok)
+
 end
 
 end T
@@ -623,3 +685,5 @@ end Sparkle.IP.PQC.Proof.TopSeqInv
 #print axioms Sparkle.IP.PQC.Proof.TopSeqInv.keptRdAt_nrm
 #print axioms Sparkle.IP.PQC.Proof.TopSeqInv.top_cap_key
 #print axioms Sparkle.IP.PQC.Proof.TopSeqInv.top_lkagree
+#print axioms Sparkle.IP.PQC.Proof.TopSeqInv.top_layer_chain_seq
+#print axioms Sparkle.IP.PQC.Proof.TopSeqInv.top_layer_result_seq

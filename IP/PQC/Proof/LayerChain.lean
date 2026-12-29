@@ -945,19 +945,23 @@ theorem lcmd_parts (s : LSt) (y : LInV) (hi : ll_isIDLE s = true) (h : lIsCmd s 
   simp only [lIsCmd, lxn, hi, Bool.true_and, Bool.or_eq_false_iff] at h
   exact ⟨h.1.1, h.1.2, h.2⟩
 
+/-- The idle-command sequences of the two runs are prefix-compatible UP TO the bounds `B1` / `B2` (only the commands
+    presented before them are compared). -/
+def LCmdPre (x1 x2 : Nat → LInV) (B1 B2 : Nat) : Prop :=
+  ∀ T1 T2, T1 ≤ B1 → T2 ≤ B2 → lcmds x1 T1 <+: lcmds x2 T2 ∨ lcmds x2 T2 <+: lcmds x1 T1
+
 set_option maxHeartbeats 8000000 in
 /-- ONE MORE COMPLETION: from related boundaries up to the next completion (on any port) of each run. -/
 theorem lnext (x1 x2 : Nat → LInV) (F : BitVec 8 → BitVec 16 → List (BitVec 8 × Bool) → List (BitVec 8))
-    (ok1 : LRunOK x1 F) (ok2 : LRunOK x2 F)
-    (hext : ∀ T1 T2, lcmds x1 T1 <+: lcmds x2 T2 ∨ lcmds x2 T2 <+: lcmds x1 T1) :
-    ∀ m t1 t2 d1 d2, (d1 - t1) + (d2 - t2) = m → LRel x1 x2 t1 t2 → t1 ≤ d1 → t2 ≤ d2 →
+    (ok1 : LRunOK x1 F) (ok2 : LRunOK x2 F) (B1 B2 : Nat) (hext : LCmdPre x1 x2 B1 B2) :
+    ∀ m t1 t2 d1 d2, d1 < B1 → d2 < B2 → (d1 - t1) + (d2 - t2) = m → LRel x1 x2 t1 t2 → t1 ≤ d1 → t2 ≤ d2 →
       lDn (x1 d1) = true → (∀ u, t1 ≤ u → u < d1 → lDn (x1 u) = false) →
       lDn (x2 d2) = true → (∀ u, t2 ≤ u → u < d2 → lDn (x2 u) = false) → LKAgree x1 x2 d1 d2 →
       LRel x1 x2 (d1 + 1) (d2 + 1) := by
   intro m
   induction m using Nat.strongRecOn with
   | _ m ih =>
-  intro t1 t2 d1 d2 hm hR h1 h2 hd1 hf1 hd2 hf2 hk
+  intro t1 t2 d1 d2 hB1 hB2 hm hR h1 h2 hd1 hf1 hd2 hf2 hk
   have hI1 := run_inv x1 F ok1 t1
   have hI2 := run_inv x2 F ok2 t2
   have hn1 := hR.nreq
@@ -1027,11 +1031,11 @@ theorem lnext (x1 x2 : Nat → LInV) (F : BitVec 8 → BitVec 16 → List (BitVe
           have e2 : lcmds x2 (t2 + 1) = lcmds x2 t2 ++ [lxn (R x2 t2) (x2 t2)] := by
             unfold lcmds; rw [acc_step]; simp only [c2, ite_true]
           have e0 : lcmds x1 t1 = lcmds x2 t2 := congrArg LObs.cm hR.obs
-          have := hext (t1 + 1) (t2 + 1)
+          have := hext (t1 + 1) (t2 + 1) (by omega) (by omega)
           rw [e1, e2, e0] at this
           exact prefix_last _ _ _ this
         obtain ⟨hS, hO, hC⟩ := lock hc
-        exact ih _ (by omega) (t1 + 1) (t2 + 1) d1 d2 rfl ⟨hS, nr1, hO, hC⟩ (by omega) (by omega) hd1
+        exact ih _ (by omega) (t1 + 1) (t2 + 1) d1 d2 hB1 hB2 rfl ⟨hS, nr1, hO, hC⟩ (by omega) (by omega) hd1
           (fun u a b => hf1 u (by omega) b) hd2 (fun u a b => hf2 u (by omega) b) hk
       · have c2' : lIsCmd (R x2 t2) (x2 t2) = false := by simpa using c2
         obtain ⟨s2, l2', m2⟩ := lcmd_parts _ _ hi2 c2'
@@ -1039,7 +1043,7 @@ theorem lnext (x1 x2 : Nat → LInV) (F : BitVec 8 → BitVec 16 → List (BitVe
         have hR' : LRel x1 x2 t1 (t2 + 1) :=
           ⟨lsim_trans hR.sim (lsim_symm hold), hn1, hR.obs.trans (lobs_hold x2 t2 hI2.1 hn2 hq2 h0' c2').symm,
            by rw [lncap_succ x2 t2, lcap_idle _ h0', hR.cap]; rfl⟩
-        exact ih _ (by omega) t1 (t2 + 1) d1 d2 rfl hR' h1 (by omega) hd1 hf1 hd2
+        exact ih _ (by omega) t1 (t2 + 1) d1 d2 hB1 hB2 rfl hR' h1 (by omega) hd1 hf1 hd2
           (fun u a b => hf2 u (by omega) b) hk
     · have c1' : lIsCmd (R x1 t1) (x1 t1) = false := by simpa using c1
       obtain ⟨s1, l1', m1⟩ := lcmd_parts _ _ hi1 c1'
@@ -1047,10 +1051,10 @@ theorem lnext (x1 x2 : Nat → LInV) (F : BitVec 8 → BitVec 16 → List (BitVe
       have hR' : LRel x1 x2 (t1 + 1) t2 :=
         ⟨lsim_trans hold hR.sim, nr1, (lobs_hold x1 t1 hI1.1 hn1 hq1 h0 c1').trans hR.obs,
          by rw [lncap_succ x1 t1, lcap_idle _ h0, ← hR.cap]; rfl⟩
-      exact ih _ (by omega) (t1 + 1) t2 d1 d2 rfl hR' (by omega) h2 hd1
+      exact ih _ (by omega) (t1 + 1) t2 d1 d2 hB1 hB2 rfl hR' (by omega) h2 hd1
         (fun u a b => hf1 u (by omega) b) hd2 hf2 hk
   · obtain ⟨hS, hO, hC⟩ := lock (nid h0)
-    exact ih _ (by omega) (t1 + 1) (t2 + 1) d1 d2 rfl ⟨hS, nr1, hO, hC⟩ (by omega) (by omega) hd1
+    exact ih _ (by omega) (t1 + 1) (t2 + 1) d1 d2 hB1 hB2 rfl ⟨hS, nr1, hO, hC⟩ (by omega) (by omega) hd1
       (fun u a b => hf1 u (by omega) b) hd2 (fun u a b => hf2 u (by omega) b) hk
 
 /-- The number of completions (over the four ports) before cycle `T`. -/
@@ -1101,33 +1105,35 @@ theorem lnd_last (x : Nat → LInV) : ∀ d j, lnd x d = j + 1 →
     four ports) of each run, the two states are `LSim`, no port requests, the completion was on the SAME port
     (derived, not assumed), up to there the two runs made the same requests (`ds` / `len`) on every port, had the
     same pairs accepted and received the same bytes on every port, presented the same idle commands, and made the
-    same number of captures. -/
-theorem l_chain (x1 x2 : Nat → LInV) (F : BitVec 8 → BitVec 16 → List (BitVec 8 × Bool) → List (BitVec 8))
+    same number of captures. The idle command sequences need to be prefix-compatible only up to bounds `B1 > d1`,
+    `B2 > d2` (`LCmdPre`; `B = d + 1` suffices): no later command is compared, so commands that depend on this
+    result are not constrained. -/
+theorem l_chain_loc (x1 x2 : Nat → LInV) (F : BitVec 8 → BitVec 16 → List (BitVec 8 × Bool) → List (BitVec 8))
     (ok1 : LRunOK x1 F) (ok2 : LRunOK x2 F)
-    (hext : ∀ T1 T2, lcmds x1 T1 <+: lcmds x2 T2 ∨ lcmds x2 T2 <+: lcmds x1 T1) :
-    ∀ d1 d2, lDn (x1 d1) = true → lDn (x2 d2) = true → lnd x1 d1 = lnd x2 d2 → LKAgree x1 x2 d1 d2 →
+    (B1 B2 : Nat) (hext : LCmdPre x1 x2 B1 B2) :
+    ∀ d1 d2, d1 < B1 → d2 < B2 → lDn (x1 d1) = true → lDn (x2 d2) = true → lnd x1 d1 = lnd x2 d2 → LKAgree x1 x2 d1 d2 →
       LSim (R x1 (d1 + 1)) (R x2 (d2 + 1)) ∧ LNoReq (R x1 (d1 + 1)) ∧ tagOf (x1 d1) = tagOf (x2 d2) ∧
       lobs x1 (d1 + 1) = lobs x2 (d2 + 1) ∧ lncap x1 (d1 + 1) = lncap x2 (d2 + 1) := by
-  have key : ∀ d1 d2, lDn (x1 d1) = true → lDn (x2 d2) = true → lnd x1 d1 = lnd x2 d2 → LKAgree x1 x2 d1 d2 →
+  have key : ∀ d1 d2, d1 < B1 → d2 < B2 → lDn (x1 d1) = true → lDn (x2 d2) = true → lnd x1 d1 = lnd x2 d2 → LKAgree x1 x2 d1 d2 →
       LRel x1 x2 (d1 + 1) (d2 + 1) := by
     intro d1
     induction d1 using Nat.strongRecOn with
     | _ d1 ih =>
-    intro d2 hd1 hd2 hn hka
+    intro d2 hb1 hb2 hd1 hd2 hn hka
     cases hk : lnd x1 d1 with
     | zero =>
       have z1 := lnd_zero x1 d1 hk
       have z2 := lnd_zero x2 d2 (hn ▸ hk)
-      exact lnext x1 x2 F ok1 ok2 hext _ 0 0 d1 d2 rfl (lrel_init x1 x2) (Nat.zero_le _)
+      exact lnext x1 x2 F ok1 ok2 B1 B2 hext _ 0 0 d1 d2 hb1 hb2 rfl (lrel_init x1 x2) (Nat.zero_le _)
         (Nat.zero_le _) hd1 (fun u _ b => z1 u b) hd2 (fun u _ b => z2 u b) hka
     | succ j =>
       obtain ⟨p1, hp1, hpd1, hpn1, hpf1⟩ := lnd_last x1 d1 j hk
       obtain ⟨p2, hp2, hpd2, hpn2, hpf2⟩ := lnd_last x2 d2 j (hn ▸ hk)
-      have hR := ih p1 hp1 p2 hpd1 hpd2 (by rw [hpn1, hpn2]) (lkagree_mono hka (by omega) (by omega))
-      exact lnext x1 x2 F ok1 ok2 hext _ (p1 + 1) (p2 + 1) d1 d2 rfl hR (by omega) (by omega)
+      have hR := ih p1 hp1 p2 (by omega) (by omega) hpd1 hpd2 (by rw [hpn1, hpn2]) (lkagree_mono hka (by omega) (by omega))
+      exact lnext x1 x2 F ok1 ok2 B1 B2 hext _ (p1 + 1) (p2 + 1) d1 d2 hb1 hb2 rfl hR (by omega) (by omega)
         hd1 (fun u a b => hpf1 u (by omega) b) hd2 (fun u a b => hpf2 u (by omega) b) hka
-  intro d1 d2 hd1 hd2 hn hka
-  have hR := key d1 d2 hd1 hd2 hn hka
+  intro d1 d2 hb1 hb2 hd1 hd2 hn hka
+  have hR := key d1 d2 hb1 hb2 hd1 hd2 hn hka
   refine ⟨hR.sim, hR.nreq, ?_, hR.obs, hR.cap⟩
   have ht := congrArg LObs.tg hR.obs
   simp only [lobs] at ht
@@ -1138,6 +1144,15 @@ theorem l_chain (x1 x2 : Nat → LInV) (F : BitVec 8 → BitVec 16 → List (Bit
   unfold ltags at hlen
   obtain ⟨-, hb⟩ := List.append_inj ht hlen
   simpa using hb
+
+/-- `l_chain_loc` with the command sequences compared at every length (round 3 / 4 form). -/
+theorem l_chain (x1 x2 : Nat → LInV) (F : BitVec 8 → BitVec 16 → List (BitVec 8 × Bool) → List (BitVec 8))
+    (ok1 : LRunOK x1 F) (ok2 : LRunOK x2 F)
+    (hext : ∀ T1 T2, lcmds x1 T1 <+: lcmds x2 T2 ∨ lcmds x2 T2 <+: lcmds x1 T1) :
+    ∀ d1 d2, lDn (x1 d1) = true → lDn (x2 d2) = true → lnd x1 d1 = lnd x2 d2 → LKAgree x1 x2 d1 d2 →
+      LSim (R x1 (d1 + 1)) (R x2 (d2 + 1)) ∧ LNoReq (R x1 (d1 + 1)) ∧ tagOf (x1 d1) = tagOf (x2 d2) ∧
+      lobs x1 (d1 + 1) = lobs x2 (d2 + 1) ∧ lncap x1 (d1 + 1) = lncap x2 (d2 + 1) :=
+  fun d1 d2 => l_chain_loc x1 x2 F ok1 ok2 (d1 + 1) (d2 + 1) (fun T1 T2 _ _ => hext T1 T2) d1 d2 (by omega) (by omega)
 
 end Sparkle.IP.PQC.Proof.LayerChain
 
@@ -1154,4 +1169,5 @@ end Sparkle.IP.PQC.Proof.LayerChain
 #print axioms Sparkle.IP.PQC.Proof.LayerChain.caseK
 #print axioms Sparkle.IP.PQC.Proof.LayerChain.caseN
 #print axioms Sparkle.IP.PQC.Proof.LayerChain.lnext
+#print axioms Sparkle.IP.PQC.Proof.LayerChain.l_chain_loc
 #print axioms Sparkle.IP.PQC.Proof.LayerChain.l_chain
