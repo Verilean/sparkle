@@ -4063,6 +4063,65 @@ STILL OPEN (precisely):
 - A concrete layer request; liveness (in particular output completion needs `outReady`); `F`.
 - `EPre` itself is the comparison hypothesis (scope: 15.25 item 8).
 
+### 15.37 Round 31: the accepted bytes of a successful signature after any same-rank `F_W` exit (final-shaped corollary)
+
+Files (no Mathlib, no `sorry`, no new axiom, no `debug.skipKernelTC`, no `native_decide`; circuits, generators and
+Verilog unchanged; no existing Lean file or statement changed), new, in `IP/PQC/Proof/`: `SigOutAll.lean`. CI: the
+step "Build PQC shared-sponge arbiter proofs ..." builds it; its theorem prints its axioms. Build cost (measured, in
+the CI step's `lake build`, dependencies built): SigOutAll about 2.5 s (it imports LayInd and OutDone and
+re-elaborates no heavy term).
+
+Task (coordinator; reviewer's informal check of 15.36 accepted, keeping apart the CONDITIONAL agreement of a successful
+signature after any same-rank `F_W` exit from the REACHABILITY of the current run): pass `sig_out_agree_cl3`'s `RunH`
+and timing equation into `sig_out_done` and `profile_len`, and state one corollary for any sign. Done.
+
+1. PROOF (SigOutAll `sig_out_done_cl3`). LayInd's `sig_out_agree_cl3` gives `D1` / `D2` with `RunH` for the three
+   runs and `D2 j + (E1 j - D1 j) = E2 j`; hence `tL x (D1 j) (D2 j) (E1 j) = tLe x (E2 j)`. OutAgree's
+   `profile_len` (with `hIn = 5`) gives 904 / 904 / 1204, so the top's `OUT` entry is `E2 2 + 4 * 1204 + 1`.
+   OutDone's `sig_out_done` (on `extL`, `dE_extL` for `EPre`) gives the accepted list, its length, the buffer, the
+   write list, the closed buffer and `SWP`; OutAgree's `pre_facts` (`CP_F` length 3740), `run_facts` (`CP_L` length
+   `tL`) and the `CP_R` bytes of `SigOutC` (`rBytes`, 20 bytes) give the pieces' lengths. Everything is restated in
+   the top's own cycles (`d2`, `E2`); `D1` / `D2` do not appear in the statement.
+2. FORMAL REVIEW SCOPE: the exact statement of `sig_out_done_cl3`.
+   Fixed objects: the generated signer top `x : TIn dom` (`topW x`, `topE x`, `tOv x`, `oAcc x` / `oDat x` = its
+   `outAcc` / `outData`, `oBuf x` its signature buffer), the closed model `WL (liveSponge F) ext g r` with buffer
+   `coR (liveSponge F) (extL (liveSponge F) ext g r) g r`, any permutation-level function `F`, any arbiter `busy`,
+   any closed inputs `ext` / `g` / `r`.
+   Hypotheses (all of them):
+   - `hS : (tArb (tInt x) busy F).S.OK`, `hO : SvcOrdered (tArb (tInt x) busy F).S` (sponge contracts);
+   - `hn17 : ∀ t, x.nTIn.val t = 17#5`, `hh5 : ∀ t, x.hIn.val t = 5#5` (the official profile);
+   - `hep : EPre (WL ..) (dE ext g) (topW x) (topE x) d1 d2` (equal external offers up to the exits; the comparison
+     hypothesis, 15.25 item 8);
+   - `hx1`, `hx2`: `d1` / `d2` are `F_W` exits; `hn`: of the same rank (`nexit` equal; ANY rank `k`);
+   - `hdn`, `hord0`, `hnext`: the closed model's three `L_W` exits `E1 0 < E1 1 < E1 2` of the CURRENT sign (waiting in
+     `L_W` from just after each `L_S` up to `E1 j`, the layer's `done` at `E1 j`);
+   - `ht`: the top's three `L_W` exits `E2 j` of the current sign (waiting in `L_W` from just after its `L_S` cycle
+     `sXt x d2 E2 j` up to `E2 j`, not in `L_W` at `E2 j + 1`);
+   - `hr`: `r` = the top's `outReady` from the `OUT` entries on (closed `E1 2 + 4 * tLe x (E2 2) + 1 + m`, top
+     `E2 2 + 4 * tLe x (E2 2) + 1 + m`, for all `m`);
+   - `m`, `hf`, `hd`: the top's FIRST `doneLast` after its `OUT` entry is at `E2 2 + 4 * 1204 + 1 + m`.
+   Conclusion: `tLe x (E2 0) = 904`, `tLe x (E2 1) = 904`, `tLe x (E2 2) = 1204`; with
+   `A = E2 2 + 4 * 1204 + 1` and `acc (oAcc x) (oDat x) A (m + 1)` the accepted byte list: its length is 6772; it is
+   `(List.range 6772).map (oBuf x A ∘ BitVec.ofNat 13)`; it is `CP_R ++ CP_F ++ CP_L0 ++ CP_L1 ++ CP_L2`, the top's
+   buffer writes over `(d2 + 1, 20)`, `(d2 + 21, 4 * 3740)`, `(E2 j + 1, 4 * 904 / 904 / 1204)`, of lengths 20, 3740,
+   904, 904, 1204; `CP_R = rBytes (dRS (DR (inAt (iD x)) c))` for a digest found exit `c < d2` (`st 8 -> 9`); it
+   equals the closed model's buffer at its `OUT` entry `E1 2 + 4 * 1204 + 1` at addresses `0 .. 6771`; the top's
+   sequencer is in `SWP` (0) at `A + m + 1`, the closed model's at `E1 2 + 4 * 1204 + 1 + m + 1`.
+   NOT claimed: the existence of the current sign's `L_W` exits (layer run liveness), the first `doneLast` (`outReady`
+   may stay low forever), the reachability of the current run, `F` (Keccak), the Verilog.
+
+Main theorem (one line): `sig_out_done_cl3`: at any sign, IF the current layer runs exit and the first `doneLast`
+comes, the top accepted exactly the 6772-byte buffer `CP_R ++ CP_F ++ CP_L0 ++ CP_L1 ++ CP_L2` (20 + 3740 + 904 + 904 +
+1204), equal to the closed model's, and both go to `SWP`.
+
+Axioms (`#print axioms`, recorded by the build): `sig_out_done_cl3`: `[propext, Classical.choice, Quot.sound]`. No
+`sorryAx`, no `Lean.ofReduceBool`, no new axiom.
+
+REMAINING HYPOTHESES: as `sig_out_agree_cl3` plus `hh5` and the first `doneLast` (`m`, `hf`, `hd`).
+
+STILL OPEN (precisely): unchanged from 15.36 (the current sign's `L_W` exits and `done` there; a concrete layer
+request; liveness, in particular output completion under `outReady`; `F`; `EPre` is the comparison hypothesis).
+
 ### 15.4 Not done
 
 - B (the stutter variant) for keygen, FORS and the layer's four ports (for keygen and FORS superseded by the
@@ -4186,6 +4245,10 @@ STILL OPEN (precisely):
   `F_W` exit, so their `L_W` exits exist by `first_exit`; lists and `lnd` kept after a failure / `OUT`), `hbase` /
   `hlnd` at the `k`-th exits for every `k` as one statement, and `sig_out_agree` for the closed model at any sign
   without `hbase` / `hlnd` are done (15.36);
+  the accepted bytes of a successful signature after any same-rank `F_W` exit (`sig_out_agree_cl3`'s `RunH` and
+  timing equation passed into `sig_out_done` and `profile_len`: the 6772-byte buffer `CP_R ++ CP_F ++ CP_L0 ++ CP_L1 ++
+  CP_L2`, 20 + 3740 + 904 + 904 + 1204, equal to the closed model's, `SWP` after; conditional on the current sign's
+  `L_W` exits and the first `doneLast`, no liveness) are done (15.37);
   `LyOK` / `DigOK` for a dedicated sequencer other than `extC` / `extD` / `extF`, the existence of the `L_W`
   exits of the CURRENT sign's layer runs (closed run order and the top's exits; liveness) and a concrete layer
   request are not.
