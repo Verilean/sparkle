@@ -4090,8 +4090,9 @@ and timing equation into `sig_out_done` and `profile_len`, and state one corolla
    Hypotheses (all of them):
    - `hS : (tArb (tInt x) busy F).S.OK`, `hO : SvcOrdered (tArb (tInt x) busy F).S` (sponge contracts);
    - `hn17 : ∀ t, x.nTIn.val t = 17#5`, `hh5 : ∀ t, x.hIn.val t = 5#5` (the official profile);
-   - `hep : EPre (WL ..) (dE ext g) (topW x) (topE x) d1 d2` (equal external offers up to the exits; the comparison
-     hypothesis, 15.25 item 8);
+   - `hep : EPre (WL ..) (dE ext g) (topW x) (topE x) d1 d2` (by definition: the lists of masked offers presented at
+     each configuration's own `IDLE` cycles up to `d1` / `d2` are prefix-compatible; the comparison hypothesis,
+     15.25 item 8);
    - `hx1`, `hx2`: `d1` / `d2` are `F_W` exits; `hn`: of the same rank (`nexit` equal; ANY rank `k`);
    - `hdn`, `hord0`, `hnext`: the closed model's three `L_W` exits `E1 0 < E1 1 < E1 2` of the CURRENT sign (waiting in
      `L_W` from just after each `L_S` up to `E1 j`, the layer's `done` at `E1 j`);
@@ -4108,7 +4109,10 @@ and timing equation into `sig_out_done` and `profile_len`, and state one corolla
    equals the closed model's buffer at its `OUT` entry `E1 2 + 4 * 1204 + 1` at addresses `0 .. 6771`; the top's
    sequencer is in `SWP` (0) at `A + m + 1`, the closed model's at `E1 2 + 4 * 1204 + 1 + m + 1`.
    NOT claimed: the existence of the current sign's `L_W` exits (layer run liveness), the first `doneLast` (`outReady`
-   may stay low forever), the reachability of the current run, `F` (Keccak), the Verilog.
+   may stay low forever), the reachability of the current run, `F` (Keccak), the Verilog. The only fixed inputs are
+   `nTIn = 17` and `hIn = 5`; `b`, `bDig` and the other settings are not fixed by the theorem, and no equivalence with
+   the official reference signature is claimed (the reference match is the separate RTL simulation, Issue
+   sparkle-pqc-fit-full).
 
 Main theorem (one line): `sig_out_done_cl3`: at any sign, IF the current layer runs exit and the first `doneLast`
 comes, the top accepted exactly the 6772-byte buffer `CP_R ++ CP_F ++ CP_L0 ++ CP_L1 ++ CP_L2` (20 + 3740 + 904 + 904 +
