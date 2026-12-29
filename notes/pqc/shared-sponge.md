@@ -2017,6 +2017,86 @@ ASSUMED, at unit level (precisely):
 Still open: `FCmdPre`, `DCmdPre`; the dedicated copy phase (`CopySeq`) and `RD` read (the model leaves them free); a
 layer request in a concrete run; liveness; Keccak/SHAKE (`F`).
 
+### 15.16 Round 10: the run index of a capture aligned, `RunPair` discharged
+
+Files (no Mathlib, no `sorry`, no new axiom, no `debug.skipKernelTC`, no `native_decide`; circuits, generators and
+Verilog unchanged; `KeygenResult.lean`, `ForsResult.lean`, 15.8 / 15.9 not changed; no existing statement changed), new:
+`IP/PQC/Proof/RunAlign.lean`; doc comments only (no statement) in `ExtChain.lean` (`dE`) and `ExtHist.lean` (`EPre`).
+CI: the step "Build PQC shared-sponge arbiter proofs ..." builds it; every main theorem prints its axioms. Build cost
+(measured, `MEM=24G memlimit lake env lean`, dependencies built): RunAlign about 4 s.
+
+Reviewer's point (round 9): `shist_pre` gives only prefix compatibility, `stage_append` needs equality; an induction
+over the layer runs is needed which carries, at the run boundaries, the equality of the sequencer histories, the run
+count `nrun`, the cumulative capture count and the port completion count `lnd`, so that `RunPair` (paired captures lie
+in layer runs with the same index) can be derived run by run. This round derives `RunPair`; the induction is over the
+CAPTURES (over cycles, not over runs), and the run index is read off the layer's own accepted command list.
+
+1. LOCKSTEP UP TO A CAPTURE (generic in two layer runs). `lnextC`: from related boundaries (`LRel`: `LSim`, no port
+   requesting, equal observations `lobs`, equal capture count) to captures `d1` / `d2` with the same capture count
+   (and `LKAgree` before them), the two runs are `LRel`-related AT the captures. Same case analysis as `lnext`, the
+   stopping point being a capture: a launch at the current cycle opens a window that, since the target is a capture
+   and not a wait state (`launch_nocap`: a launch with no later completion keeps the layer in that port's wait state),
+   ends with a completion BEFORE the capture on both sides; `lnext` is applied up to these first completions
+   (`first_true`) and the induction continues; launch-free steps outside `IDLE` are lockstep; at `IDLE` the commands
+   are matched through `LCmdPre` exactly as in `lnext`. Every situation between two captures is covered: runs with
+   zero captures, failed runs, completions without captures, idle phases with or without commands (the induction is
+   over cycles, not over runs). `lcap_rel`: from reset.
+2. THE RUN INDEX IS THE LAYER'S START COUNT. `nrun_lnst`: for a configuration with `SeqOK` (keygen quiet, layer
+   `LInv2`), `nrun W D E T` (the `L_S -> L_W` transitions before `T`) = `lnst lx T`, the number of `start` commands
+   among the layer's accepted idle commands before `T`: the layer's `start` input is `st == L_S` (`SeqOK.lst`), the
+   layer is idle in `L_S` (`g_inv`), and `L_S` always steps to `L_W` (`nx15`).
+3. THE INDUCTION. `capture_align`: for paired captures `t1 < D1` / `t2 < D2` (same rank `k`), by strong induction
+   on `k`: `RunPair` for the captures before them (smaller rank: induction hypothesis) gives `SignPair` up to
+   `t1` / `t2` (`signpair_of_ext`, with `SHistPre` from `EPre` + `BPre`), hence `KeyPair` (`keypair_of_hist`), hence
+   `OtherKeys` (`ded_otherkeys`), hence `LKAgree` up to `t1` / `t2` (`top_lkagree`); `lcap_rel` then gives `LRel` at
+   the pair. Carried / concluded at every pair: `LSim`, equal `lobs` (so equal completion tags, so equal union-of-4-ports
+   completion count `lnd`; equal accepted layer commands), equal capture count, and equal `nrun` (equal command
+   lists, so equal start counts, `nrun_lnst` on both sides). `runpair_ext`: `RunPair` from `LCmdPre` + `EPre` + `BPre`
+   up to the bounds.
+   What is used about the layer's commands: `LCmdPre` (prefix compatibility up to the bounds, a hypothesis as
+   before; the layer's command DATA is still open); the EQUALITY of the command lists at the paired captures, hence
+   of the start counts, is derived by the lockstep.
+4. THE CHAIN / RESULT / OUTCOME WITHOUT `RunPair`. `top_layer_chain_ra` (`top_layer_chain_ext` minus `RunPair`),
+   `top_layer_result_ra`, `layer_outcome_ra` (the same done / fail and the same transition out of `L_W`), and
+   `top_layer_chain_elive_ra` (the live model). For the result / outcome forms `LCmdPre` is required up to the result
+   cycles `e1` / `e2 = d2 + (e1 - d1)` instead of `d1 + 1` / `d2 + 1`: the captures in the stretch after the last
+   completion are aligned by the same lockstep, which compares the commands up to them. (The layer is busy over the
+   stretch, so no command is recorded there in either configuration, but the bound is taken as a hypothesis, not
+   derived.)
+5. EXPLICIT STATEMENTS (doc comments of `ExtChain.dE`, `ExtHist.EPre` and the RunAlign header). In `dE ext g` the
+   message load and the sign settings come from the SEPARATE argument `g : MIn`, and the model's layer inputs
+   `lxD sp ext` read ONLY `ext`: the model's layer commands are not connected to `g`, so the connection to a
+   dedicated message / digest data path is NOT done. `EPre` is the prefix compatibility of the lists of the offers
+   presented at each configuration's own `IDLE` cycles (not a cycle-by-cycle equality of the inputs).
+
+Main theorems (one line each):
+- `launch_nocap`: a launch without a later completion leaves no capture (wait state).
+- `lnextC`, `lcap_rel`: two layer runs are `LRel`-related at paired captures (lockstep up to a capture).
+- `nrun_lnst`: the sequencer's layer-run count = the layer's accepted `start` count.
+- `capture_align`: at paired captures: `LRel`, equal `lnd`, equal `nrun` (induction over the captures).
+- `runpair_ext`: `RunPair` from `LCmdPre` + `EPre` + `BPre`.
+- `top_layer_chain_ra`, `top_layer_result_ra`, `layer_outcome_ra`, `top_layer_chain_elive_ra`: the 15.15 chain /
+  result / outcome / live-model theorems without `RunPair`.
+
+Axioms (`#print axioms`, recorded by the build): every theorem above: `[propext, Classical.choice, Quot.sound]`. No
+`sorryAx`, no `Lean.ofReduceBool`, no new axiom.
+
+DISCHARGED this round: `RunPair` (in the chain, result, outcome and live-model theorems).
+
+NOT DONE (still open, precisely):
+- The exact equality of the sequencer histories `shist` at every layer-run boundary (the reviewer's suggested
+  invariant): not needed for `RunPair` along this route and not proved; with it, the layer's done / fail part of
+  `BPre` (derived per run by `layer_outcome_ra`, but the run-by-run induction re-establishing equal histories after
+  each appended transition is not done).
+- `BPre` as a whole remains a hypothesis: the digest's found / fail at `D_W` (free in the model), the layer's done /
+  fail at `L_W`, the last-layer flag at `CP_L` (`lyR == 2` in the top, free `ly2` in the model).
+- `LCmdPre` (the layer's command data: loads, layer, tree, leaf, height, attempt cap).
+- `FCmdPre`, `DCmdPre` (FORS's / the digest's command agreement).
+- The dedicated copy phase (`CopySeq`) and the dedicated `RD` read.
+- The connection of the model's layer to a dedicated message / digest data path (`dE`'s `g` is separate; `lxD`
+  reads only `ext`).
+- A concrete layer request / `done` (needs a whole key generation first). Liveness; Keccak/SHAKE (`F`).
+
 ### 15.4 Not done
 
 - B (the stutter variant) for keygen, FORS and the layer's four ports (for keygen and FORS superseded by the
@@ -2054,8 +2134,13 @@ layer request in a concrete run; liveness; Keccak/SHAKE (`F`).
   FORS's `done`, layer length <= 1204 < 2048) are done (15.14); the sequencer's history (accepted commands,
   sign starts, phases, branches) derived from external inputs (`EPre`) and branch outcomes (`BPre`), `HistPre` and
   `SignPair` (with `RunPair`) from them, both configurations driven by their external inputs, and the per-run layer
-  outcome (result before transition) are done (15.15); `BPre` (digest outcome, last-layer flag; the induction over
-  all layer runs), `RunPair`, `LCmdPre` (the layer's command data), FORS's / digest's same idle commands, the
-  dedicated copy phase and the dedicated `RD` read are not.
+  outcome (result before transition) are done (15.15); `RunPair` (paired captures in layer runs with the same index)
+  is derived by an induction over the captures carrying `LRel` (`LSim`, equal observations, so equal `lnd` and
+  layer commands, equal capture count) and `nrun`, and the chain / result / outcome theorems hold without it
+  (15.16); `BPre` as a whole (digest found / fail, layer done / fail — derived per run only —, last-layer flag), the
+  exact equality of the sequencer histories at every layer-run boundary, `LCmdPre` (the layer's command data),
+  FORS's / digest's same idle commands (`FCmdPre` / `DCmdPre`), the dedicated copy phase (`CopySeq`), the dedicated
+  `RD` read, the connection of the model's layer to a dedicated message / digest data path (`dE`: `g` separate,
+  `lxD` reads only `ext`) and a concrete layer request are not.
 - Liveness; Keccak/SHAKE (`F`); the signature; the Verilog.
 
