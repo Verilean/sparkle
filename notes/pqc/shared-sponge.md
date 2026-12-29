@@ -3995,6 +3995,74 @@ STILL OPEN (precisely):
 - A concrete layer request; liveness (in particular output completion needs `outReady`); `F`.
 - `EPre` itself is the comparison hypothesis (scope: 15.25 item 8).
 
+### 15.36 Round 30: `hbase` and `hlnd` carried together from one `F_W` exit to the next, over all signs, and `sig_out_agree` at any sign
+
+Files (no Mathlib, no `sorry`, no new axiom, no `debug.skipKernelTC`, no `native_decide`; circuits, generators and
+Verilog unchanged; no existing Lean file or statement changed), new, in `IP/PQC/Proof/`: `LayInd.lean`. CI: the step
+"Build PQC shared-sponge arbiter proofs ..." builds it; every main theorem prints its axioms. Build cost (measured,
+`MEM=24G memlimit lake env lean`, dependencies built): LayInd about 7 s (it imports LaySig2 and re-elaborates no heavy
+term).
+
+Task (coordinator; reviewer's informal check of 15.35 accepted): an induction carrying `hbase` AND `hlnd` together
+between consecutive same-rank `F_W` exits, giving one statement over all signs: (1) the existence of the next `F_W`
+exit is the upper bound for the waits of the current sign's layer runs, so `first_exit` gives both sides' first `L_W`
+exits without a liveness assumption about past signs; (2) after a failure (19) and after `OUT` (18) up to the next
+`F_W` exit both histories (layer command list and `lnd`) are kept; (3) `hbase` / `hlnd` at the `k`-th exits for every
+`k`, and `sig_out_agree_cl2` restated for any sign with them discharged. Done: all three.
+
+1. THE STAGES OF ONE SIGN WITH `lnd` (LayInd `sign_cl3`). Induction over the stages as LayNextCl's `sign_cl`, the
+   invariant `SInv` (equal lists before the entries, `PEqC`, equal `mCur`, count `j`, only `CP_R` .. `CP_L` since the
+   first entries) PLUS equal `lnd` at the `LD_L` entries; `EPre` up to the next exits `E1` / `E2` (no exit in
+   `[u, E)`) gives `EPre` at every entry pair (monotone). At each stage: the `L_S` cycle `t + 1 + 72` is before `E`
+   (every state since the first entry is in 12 .. 17, `E` is `F_W` = 11), and at `E` the sequencer is not in `L_W`,
+   so LayRunPair's `first_exit` NAMES the first `L_W` exit `c` on each side; NO hypothesis on the runs (no `Hrun`, no
+   closed run order, no top exits) is used. LayRunM's `runm_cl` builds `RunM d1 d2 c1` with `d2 + (c1 - d1) = c2` and
+   equal `lnd` at `c1 + 1` / `c2 + 1`; LayNextCl's `stage_cl` gives the lists, the common step out of `L_W`, and on
+   success the copy and the next entries. `lnd` is carried over `CP_L` (state 17, the layer idle: `nodn_cl16` /
+   `nodn_top16`). On 19 (failure) and on 18 (`OUT`, count 2), `quiet_after` gives no state 12 .. 17 on `[a, E]`, so
+   the lists at `E + 1` equal those at `a` and, the layer being idle outside `L_W`, `lnd` at `E` equals `lnd` at `a`
+   (`lnd_quiet_cl` / `lnd_quiet_top`). Result: equal lists at `E1 + 1` / `E2 + 1` and equal `lnd` at `E1` / `E2`.
+2. ONE SIGN, EXIT TO EXIT (LayInd `next_exit_inv`): at the `k`-th exits `d1` / `d2` with `hbase` and `hlnd`, and the
+   next exits `E1` / `E2` (`d < E`, no exit in between, `EPre` up to `E1` / `E2`): the first entries
+   `u = d + 21 + 4 * 3740` are before `E` (`CP_R` / `CP_F` fill `(d, u)`, CopyLAgree's timing; this discharges
+   `hbase_next_cl2`'s `u <= E`), `lnd` is unchanged from `d` to `u` (no `L_W`), LayNextCl's `first_inv_cl` gives the
+   invariant at `u`, and `sign_cl3` gives `hbase` and `hlnd` at `E1` / `E2`.
+3. EVERY SIGN (LayInd `prev_true`, `hbase_all`): for every `k` and exits `d1` / `d2` with `nexit = k` on both sides
+   and `EPre` up to them: `lcmds` equal at `d + 1` (`hbase`) and `lnd` equal at `d` (`hlnd`). Induction over `k`:
+   base LayFirstE's `lcmds_first` and LaySig2's `lnd_first`; step: the previous exits `p1` / `p2` (the last exit
+   before `d`, rank `k`, no exit in between: `prev_true` on the count), the induction hypothesis at `p` (`EPre` up to
+   `p` from `EPre` up to `d`), `next_exit_inv` from `p` to `d`. The only hypotheses are `EPre` up to the exits, the
+   exit rank, `nTIn = 17` and the sponge contracts.
+4. `sig_out_agree` AT ANY SIGN (LayInd `sig_out_agree_cl3`): LaySig2's `sig_out_agree_cl2` (same conclusion: the
+   matched completions `D1` / `D2` with `RunH`, `D2 j + (E1 j - D1 j) = E2 j`, and `SigOutC`) without `hbase` /
+   `hlnd`, for the `k`-th exits for any `k` (supersedes `sig_out_agree_cl02`, which needs `nexit = 0`).
+
+Main theorems (one line each):
+- `prev_true`: a count `k + 1` at `d` has a last `true` before `d` with count `k` and none in between.
+- `lnd_quiet_cl`, `lnd_quiet_top`: no completion (equal `lnd`) over a stretch outside `CP_R` .. `CP_L`.
+- `sign_cl3`: the stages of a sign carry lists and `lnd` up to the next `F_W` exits, the `L_W` exits bounded by them.
+- `next_exit_inv`: `hbase` and `hlnd` from the `k`-th `F_W` exits to the next ones.
+- `hbase_all`: `hbase` and `hlnd` at the `k`-th `F_W` exits for every `k`, from `EPre` up to them and the rank.
+- `sig_out_agree_cl3`: `sig_out_agree_cl2` at any sign with `hbase` / `hlnd` discharged.
+
+Axioms (`#print axioms`, recorded by the build): every theorem above: `[propext, Classical.choice, Quot.sound]`. No
+`sorryAx`, no `Lean.ofReduceBool`, no new axiom.
+
+DISCHARGED this round: `hbase` and `hlnd` at every sign (one statement over all `k`); LayNextCl's `Hrun` for the
+signs BEFORE the current one (their layer runs' exits are forced by the next `F_W` exit, which exists because the
+current exits do); `hbase_next_cl2`'s `u <= E`.
+
+REMAINING HYPOTHESES: `hbase_all`: `EPre` up to the exits, the exit rank, `nTIn = 17`, the sponge contracts (`hS`,
+`hO`). `sig_out_agree_cl3`: `EPre` up to the exits, rank, `nTIn = 17`, the layer's `done` at the three closed result
+cycles (`hdn`), `hord0` / `hnext` (the existence of the closed model's `L_W` exits in the CURRENT sign), `ht` (the
+existence of the top's `L_W` exits in the current sign), `hr` (`outReady`), `hS`, `hO`.
+
+STILL OPEN (precisely):
+- The existence of the `L_W` exits of the CURRENT sign's layer runs (layer run liveness; for the current sign no later
+  `F_W` exit bounds them) and the layer's `done` there.
+- A concrete layer request; liveness (in particular output completion needs `outReady`); `F`.
+- `EPre` itself is the comparison hypothesis (scope: 15.25 item 8).
+
 ### 15.4 Not done
 
 - B (the stutter variant) for keygen, FORS and the layer's four ports (for keygen and FORS superseded by the
@@ -4114,8 +4182,12 @@ STILL OPEN (precisely):
   entries, equal `lnd` at the exits and the ranks of the last completions agree, `d2 + (e1 - d1) = e2`), the waiting
   part of `Hrun` restricted to the first `L_W` exit (whose existence is a separate hypothesis), and `sig_out_agree`
   for the closed model without `RunM` (for the first sign also without `hbase` / `hlnd`) are done (15.35);
+  `hbase` and `hlnd` carried together from one `F_W` exit to the next (the layer runs of a sign bounded by the next
+  `F_W` exit, so their `L_W` exits exist by `first_exit`; lists and `lnd` kept after a failure / `OUT`), `hbase` /
+  `hlnd` at the `k`-th exits for every `k` as one statement, and `sig_out_agree` for the closed model at any sign
+  without `hbase` / `hlnd` are done (15.36);
   `LyOK` / `DigOK` for a dedicated sequencer other than `extC` / `extD` / `extF`, the existence of the `L_W`
-  exits of the layer runs (closed run order and the top's exits; liveness), `hbase` / `hlnd` over all signs as one
-  statement and a concrete layer request are not.
+  exits of the CURRENT sign's layer runs (closed run order and the top's exits; liveness) and a concrete layer
+  request are not.
 - Liveness; Keccak/SHAKE (`F`); the signature; the Verilog.
 
