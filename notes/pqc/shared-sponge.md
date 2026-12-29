@@ -3045,6 +3045,126 @@ STILL ASSUMED / OPEN (precisely):
 - A concrete layer request; liveness; `F`.
 - `EPre` itself is the comparison hypothesis (scope: 15.25 item 8).
 
+### 15.27 Round 21: FORS's result at the `F_W` exits, and the closed model's FORS copy `CP_F` from its own copy address
+
+Files (no Mathlib, no `sorry`, no new axiom, no `debug.skipKernelTC`, no `native_decide`; circuits, generators and
+Verilog unchanged; no existing Lean file or statement changed), new, in `IP/PQC/Proof/`: `ForsEv.lean`, `ForsFin.lean`,
+`ForsExit.lean`, `CopyClosed.lean`, `CopyAgree.lean`. CI: the step "Build PQC shared-sponge arbiter proofs ..." builds
+them; every main theorem prints its axioms. Build cost (measured, `MEM=24G memlimit lake build`, dependencies built):
+ForsEv about 4 s, ForsFin about 2 s, ForsExit about 3 s, CopyClosed about 5 s, CopyAgree about 3 s. (A first version of
+ForsFin took 5.5 min in the kernel: comparing `fr_curR (nrm (R x (f + 1)))` with `fr_curR (R x (f + 1))` by
+definitional unfolding lets the kernel unfold the run at a successor index into FORS's whole step; `nrm_parts` states
+the projections for state variables, so the comparison never sees a run.)
+
+Task (reviewer, informal check of 15.26 accepted): (1) align FORS's result at the `F_W` exits, in order, from the history
+before each exit only (no later `LCmdPre`): both sides' FORS in matching state at the exit, and at FORS's `done` the
+public key outputs, `okR`, the signature memory `Msig` and the cumulative completion count; (2) connect the closed
+model's FORS `rdAddr` to a real copy address (`aR` from its sequencer, like the top) and show that the bytes copied in
+`CP_F` agree, each the previous-cycle `Msig` at the address gated by `okR` at use, on both sides, without the later
+`LCmdPre`; the closed model's copy feeder by construction.
+
+1. FORS AT ITS COMPLETIONS (ForsEv, ForsFin; value-level, any two FORS runs with the run contract `FRunOK`). A FORS
+   completion is the cycle `f` in state `FE` (33); `f + 1` is idle with `doneR` (`doneR_succ`). It is not a port
+   `done`: after the last hash `done` FORS runs non-hash steps (copy / write / `FE`) before going idle, so `f_chain`
+   (port dones of the same rank) does not reach it. EVENTS are port `done`s and `FE` cycles (`fev`; disjoint:
+   `dn_notFE`, a port `done` needs a running request, which is a W state). `fnext_ev`: from `FRel` (ForsChain: equal
+   states up to `nrm`, no request, equal command / port / request lists, equal port-done count) at `t1` / `t2` to the
+   first events `e1` / `e2` at or after them: `FRel` after the events and the same kind. Cases: an event at a boundary
+   is an `FE` (no request runs there), and `nrm` carries the state, so an `FE` on one side is one on the other; a hash
+   launch makes the next event a port `done` (the request waits, `win_wait`; a W state is not `FE`) and is
+   `fnext_req`; idle steps with / without commands and busy non-hash steps as in `fnext_req`. `fev_key`: at events of
+   the same rank (`nev`), by strong induction over the previous event. `f_fin`: at `FE` cycles of the same rank among
+   the completions (`nfe`, the number of earlier completions): if the event ranks differed, say `nev x1 f1 < nev x2 f2`,
+   the run 2 event of rank `nev x1 f1` (`cnt_rank`) is matched to `f1` by `fev_key`, so it is an `FE` cycle `g2 < f2`,
+   and since the events are the port dones plus the completions (`nev_split`) and `FRel` carries the port-done count,
+   `nfe x2 g2 = nfe x1 f1 = nfe x2 f2`, contradicting `g2 < f2` (`rank_le`, both directions). `f_fin_loc`: the idle
+   commands compared only up to `B1 > f1`, `B2 > f2` (`FCmdPre`, the truncation `ftr` of ForsLoc). `f_fin_res`: at
+   `f + 1` both show `doneR`, `FSim`, the same `fOutsS` (busy, done, stage, the public key `pkLo` / `pkMid` / `pkHi`
+   gated by `okR`, `rdOk`), `Msig`, `okR`, `nTR`, `fndone`, requests, accepted pairs and received bytes.
+2. THE `F_W` EXITS (ForsExit; any sequencer `W` with `SeqOK` reading FORS by `FOK`). `isExit W t` = `st = 11` and `fd`;
+   `exit_iff`: an exit at `t + 1` is exactly an `FE` cycle at `t` (`fd` = `doneR`; FORS busy only in `F_W`,
+   `fors_inv`; the `FE` cycle has no `doneR` itself, so the sequencer is still in `F_W` at `t + 1`); no exit at 0.
+   `nexit_succ`: the exits up to and including `T` are the completions before `T`, so the `k`-th exits are the `k`-th
+   completions plus one. `nT_fw` (with `FFeed`): in `F_W` the sequencer's latched `nT` is FORS's `nTR` (FORS latches
+   `nTIn = nT` at its idle start in `F_S`; `nT` changes only at an accepted sign command, which is in `IDLE`; FORS's
+   `nTR` is held while busy). `f_exit_res`, `nT_exit`: two sequencers at their `k`-th exits `t1` / `t2`, with
+   `FCmdPre` up to `t1` / `t2` (the commands strictly before the exits): item 1's results at the exits, and equal `nT`.
+   `top_fors_exit_cgx`: the top vs the closed model `cgR (liveSponge F) ext g` from `EPre` up to the exits alone
+   (SeedLive's `fcmdpre_cgx` with the bounds at the exits): FORS in the closed model (`R (xfG ..) t1`) and in the top
+   (`fState (fI0 x) t2`) are `FSim`, both show `doneR`, the top's seven FORS output signals (`fOuts (fU (fI0 x)) t2`:
+   public key, `rdOk`, ...) are the closed FORS's `fOutsS`, and `Msig`, `okR`, `nTR`, `fndone`, requests, accepted
+   pairs, received bytes and the sequencers' `nT` agree. No `LCmdPre`, no input after the exits, no matched-completion
+   hypothesis other than the exit rank.
+3. THE CLOSED MODEL'S COPY FEEDER (CopyClosed, `ccR sp ext g`; any sponge definition, `ext`, `g`). ForsClosed's `cgR`
+   plus the generated top's copy registers, stepped from the same sequencer state: `aR` (0 on a state change, `+ 1` in
+   `CP_F` / `CP_L` after `kph = 3`; `kph` is FeedClosed's register, the top's `kphR`), `lenR` (`fLenV nT` when the
+   sequencer sees FORS's `done` in `F_W`, else held) and `dsig` (FORS's sig read latch: `Msig` at `aR` of the cycle
+   before). The sequencer's copy end in `CP_F` is the generated `cpEnd = kph3 && aR + 1 == lenR` (`cpEndC`), fed back
+   as `cp` while in `CP_F` (`setCp`; outside `CP_F` the external `cp` passes unchanged, so `CP_L`'s copy end stays
+   free). The closed component IS `cgR sp (extC sp ext g) g` (`cc_c`; the offers are unchanged, `dE_extC`), so every
+   earlier closed-model theorem, and item 2, apply with `ext := extC sp ext g`. THE MODEL'S FORS reads at
+   `rdAddr = aR`: its input stream is `xfC` (ForsClosed's `xfG` with `rdAddr := aR`), its state `fCC` (the closed
+   FORS's registers and memories with the latch `dsig`), and `fCC_run`: `R (xfC ..) t = fCC .. t` (`fP_rd`, kernel
+   `rfl`: the sig latch is the only part of FORS's step that reads `rdAddr`, and no part of the step reads the sig
+   latch; so `cgR`'s internal FORS, still stepped with `rdAddr = 0`, differs from the model's FORS only in that latch,
+   which feeds nothing but `rdData`, `fCC_G`). The copy writes `wEnC` = `kph = 3` in a copy state (the top's `wEn`)
+   with data `wDataC` = FORS's `rdData` = `okR ? Dsig : 0` (`fRd`, the generated output, ForsResult `f_outs`) in `CP_F`.
+   Proved by construction: `cpC_addr` (`m` cycles into a copy stretch `kph = m % 4`, `aR = m / 4`; `cp_addr_g` for any
+   counters with the copy lines), `cpC_stretch` (entered with `lenR = L >= 1`: `4 L` cycles in `CP_F`, then `LD_L`),
+   `cpC_use` (at a write cycle `u`: the address `aR(u)` was FORS's `rdAddr` at `u - 1` in `CP_F`, and the byte is
+   `Msig` AT `u - 1` at that address, gated by `okR` AT `u`, by `f_sig_latch` on the model's FORS run), `cpC_wlist`,
+   `fors_copy_g` (after an `F_W` exit only `CP_R` / `CP_F` until `LD_L`, for any sequencer with `SeqOK`), `cpfC_seq`
+   (after the exit at `d` with `nT <> 0`, the bytes written over the `CP_F` stretch are FORS's `Msig` AT `d` at
+   addresses `0 .. L - 1` gated by `okR` AT `d`, `L = fLenV nT`; FORS idle and given no command from `d` on: `start` /
+   `loadEn` / `loadIdxEn` are `F_S` / `LD_F` / `LD_I`).
+4. THE COPY, TOP vs CLOSED MODEL (CopyAgree). `closed_copyseq_fors`: the closed model's `CP_F` satisfies CopyLen's
+   `CopySeq` (the statement `top_copyseq_fors` proves for the top). `cpf_copy_agree`: at the `k`-th `F_W` exits `d1`
+   (closed, sequencer `WC (liveSponge F) ext g`) / `d2` (top), with `EPre` up to the exits, `nTR <> 0` at the top's
+   exit, and the `CP_F` entries `e1 + 1` / `e2 + 1` after them (no `LD_L` in between; the same hypotheses as the top's
+   `cpf_seq`): both stretches last `4 L` cycles (`L = fLenV nTR`; the closed `nT` is the top's `nTR` at the exits by
+   `nT_exit` and `top_nTR`), both are left to `LD_L`, and the byte lists written over them are EQUAL (`copyseq_eq`), the
+   top's being FORS's `Msig` at its completion at addresses `0 .. L - 1` gated by `okR` there.
+
+Main theorems (one line each):
+- `cnt_rank`, `nev_split`: counting; the events are the port dones plus the completions.
+- `fnext_ev`: from `FRel` to the next events, `FRel` after them, same kind.
+- `fev_key`, `rank_le`, `f_fin`, `f_fin_loc`: `FRel` after completions of the same rank (localized commands).
+- `nrm_parts`, `doneR_succ`, `f_fin_res`: FORS's result at the cycle after the completions.
+- `exit_iff`, `nexit_succ`, `exit_fe`: `F_W` exits are FORS completions plus one.
+- `nT_fw`, `nT_exit`: the sequencer's `nT` is FORS's `nTR` in `F_W`; equal at matched exits.
+- `f_exit_res`: FORS's result at the `k`-th exits of two sequencers.
+- `top_fors_exit_cgx`: the same, top vs closed model, from `EPre` up to the exits.
+- `cc_c`, `fCC_run`, `fCC_G`: the closed model with the copy registers; its FORS reads at `rdAddr = aR`.
+- `cp_addr_g`, `cpC_addr`, `cpC_stretch`, `cpC_use`, `cpC_wlist`, `fors_copy_g`, `cpfC_seq`: the closed `CP_F` copy.
+- `top_nTR`, `closed_copyseq_fors`, `cpf_copy_agree`: the copy, top vs closed model.
+
+Axioms (`#print axioms`, recorded by the build): every theorem above: `[propext, Classical.choice, Quot.sound]`
+(`cnt_rank`, `cp_addr_g`: `[propext, Quot.sound]`). No `sorryAx`, no `Lean.ofReduceBool`, no new axiom.
+
+DISCHARGED this round: FORS's result as a value-stream form for the closed model at the `F_W` exits (public key,
+`okR`, `Msig`, completion count, from `EPre` before the exits); the closed model's FORS `rdAddr = 0` (now `aR` of its
+own copy registers, with the registered read and `okR`) and its `CP_F` copy end (now the generated `cpEnd`); the
+`CP_F` byte sequence of the top vs the closed model.
+
+FREE INPUTS of the dedicated side (changed from 15.26): `cp` is now overridden in `CP_F` (`setCp`; free only outside
+`CP_F`, i.e. `CP_L`'s copy end); otherwise as 15.26: in `ext` the commands and seed loads (`clr`, `kgStart`,
+`signStart`, `loadEn`, `loadData`, `bIn`; compared by `EPre`), `cp` outside `CP_F`, the output `dlIn`, the layer's data
+inputs (`lLd`, `lByte`, `lMLd`, `lLayer`, `lTree`, `lLeaf`, `lH`, `lCap`, `lRd`); in `g` the message bytes and the
+sign settings (`mLd`, `mB`, `bD`, `cap`, `h`, `nT`). Overridden: `fd`, `sw`, `se`, `df`, `dfl`, `ly2`, `rdL`, `rdI`,
+`rdB`, and `cp` in `CP_F`.
+
+REMAINING HYPOTHESES of the main forms: `top_fors_exit_cgx`: `EPre` up to the exits, the two exits and equal exit
+counts. `cpf_copy_agree`: in addition `nTR <> 0` at the top's exit (the profile ties `nTIn = 17`, `cpf_seq_profile`)
+and the `CP_F` entries after the exits as hypotheses (as in the top's `cpf_seq`). The shared sponge's contracts
+(`hS`, `hO`) for the top, as before.
+
+STILL OPEN (precisely):
+- `LCmdPre` (the layer's command data; the layer's loads and settings are still free in `ext`).
+- `CP_L`: the closed model's layer copy (its `cp` is free outside `CP_F`, `lenR` is not set at `L_W`, the layer's
+  `rdAddr` is not connected) and the dedicated output phase (`dlIn` free).
+- A concrete layer request; liveness; `F`.
+- `EPre` itself is the comparison hypothesis (scope: 15.25 item 8).
+
 ### 15.4 Not done
 
 - B (the stutter variant) for keygen, FORS and the layer's four ports (for keygen and FORS superseded by the
@@ -3120,10 +3240,14 @@ STILL ASSUMED / OPEN (precisely):
   32 increments; the clear's wiping sweep vs the normal sweep; the seed window as a fold over the offers, per side;
   `swinpre_of` from `EPre`), and `FCmdPre` / FORS's chain for the top vs the closed model from `EPre` alone are done
   (15.26);
+  FORS's result at the `F_W` exits in order (FORS completions aligned by rank through an event walk over port dones
+  and `FE` cycles; at the `k`-th exits, from `EPre` before them, `FSim`, the public key outputs, `okR`, `Msig`, `nTR`,
+  the completion counts and `nT`), a closed copy feeder (`aR`, `lenR`, the sig read latch, `CP_F`'s generated copy end)
+  driving the closed model's FORS `rdAddr` by construction, the closed `CP_F` copy (`CopySeq`), and the equality of the
+  `CP_F` byte lists of the top and the closed model are done (15.27);
   `LyOK` / `DigOK` for a dedicated sequencer other than `extC` / `extD` / `extF`, `LCmdPre` (the layer's command
-  data), FORS's result as a value-stream form, the dedicated copy phase (`CopySeq`; the closed model's FORS `rdAddr`
-  is 0 and must be connected to the real address with the previous-cycle read and `okR`), the dedicated output phase,
-  the connection of the model's layer to a dedicated data path (`lxD` reads only `ext`) and a concrete layer request
-  are not.
+  data), the dedicated `CP_L` copy (copy end, length, the layer's `rdAddr`), the dedicated output phase, the
+  connection of the model's layer to a dedicated data path (`lxD` reads only `ext`) and a concrete layer request are
+  not.
 - Liveness; Keccak/SHAKE (`F`); the signature; the Verilog.
 
