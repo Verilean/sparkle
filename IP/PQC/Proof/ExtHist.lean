@@ -478,7 +478,9 @@ theorem hist_of_shist (h : SeqOK W kx lx) (he : SeqE W D E sc) (T : Nat) :
     cases (E t).clr <;> cases (E t).kg <;> cases (E t).sign <;> cases (E t).ld <;> cases (E t).mLd <;> simp
   simp [sact, aIdle, hi, hp]
 
-/-- External offers agree up to the bounds. -/
+/-- External offers agree up to the bounds: the lists of the (masked) offers presented at each configuration's OWN
+    `IDLE` cycles are prefix-compatible (not a cycle-by-cycle equality of the inputs; inputs presented outside `IDLE`
+    are ignored by both circuits). -/
 def EPre (W1 : SeqW) (E1 : Nat → EIn) (W2 : SeqW) (E2 : Nat → EIn) (B1 B2 : Nat) : Prop :=
   ∀ T1 T2, T1 ≤ B1 → T2 ≤ B2 → Compat (eoff W1 E1 T1) (eoff W2 E2 T2)
 

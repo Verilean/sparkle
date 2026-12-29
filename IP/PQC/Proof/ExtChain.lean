@@ -47,7 +47,9 @@ structure MIn where
   nT : BitVec 5
   cap : BitVec 33
 
-/-- The model's external inputs. -/
+/-- The model's external inputs. NOTE: the message load and the sign settings come from the SEPARATE argument
+    `g : MIn`, while the model's layer inputs (`DedModel.lxD sp ext`) read ONLY `ext`: the model's layer commands are
+    not connected to `g`, i.e. the connection to a dedicated message / digest data path is NOT done (15.16). -/
 def dE (ext : Nat → DIn) (g : Nat → MIn) (t : Nat) : EIn :=
   ⟨(ext t).clr, (ext t).kgStart, (ext t).signStart, (ext t).loadEn, (ext t).loadData, (ext t).bIn, (g t).mLd,
    (g t).mB, (g t).bD, (g t).h, (g t).nT, (g t).cap⟩
