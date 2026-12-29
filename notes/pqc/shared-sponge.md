@@ -3165,6 +3165,117 @@ STILL OPEN (precisely):
 - A concrete layer request; liveness; `F`.
 - `EPre` itself is the comparison hypothesis (scope: 15.25 item 8).
 
+### 15.28 Round 22: `F_W` exit -> `CP_R` -> `CP_F` -> `LD_L` derived on both sides; the closed model's layer copy `CP_L`
+
+Files (no Mathlib, no `sorry`, no new axiom, no `debug.skipKernelTC`, no `native_decide`; circuits, generators and
+Verilog unchanged; no existing Lean file or statement changed), new, in `IP/PQC/Proof/`: `CprFeed.lean`,
+`TopCprFeed.lean`, `CopyFAgree.lean`, `CopyLay.lean`, `LayResX.lean`, `CopyLAgree.lean`. CI: the step "Build PQC
+shared-sponge arbiter proofs ..." builds them; every main theorem prints its axioms. Build cost (measured,
+`MEM=24G memlimit lake env lean`, dependencies built): CprFeed about 4 s, TopCprFeed about 26 s (`top_rfeed`: the
+generated `segR` / `cR` lines), CopyFAgree about 18 s, CopyLay about 12 s, LayResX about 2 min (`layer_result_x`:
+elaboration of the nested closed-model input streams; `maxHeartbeats 4000000`), CopyLAgree about 100 s.
+
+Task (reviewer, informal check of 15.27: the `ccR`-over-`cgR` design accepted): (1) derive on both sides `F_W` exit ->
+`CP_R` (20 cycles) -> `CP_F` entry, and with `nTR_profile` remove the `CP_F`-entry hypotheses and `nTR <> 0` from
+`cpf_copy_agree`; this should also give the correspondence of the following `LD_L`; (2) `CP_L`: the layer's `Dsig`
+latch is also read in `POP`, so do not simply generalize FORS's `fP_rd`; either show that a difference introduced by an
+`IDLE`-time read is resolved before `POP`, or (preferred) pass the real `rdAddr` to the layer in the closed model from
+the start; add the closed model's `CP_L` copy feeder (`cp` outside `CP_F`, `lenR` at `L_W`, the layer's `rdAddr`) by
+construction, and show agreement of the `CP_L` copied byte sequences, top vs closed model, at matched layer completions
+(existing layer result forms, no later results anticipated).
+
+1. `CP_R` (CprFeed, TopCprFeed). `RFeed W F`: the `CP_R` (12) counters as generated (restart on entry, `+ 1` per
+   cycle, segment end `segLastV 12 0 = 19`, last segment 0; the step end `se` = count 19 in segment 0). `cpr_run`: for
+   any sequencer with `SeqOK` and `RFeed`, after an `F_W` exit at `d` the sequencer is in `CP_R` exactly over
+   `d + 1 .. d + 20` and in `CP_F` at `d + 21`; `cpr_entry`: the same as the `CP_F` entry hypotheses of CopyLen /
+   CopyClosed / CopyAgree with `e = d + 20`. `ded_rfeed_G`: the closed model (FeedClosed's generated `segN` / `ccN` /
+   `seF`) satisfies it by construction; `top_rfeed`: the generated top does (its `segR` / `cR` lines and `stEnd`).
+2. THE FORS COPY WITHOUT ENTRY HYPOTHESES (CopyFAgree). `after_exit`: for any sequencer with `SeqOK`, `RFeed`, `SFeed`,
+   `CP_R` over `d + 1 .. d + 20`, `CP_F` from `d + 21`, and after a `CP_F` stretch of `4 L` cycles left to `LD_L`, the
+   `LD_L` phase lasts 72 cycles and is left to `L_S` (SeedWin's `ll_run`). `cpf_copy_agree_p`: at the `k`-th `F_W` exits
+   `d1` (closed `ccR (liveSponge F) ext g`) / `d2` (top), from `EPre` up to the exits, the exit rank and the profile's
+   tied `nTIn = 17` (`nTR_profile`: `nTR = 17`, so `L = fLenV 17 = 3740`): `CP_R` over `d + 1 .. d + 20` and `CP_F` over
+   `d + 21 .. d + 21 + 4 * 3740 - 1` on both sides, equal `CP_F` byte lists (FORS's signature memory at the top's exit,
+   addresses `0 .. 3739`, gated by `okR` there), and THE FOLLOWING `LD_L` ALIGNED: entered at `d + 21 + 4 * 3740` on both
+   sides, 72 cycles, then `L_S` at the same offset. (What the layer loads in `LD_L` is its command data, `LCmdPre`.)
+3. THE LAYER'S READ ADDRESS (CopyLay; the reviewer's item 2, preferred option). The new closed model `cxR sp ext g`
+   (state CopyClosed's `CC`) drives the layer's `rdAddr` with `aR[10:0]` AT EVERY CYCLE (`setX` overrides the external
+   `lRd`; `lxX_rd`), as the top does. So the layer's sig latch `Dsig` is loaded exactly as in the top, including the
+   reads while the layer is idle outside `CP_L` and the values that later reach `POP`; no argument about `IDLE`-time
+   reads is needed. (Independently, the layer relation of the chain / result forms already ignores `rdAddr`: `lxn`
+   zeroes it and `LSim` compares `Dsig` only in `POP`, so those forms hold with any read address.)
+4. THE `CP_L` FEEDER BY CONSTRUCTION (CopyLay). `cxR` = `ccR` with the generated `cpEnd` fed back as `cp` in `CP_F`
+   AND `CP_L` (outside the copy states the external `cp` passes unchanged), and `lenR` also set when the sequencer sees
+   the layer's `done` in `L_W`: `lLenV lyR h` from the model's own `lyR` counter (FeedClosed's `c`) and latched `h`.
+   `cx_cc`: `cxR` IS `ccR` on the input stream `extX` (same closed component, `aR`, sig latch at every cycle, same
+   `lenR` in `CP_R` / `CP_F`, since every `F_W` exit overwrites the `L_W` setting before `CP_R`; `into12`, `into13`), so
+   every CopyClosed / CopyAgree / CopyFAgree theorem applies with `ext := extX` (same offers, `dE_extX`).
+   `cplX_seq`: after the model sees the layer's `done` in `L_W` at `c`, `CP_L` lasts `4 L` cycles,
+   `L = lLenV lyR h >= 804` taken at `c`, is left to `LD_L` / `OUT`, and the bytes written (`wEnX`, `wDataX` = the
+   layer's `rdData` in `CP_L`) are the layer's signature memory AT `c` at addresses `0 .. L - 1` gated by `okR` AT `c`
+   (the layer idle from `c` on with no `start`; idle loads, still free in `ext`, change neither its signature memory
+   nor `okR`, `l_idle_mem`).
+5. THE LAYER RESULT FOR THE CLOSED MODEL (LayResX). `layer_result_m`: the result form (`LSim` and the register outputs
+   `lOutR` at the result cycles, `RunAlign.top_layer_result_ra`) with only the outcome chain's hypotheses, by the same
+   derivations the outcome chain uses (`KeyPairD`, `WinPre`, `DCmdPre`, `BPre8` at the result cycles; `BPre17` / `BPre`
+   at the completions; the chain's equal command lists; `LCmdPre` extended by `lcmdpre_extend`; `BPre17` / `BPre` at the
+   result cycles); it also returns the outcome, the equal command lists at `d1 + 1` / `d2 + 1` and compatible sequencer
+   histories up to the result cycles. `layer_result_x`: for `cxR (liveSponge F) ext g`, every dedicated condition
+   discharged.
+6. THE `CP_L` COPY, TOP vs CLOSED MODEL (CopyLAgree). Matched layer completions as in the outcome / result forms (`d1` /
+   `d2` with equal `lnd`, `e1` the closed result cycle, `e2 = d2 + (e1 - d1)` derived), with the closed layer's `done`
+   at `e1`. THE RUN INDEX: `nrun_bout` (the `L_S -> L_W` count is the number of `L_W` exits plus one while in `L_W`);
+   the `L_S -> L_W` count is the layer's start count (`nrun_lnst`), equal at `d1 + 1` / `d2 + 1` from the equal command
+   lists and unchanged in `L_W` (`nrun_const`); so equally many `L_W` exits before `e1` / `e2`, and compatible histories
+   in `L_W` with equally many exits are EQUAL (`shist_eq16`). THE LENGTH: `lyR` on both sides is the copy-end count since
+   the sign command mod 4 (`lyX`, `lyR_top`), a function of the history (`lyc_hist`); `h` on both sides is a fold over
+   the offer history (`h_eoff`), a function of the history (`eoff_of_shist`), both reset to 0 (the top's by kernel
+   `rfl`, `fv_h0`), and the top's `lenR` reads the same `hR` (`hv_hR`, kernel `rfl`). `cpl_copy_agree`: equal
+   `lLenV lyR h`, both `CP_L` stretches `4 L` cycles, and EQUAL byte lists (the layer's signature memory at the result
+   cycle, gated by `okR` there; equal by `LSim` / `lOutR`), from `EPre` up to the result cycles and `LCmdPre` up to the
+   completions only. `cpf_copy_agree_x`: item 2 for the same model `cxR` (its states and `wEnX` / `wDataX`).
+
+Main theorems (one line each):
+- `cpr_run`, `cpr_entry`: `CP_R` is `d + 1 .. d + 20` after an `F_W` exit, `CP_F` at `d + 21` (any sequencer, `RFeed`).
+- `ded_rfeed_G`, `top_rfeed`: the closed model and the generated top satisfy `RFeed`.
+- `after_exit`: `CP_R`, `CP_F`, then the 72-cycle `LD_L` and `L_S`, for any sequencer with `RFeed` / `SFeed`.
+- `cpf_copy_agree_p`: exit -> `CP_R` -> `CP_F` -> `LD_L`, top vs closed model, equal `CP_F` bytes (`EPre`, `nTIn = 17`).
+- `cx_cc`, `stX`, `lX_run`, `lxX_rd`, `cpX17`, `lyX`, `hX`: the model `cxR` is `ccR` on `extX`; layer reads `aR[10:0]`.
+- `cplX_seq`: the closed model's `CP_L` stretch and bytes.
+- `layer_result_m`, `layer_result_x`: the layer result form with the outcome chain's hypotheses; for `cxR`.
+- `nrun_bout`, `nrun_const`, `eq_of_pre16`, `shist_eq16`, `h_eoff`: run index, equal histories in `L_W`, `h` fold.
+- `hv_hR`, `fv_h0`, `top_hR`, `top_h0`: the top's `hR` (kernel `rfl`).
+- `cpl_copy_agree`: the `CP_L` copy, top vs closed model, at matched layer completions.
+- `cpf_copy_agree_x`: the FORS copy for the same closed model `cxR`.
+
+Axioms (`#print axioms`, recorded by the build): every theorem above: `[propext, Classical.choice, Quot.sound]`. No
+`sorryAx`, no `Lean.ofReduceBool`, no new axiom.
+
+DISCHARGED this round: the `CP_F` entry hypotheses and `nTR <> 0` of `cpf_copy_agree` (now `EPre`, the exit rank and
+the profile's `nTIn = 17`); the closed model's layer `rdAddr` (now `aR[10:0]`), its `CP_L` copy end (generated `cpEnd`)
+and its `L_W` length (`lLenV lyR h`); the `CP_L` byte sequence of the top vs the closed model.
+
+FREE INPUTS of the dedicated side (model `cxR`; changed from 15.27): in `ext` the commands and seed loads (`clr`,
+`kgStart`, `signStart`, `loadEn`, `loadData`, `bIn`; compared by `EPre`), `cp` outside the copy states (passed
+unchanged there), the output `dlIn`, the layer's data inputs `lLd`, `lByte`, `lMLd`, `lLayer`, `lTree`, `lLeaf`, `lH`,
+`lCap`; in `g` the message bytes and the sign settings (`mLd`, `mB`, `bD`, `cap`, `h`, `nT`). Overridden: `fd`, `sw`,
+`se`, `df`, `dfl`, `ly2`, `rdL`, `rdI`, `rdB`, `cp` in `CP_F` and `CP_L`, `lRd`.
+
+REMAINING HYPOTHESES of the main forms: `cpf_copy_agree_p` / `_x`: `EPre` up to the exits, the two exits and equal exit
+counts, `nTIn = 17`. `cpl_copy_agree`: `EPre` up to the result cycles, `LCmdPre` up to the completions `d1 + 1` /
+`d2 + 1`, the matched completions (`lDn` at `d1` / `d2`, equal `lnd`), the closed run's end (`d1 < e1`, idle at `e1`,
+not idle and no completion over `d1 + 1 .. e1 - 1`) and the closed layer's `done` at `e1`. The shared sponge's
+contracts (`hS`, `hO`) for the top, as before.
+
+NOT STATED: that the two `CP_L` stretches are left to the same state (`LD_L` vs `OUT`); both are left to one of the two
+(`cplX_seq`, `cpl_seq`).
+
+STILL OPEN (precisely):
+- `LCmdPre` (the layer's command data; the layer's loads and settings are still free in `ext`).
+- The dedicated output phase (`dlIn` free; `kph` holds in `OUT` in the closed model).
+- A concrete layer request; liveness; `F`.
+- `EPre` itself is the comparison hypothesis (scope: 15.25 item 8).
+
 ### 15.4 Not done
 
 - B (the stutter variant) for keygen, FORS and the layer's four ports (for keygen and FORS superseded by the
@@ -3245,9 +3356,13 @@ STILL OPEN (precisely):
   the completion counts and `nT`), a closed copy feeder (`aR`, `lenR`, the sig read latch, `CP_F`'s generated copy end)
   driving the closed model's FORS `rdAddr` by construction, the closed `CP_F` copy (`CopySeq`), and the equality of the
   `CP_F` byte lists of the top and the closed model are done (15.27);
+  `F_W` exit -> `CP_R` (20 cycles) -> `CP_F` -> `LD_L` (72 cycles) -> `L_S` on both sides (`RFeed` for the top and
+  the closed model; the `CP_F` entry and `nTR = 17` at the profile derived), a closed model whose layer reads at the
+  real copy address `aR[10:0]` from the start with the `CP_L` copy end and `L_W` length by construction, the layer
+  result form for it, and the equality of the `CP_L` byte lists of the top and the closed model at matched layer
+  completions (same run index, history, `lLenV lyR h`) are done (15.28);
   `LyOK` / `DigOK` for a dedicated sequencer other than `extC` / `extD` / `extF`, `LCmdPre` (the layer's command
-  data), the dedicated `CP_L` copy (copy end, length, the layer's `rdAddr`), the dedicated output phase, the
-  connection of the model's layer to a dedicated data path (`lxD` reads only `ext`) and a concrete layer request are
-  not.
+  data), the dedicated output phase, the connection of the model's layer to a dedicated data path (`lxD` reads only
+  `ext`, except `rdAddr`) and a concrete layer request are not.
 - Liveness; Keccak/SHAKE (`F`); the signature; the Verilog.
 
