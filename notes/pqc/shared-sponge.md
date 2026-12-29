@@ -1429,26 +1429,108 @@ Axioms (`#print axioms`, recorded by the build): every theorem above (`ws_congr`
 `lnext`, `l_chain`, `l_ded_runOK`, `top_layer_runOK`, `top_layer_chain`, `l_result`, `top_layer_result`, `l_rddata`,
 ...): `[propext, Classical.choice, Quot.sound]` (some generic port lemmas `[propext]`). No `sorryAx`, no new axiom.
 
-Hypotheses of `top_layer_chain` / `top_layer_result`: `Svc.OK` and `SvcOrdered` for the top's sponge and for each of the
+Hypotheses of `top_layer_chain` / `top_layer_result` (as of round 3; round 4, 15.10.4, replaces `LKRd` by the
+per-capture `LKAgree` and derives the stretch): `Svc.OK` and `SvcOrdered` for the top's sponge and for each of the
 four dedicated sponges, the same `F`; `LDedWired`; prefix-compatible idle command sequences (`lcmds`, as `lxn` records);
 `LKRd` with the SAME `kw` in both configurations; same completion rank; for the result the stretch `k` (no launch, not
 idle, stated on the dedicated run); for `rdData` the same `rdAddr` at the two read cycles, idle, no command. Scope:
 completions of the same rank; no liveness.
 
-#### 15.10.3 NOT proved (sequencer obligations)
+#### 15.10.3 NOT proved (connection obligations, revised in round 4)
 
-1. The same idle command sequence to the layer in both configurations (`lcmds` prefix-compatible), as for the other units.
-2. `LKRd` for the top's layer: at every capture cycle `t` (`l_cap_circuit`: `c = t - 3`, address held over `c .. t`),
-   `kRdData` at `t` is keygen's kept word at the layer's address. In the top this needs: (a) non-conflict: while the
-   layer is in `T_RD` / `R_RD` the top is not in its own read state `isRD` (top `stR = 4`) from `c` to `t - 2`, so
-   keygen's read inputs are the layer's `kRdLevel` / `kRdIdx` / `kRdByte`; (b) keygen idle without command over
-   `c .. t - 1` (`k_rd_port`); (c) the wiring `kdR <~ kg.rdData` (generated text); (d) the same kept memory in both
-   configurations (`top_keygen_result` / `top_keygen_idle`, `top_keygen_idle_rddata2` for different delays). (a) and
-   (b) need an invariant of the top's sequencer relating its state to the layer's (the layer is busy only in the top's
-   `L_S` / `L_W`, keygen idle then); NOT proved here (not attempted: it needs the top sequencer's own step model).
-   For the dedicated configuration `LKRd` is an assumption on how the dedicated environment drives `kRdData`.
-3. The stretch hypothesis of `top_layer_result` (that after the last completion the layer reaches `FE` / `IDLE` without
-   a further launch) is stated, not derived from the layer's phase structure.
+Stated precisely; none is assumed inside a proof except as the named hypothesis of `top_layer_chain` /
+`top_layer_result`. Signal names are those of the generated top `signerTopHWSharedAllKept3Tm` (top sequencer register
+`stR`, `isRD = (stR == 4)`, `isKG_S = (stR == 2)`, keygen instance `kg`, layer instance `lay`, register `kdR`).
+
+1. SAME IDLE COMMANDS (hypothesis `hext` of `l_chain` / `top_layer_chain` / `top_layer_result`): for all `T1`, `T2`,
+   `lcmds x1 T1` and `lcmds (lInAt i) T2` are prefix-compatible, where `lcmds` lists `lxn s y` (the inputs as the
+   layer reads them: `start` with `layerIn` / `treeIn` / `leafIn` / `hIn` / `attemptCap`, `loadEn` / `mLoadEn` with
+   `loadData`, only while the layer is `IDLE`) at every idle cycle carrying a command. In the top these inputs are
+   `isL_S`, `layLd`, `layByte`, `layMLd`, `lyR`, `treeL`, `leafL`, `hL`, `capR`: functions of the top sequencer's
+   state and its memories (`bMem`, `sMem`, `mCur`), so the obligation is about the top sequencer's `LD_L` / `L_S`
+   phases. NOT proved (needs a step model of the top sequencer).
+2. PER-CAPTURE KEYGEN READS (hypothesis `LKAgree x1 (lInAt i) D1 D2`, `D` = the target completion or the result cycle):
+   at the `k`-th capture cycle of each configuration before `D1` / `D2` (`lCap`: `T_RD` / `R_RD` with `kphR = 3`;
+   `k` = `lncap`, the number of earlier captures), if the read addresses `(kLvR, kIxR, kBR)` agree, the captured
+   `kRdData` agree. For the top it would follow from, at every capture cycle `t` of the top's layer (`l_cap_circuit`:
+   `t >= 3`, `kphR = 0` at `c = t - 3`, state and address constant over `c .. t`):
+   (a) ISRD NON-CONFLICT: the top is not in `isRD` at cycles `c .. t - 2`, so keygen's read inputs there are
+       `lay.kRdLevel` / `lay.kRdIdx` / `lay.kRdByte` (the `Signal.mux isRD ...` arguments of `kg`);
+   (b) KEYGEN IDLE WITHOUT COMMAND over `c .. t - 1`: `kg`'s `stR = 0`, no launch, no running operation, and its
+       command inputs (`isKG_S`, `idle && loadEn`) low, so `k_rd_port` gives `kg.rdData` at `t - 1` = keygen's kept word
+       at the address presented at `t - 3` (the kept banks of that key generation);
+   (c) THE WIRING `kdR <~ kg.rdData` and `lay`'s `kRdData` argument = `kdR` (generated text), so `kRdData` at `t` =
+       `kg.rdData` at `t - 1`;
+   (d) CORRESPONDING KEY GENERATIONS: the `k`-th captures of the two configurations read key generations whose kept
+       banks agree (`top_keygen_result` / `top_keygen_idle`, `top_keygen_idle_rddata2` for different delays). Unlike
+       round 3 this does NOT require one key for all time: each pair of corresponding captures may read its own key
+       generation (re-keygen between layer runs is allowed).
+   (a), (b) need an invariant of the top sequencer relating its state to the layer's (the layer is busy only in the
+   top's `L_S` / `L_W`, and keygen is idle without command then); (c) is a fact of the generated text. NOT proved:
+   the top's sequencer registers (`stR`, `kdR`) and keygen's read-input arguments are not fields of the widened view
+   `TInt` of `SpArbiterTop` (it exposes the arbiter registers and the unit instances), so even (c) needs that view
+   extended and its kernel-`rfl` facts re-checked; not cheap, not attempted. For the dedicated configuration
+   `LKAgree` is an assumption on how the dedicated environment drives `kRdData`.
+3. (Round 3 item 3, the stretch of `top_layer_result`) DONE in round 4: derived from the layer's phase structure
+   (15.10.4).
+4. `rdData`: the same `rdAddr` at the two read cycles with the layer idle and no command (the top's `CP_L` phase
+   presents its `aR` register as `rdAddr`); not proved, same reason as 1.
+
+#### 15.10.4 Round 4: per-capture keygen reads, the result cycle derived
+
+Files changed (no new module; no Mathlib, no `sorry`, no new axiom, no `debug.skipKernelTC`; circuits, generators and
+Verilog unchanged; `KeygenResult.lean`, `ForsResult.lean`, 15.8 / 15.9 not changed): `LayerChain.lean`,
+`TopLayerChain.lean`, `LayerResult.lean`. CI: the same step builds them (targets unchanged).
+
+Per-capture keygen reads (reviewer item 1). Round 3's `LKRd x kw` fixed ONE address -> word function `kw` for all
+time in both runs; with re-keygen the word at an address changes between keys, so such a `kw` cannot be obtained from
+per-capture facts. Now (LayerChain): `lncap x T` = the number of capture cycles (`lCap`, LayerKRead) before `T`;
+`LKAgree x1 x2 D1 D2` = for all `t1 < D1`, `t2 < D2` that are capture cycles of their runs with the same rank
+(`lncap x1 t1 = lncap x2 t2`) and the same read address (`lKAddr`), `(x1 t1).kRdData = (x2 t2).kRdData`. Nothing is
+required at or after the bounds. The relation carried by the induction (`LRel`) now also has `lncap x1 t1 = lncap x2 t2`
+(captures happen only in lockstep steps: none in a wait state, `lcap_wait`, none while idle, `lcap_idle`; related
+states capture together, `lcap_sim`, at the same address, `lkaddr_sim`; `lncap_win`: no capture over a port window),
+so at each lockstep capture the two runs are at captures of the same rank and `lxn_nidle` takes the word from
+`LKAgree`. `l_chain` / `top_layer_chain` take `LKAgree x1 x2 d1 d2` for the target completions `d1` / `d2` (the
+recursion uses it for earlier completions by `lkagree_mono`) and also return `lncap x1 (d1 + 1) = lncap x2 (d2 + 1)`.
+`lkagree_of_kw`: the round-3 single-key form (`LKRd x1 kw`, `LKRd x2 kw`) implies `LKAgree` for any bounds.
+
+The result cycle derived (reviewer item 2), LayerResult. `done_wait` (a completion comes in a wait state: the
+completing port requests by `LQuietOV`, and a request pins the layer to that port's wait state, `e_busy` ..
+`l_busy`); `l_wait_next` (the step out of `E_W` / `S_W` / `L_W` / `ND_W` never enters `IDLE`: from the transcription
+of `stR`, E_W -> E_W / D_LD / FAIL, S_W -> S_W / CP_C, L_W -> L_W / EV, ND_W -> ND_W / EV); `launch_none` (a launch at
+`u` on any port keeps that port's wait state while it has no `done`, `we_wait_step` / `g_wait_step` / `p_wait_step` /
+`nd_wait_step`; so if no completion comes over `u .. e - 1` and the layer is idle at `e`, nothing was launched at
+`u`). `l_result` now takes, instead of the stretch: `e1` with `d1 < e1`, the layer `IDLE` at `e1`, not `IDLE` over
+`d1 + 1 .. e1 - 1`, and no completion over `d1 + 1 .. e1 - 1` (i.e. `e1` is the result cycle of the layer run whose
+last completion is `d1`: `done` = `doneR` is raised there from `FE`, `fail` from `FAIL`). It DERIVES `d1 + 1 < e1`
+(so `k = e1 - d1 - 1 >= 1`), the launch-free non-idle stretch (by `launch_none` and minimality), and for the second
+run: idle at `e2 = d2 + (e1 - d1)`, not idle and no completion over `d2 + 1 .. e2 - 1` (the same phase structure),
+`LSim` and equal `lOutR` at `e1` / `e2`. `l_lock` carries the capture count and uses `LKAgree` up to its bounds.
+`top_layer_result`: the same for the top's layer against the dedicated configuration (hypotheses on the dedicated
+run only; the top's result cycle and its phase structure are derived).
+
+Changed / new statements:
+- `LKAgree`, `lncap`, `lKAddr` (defs), `lkagree_mono`, `lkagree_of_kw`, `lcap_wait`, `lcap_idle`, `lcap_sim`,
+  `lkaddr_sim`, `lncap_win`, `l_wait_next`, `done_wait` (new, LayerChain).
+- `lxn_nidle`: `LKAgree x1 x2 D1 D2`, `t1 < D1`, `t2 < D2`, `lncap x1 t1 = lncap x2 t2` instead of `LKRd x1 kw`,
+  `LKRd x2 kw`. `caseE` .. `caseN`: also take the capture count after the launch step. `lnext`: `LKAgree x1 x2 d1 d2`
+  for its targets instead of `kw`. `l_chain`: `... -> lnd x1 d1 = lnd x2 d2 -> LKAgree x1 x2 d1 d2 -> LSim ∧ LNoReq ∧
+  tag ∧ lobs ∧ lncap` (no `kw`).
+- `top_layer_chain`: `LKAgree x1 (lInAt i) d1 d2` instead of `∀ kw, LKRd x1 kw -> LKRd (lInAt i) kw`; returns the
+  capture counts too.
+- `l_lock`: bounds `D1` / `D2` with `LKAgree`, the capture count carried; `launch_none` (new); `l_result` and
+  `top_layer_result`: `d1 < e1`, idle at `e1`, first idle after `d1`, no completion in between, `LKAgree` up to
+  `e1` / `d2 + (e1 - d1)` -> `d1 + 1 < e1`, `LSim`, equal `lOutR`, idle at `e2`, not idle and no completion before
+  `e2` on the second run.
+
+Axioms (`#print axioms`, recorded by the build): `lkagree_of_kw`, `lcap_sim`, `lncap_win`, `l_wait_next`,
+`done_wait`, `lxn_nidle`, `caseE` .. `caseN`, `lnext`, `l_chain`, `top_layer_chain`, `l_lock`, `launch_none`,
+`l_result`, `top_layer_result`: `[propext, Classical.choice, Quot.sound]`. No `sorryAx`, no new axiom.
+
+Remaining: the connection obligations of 15.10.3 (same idle commands; per-capture keygen reads via (a) isRD
+non-conflict over `c .. t - 2`, (b) keygen idle without command over `c .. t - 1`, (c) the `kdR` wiring, (d)
+corresponding key generations; `rdData` read address). Liveness (that `e1` exists) is not claimed.
 
 ### 15.4 Not done
 
@@ -1475,6 +1557,8 @@ completions of the same rank; no liveness.
   `svc_clientOK` are generic and are reused as they are.
 - The HT layer: model, port exclusivity, keygen read port, the per-port windows, idle holds, capture history (15.10,
   15.10.1), `LSim`, the whole-layer windows, the chain over the four ports, `top_layer_chain` and `top_layer_result`
-  (15.10.2) are done; the top sequencer's obligations (same idle commands, `LKRd`) are not (15.10.3).
+  (15.10.2), the per-capture keygen read form and the derived result cycle (15.10.4) are done; the connection
+  obligations (same idle commands, per-capture keygen reads `LKAgree` via isRD non-conflict / keygen idle / `kdR`
+  wiring / corresponding key generations, the `rdData` address) are not (15.10.3).
 - Liveness; Keccak/SHAKE (`F`); the signature; the Verilog.
 
