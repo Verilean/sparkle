@@ -3548,6 +3548,128 @@ STILL OPEN (precisely):
 - A concrete layer request; liveness; `F`.
 - `EPre` itself is the comparison hypothesis (scope: 15.25 item 8).
 
+### 15.32 Round 26: the layer's feeder (`LFeed`) on both sides, the `LD_L` stage of the command list, the first `LD_L` of a sign, and the accepted bytes of a completed output
+
+Files (no Mathlib, no `sorry`, no new axiom, no `debug.skipKernelTC`, no `native_decide`; circuits, generators and
+Verilog unchanged; no existing Lean file or statement changed), new, in `IP/PQC/Proof/`: `LayFeed.lean`,
+`TopLView.lean`, `TopLayFeed.lean`, `LayClosed.lean`, `LayStage.lean`, `OutDone.lean`, `LayFirst.lean`. CI: the step
+"Build PQC shared-sponge arbiter proofs ..." builds them; every main theorem prints its axioms. Build cost (measured,
+`MEM=24G memlimit lake env lean`, dependencies built): LayFeed about 5 s, TopLView about 6 s (kernel `rfl` against the
+generated top), TopLayFeed about 26 s (`l_root`: kernel `rfl` of the layer's root outputs), LayClosed about 4 s,
+LayStage about 3 s, OutDone about 7 s, LayFirst about 14 s.
+
+Task (coordinator; reviewer's informal check of 15.31 accepted, with the note that 6772 is the buffer length and that
+`outReady` may stay low forever): derive `LCmdPre` in the style of `DCmdPre` / `FCmdPre`: (1) what drives each layer
+command input at `LD_L` / `L_S` in the top, kernel-`rfl` views, a layer-feeder condition the top satisfies; (2) a closed
+model with a layer feeder driven from its own state (replacing the free `lLd` .. `lCap`), layered on `coR`, and the
+condition for it; (3) extend the layer's command list one stage at a time (the first `LD_L` from the FORS result, each
+next one from the previous layer's result), never using the current run's `RunH` for the current run's inputs; derive
+`LCmdPre` up to each run's bound and restate `sig_out_agree` without it; (4) for completed runs: the accepted bytes at
+the first `doneLast` are the 6772-byte buffer at the `OUT` entry (completion needs `outReady`). Done: items 1, 2, 4,
+and of item 3 the generic stage, the instantiated stage (top vs closed model) and the first `LD_L` of a sign with part
+of its entry data derived; NOT done: the rest of the entry data, the next `LD_L`s, `sig_out_agree` without `LCmdPre`.
+
+1. WHAT DRIVES THE LAYER IN THE TOP (TopLView, kernel `rfl`): `start` = `isL_S`; `loadEn` = `layLd` = `LD_L & segR <> 2`;
+   `mLoadEn` = `layMLd` = `LD_L & segR == 2`; `loadData` = `layByte` = `segR == 0 ? bMem : segR == 1 ? sMem :
+   mCur[159:152]` (`bMem` registered read at `pN + 32`, `sMem` at `sN`: in `LD_L` segment 0 the 20 key-buffer bytes
+   from `pP + 32`, segment 1 the 32 seed bytes from `sP`, segment 2 the 20 bytes of `mCur`); `layerIn` = `0 ++ lyR`;
+   `treeIn` / `leafIn` = `treeL` / `leafL` (the digest's `tree0` / `leaf0` at `lyR = 0`, `tree1` / `leaf1` at
+   `lyR = 1`, `0` / `leaf2` at `lyR = 2`, leaves masked by `mask5 = m5 hR` / `maskB = mB bkR`); `hIn` = `hL` =
+   `lyR == 2 ? 0 ++ bkR : hR`; `attemptCap` = `capR`; `rdAddr` = `aR[10:0]` (15.28). `mCur` (slot 11): 0 in `SWP`,
+   FORS's `pkHi ++ pkMid ++ pkLo` at `F_W & fors.done`, the layer's `rootHi ++ rootMid ++ rootLo` at `L_W & lay.done`,
+   rotated by a byte in `LD_L` segment 2, else held (`lv_dec`, `lv_out`, `lv_regs`, `lv_next`, `lv_same`).
+2. THE FEEDER CONDITION (LayFeed, `LFeed W D F G mc xD xf lx`, for ANY sequencer): the above as value-level
+   functions of the configuration's signals (`treeOf`, `leafOf`, `hOf` of `lyB W t = ofNat 2 (lyc W t)`, the digest
+   state, `G.h`, `D.bk`; `lbyteOf` of the segment, `pP`, `sP`, the buffers BEFORE the previous cycle's write and `mc`;
+   `pkOfS` / `rootOfS` of FORS's / the layer's state), `pP` / `bM` on the entry into and inside `LD_L`, the segment
+   counter restarted at `LD_L -> L_S`. `top_lfeed` (TopLayFeed; `dig_outs2`: the digest's `tree1` / `leaf1` / `leaf2`
+   from its state; `l_root`: the layer's root outputs from its state) and `cl_lfeed` (LayClosed) prove it.
+3. THE CLOSED MODEL WITH THE LAYER FEEDER (LayClosed, `clR sp ext g r`, state `CL` = OutClosed's `CO` + `mCur`):
+   `setL` overrides `lLd`, `lMLd`, `lByte`, `lLayer`, `lTree`, `lLeaf`, `lH`, `lCap` from the model's own state (its
+   segment counter, `pP`, `sP`, the previous buffer contents `pb` / `psM`, `mCur`, its counter `c`, digest state,
+   latched `h`, `bk`, `cap`); `mCur` has the top's line from the model's own FORS and layer. `cl_o`: the closed
+   component IS `coR` on `extL` (offers unchanged, `dE_extL`), so every earlier closed-model theorem (FeedClosed ..
+   OutAgree) applies with `ext := extL sp ext g r`. The layer's data inputs are no longer free.
+4. THE COMMAND LIST, ONE STAGE AT A TIME (LayFeed). `lisCmd_feed` / `lcmds_step`: with the layer busy only in `L_W`
+   (`g_inv`), the layer accepts a command exactly at the `LD_L` / `L_S` cycles (an idle layer has no port request,
+   `idle_noreq`; the record is `lcmdC` of the command inputs, `lxn_idle`). `lcmds_blk`: an `LD_L` phase entered at
+   `t0 + 1` (72 cycles, `ll_run`) and its `L_S` add exactly the 73-command block `lblk lx t0`; `lcmds_quiet`: no
+   command elsewhere. `lblk_data`: the block is `lblkD (entOf .. (t0 + 1))`, a function of the data AT THE ENTRY only
+   (`pP`, `sP`, the two buffers, `mCur`, `lyR`, tree / leaf / height / attempt cap; these are held over the phase:
+   `lyc_hold`, `dig_hold`, the settings change only at accepted commands). `lcmds_stage`: equal lists before two entries
+   (no command in between) and equal blocks give equal lists after the two `L_S` cycles; `lcmdpre_after`: equal lists
+   at `a1` / `a2` and no command of the first configuration over `[a1, b1)` give `LCmdPre` up to `b1` and ANY `b2`.
+   LayStage `lcmds_stage_cl`: the same for the top vs `clR (liveSponge F) ext g r` with every wiring condition
+   discharged (`lblk_top`, `lblk_cl`), the block hypothesis stated on the entry data.
+5. THE FIRST `LD_L` OF A SIGN (LayFirst `first_stage_cl`). At the `k`-th `F_W` exits `d1` / `d2` (`EPre` up to the
+   exits, the exit rank, `nTIn = 17`): both enter `LD_L` at `u = d + 21 + 4 * 3740` (`cpf_copy_agree_x`); `mCur` at the
+   entries is FORS's public key at the exits on both sides (`mc_exit`, `mc_hold`) and the two keys are EQUAL
+   (`top_fors_exit_cgx`: FORS's outputs at the exits from `EPre` before them); `lyR = 0` on both sides (`lyc_zero`,
+   `lyc_hold`). With the command lists equal at `d + 1` (`hbase`: the commands of earlier signs) and the other entry
+   data equal (`hkw` key-buffer window, `hsw` seed window, `htr` / `hlf` / `hhi` tree / leaf / height at layer 0,
+   `hcp` attempt cap; `lblkD_congr` reads only these), the lists are equal after the two `L_S` cycles and `LCmdPre`
+   holds up to any bound before the closed model's next `LD_L` / `L_S` (so up to run 0's completion bound when it waits
+   in `L_W` up to its result cycle, `hord0`), with any bound of the top. Only data at or before the entries is used;
+   no result of run 0 is anticipated.
+6. THE ACCEPTED BYTES OF A COMPLETED OUTPUT (OutDone `sig_out_done`, item 4). Under `sig_out_agree`'s hypotheses
+   (including `RunH` of the three runs, so still with `LCmdPre`), IF there is a first `doneLast` at offset `m` after
+   the top's `OUT` entry `U + 1`: the top's accepted byte list over `U + 1 .. U + 1 + m` has exactly
+   `N = 20 + 3740 + L0 + L1 + L2` elements (6772 at the profile, `profile_len`) and IS the buffer at the `OUT` entry at
+   addresses `0 .. N - 1` = the write list `CP_R ++ CP_F ++ CP_L0 ++ CP_L1 ++ CP_L2` = the closed model's buffer, and
+   both are in `SWP` right after. Output completion is NOT claimed: `outReady` is free and may stay low forever.
+
+Main theorems (one line each):
+- `idle_noreq`, `lxn_idle`: an idle layer has no port request; its command record is `lcmdC` of its command inputs.
+- `lisCmd_feed`, `lcmds_step`, `lcmds_quiet`: the layer's commands are exactly the `LD_L` / `L_S` cycles (`LFeed`).
+- `w_into14`, `w_into15`, `w_st15`: `LD_L` entered from `CP_F` / `CP_L`, `L_S` only from `LD_L`, `L_S -> L_W`.
+- `lcmds_blk`: one `LD_L` phase and its `L_S` add exactly their 73-command block.
+- `lblk_data`: the block is a function of the entry data.
+- `lcmds_stage`, `lcmdpre_after`: one stage for two configurations; `LCmdPre` from equal lists and a quiet stretch.
+- `lv_dec`, `lv_out`, `lv_regs`, `lv_next`, `lv_same`: the top's layer-feeder lets and `mCur` (kernel `rfl`).
+- `dig_outs2`, `l_root`, `lv_dec_at`: the digest's `tree1` / `leaf1` / `leaf2` and the layer's root from their states.
+- `top_lfeed`: the generated top satisfies `LFeed`.
+- `cl_o`, `dE_extL`, `cl_c`, `cl_q`, `cl_m`, `cl_lx`: the closed model `clR` is `coR` on `extL`; its components.
+- `cl_lfeed`: the closed model satisfies `LFeed` by construction.
+- `lblk_top`, `lblk_cl`, `lcmds_stage_cl`: the stage for the top vs the closed model.
+- `lblkD_congr`, `mc_hold`, `mc_exit`: equal blocks from the read data; `mCur` held / FORS's key at an `F_W` exit.
+- `first_stage_cl`: the first `LD_L` of a sign, top vs closed model (`mCur`, `lyR` derived; see item 5).
+- `bv13_succ`, `sig_out_done`: the accepted bytes at the first `doneLast` are the `N`-byte buffer at the `OUT` entry.
+
+Axioms (`#print axioms`, recorded by the build): every theorem above: `[propext, Classical.choice, Quot.sound]`. No
+`sorryAx`, no `Lean.ofReduceBool`, no new axiom.
+
+DISCHARGED this round: the free layer data inputs of the closed model (`lLd`, `lByte`, `lMLd`, `lLayer`, `lTree`,
+`lLeaf`, `lH`, `lCap` are driven from its state in `clR`); the layer-feeder condition for the top and the closed model;
+the reduction of `LCmdPre` to equal command lists before an `LD_L` entry plus equal entry data (one stage at a time);
+at the first `LD_L` of a sign the `mCur` (= FORS's public key, equal on both sides) and `lyR` parts of the entry data;
+the explicit statement that a completed output delivers exactly the `N` buffer bytes.
+
+FREE INPUTS (changed from 15.31; model `clR`): in `ext` the commands and seed loads (`clr`, `kgStart`, `signStart`,
+`loadEn`, `loadData`, `bIn`; compared by `EPre`), `cp` outside the copy states; the external `outReady` stream `r`; in
+`g` the message bytes and the sign settings. Overridden (not free): `fd`, `sw`, `se`, `df`, `dfl`, `ly2`, `rdL`, `rdI`,
+`rdB`, `cp` in the copy states, `lRd`, `dlIn`, and now `lLd`, `lByte`, `lMLd`, `lLayer`, `lTree`, `lLeaf`, `lH`, `lCap`.
+
+REMAINING HYPOTHESES: `first_stage_cl`: `EPre` up to the exits, the exit rank, `nTIn = 17`, `hbase` (equal command
+lists at the exits: the layer commands of earlier signs), the entry-data equalities `hkw`, `hsw`, `htr`, `hlf`, `hhi`,
+`hcp` at the first `LD_L` entries, and the closed model's quiet stretch up to the bound. `lcmds_stage_cl`: equal lists
+before the entries and equal entry data. `sig_out_done`: those of `sig_out_agree` and the first `doneLast` at `m`.
+The shared sponge's contracts (`hS`, `hO`).
+
+NOT DONE (precisely): the entry-data equalities at the first `LD_L` (key window: the 20 `bM` bytes from `pP + 32`,
+which are the `LD_F` window's first 20 bytes of the same attempt (`fwin_key`) when `pP` returns, needs `pP < 20` and the
+path `LD_F .. CP_F` on each side; seed window: SeedWin's invariant at the `CP_F -> LD_L` step and equal offer histories
+at the two entries; tree / leaf: the digest states at the last found exits (equal, CprAgree) held to the entry;
+`h` / `bk` / `cap`: folds over the offer history, equal histories at the entries); `hbase` (by an induction over the
+signs, from the previous sign's last stage); the next `LD_L`s (`mCur` = the previous layer's root from `LSim` /
+`lOutR` at the matched result cycles, `lyR` = `j` from `cpl_chain`, the windows unchanged); and so `sig_out_agree`
+without `LCmdPre` is not restated.
+
+STILL OPEN (precisely):
+- `LCmdPre` for the runs of a sign: reduced to the entry-data equalities and `hbase` above (not derived).
+- The closed run order (`hord0`, `hnext`) and runs 1, 2 reaching matched completions (`RunH` of runs 1, 2).
+- A concrete layer request; liveness (in particular output completion needs `outReady`); `F`.
+- `EPre` itself is the comparison hypothesis (scope: 15.25 item 8).
+
 ### 15.4 Not done
 
 - B (the stutter variant) for keygen, FORS and the layer's four ports (for keygen and FORS superseded by the
@@ -3647,8 +3769,14 @@ STILL OPEN (precisely):
   result cycle, from the histories), and the output byte stream of one signature (the buffer at the `OUT` entry is
   `CP_R ++ CP_F ++ CP_L0 ++ CP_L1 ++ CP_L2` on both sides, `totR = N <= 7372`, 6772 at the profile; equal streams and
   `SWP` together under equal `outReady`; `OPre` discharged) are done (15.31);
-  `LyOK` / `DigOK` for a dedicated sequencer other than `extC` / `extD` / `extF`, `LCmdPre` (the layer's command
-  data), the closed run order between the layer runs (`hord0`, `hnext`), the connection of the model's layer to a
-  dedicated data path (`lxD` reads only `ext`, except `rdAddr`) and a concrete layer request are not.
+  the layer's feeder condition `LFeed` (kernel-`rfl` view of the top's layer command lets and `mCur`; proved for the
+  top and for a closed model `clR` over `coR` whose layer data inputs are driven from its own state), the layer's
+  command list one `LD_L` stage at a time (commands exactly at `LD_L` / `L_S`, a 73-command block per phase, the block a
+  function of the entry data, `LCmdPre` from equal lists before an entry and equal entry data), the first `LD_L` of a
+  sign with `mCur` (FORS's public key) and `lyR` derived, and the accepted bytes of a completed output (the `N`-byte
+  buffer at the `OUT` entry, if `doneLast` comes) are done (15.32);
+  `LyOK` / `DigOK` for a dedicated sequencer other than `extC` / `extD` / `extF`, `LCmdPre` itself (the remaining entry
+  data at the `LD_L` entries: key / seed windows, tree / leaf / height / cap; the command lists of earlier signs; the
+  next `LD_L`s), the closed run order between the layer runs (`hord0`, `hnext`) and a concrete layer request are not.
 - Liveness; Keccak/SHAKE (`F`); the signature; the Verilog.
 
