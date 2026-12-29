@@ -17,6 +17,8 @@
 #   --msgflip K flips one bit of message byte K in the reference and the bench input (negative control, with --mutate absent)
 #   --dumpkept F  (cold) write the kept memory after the keygen to F (reusable as ref/kept.hex of a warm run)
 #   --ref DIR   reuse a reference directory made by `pqc-signer-ref dump` (default: made in OUTDIR/ref)
+# Environment LIM / KLIM override the sign / keygen cycle limits (default 60000000 / 100000000; with --profile
+# 300000000 / 600000000, since the shared-sponge profile top needs about 124.9 M keygen and 18.5 M sign cycles).
 # Needs iverilog and vvp on PATH. Exit status 0 only if RESULT PASS and the verifier reference accepts (profile).
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -35,7 +37,7 @@ while [ $# -gt 0 ]; do
     *) die "unknown argument $1" ;;
   esac
 done
-if [ $PROFILE = 1 ]; then B=10; BD=10; H=5; NT=17; : "${SV:=/tmp/pqc_signer_profile.sv}"; else : "${SV:=/tmp/pqc_signer_hw.sv}"; fi
+if [ $PROFILE = 1 ]; then B=10; BD=10; H=5; NT=17; : "${SV:=/tmp/pqc_signer_profile.sv}"; : "${KLIM:=600000000}"; : "${LIM:=300000000}"; else : "${SV:=/tmp/pqc_signer_hw.sv}"; fi
 command -v iverilog >/dev/null || die "iverilog not on PATH"; command -v vvp >/dev/null || die "vvp not on PATH"
 [ -s "$SV" ] || die "no Verilog $SV"
 mkdir -p "$O"; rm -f "$O/sim.log" "$O/verify.log" "$O/got.hex" "$O/tb.vvp" "$O/times.txt"
@@ -103,7 +105,7 @@ printf '`define KEPT %s\n`define KVALID %s\n`define KGB %s\n`define KGB2 %s\n' "
 { iverilog -V 2>&1 || true; } | head -1 > "$O/iverilog.txt"
 DEF=; [ $PROFILE = 1 ] && DEF=-DPROFILE
 iverilog -g2012 $DEF -I "$O" -o "$O/tb.vvp" "$HERE/tb_signer.sv" "$SV" > "$O/iverilog.log" 2>&1 || die "iverilog failed ($O/iverilog.log)"
-args=(+SEED="$REF/seed.hex" +MSG="$REF/msg.hex" +EXP="$EXP" +PK="$REF/pk.hex" +B=$B +BD=$BD +H=$H +NT=$NT +OUT="$O/got.hex" +STALL=$STALL +LIM=60000000 +INJ=$INJ +SEEDCHK=$SEEDCHK)
+args=(+SEED="$REF/seed.hex" +MSG="$REF/msg.hex" +EXP="$EXP" +PK="$REF/pk.hex" +B=$B +BD=$BD +H=$H +NT=$NT +OUT="$O/got.hex" +STALL=$STALL +LIM=${LIM:-60000000} +KLIM=${KLIM:-100000000} +INJ=$INJ +SEEDCHK=$SEEDCHK)
 [ $WARM = 1 ] && args+=(+KEPT="$REF/kept.hex")
 [ -n "$DUMPKEPT" ] && args+=(+DUMPKEPT="$DUMPKEPT")
 cp "$REF/pk.hex" "$O/pk.hex" 2>/dev/null || true
