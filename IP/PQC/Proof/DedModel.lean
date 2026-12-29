@@ -482,6 +482,26 @@ theorem top_layer_chain_model {dom : DomainConfig} (x : TIn dom) (busy : Nat →
 
 end Top
 
+/-! ## `SpongeOK` is not contradictory -/
+
+/-- A sponge definition that accepts `start` and then never takes input nor answers (busy forever). -/
+def deadSponge : Sponge Bool := ⟨false, fun b i => b || i.start, fun _ => ⟨false, false, 0#8, false⟩, fun b => b⟩
+
+/-- `SpongeOK` HAS A MODEL (consistency of the hypothesis only: this sponge never answers, so a configuration on it
+    never completes a request; no live sponge satisfying `SpongeOK` is constructed here). -/
+theorem deadSponge_ok (dom : DomainConfig) (F : BitVec 8 → BitVec 16 → List (BitVec 8 × Bool) → List (BitVec 8)) :
+    SpongeOK dom deadSponge F := by
+  intro inp
+  refine ⟨⟨rfl, fun t => ?_, fun t h => ?_, fun t h => ?_, fun t h => ?_, fun t0 d _ _ _ h _ => ?_,
+    fun t0 d _ _ _ h _ _ => ?_⟩, ⟨fun t0 u _ _ _ _ h => ?_, fun t h => ?_, fun t0 v u _ _ _ _ _ _ => ?_⟩⟩
+  · show (run deadSponge.step false inp t || (inp t).start) = _
+    split
+    · next hb => simp only [svcOf, deadSponge] at hb ⊢; rw [hb]; rfl
+    · next hb => simp only [svcOf, deadSponge, Bool.not_eq_true] at hb ⊢; rw [hb]; rfl
+  all_goals first
+    | (simp [svcOf, deadSponge] at h)
+    | (simp [svcOf, deadSponge])
+
 end Sparkle.IP.PQC.Proof.DedModel
 
 #print axioms Sparkle.IP.PQC.Proof.DedModel.kR_ded
@@ -494,3 +514,4 @@ end Sparkle.IP.PQC.Proof.DedModel
 #print axioms Sparkle.IP.PQC.Proof.DedModel.ded_hyps
 #print axioms Sparkle.IP.PQC.Proof.DedModel.kInAt_D
 #print axioms Sparkle.IP.PQC.Proof.DedModel.top_layer_chain_model
+#print axioms Sparkle.IP.PQC.Proof.DedModel.deadSponge_ok

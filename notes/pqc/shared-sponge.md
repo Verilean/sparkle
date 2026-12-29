@@ -1598,13 +1598,15 @@ Proved (TopSeqInv; main theorems, one line each):
 Axioms (`#print axioms`, recorded by the build): every theorem above and the view facts: `[propext,
 Classical.choice, Quot.sound]` (`ite_cases2`: none). No `sorryAx`, no new axiom.
 
-Status of the connection obligations (15.10.3, revised; kept until discharged; UPDATED in round 6, details 15.12):
+Status of the connection obligations (15.10.3, revised; kept until discharged; UPDATED in rounds 6 and 7, details
+15.12, 15.13):
 1. SAME IDLE COMMANDS. Layer: localized (`LCmdPre`, above); the comparison itself NOT proved (it would need the
    layer's command inputs `isL_S`, `layLd`, `layByte`, `layMLd`, `lyR`, `treeL`, `leafL`, `hL`, `capR` as functions of
    the sign's data `bMem`, `sMem`, `mCur` and the digest's outputs, a statement about two tops). Keygen, FORS, digest:
    LOCALIZED in round 6 (`KCmdPre` / `FCmdPre` / `DCmdPre` up to bounds beyond the target `done`; `k_chain_loc`,
    `k_result_loc`, `k_idle_loc`, `f_chain_loc`, `f_result_loc`, `f_idle_loc`, `d_chain_loc`, `top_digest_chain_loc`,
-   `top_digest_result_loc`); the comparison itself NOT proved (same reason).
+   `top_digest_result_loc`); the comparison itself NOT proved (same reason). Round 7: keygen's `KCmdPre` DERIVED from a
+   common accepted command history (`kcmdpre_of_hist`, `HistPre`); layer / FORS / digest still NOT.
 2. PER-CAPTURE KEYGEN READS (`LKAgree`): top side DISCHARGED in round 5 ((a)-(d): `cap_phase`, `top_kdR`, `cap_read`,
    `top_cap_key`). `OtherKeys` (the dedicated side) DISCHARGED in round 6 (`ded_otherkeys`) for a dedicated
    configuration with the sequencer wiring `SeqOK` (an explicit hypothesis: the repository has no generated dedicated
@@ -1612,16 +1614,23 @@ Status of the connection obligations (15.10.3, revised; kept until discharged; U
    `done`s before the two sign starts and keygen's idle commands prefix-compatible up to them. The key generation of
    each capture is derived from its own sign start and keygen history (`g_cap_key`, `g_key_port`, `same_key`), NOT
    from the capture rank. LEFT: `KeyPair` itself (a statement about the two configurations' command histories, part of
-   item 1) and `SeqOK` / `KDedWired` for the dedicated configuration (its definition).
+   item 1) and `SeqOK` / `KDedWired` for the dedicated configuration (its definition). Round 7: `KeyPair` DERIVED from
+   `SeqDOK` + `HistPre` + `SignPair` (`keypair_of_hist`: equal keygen port-`done` counts at corresponding sign starts,
+   `kndone_at_sign`); `SeqOK`, `SeqDOK`, `KDedWired`, `LDedWired` PROVED for a concrete dedicated model
+   (`ded_hyps`; abstract sponge with `SpongeOK`; not `SignerTopHW`). LEFT: `SignPair`, `HistPre`.
 3. (DONE in round 4.)
 4. `rdData` of the layer (the top's `CP_L` reads with `aR`): top side DISCHARGED in round 6 (`lay_copy`,
    `lay_copy_nocmd`, `lay_hold`, `cpl_use`, `cp_addr`, `cpl_byte`: the request at `u - 1` with the layer idle, the use
    at `u`; the `j`-th copied byte is the layer's signature memory at its completion at address `j`). LEFT: the
-   dedicated configuration's copy phase (abstract; not stated).
+   dedicated configuration's copy phase (abstract; not stated). Round 7: length, end and range (`cp_stretch`, no wrap
+   for `lenR >= 1`) and the whole copied sequence (`cpl_seq`) for the top; the dedicated side's copy is the obligation
+   `CopySeq` (LEFT).
 15.8 (FORS copy): top side DISCHARGED (`fors_copy_nocmd`, `fors_cmd`; round 6: `cpf_use`, `cp_addr`, `cpf_byte`: the
 `j`-th copied byte is FORS's signature memory one cycle before the write at address `j`). LEFT: FORS's memory held over
 the copy in the top (needs FORS's run contract for the explicit record `fI0`; `top_fors_runOK` is existential) and the
-dedicated configuration's copy phase. 15.9 (keygen reads): top side DISCHARGED (`sign_key`, `top_rd_read`); for the
+dedicated configuration's copy phase. Round 7: FORS's memory and `okR` held over the copy (`fors_hold`,
+`cpf_byte_held`) and the whole sequence copied from FORS (`cpf_seq`, `nTR <> 0`) DONE for the top; the dedicated copy
+(`CopySeq`) LEFT. 15.9 (keygen reads): top side DISCHARGED (`sign_key`, `top_rd_read`); for the
 layer's captures the dedicated side's reads are now derived from `SeqOK` (`g_cap_read`); the dedicated `RD`-phase read
 (`top_rd_read`'s analogue) is not stated. Liveness and `F` as before.
 
@@ -1724,6 +1733,103 @@ Remaining (precisely):
   copies: the dedicated configuration's copy phase (that its `j`-th copied byte is read at address `j`), not stated.
 - The dedicated `RD`-phase keygen read (`top_rd_read`'s analogue), not stated. Liveness; Keccak/SHAKE (`F`).
 
+### 15.13 Round 7: the accepted command history, a concrete dedicated model, FORS's hold over `CP_F`, copy length
+
+Files (no Mathlib, no `sorry`, no new axiom, no `debug.skipKernelTC`; circuits, generators and Verilog unchanged;
+`KeygenResult.lean`, `ForsResult.lean`, 15.8 / 15.9 not changed; no existing statement changed), all new, in
+`IP/PQC/Proof/`: `KeygenSync.lean`, `TopHistView.lean`, `CmdHist.lean`, `ForsHold.lean`, `CopyLen.lean`,
+`DedModel.lean`. CI: the step "Build PQC shared-sponge arbiter proofs ..." builds them; every module prints the axioms of
+its theorems. Build cost (measured, `MEM=24G memlimit lake build`, the module alone, dependencies built): TopHistView
+about 20 s (kernel `rfl` view facts), the others a few seconds each.
+
+1. `KeyPair` FROM A COMMON ACCEPTED COMMAND HISTORY (reviewer item 1).
+   - KeygenSync: `kndone_sync` — two keygen runs with the run contract and prefix-compatible idle commands, IDLE at
+     `s1` / `s2` with EQUAL accepted command lists (`kcmds`), have had the same number of port `done`s;
+     `kndone_sync_loc` with the commands compared only up to bounds `B >= s` (truncation, CmdTrunc). Proof: the boundary
+     relation `KRel` of `k_chain` after the matched `done`s (`krel_after`); `kstall`: from related boundaries a run that
+     gets no further `done` up to an idle cycle never launches a hash (a launch opens a window that is not idle before
+     its `done`, `win_wait`), so the other run steps in lockstep and cannot get a `done` either, unless it accepts a
+     command the first never accepted (excluded by the equal lists).
+   - TopHistView: a fourth widened view (`lenR`, `bkR`, `hR`, `nTR`, `isF_W`, `isL_W`, `cpEnd`, `fLen`, `lLen`, `cmdKg`;
+     kernel `rfl`): `bkR <~ cmdKg ? bIn : bkR`, `lenR <~ (F_W & fors.done) ? fLen : (L_W & lay.done) ? lLen : lenR`,
+     `cpEnd = (CP_F | CP_L) & kph3 & (aR + 1 == lenR)`, `fLen = fLenV nTR`, `lLen = lLenV lyR hR`.
+   - CmdHist: `hist W D T`, THE COMMANDS THE SEQUENCER ACCEPTED (at `IDLE`) before `T` with their external data
+     (`cmdClr`; the seed load `idle && loadEn` with its byte; `cmdKg` with its `bIn`; `cmdSignOk`; `cmdSignNo`;
+     `cmdKgNo`); `SeqDOK` the data wiring (keygen's `loadData` is the external byte, `bIn` is `bkR`, `bkR`'s line,
+     `cmdKg` excludes `cmdClr` and the seed load), proved for the generated top (`top_seqDOK`). `kh_eq`: keygen's idle
+     commands are the keygen part of the history up to the one start in flight (`cmdKg` at `T - 1` is keygen's `start`
+     at `T`). `kcmdpre_of_hist`: `HistPre` (histories prefix-compatible up to `B1` / `B2`) gives `KCmdPre` up to `B1` /
+     `B2`. `hist_eq_at_sign`: at two sign starts below the bounds with the same number of earlier accepted sign commands
+     (`nsign`) the two histories are EQUAL; `kcmds_at_sign`, `kndone_at_sign` (keygen idle at a sign start,
+     `kndone_sync_loc`). `keypair_of_hist`: `KeyPair` from `HistPre` and `SignPair` (the paired captures belong to sign
+     starts of the same rank). `top_layer_chain_hist`, `top_layer_result_hist`: the top's layer against the dedicated
+     configuration with `KeyPair` replaced by `SeqDOK` + `HistPre` + `SignPair`.
+   - NOT derived: `SignPair` (which signature a capture belongs to: the layer's number of captures per signature is
+     not fixed here); `LCmdPre` / `FCmdPre` / `DCmdPre` (the layer's, FORS's and the digest's command data come from
+     the sign's data path: message memory, digest and FORS results; not cheap).
+2. A CONCRETE DEDICATED CONFIGURATION (reviewer item 2). DedModel: one closed-loop value-level state machine `dStep`:
+   the sequencer registers that drive keygen and the layer (`stR` by the same `stNext`, the command lets of
+   `sq_comb`, `keyValidR`, `seedCntR`, `bkR`, `kdR` by the generated lines), keygen's state stepped by `kP`, the
+   layer's by `lP` (the step functions linked by kernel `rfl` to `keygenHWKept3PortMem` / `htLayerHWPortMem`), and FIVE
+   INSTANCES OF ONE SPONGE DEFINITION `sp : Sponge σ` (a Moore machine; keygen, encoder, sign unit, public-key unit,
+   node hash), each with its own state and rising-edge register. Free inputs (`DIn`): the top's command inputs and what
+   is not modelled (digest, FORS, copy and output phases as the sequencer's `sweepEnd` / `stEnd` / `dig.found` /
+   `dig.fail` / `fors.done` / `cpEnd` / `lyR == 2` / `doneLast` condition, keygen's `RD` address, the layer's data
+   inputs). For ANY inputs, sponge definition and `F`: `ded_seqOK` (`SeqOK`), `ded_seqDOK` (`SeqDOK`), `ded_kwired`
+   (`KDedWired`), `ded_lwired` (`LDedWired`), `ded_svcOK` (with `SpongeOK sp F`: every request stream gives a `Svc`
+   with `Svc.OK` and `SvcOrdered`, the five sponges satisfy them with the same `F`), `ded_hyps` (all dedicated-side
+   hypotheses, with the layer's `LInv2`), `top_layer_chain_model` (the top's layer against the model; left: shared
+   sponge contracts, `SpongeOK`, `LCmdPre`, matched completions, `HistPre`, `SignPair`). `deadSponge_ok`: `SpongeOK` is
+   not contradictory (a sponge that never answers satisfies it; NO live sponge satisfying `SpongeOK` is built).
+   THE MODEL IS NOT `SignerTopHW` (other units, private sponges) AND NOT A GENERATED CIRCUIT; no equivalence with any
+   Verilog or with `SignerTopHW` is claimed.
+3. `CP_F`: FORS's MEMORY AND `okR` HELD (reviewer item 3). ForsHold: `top_fors_runOK_of` (the proof of
+   `top_fors_runOK` for any record with the port facts), `top_fors_runOK_fI0` (for the explicit record `fI0`),
+   `fors_hold` (after the top sees FORS's `done` in `F_W` at `d`, until `LD_L`: FORS idle, `Msig` and `okR` those at
+   `d`; idle hold with no command), `cpf_byte_held` (the `j`-th byte copied from FORS in the `CP_F` stretch after this
+   completion is `Msig` AT `d` at address `j`, gated by `okR` AT `d`).
+4. LENGTH, END AND RANGE OF THE COPY (reviewer item 4). CopyLen, for the top: `lenR_fors` / `lenR_lay` (`lenR` at the
+   cycle after the unit's `done`: `fLenV nTR` = 220 per tree, `lLenV lyR hR` = 804 .. 904 or 1204), `lenR_hold` (held
+   outside `F_W` / `L_W`), `cpEnd_at` (inside a stretch: `m % 4 = 3 && m / 4 + 1 == lenR`), `cp_stretch` (with `lenR =
+   L >= 1` at the entry the stretch lasts exactly `4 L` cycles, `cpEnd` high only at offset `4 L - 1`, the top leaves at
+   `4 L`, the addresses are `0 .. L - 1 < 4096`: no wrap-around), `cp_wlist` (the bytes written over the stretch are
+   those at offsets `4 j + 3`), `cpl_seq` / `cpf_seq` (THE WHOLE COPIED SEQUENCE: the unit's signature memory at its
+   completion at `0 .. L - 1`, gated by `okR` at the completion). `fLenV_zero`: `fLenV n = 0` iff `nTR = 0`; then
+   `cpEnd` needs `aR + 1 = 0`, i.e. 4096 bytes with `aR` wrapping (`cpf_seq` assumes `nTR <> 0`); `lLenV_ge`: the
+   layer's length is at least 804. `CopySeq` states the copy result for any configuration's copy signals: the
+   CONNECTION OBLIGATION for the dedicated configuration's copy phase (`top_copyseq_lay`, `top_copyseq_fors`: the top
+   satisfies it; `copyseq_eq`: two configurations with the same length, memory and `okR` write the same byte list).
+
+Main theorems (one line each):
+- `kndone_sync`, `kndone_sync_loc`: equal accepted keygen commands at idle cycles -> equal keygen port-`done` counts.
+- `kh_eq`: keygen's idle commands = keygen part of the accepted history (+ the start in flight).
+- `kcmdpre_of_hist`: `HistPre` -> `KCmdPre`.
+- `hist_eq_at_sign`, `kndone_at_sign`: equal histories and equal keygen port-`done` counts at corresponding sign starts.
+- `top_seqDOK`: the generated top satisfies the data wiring.
+- `keypair_of_hist`: `KeyPair` from `SeqDOK` + `HistPre` + `SignPair`.
+- `top_layer_chain_hist`, `top_layer_result_hist`: the top's layer vs the dedicated configuration, `KeyPair` replaced.
+- `ded_seqOK`, `ded_seqDOK`, `ded_kwired`, `ded_lwired`, `ded_svcOK`, `ded_hyps`: the concrete model satisfies the
+  dedicated-side hypotheses; `top_layer_chain_model`: the top's layer vs the model; `deadSponge_ok`: `SpongeOK` consistent.
+- `top_fors_runOK_of`, `top_fors_runOK_fI0`: FORS's run contract for an explicit record.
+- `fors_hold`, `cpf_byte_held`: FORS's memory and `okR` held over the copy; the byte from FORS's result.
+- `lenR_fors`, `lenR_lay`, `lenR_hold`, `cpEnd_at`, `cp_stretch`, `cp_wlist`: copy length, end and range (no wrap).
+- `cpl_seq`, `cpf_seq`, `top_copyseq_lay`, `top_copyseq_fors`, `copyseq_eq`: the whole copied sequence.
+
+Axioms (`#print axioms`, recorded by the build): every theorem above and the view facts: `[propext, Classical.choice,
+Quot.sound]` (`hist_eq_at_sign`: `[propext, Quot.sound]`; `deadSponge_ok`: `[propext]`; `copyseq_eq`: none). No
+`sorryAx`, no new axiom. The whole CI step (97 targets) was built in one `MEM=24G memlimit lake build ...`: exit 0.
+
+Remaining (precisely):
+- `SignPair`: that paired (same-rank) captures belong to sign starts with the same number of earlier accepted sign
+  commands.
+- `HistPre`: that the two configurations accept prefix-compatible command histories (a statement about the
+  environment driving both; for the model it is a condition on its free inputs `ext`).
+- `LCmdPre` (the layer's idle commands), `FCmdPre`, `DCmdPre`: the comparison of those commands across the two
+  configurations (their data come from the sign's data path).
+- The dedicated copy phase: `CopySeq` for the dedicated configuration (the model leaves the copy phases free).
+- A live sponge definition satisfying `SpongeOK` (only the consistency example `deadSponge`); the digest / FORS side
+  of the model (free inputs); the dedicated `RD`-phase read. Liveness; Keccak/SHAKE (`F`).
+
 ### 15.4 Not done
 
 - B (the stutter variant) for keygen, FORS and the layer's four ports (for keygen and FORS superseded by the
@@ -1754,6 +1860,9 @@ Remaining (precisely):
   the key of a capture from the keygen history of its sign start) and the top sides of 15.8's copy and 15.9's reads
   are done (15.11); the other configuration's side (`OtherKeys`, under `SeqOK` + `KeyPair`), the localized commands
   of keygen / FORS / digest and the copy addresses (`CP_L` with the layer held, `CP_F` up to FORS's hold) are done
-  (15.12); same idle commands, `KeyPair` and the dedicated copy phase are not.
+  (15.12); `KeyPair` from a common accepted command history (up to `SignPair`), a concrete dedicated model satisfying
+  the dedicated-side wiring, FORS's hold over `CP_F` and the copy length / whole copied sequence for the top are done
+  (15.13); `SignPair`, `HistPre`, the layer's / FORS's / digest's same idle commands and the dedicated copy phase are
+  not.
 - Liveness; Keccak/SHAKE (`F`); the signature; the Verilog.
 
