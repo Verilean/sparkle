@@ -2097,6 +2097,40 @@ NOT DONE (still open, precisely):
   reads only `ext`).
 - A concrete layer request / `done` (needs a whole key generation first). Liveness; Keccak/SHAKE (`F`).
 
+### 15.17 Round 11: `LCmdPre` needed only up to the completions in the result / outcome forms
+
+Files (no Mathlib, no `sorry`, no new axiom, no `debug.skipKernelTC`, no `native_decide`; circuits, generators and
+Verilog unchanged; no existing statement changed), new: `IP/PQC/Proof/LCmdExt.lean`. CI: the step "Build PQC
+shared-sponge arbiter proofs ..." builds it; every theorem prints its axioms.
+
+Reviewer's point (round 10): the capture-rank induction of 15.16 is accepted; the result / outcome forms required the
+stronger `LCmdPre` up to the result cycles `e1` / `e2 = d2 + (e1 - d1)`. This round removes that by a corollary:
+1. `top_layer_chain_ra` with `LCmdPre` up to `d1 + 1` / `d2 + 1` and `EPre` / `BPre` shrunk to `d1` / `d2` gives
+   `lobs` equal at `d1 + 1` / `d2 + 1`, so (field `cm`) EQUAL accepted command lists `lcmds` there.
+2. Dedicated side: `hfirst` (the layer is not `IDLE` over `[d1 + 1, e1)`) means no command is accepted there
+   (`lcmd_nidle`), so `lcmds x1 T` is constant for `d1 + 1 <= T <= e1` (`lcmds_const`).
+3. Shared side: a later prefix of `lcmds` extends an earlier one (`lcmds_mono`); the shared layer's non-`IDLE` stretch
+   is not used. So every prefix of either side is comparable with the common list, hence pairwise comparable
+   (`lcmdpre_extend`; the bound on the shared side is arbitrary). `lcmdpre_result`: `LCmdPre` up to `d1 + 1` /
+   `d2 + 1` gives `LCmdPre` up to `e1` / `e2`.
+4. `top_layer_result_ra'`, `layer_outcome_ra'`: `top_layer_result_ra` / `layer_outcome_ra` with `LCmdPre` only up to
+   `d1 + 1` / `d2 + 1`. (`top_layer_chain_elive_ra` already took `LCmdPre` up to `d1 + 1` / `d2 + 1`.)
+
+Main theorems (one line each):
+- `lcmds_mono`, `lcmds_const`: the accepted command list grows by prefixes; it is constant while the layer is busy.
+- `lcmdpre_extend`: equal lists at `a1` / `a2` + no `IDLE` cycle over `[a1, b1)` -> `LCmdPre` up to `b1` / any `b2`.
+- `lcmdpre_result`: `LCmdPre` up to `d1 + 1` / `d2 + 1` -> up to `e1` / `d2 + (e1 - d1)` (via the chain).
+- `top_layer_result_ra'`, `layer_outcome_ra'`: the result / outcome forms with `LCmdPre` up to `d1 + 1` / `d2 + 1`.
+
+Axioms (`#print axioms`, recorded by the build): every theorem above: `[propext, Classical.choice, Quot.sound]`. No
+`sorryAx`, no `Lean.ofReduceBool`, no new axiom.
+
+DISCHARGED this round: the extra `LCmdPre` bound (`e1` / `e2` instead of `d1 + 1` / `d2 + 1`) in the result and
+outcome forms. STILL OPEN (unchanged from 15.16): `BPre` as a whole, including its layer done / fail branch (derived
+per run only); the exact equality of the sequencer histories `shist` at the layer-run boundaries; `LCmdPre` itself
+(the layer's command data up to `d1 + 1` / `d2 + 1`); `FCmdPre`, `DCmdPre`; `CopySeq`, the dedicated `RD` read; the
+connection of the model's layer to a dedicated message / digest data path; a concrete layer request; liveness; `F`.
+
 ### 15.4 Not done
 
 - B (the stutter variant) for keygen, FORS and the layer's four ports (for keygen and FORS superseded by the
@@ -2137,7 +2171,8 @@ NOT DONE (still open, precisely):
   outcome (result before transition) are done (15.15); `RunPair` (paired captures in layer runs with the same index)
   is derived by an induction over the captures carrying `LRel` (`LSim`, equal observations, so equal `lnd` and
   layer commands, equal capture count) and `nrun`, and the chain / result / outcome theorems hold without it
-  (15.16); `BPre` as a whole (digest found / fail, layer done / fail — derived per run only —, last-layer flag), the
+  (15.16); the result / outcome forms need `LCmdPre` only up to the completions `d1 + 1` / `d2 + 1` (15.17);
+  `BPre` as a whole (digest found / fail, layer done / fail — derived per run only —, last-layer flag), the
   exact equality of the sequencer histories at every layer-run boundary, `LCmdPre` (the layer's command data),
   FORS's / digest's same idle commands (`FCmdPre` / `DCmdPre`), the dedicated copy phase (`CopySeq`), the dedicated
   `RD` read, the connection of the model's layer to a dedicated message / digest data path (`dE`: `g` separate,
