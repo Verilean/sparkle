@@ -3670,6 +3670,114 @@ STILL OPEN (precisely):
 - A concrete layer request; liveness (in particular output completion needs `outReady`); `F`.
 - `EPre` itself is the comparison hypothesis (scope: 15.25 item 8).
 
+### 15.33 Round 27: the entry data of the first `LD_L` of a sign derived, `hbase` for the first sign, and the command lists from one `F_W` exit to the next
+
+Files (no Mathlib, no `sorry`, no new axiom, no `debug.skipKernelTC`, no `native_decide`; circuits, generators and
+Verilog unchanged; no existing Lean file or statement changed), new, in `IP/PQC/Proof/`: `LayEnt.lean`,
+`LayFirstE.lean`, `LayBase.lean`. CI: the step "Build PQC shared-sponge arbiter proofs ..." builds them; every main
+theorem prints its axioms. Build cost (measured, `MEM=24G memlimit lake env lean`, dependencies built): LayEnt about
+6 s, LayFirstE about 7 s (one kernel `rfl`: the reset value of `capR`), LayBase about 13 s.
+
+Task (coordinator; reviewer's informal check of 15.32 accepted: `first_stage_cl` does not anticipate, `sig_out_done`
+OK): (1) `hbase`: empty lists at the first `F_W` exit; for later signs an induction from one exit to the next that
+carries exactly the blocks really issued (no assumption of three successful layers); (2) the six entry equalities of
+`first_stage_cl` (`hkw`, `hsw`, `htr`, `hlf`, `hhi`, `hcp`); (3) `first_stage_cl` with them discharged; if time
+permits, the next `LD_L` stage. Done: (2), (3), (1) for the first sign, and for later signs the induction step with the
+entry data of the later layer stages as its hypothesis; NOT done: those later stages' entry data (the next `LD_L`
+stages), so `hbase` for later signs is not unconditional.
+
+1. THE KEY-BUFFER HOLD CONDITION (LayEnt `KStep W F`): `pP` holds outside `RD`, `LD_D`, `LD_F`, `LD_L` and in `LD_F`
+   outside segment 0; `bM` holds outside `SWP`, `RD`, `LD_D`. `top_kstep` (the generated `pN` / `bWE` lines, TopFdView's
+   `fd_ptr` / `fd_mem`), `cl_kstep` (the closed model's `pInc` / `bWE`) (LayFirstE).
+2. ONE CONFIGURATION AT AN `F_W` EXIT (LayEnt, any sequencer with `SeqOK`, `SeqE`, `DFeed`, `MFeed`, `FFeed`, `SFeed`,
+   `DigOK`, the digest's run contract, `KStep`). `att_exit`: the last found exit `c` before the exit `d` (OutGen's
+   `exit_fnd`), the `RD -> LD_D` step `v` of its attempt (ForsBlk's `inA_back`; it is the entry of `ent W c` with index
+   `|boutS 8 W c|`, `pk_form`), the states: `LD_D` over `v + 1 ..` (112 cycles), `LD_F` (52), then only `D_S` / `D_W`
+   up to `c` (the sequencer cannot re-enter `LD_D` / `LD_F` without `RD`), `LD_I` / `F_S` / `F_W` up to `d`.
+   `kw_entry`: at a later cycle `u` reached without `SWP` / `RD` / `LD_D` / `LD_F` / `LD_L`, the 21 key-buffer bytes
+   `bM` at `itn inc20 q pP + 32` (`q <= 20`) are the `LD_D` window's bytes `32 + q mod 20` of that attempt (`winAt F
+   (v + 1)`): `pP` is back after the 20 `LD_D` / `LD_F` increments (`ptr_lt`, `itn20_20`, so also `q = 20` is `q = 0`),
+   `bM` above 32 is not written after the `LD_D` entry. `seed_entryL`: at an `LD_L` entry the 32 seed bytes from `sP`
+   are `swin (eoff W E u)` (SeedWin's invariant `sq` at the entry step, as `seed_entry` for `LD_F`). `cap_eoff`: the
+   latched attempt cap is a fold over the offer history (`capL`, as CopyLAgree's `h_eoff` for `h`).
+3. TWO CONFIGURATIONS (LayEnt `ent_first`): at their `k`-th `F_W` exits (`nexit` equal), from `EPre`, `DCmdPre` and
+   `WinPre` up to the exits only, with `LD_L` entries `u` reached through `CP_R` / `CP_F` (states 12 / 13): the found
+   exits `c1` / `c2` have the same rank (`bpre8_of`, `count_pos`, as CprAgree), so the digest states there are EQUAL
+   (`exits8_st`); the digest is idle at a found exit and given no command until `u` (`dig_hold`), so tree / leaf at
+   layer 0 agree (`treeOf_sim`, `leafOf_sim`; at `lyR = 0` the leaf does not read `bk`, the height is `h`); the
+   attempts' `LD_D` entries have the same index (`|boutS 8 W c| = |ent W c| - 1`), so the offer histories there are
+   EQUAL (`eoff_entry`, `eq_of_last`) and unchanged up to `u` (no `IDLE` in between): equal `h` (`h_eoff`, both reset to
+   0), equal `cap` (`cap_eoff`, both reset to 0, the top's by kernel `rfl`, `top_cap0`), equal seed windows
+   (`seed_entryL`); the key windows are the two `LD_D` windows' bytes 32 .. 51 of attempts with the same index, equal by
+   `WinPre`. The offer histories at the two entries are part of the result.
+4. THE SIX ENTRY EQUALITIES, TOP vs CLOSED MODEL (LayFirstE `first_ent_cl`): from `EPre` up to the exits, the exit rank
+   and `nTIn = 17` only (`DCmdPre` / `WinPre` from `EPre`: FeedLive's `dcmdpre_c` / `winpre_c`; the timing from
+   CopyLAgree's `cpf_copy_agree_x`): `hkw`, `hsw`, `htr`, `hlf`, `hhi`, `hcp` of `first_stage_cl` at
+   `u = d + 21 + 4 * 3740`. (A pitfall avoided: passing `EPre .. (dE ext g) ..` where `dE (eLL ..) g` is expected
+   makes the elaborator unfold the closed model; rewriting with the rfl lemmas `dE_extG`, `dE_extG1`, `dE_extC`,
+   `dE_extX`, `dE_extO`, `dE_extL` first makes it take seconds.)
+5. `first_stage_cle`: `first_stage_cl` with the six discharged.
+6. THE FIRST SIGN (LayFirstE `no_lay_first`, `lcmds_first`, `first_stage_cl0`): before the first `F_W` exit no state
+   12 .. 17 occurs (12 only from 11 with `fd`, i.e. an exit; 13 from 12; 14 from 13 / 17; 15 from 14; 16 from 15; 17
+   from 16 (`into17`)), so with the layer busy only in `L_W` the layer's command list at `d + 1` is empty on both sides,
+   and `first_stage_cl0` is the first stage of the first sign with `hbase` discharged as well.
+7. FROM ONE `F_W` EXIT TO THE NEXT (LayBase). `lcmds_seg` (any sequencer with `SeqOK`, `LFeed`, `SFeed`, the layer
+   busy only in `L_W`): between two cycles outside `LD_L` / `L_S` the command list grows by EXACTLY the blocks of the
+   `LD_L` phases entered in between (`lents W a n`, the entry steps in `[a, a + n)`, in order; `lcmds_blk` per phase,
+   `lcmds_quiet` elsewhere). No number of phases is assumed: a sign that fails or is aborted after its first or second
+   layer contributes only the blocks it issued. `lcmds_next`: two configurations, equal lists at the starts, pairwise
+   equal blocks of the same number of entries, equal lists at the ends. `first_blk_cl`: the blocks of the first `LD_L`
+   phases after matched exits are equal (item 4, `mCur` = FORS's public key, `lyR = 0`; no `hbase`). `hbase_next_cl`:
+   `hbase` at the `k`-th exits, the first blocks by `first_blk_cl`, and the entry data of the LATER `LD_L` phases from
+   `u` up to the bound (`hlater`, with equal numbers of entries `hlen`) give equal lists at the bound. `next_stage_cl`:
+   with the bound at the `k + 1`-th exits `e1` / `e2` (`u <= e`), the first stage of sign `k + 1`
+   (`first_stage_cle`). By induction over the signs (base `lcmds_first`), `hbase` at every sign follows from `hlen` /
+   `hlater` of the earlier signs, which are the next `LD_L` stages (not derived).
+
+Main theorems (one line each):
+- `cap_eoff`: the latched attempt cap is a fold over the external offer history.
+- `seed_entryL`: at an `LD_L` entry the seed window is `swin` of the offers up to the entry.
+- `att_exit`: the last found exit and the `RD -> LD_D` step of the attempt of an `F_W` exit, with the states between.
+- `kw_entry`: the key window at a later cycle is the `LD_D` window's bytes 32 .. 51 of that attempt.
+- `ent_first`: equal offer histories and the six entry equalities at the first `LD_L` after matched exits (generic).
+- `pp6`, `top_kstep`, `top_cap0`, `cl_kstep`: `KStep` for the top and the closed model; the top's `capR` resets to 0.
+- `first_ent_cl`: the six entry equalities of `first_stage_cl`, top vs closed model, from `EPre` up to the exits.
+- `first_stage_cle`: `first_stage_cl` without the six entry equalities.
+- `no_lay_first`, `lcmds_first`: no state 12 .. 17 and an empty layer command list up to the first `F_W` exit.
+- `first_stage_cl0`: the first stage of the first sign with `hbase` and the entry data discharged.
+- `lents_mem`, `lcmds_seg`, `LB_eq`, `lcmds_next`: the command list between two cycles outside `LD_L` / `L_S` block by block.
+- `cl_busy`, `top_busy`: the layer busy only in `L_W` (closed model, top).
+- `first_blk_cl`: equal blocks of the first `LD_L` phases after matched `F_W` exits.
+- `hbase_next_cl`, `next_stage_cl`: `hbase` from one exit to a later bound; the first stage of the next sign.
+
+Axioms (`#print axioms`, recorded by the build): every theorem above: `[propext, Classical.choice, Quot.sound]`. No
+`sorryAx`, no `Lean.ofReduceBool`, no new axiom.
+
+DISCHARGED this round: the entry-data hypotheses `hkw`, `hsw`, `htr`, `hlf`, `hhi`, `hcp` of `first_stage_cl`; `hbase`
+for the first sign of a run (`nexit = 0` on both sides); the reduction of `hbase` for later signs to the entry data
+of the later `LD_L` stages of the earlier signs (block by block, exactly the blocks issued).
+
+REMAINING HYPOTHESES: `first_stage_cle`: `EPre` up to the exits, the exit rank, `nTIn = 17`, `hbase`, the closed
+model's quiet stretch up to the bound (`hq1`), the sponge contracts (`hS`, `hO`). `first_stage_cl0`: the same without
+`hbase` (first sign: `nexit = 0` on both sides). `hbase_next_cl` / `next_stage_cl`: in addition `hlen` (the same
+number of `LD_L` entries between the first stage and the bound / the next exits) and `hlater` (equal entry data of
+those later stages), and for `next_stage_cl` the order `u <= e` of the next exits.
+
+NOT DONE (precisely): the next `LD_L` stages of a sign (`mCur` = the previous layer's root: `LSim` / `lOutR` at matched
+result cycles needs `LCmdPre` up to the completions, which the stage gives only up to the closed model's next `LD_L`;
+`lyR = j` from `cpl_chain`; the key / seed windows and tree / leaf / height at `lyR = 1, 2`: the windows should be
+those of the first stage (an `LD_L` phase returns `pP` / `sP` and writes neither buffer: SeedWin's `ll_ret`, LFeed's
+`run14`; `kw_entry` as stated excludes `LD_L` in between, so this needs a variant), the tree / leaf are the digest's
+`tree1` / `leaf1` / `leaf2`, the height `bk` at layer 2); hence `hlen` / `hlater` and `hbase` for later signs are not
+unconditional, and `sig_out_agree` without `LCmdPre` is not restated.
+
+STILL OPEN (precisely):
+- The next `LD_L` stages of a sign; `hbase` for later signs without `hlen` / `hlater`; `sig_out_agree` without
+  `LCmdPre`.
+- The closed run order (`hord0`, `hnext`) and runs 1, 2 reaching matched completions (`RunH` of runs 1, 2).
+- A concrete layer request; liveness (in particular output completion needs `outReady`); `F`.
+- `EPre` itself is the comparison hypothesis (scope: 15.25 item 8).
+
 ### 15.4 Not done
 
 - B (the stutter variant) for keygen, FORS and the layer's four ports (for keygen and FORS superseded by the
@@ -3775,8 +3883,12 @@ STILL OPEN (precisely):
   function of the entry data, `LCmdPre` from equal lists before an entry and equal entry data), the first `LD_L` of a
   sign with `mCur` (FORS's public key) and `lyR` derived, and the accepted bytes of a completed output (the `N`-byte
   buffer at the `OUT` entry, if `doneLast` comes) are done (15.32);
-  `LyOK` / `DigOK` for a dedicated sequencer other than `extC` / `extD` / `extF`, `LCmdPre` itself (the remaining entry
-  data at the `LD_L` entries: key / seed windows, tree / leaf / height / cap; the command lists of earlier signs; the
-  next `LD_L`s), the closed run order between the layer runs (`hord0`, `hnext`) and a concrete layer request are not.
+  the entry data of the first `LD_L` of a sign (key / seed windows, tree / leaf / height at layer 0, attempt cap, equal
+  offer histories, from `EPre` up to the `F_W` exits), `first_stage_cl` without them, the empty layer command list up to
+  the first `F_W` exit (`hbase` for the first sign), and the command list from one `F_W` exit to the next block by
+  block (exactly the blocks issued; `hbase` for the next sign from the later stages' entry data) are done (15.33);
+  `LyOK` / `DigOK` for a dedicated sequencer other than `extC` / `extD` / `extF`, `LCmdPre` itself (the next `LD_L`
+  stages of a sign, so `hbase` for later signs without `hlen` / `hlater`), the closed run order between the layer runs
+  (`hord0`, `hnext`) and a concrete layer request are not.
 - Liveness; Keccak/SHAKE (`F`); the signature; the Verilog.
 
