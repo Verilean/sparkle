@@ -340,22 +340,24 @@ theorem l_ports_full (i : LIn dom) (t : Nat) :
 set_option maxHeartbeats 8000000 in
 open Sparkle.IP.PQC.Proof.SpArbiterTop Sparkle.IP.PQC.Proof.SpArbiterTopArb Sparkle.IP.PQC.Proof.SpArbiterCausal in
 /-- THE LAYER IN THE TOP SATISFIES THE RUN CONTRACT `LRunOK` for its four ports (clients 3..6), when the top's shared
-    sponge satisfies `Svc.OK` and `SvcOrdered`. -/
-theorem top_layer_runOK (x : TIn dom) (busy : Nat → Bool)
+    sponge satisfies `Svc.OK` and `SvcOrdered`, for ANY input record `i` of the layer instance whose port arguments are
+    the arbiter's views of clients 3..6 (`PortOK`). -/
+theorem top_layer_runOK_of (x : TIn dom) (busy : Nat → Bool)
     (F : BitVec 8 → BitVec 16 → List (BitVec 8 × Bool) → List (BitVec 8))
-    (hS : (tArb (tInt x) busy F).S.OK) (hO : SvcOrdered (tArb (tInt x) busy F).S) :
-    ∃ i : LIn dom, (tInt x).lay = lU i ∧ LRunOK (lInAt i) F := by
-  obtain ⟨-, -, -, -, ⟨a, b, c, d, e, f, g, h, i0, j, k, r1, o1, b1, d1, r2, o2, b2, d2, r3, o3, b3, d3, r4, o4, b4, d4,
-    hlay, hp3, hp4, hp5, hp6⟩⟩ := top_units x
-  let i : LIn dom := ⟨a, b, c, d, e, f, g, h, i0, j, k, r1, o1, b1, d1, r2, o2, b2, d2, r3, o3, b3, d3, r4, o4, b4, d4⟩
-  refine ⟨i, hlay, ?_⟩
+    (hS : (tArb (tInt x) busy F).S.OK) (hO : SvcOrdered (tArb (tInt x) busy F).S)
+    (i : LIn dom) (hlay : (tInt x).lay = lU i)
+    (hp3 : PortOK (tInt x) 3#3 i.eInReady i.eOutValid i.eDone i.eOutByte)
+    (hp4 : PortOK (tInt x) 4#3 i.sInReady i.sOutValid i.sDone i.sOutByte)
+    (hp5 : PortOK (tInt x) 5#3 i.pInReady i.pOutValid i.pDone i.pOutByte)
+    (hp6 : PortOK (tInt x) 6#3 i.lInReady i.lOutValid i.lDone i.lOutByte) :
+    LRunOK (lInAt i) F := by
   let A := tArb (tInt x) busy F
   have hA : A.Spec := top_spec' x busy F
   have hsr : ∀ g, A.cg.val g = true → (A.req (A.sel.val g)).val g = true :=
     sel_req A hA 7 (by decide) (by decide) (fun t j hj => top_none x busy F t j hj) (fun t => top_sel' x busy F t)
   obtain ⟨-, -, -, hc3, hc4, hc5, hc6⟩ := tArb_clients (tInt x) busy F
   have hRl : ∀ t, R (lInAt i) t = lState i t := fun t => l_R i t
-  have peE := fun t => port_eq (tInt x) busy F 3#3 r1 o1 d1 b1 hp3 t
+  have peE := fun t => port_eq (tInt x) busy F 3#3 i.eInReady i.eOutValid i.eDone i.eOutByte hp3 t
   have hrE : ∀ t, (A.req 3#3).val t = eReq (R (lInAt i) t).E := fun t => by
     rw [hRl]; show (A.req 3#3).val t = _; rw [hc3.1, hlay]; exact (l_ports_state i t).1
   have hPE : cPort A 3#3 = ePort (R (lInAt i)) (lInAt i) := by
@@ -377,7 +379,7 @@ theorem top_layer_runOK (x : TIn dom) (busy : Nat → Bool)
   have hlnE : ∀ t, (A.cLen 3#3).val t = LayerChain.cLen (R (lInAt i) t).E.C := fun t => by
     rw [hc3.2.2.1, hlay, (l_ports_full i t).2.1, hRl]
   have aqE := arb_quiet A hA 3#3 hsr _ _ _ hrE hPE (fun t => (port_steps (lInAt i) t).1)
-  have peG := fun t => port_eq (tInt x) busy F 4#3 r2 o2 d2 b2 hp4 t
+  have peG := fun t => port_eq (tInt x) busy F 4#3 i.sInReady i.sOutValid i.sDone i.sOutByte hp4 t
   have hrG : ∀ t, (A.req 4#3).val t = gReq (R (lInAt i) t).G := fun t => by
     rw [hRl]; show (A.req 4#3).val t = _; rw [hc4.1, hlay]; exact (l_ports_state i t).2.1
   have hPG : cPort A 4#3 = gPort (R (lInAt i)) (lInAt i) := by
@@ -399,7 +401,7 @@ theorem top_layer_runOK (x : TIn dom) (busy : Nat → Bool)
   have hlnG : ∀ t, (A.cLen 4#3).val t = LayerChain.cLen (R (lInAt i) t).G.C := fun t => by
     rw [hc4.2.2.1, hlay, (l_ports_full i t).2.2.2.2.2.2.1, hRl]
   have aqG := arb_quiet A hA 4#3 hsr _ _ _ hrG hPG (fun t => (port_steps (lInAt i) t).2.1)
-  have peK := fun t => port_eq (tInt x) busy F 5#3 r3 o3 d3 b3 hp5 t
+  have peK := fun t => port_eq (tInt x) busy F 5#3 i.pInReady i.pOutValid i.pDone i.pOutByte hp5 t
   have hrK : ∀ t, (A.req 5#3).val t = kReq (R (lInAt i) t).K := fun t => by
     rw [hRl]; show (A.req 5#3).val t = _; rw [hc5.1, hlay]; exact (l_ports_state i t).2.2.1
   have hPK : cPort A 5#3 = kPort (R (lInAt i)) (lInAt i) := by
@@ -421,7 +423,7 @@ theorem top_layer_runOK (x : TIn dom) (busy : Nat → Bool)
   have hlnK : ∀ t, (A.cLen 5#3).val t = LayerChain.cLen (R (lInAt i) t).K.C := fun t => by
     rw [hc5.2.2.1, hlay, (l_ports_full i t).2.2.2.2.2.2.2.2.2.2.2.1, hRl]
   have aqK := arb_quiet A hA 5#3 hsr _ _ _ hrK hPK (fun t => (port_steps (lInAt i) t).2.2.1)
-  have peN := fun t => port_eq (tInt x) busy F 6#3 r4 o4 d4 b4 hp6 t
+  have peN := fun t => port_eq (tInt x) busy F 6#3 i.lInReady i.lOutValid i.lDone i.lOutByte hp6 t
   have hrN : ∀ t, (A.req 6#3).val t = lReq (R (lInAt i) t) := fun t => by
     rw [hRl]; show (A.req 6#3).val t = _; rw [hc6.1, hlay]; exact (l_ports_state i t).2.2.2
   have hPN : cPort A 6#3 = nPort (R (lInAt i)) (lInAt i) := by
@@ -458,6 +460,37 @@ theorem top_layer_runOK (x : TIn dom) (busy : Nat → Bool)
       (fun t => (port_ds (lInAt i) t).2.2.2) (fun t => (laq t).2.2.2)
 
 open Sparkle.IP.PQC.Proof.SpArbiterTop Sparkle.IP.PQC.Proof.SpArbiterTopArb in
+/-- `top_layer_runOK_of` for the layer instance's input record read from `top_units`. -/
+theorem top_layer_runOK (x : TIn dom) (busy : Nat → Bool)
+    (F : BitVec 8 → BitVec 16 → List (BitVec 8 × Bool) → List (BitVec 8))
+    (hS : (tArb (tInt x) busy F).S.OK) (hO : SvcOrdered (tArb (tInt x) busy F).S) :
+    ∃ i : LIn dom, (tInt x).lay = lU i ∧ LRunOK (lInAt i) F := by
+  obtain ⟨-, -, -, -, ⟨a, b, c, d, e, f, g, h, i0, j, k, r1, o1, b1, d1, r2, o2, b2, d2, r3, o3, b3, d3, r4, o4, b4, d4,
+    hlay, hp3, hp4, hp5, hp6⟩⟩ := top_units x
+  let i : LIn dom := ⟨a, b, c, d, e, f, g, h, i0, j, k, r1, o1, b1, d1, r2, o2, b2, d2, r3, o3, b3, d3, r4, o4, b4, d4⟩
+  exact ⟨i, hlay, top_layer_runOK_of x busy F hS hO i hlay hp3 hp4 hp5 hp6⟩
+
+/-- THE CHAIN FOR ANY LAYER RUN WITH THE RUN CONTRACT (in the top: `lInAt i` for an input record `i` of the layer
+    instance with `top_layer_runOK_of`), against any dedicated configuration. -/
+theorem top_layer_chain_of (i : LIn dom) (F : BitVec 8 → BitVec 16 → List (BitVec 8 × Bool) → List (BitVec 8))
+    (hok2 : LRunOK (lInAt i) F) :
+    ∀ (x1 : Nat → LInV) (SE SG SK SN : Svc dom), SE.OK → SG.OK → SK.OK → SN.OK →
+      SvcOrdered SE → SvcOrdered SG → SvcOrdered SK → SvcOrdered SN → LDedWired x1 SE SG SK SN →
+      SE.F = F → SG.F = F → SK.F = F → SN.F = F →
+      (∀ T1 T2, lcmds x1 T1 <+: lcmds (lInAt i) T2 ∨ lcmds (lInAt i) T2 <+: lcmds x1 T1) →
+      ∀ d1 d2, lDn (x1 d1) = true → lDn (lInAt i d2) = true → lnd x1 d1 = lnd (lInAt i) d2 →
+      LKAgree x1 (lInAt i) d1 d2 →
+        LSim (R x1 (d1 + 1)) (lState i (d2 + 1)) ∧ tagOf (x1 d1) = tagOf (lInAt i d2) ∧
+        lobs x1 (d1 + 1) = lobs (lInAt i) (d2 + 1) ∧ lncap x1 (d1 + 1) = lncap (lInAt i) (d2 + 1) := by
+  intro x1 SE SG SK SN hE hG hK hN oE oG oK oN hW fE fG fK fN hext d1 d2 hd1 hd2 hn hka
+  have hok1 : LRunOK x1 F := fE ▸ l_ded_runOK x1 SE SG SK SN hE hG hK hN oE oG oK oN hW (fG.trans fE.symm)
+    (fK.trans fE.symm) (fN.trans fE.symm)
+  obtain ⟨h1, -, h2, h3, h4⟩ := l_chain x1 (lInAt i) F hok1 hok2 hext d1 d2 hd1 hd2 hn hka
+  have hRl : R (lInAt i) (d2 + 1) = lState i (d2 + 1) := l_R i (d2 + 1)
+  rw [hRl] at h1
+  exact ⟨h1, h2, h3, h4⟩
+
+open Sparkle.IP.PQC.Proof.SpArbiterTop Sparkle.IP.PQC.Proof.SpArbiterTopArb in
 /-- THE HT LAYER IN THE TOP vs THE DEDICATED CONFIGURATION, COMPLETION AFTER COMPLETION (see the header). -/
 theorem top_layer_chain (x : TIn dom) (busy : Nat → Bool)
     (F : BitVec 8 → BitVec 16 → List (BitVec 8 × Bool) → List (BitVec 8))
@@ -488,5 +521,7 @@ end Sparkle.IP.PQC.Proof.TopLayerChain
 #print axioms Sparkle.IP.PQC.Proof.TopLayerChain.arb_win
 #print axioms Sparkle.IP.PQC.Proof.TopLayerChain.l_ded_runOK
 #print axioms Sparkle.IP.PQC.Proof.TopLayerChain.l_ports_full
+#print axioms Sparkle.IP.PQC.Proof.TopLayerChain.top_layer_runOK_of
 #print axioms Sparkle.IP.PQC.Proof.TopLayerChain.top_layer_runOK
+#print axioms Sparkle.IP.PQC.Proof.TopLayerChain.top_layer_chain_of
 #print axioms Sparkle.IP.PQC.Proof.TopLayerChain.top_layer_chain

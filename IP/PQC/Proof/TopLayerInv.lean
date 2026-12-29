@@ -63,23 +63,24 @@ theorem quiet_of_arb {w : Nat} (A : Arb dom w) (hA : A.Spec) (k : BitVec w)
   simp [dn, ho]
 
 open Sparkle.IP.PQC.Proof.SpArbiterTop Sparkle.IP.PQC.Proof.SpArbiterTopArb Sparkle.IP.PQC.Proof.SpArbiterCausal in
-/-- In the top, each of the layer's four ports gives `done` only while its own adapter requests. -/
-theorem top_layer_quiet (x : TIn dom) (busy : Nat → Bool)
-    (F : BitVec 8 → BitVec 16 → List (BitVec 8 × Bool) → List (BitVec 8)) :
-    ∃ i : LIn dom, (tInt x).lay = lU i ∧ ∀ t, LQuiet (lState i t) (lInAt i t) := by
-  obtain ⟨-, -, -, -, ⟨a, b, c, d, e, f, g, h, i0, j, k, r1, o1, b1, d1, r2, o2, b2, d2, r3, o3, b3, d3, r4, o4, b4, d4,
-    hlay, hp3, hp4, hp5, hp6⟩⟩ := top_units x
-  let i : LIn dom := ⟨a, b, c, d, e, f, g, h, i0, j, k, r1, o1, b1, d1, r2, o2, b2, d2, r3, o3, b3, d3, r4, o4, b4, d4⟩
-  refine ⟨i, hlay, ?_⟩
+/-- In the top, each of the layer's four ports gives `done` only while its own adapter requests (for ANY input record
+    `i` of the layer instance whose port arguments are the arbiter's views of clients 3..6). -/
+theorem top_layer_quiet_of (x : TIn dom) (busy : Nat → Bool)
+    (F : BitVec 8 → BitVec 16 → List (BitVec 8 × Bool) → List (BitVec 8)) (i : LIn dom) (hlay : (tInt x).lay = lU i)
+    (hp3 : PortOK (tInt x) 3#3 i.eInReady i.eOutValid i.eDone i.eOutByte)
+    (hp4 : PortOK (tInt x) 4#3 i.sInReady i.sOutValid i.sDone i.sOutByte)
+    (hp5 : PortOK (tInt x) 5#3 i.pInReady i.pOutValid i.pDone i.pOutByte)
+    (hp6 : PortOK (tInt x) 6#3 i.lInReady i.lOutValid i.lDone i.lOutByte) :
+    ∀ t, LQuiet (lState i t) (lInAt i t) := by
   let A := tArb (tInt x) busy F
   have hA : A.Spec := top_spec' x busy F
   have hsr : ∀ g, A.cg.val g = true → (A.req (A.sel.val g)).val g = true :=
     sel_req A hA 7 (by decide) (by decide) (fun t j hj => top_none x busy F t j hj) (fun t => top_sel' x busy F t)
   obtain ⟨-, -, -, hc3, hc4, hc5, hc6⟩ := tArb_clients (tInt x) busy F
-  have hd3 : ∀ t, (lInAt i t).eDone = A.dn 3#3 t := fun t => (port_eq (tInt x) busy F 3#3 r1 o1 d1 b1 hp3 t).2.2.2
-  have hd4 : ∀ t, (lInAt i t).sDone = A.dn 4#3 t := fun t => (port_eq (tInt x) busy F 4#3 r2 o2 d2 b2 hp4 t).2.2.2
-  have hd5 : ∀ t, (lInAt i t).pDone = A.dn 5#3 t := fun t => (port_eq (tInt x) busy F 5#3 r3 o3 d3 b3 hp5 t).2.2.2
-  have hd6 : ∀ t, (lInAt i t).lDone = A.dn 6#3 t := fun t => (port_eq (tInt x) busy F 6#3 r4 o4 d4 b4 hp6 t).2.2.2
+  have hd3 : ∀ t, (lInAt i t).eDone = A.dn 3#3 t := fun t => (port_eq (tInt x) busy F 3#3 i.eInReady i.eOutValid i.eDone i.eOutByte hp3 t).2.2.2
+  have hd4 : ∀ t, (lInAt i t).sDone = A.dn 4#3 t := fun t => (port_eq (tInt x) busy F 4#3 i.sInReady i.sOutValid i.sDone i.sOutByte hp4 t).2.2.2
+  have hd5 : ∀ t, (lInAt i t).pDone = A.dn 5#3 t := fun t => (port_eq (tInt x) busy F 5#3 i.pInReady i.pOutValid i.pDone i.pOutByte hp5 t).2.2.2
+  have hd6 : ∀ t, (lInAt i t).lDone = A.dn 6#3 t := fun t => (port_eq (tInt x) busy F 6#3 i.lInReady i.lOutValid i.lDone i.lOutByte hp6 t).2.2.2
   have R3 : ∀ t, (A.req 3#3).val t = eReq (lState i t).E := fun t => by
     show (A.req 3#3).val t = _; rw [hc3.1, hlay]; exact (l_ports_state i t).1
   have R4 : ∀ t, (A.req 4#3).val t = gReq (lState i t).G := fun t => by
@@ -103,6 +104,16 @@ theorem top_layer_quiet (x : TIn dom) (busy : Nat → Bool)
   · rw [hd5]; exact q5 t (by rw [R5]; exact hr)
   · rw [hd6]; exact q6 t (by rw [R6]; exact hr)
 
+open Sparkle.IP.PQC.Proof.SpArbiterTop Sparkle.IP.PQC.Proof.SpArbiterTopArb in
+/-- `top_layer_quiet_of` for the layer instance's input record read from `top_units`. -/
+theorem top_layer_quiet (x : TIn dom) (busy : Nat → Bool)
+    (F : BitVec 8 → BitVec 16 → List (BitVec 8 × Bool) → List (BitVec 8)) :
+    ∃ i : LIn dom, (tInt x).lay = lU i ∧ ∀ t, LQuiet (lState i t) (lInAt i t) := by
+  obtain ⟨-, -, -, -, ⟨a, b, c, d, e, f, g, h, i0, j, k, r1, o1, b1, d1, r2, o2, b2, d2, r3, o3, b3, d3, r4, o4, b4, d4,
+    hlay, hp3, hp4, hp5, hp6⟩⟩ := top_units x
+  let i : LIn dom := ⟨a, b, c, d, e, f, g, h, i0, j, k, r1, o1, b1, d1, r2, o2, b2, d2, r3, o3, b3, d3, r4, o4, b4, d4⟩
+  exact ⟨i, hlay, top_layer_quiet_of x busy F i hlay hp3 hp4 hp5 hp6⟩
+
 open Sparkle.IP.PQC.Proof.SpArbiterTop in
 /-- THE LAYER IN THE TOP: at every cycle the layer instance of the generated top satisfies `LInv` (no hypothesis), so
     at most one of its four ports requests (`l_excl`), no port wait sees a signature-memory write (`l_sig_nowrite`),
@@ -116,5 +127,6 @@ end Sparkle.IP.PQC.Proof.TopLayerInv
 
 #print axioms Sparkle.IP.PQC.Proof.TopLayerInv.l_ports_state
 #print axioms Sparkle.IP.PQC.Proof.TopLayerInv.l_state_step
+#print axioms Sparkle.IP.PQC.Proof.TopLayerInv.top_layer_quiet_of
 #print axioms Sparkle.IP.PQC.Proof.TopLayerInv.top_layer_quiet
 #print axioms Sparkle.IP.PQC.Proof.TopLayerInv.top_layer_inv

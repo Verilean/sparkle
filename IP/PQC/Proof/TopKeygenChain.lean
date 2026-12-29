@@ -59,18 +59,17 @@ theorem kPort_circuit (i : KIn dom) :
   · rw [(k_ports_state i t).2.2.2.2.2, k_R]
 
 open Sparkle.IP.PQC.Proof.SpArbiterTop Sparkle.IP.PQC.Proof.SpArbiterTopArb Sparkle.IP.PQC.Proof.SpArbiterCausal in
-/-- KEYGEN IN THE TOP SATISFIES THE RUN CONTRACT (see the header). -/
-theorem top_keygen_runOK (x : TIn dom) (busy : Nat → Bool)
+/-- KEYGEN IN THE TOP SATISFIES THE RUN CONTRACT (see the header), for ANY input record `i` of the keygen instance
+    whose port arguments are the arbiter's view of client 0 (`PortOK`). -/
+theorem top_keygen_runOK_of (x : TIn dom) (busy : Nat → Bool)
     (F : BitVec 8 → BitVec 16 → List (BitVec 8 × Bool) → List (BitVec 8))
-    (hS : (tArb (tInt x) busy F).S.OK) (hO : SvcOrdered (tArb (tInt x) busy F).S) :
-    ∃ i : KIn dom, (tInt x).kg = kU i ∧ KRunOK (kInAt i) F := by
-  obtain ⟨-, ⟨a, b, c, d, e, f, g, r, o, dnS, by_, hkg, hp⟩, -⟩ := top_units x
-  let i : KIn dom := ⟨a, b, c, d, e, f, g, r, o, by_, dnS⟩
-  refine ⟨i, hkg, ?_⟩
+    (hS : (tArb (tInt x) busy F).S.OK) (hO : SvcOrdered (tArb (tInt x) busy F).S)
+    (i : KIn dom) (hkg : (tInt x).kg = kU i) (hp : PortOK (tInt x) 0#3 i.rdy i.ov i.dn i.ob) :
+    KRunOK (kInAt i) F := by
   let A := tArb (tInt x) busy F
   have hA : A.Spec := top_spec' x busy F
   have hcl := (tArb_clients (tInt x) busy F).1
-  have hpe := fun t => port_eq (tInt x) busy F 0#3 r o dnS by_ hp t
+  have hpe := fun t => port_eq (tInt x) busy F 0#3 i.rdy i.ov i.dn i.ob hp t
   have hinR : ∀ t, (kInAt i t).rdy = A.rdy 0#3 t := fun t => (hpe t).1
   have hinV : ∀ t, (kInAt i t).ov = A.ov 0#3 t := fun t => (hpe t).2.1
   have hinB : ∀ t, (kInAt i t).ob = A.S.outByte.val t := fun t => (hpe t).2.2.1
@@ -180,6 +179,16 @@ theorem top_keygen_runOK (x : TIn dom) (busy : Nat → Bool)
   rw [s1]; simp
 
 open Sparkle.IP.PQC.Proof.SpArbiterTop Sparkle.IP.PQC.Proof.SpArbiterTopArb in
+/-- KEYGEN IN THE TOP SATISFIES THE RUN CONTRACT, for the keygen instance's input record read from `top_units`. -/
+theorem top_keygen_runOK (x : TIn dom) (busy : Nat → Bool)
+    (F : BitVec 8 → BitVec 16 → List (BitVec 8 × Bool) → List (BitVec 8))
+    (hS : (tArb (tInt x) busy F).S.OK) (hO : SvcOrdered (tArb (tInt x) busy F).S) :
+    ∃ i : KIn dom, (tInt x).kg = kU i ∧ KRunOK (kInAt i) F := by
+  obtain ⟨-, ⟨a, b, c, d, e, f, g, r, o, dnS, by_, hkg, hp⟩, -⟩ := top_units x
+  let i : KIn dom := ⟨a, b, c, d, e, f, g, r, o, by_, dnS⟩
+  exact ⟨i, hkg, top_keygen_runOK_of x busy F hS hO i hkg hp⟩
+
+open Sparkle.IP.PQC.Proof.SpArbiterTop Sparkle.IP.PQC.Proof.SpArbiterTopArb in
 /-- KEYGEN IN THE TOP vs THE DEDICATED CONFIGURATION, HASH REQUEST AFTER HASH REQUEST (see the header). -/
 theorem top_keygen_chain (x : TIn dom) (busy : Nat → Bool)
     (F : BitVec 8 → BitVec 16 → List (BitVec 8 × Bool) → List (BitVec 8))
@@ -200,5 +209,6 @@ theorem top_keygen_chain (x : TIn dom) (busy : Nat → Bool)
 end Sparkle.IP.PQC.Proof.TopKeygenChain
 
 #print axioms Sparkle.IP.PQC.Proof.TopKeygenChain.k_ports_state
+#print axioms Sparkle.IP.PQC.Proof.TopKeygenChain.top_keygen_runOK_of
 #print axioms Sparkle.IP.PQC.Proof.TopKeygenChain.top_keygen_runOK
 #print axioms Sparkle.IP.PQC.Proof.TopKeygenChain.top_keygen_chain
