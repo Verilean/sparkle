@@ -1,0 +1,8 @@
+free-run diverges at generated idx 107
+torch 2.11.0 numpy 2.4.4
+idx 107 torch next token 263 torch-full top2 [11.2533455 11.257459 ] argmax 263
+numpy TF argmax 304 top2 [11.236424 11.260339]
+numpy FR argmax 304 top2 [11.236424 11.260339]
+max|TF-FR| logits over the free-run prefix 0.0
+TF agree (numpy argmax == torch-full argmax) 127 128
+TF numpy argmax == actual next token of torch greedy seq 127 128

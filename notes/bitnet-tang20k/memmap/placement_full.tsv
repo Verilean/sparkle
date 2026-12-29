@@ -1,0 +1,109 @@
+tensor	region	address	bytes	payload	align	bursts	read order	format
+global.scales	SDRAM	0x000000	32	8	32	1	once per token	u32 x2: EMBS (int32, embed row scale, F_res frac bits) ; HEADM (M | k<<16)
+rope	SDRAM	0x000020	20480	20480	32	640	row t once per token	per position: cos[20], sin[20] int16 LE (CB-bit signed), row 80 B
+blocks.0.scales	SDRAM	0x005020	32	24	32	1	L0 start	u32 x6: dequant (M | k<<16) for q,k,v,o,up,down
+blocks.0.attn_norm.weight	SDRAM	0x005040	1280	1280	32	40	L0 1	int32 LE per element (WF-bit-fraction quantised weight, < 2^19)
+blocks.0.q.weight	SDRAM	0x005540	25600	25600	32	800	L0 2	2-bit codes, 16/word, row-major (TiledLinear)
+blocks.0.k.weight	SDRAM	0x00B940	25600	25600	32	800	L0 2	2-bit codes, 16/word, row-major (TiledLinear)
+blocks.0.v.weight	SDRAM	0x011D40	25600	25600	32	800	L0 2	2-bit codes, 16/word, row-major (TiledLinear)
+blocks.0.subln.weight	SDRAM	0x018140	1280	1280	32	40	L0 3	int32 LE
+blocks.0.o.weight	SDRAM	0x018640	25600	25600	32	800	L0 4	2-bit codes
+blocks.0.ffn_norm.weight	SDRAM	0x01EA40	1280	1280	32	40	L0 5	int32 LE
+blocks.0.up.weight	SDRAM	0x01EF40	102400	102400	32	3200	L0 6	2-bit codes
+blocks.0.ffn_subln.weight	SDRAM	0x037F40	5120	5120	32	160	L0 7	int32 LE
+blocks.0.down.weight	SDRAM	0x039340	102400	102400	32	3200	L0 8	2-bit codes
+blocks.1.scales	SDRAM	0x052340	32	24	32	1	L1 start	u32 x6: dequant (M | k<<16) for q,k,v,o,up,down
+blocks.1.attn_norm.weight	SDRAM	0x052360	1280	1280	32	40	L1 1	int32 LE per element (WF-bit-fraction quantised weight, < 2^19)
+blocks.1.q.weight	SDRAM	0x052860	25600	25600	32	800	L1 2	2-bit codes, 16/word, row-major (TiledLinear)
+blocks.1.k.weight	SDRAM	0x058C60	25600	25600	32	800	L1 2	2-bit codes, 16/word, row-major (TiledLinear)
+blocks.1.v.weight	SDRAM	0x05F060	25600	25600	32	800	L1 2	2-bit codes, 16/word, row-major (TiledLinear)
+blocks.1.subln.weight	SDRAM	0x065460	1280	1280	32	40	L1 3	int32 LE
+blocks.1.o.weight	SDRAM	0x065960	25600	25600	32	800	L1 4	2-bit codes
+blocks.1.ffn_norm.weight	SDRAM	0x06BD60	1280	1280	32	40	L1 5	int32 LE
+blocks.1.up.weight	SDRAM	0x06C260	102400	102400	32	3200	L1 6	2-bit codes
+blocks.1.ffn_subln.weight	SDRAM	0x085260	5120	5120	32	160	L1 7	int32 LE
+blocks.1.down.weight	SDRAM	0x086660	102400	102400	32	3200	L1 8	2-bit codes
+blocks.2.scales	SDRAM	0x09F660	32	24	32	1	L2 start	u32 x6: dequant (M | k<<16) for q,k,v,o,up,down
+blocks.2.attn_norm.weight	SDRAM	0x09F680	1280	1280	32	40	L2 1	int32 LE per element (WF-bit-fraction quantised weight, < 2^19)
+blocks.2.q.weight	SDRAM	0x09FB80	25600	25600	32	800	L2 2	2-bit codes, 16/word, row-major (TiledLinear)
+blocks.2.k.weight	SDRAM	0x0A5F80	25600	25600	32	800	L2 2	2-bit codes, 16/word, row-major (TiledLinear)
+blocks.2.v.weight	SDRAM	0x0AC380	25600	25600	32	800	L2 2	2-bit codes, 16/word, row-major (TiledLinear)
+blocks.2.subln.weight	SDRAM	0x0B2780	1280	1280	32	40	L2 3	int32 LE
+blocks.2.o.weight	SDRAM	0x0B2C80	25600	25600	32	800	L2 4	2-bit codes
+blocks.2.ffn_norm.weight	SDRAM	0x0B9080	1280	1280	32	40	L2 5	int32 LE
+blocks.2.up.weight	SDRAM	0x0B9580	102400	102400	32	3200	L2 6	2-bit codes
+blocks.2.ffn_subln.weight	SDRAM	0x0D2580	5120	5120	32	160	L2 7	int32 LE
+blocks.2.down.weight	SDRAM	0x0D3980	102400	102400	32	3200	L2 8	2-bit codes
+blocks.3.scales	SDRAM	0x0EC980	32	24	32	1	L3 start	u32 x6: dequant (M | k<<16) for q,k,v,o,up,down
+blocks.3.attn_norm.weight	SDRAM	0x0EC9A0	1280	1280	32	40	L3 1	int32 LE per element (WF-bit-fraction quantised weight, < 2^19)
+blocks.3.q.weight	SDRAM	0x0ECEA0	25600	25600	32	800	L3 2	2-bit codes, 16/word, row-major (TiledLinear)
+blocks.3.k.weight	SDRAM	0x0F32A0	25600	25600	32	800	L3 2	2-bit codes, 16/word, row-major (TiledLinear)
+blocks.3.v.weight	SDRAM	0x0F96A0	25600	25600	32	800	L3 2	2-bit codes, 16/word, row-major (TiledLinear)
+blocks.3.subln.weight	SDRAM	0x0FFAA0	1280	1280	32	40	L3 3	int32 LE
+blocks.3.o.weight	SDRAM	0x0FFFA0	25600	25600	32	800	L3 4	2-bit codes
+blocks.3.ffn_norm.weight	SDRAM	0x1063A0	1280	1280	32	40	L3 5	int32 LE
+blocks.3.up.weight	SDRAM	0x1068A0	102400	102400	32	3200	L3 6	2-bit codes
+blocks.3.ffn_subln.weight	SDRAM	0x11F8A0	5120	5120	32	160	L3 7	int32 LE
+blocks.3.down.weight	SDRAM	0x120CA0	102400	102400	32	3200	L3 8	2-bit codes
+blocks.4.scales	SDRAM	0x139CA0	32	24	32	1	L4 start	u32 x6: dequant (M | k<<16) for q,k,v,o,up,down
+blocks.4.attn_norm.weight	SDRAM	0x139CC0	1280	1280	32	40	L4 1	int32 LE per element (WF-bit-fraction quantised weight, < 2^19)
+blocks.4.q.weight	SDRAM	0x13A1C0	25600	25600	32	800	L4 2	2-bit codes, 16/word, row-major (TiledLinear)
+blocks.4.k.weight	SDRAM	0x1405C0	25600	25600	32	800	L4 2	2-bit codes, 16/word, row-major (TiledLinear)
+blocks.4.v.weight	SDRAM	0x1469C0	25600	25600	32	800	L4 2	2-bit codes, 16/word, row-major (TiledLinear)
+blocks.4.subln.weight	SDRAM	0x14CDC0	1280	1280	32	40	L4 3	int32 LE
+blocks.4.o.weight	SDRAM	0x14D2C0	25600	25600	32	800	L4 4	2-bit codes
+blocks.4.ffn_norm.weight	SDRAM	0x1536C0	1280	1280	32	40	L4 5	int32 LE
+blocks.4.up.weight	SDRAM	0x153BC0	102400	102400	32	3200	L4 6	2-bit codes
+blocks.4.ffn_subln.weight	SDRAM	0x16CBC0	5120	5120	32	160	L4 7	int32 LE
+blocks.4.down.weight	SDRAM	0x16DFC0	102400	102400	32	3200	L4 8	2-bit codes
+blocks.5.scales	SDRAM	0x186FC0	32	24	32	1	L5 start	u32 x6: dequant (M | k<<16) for q,k,v,o,up,down
+blocks.5.attn_norm.weight	SDRAM	0x186FE0	1280	1280	32	40	L5 1	int32 LE per element (WF-bit-fraction quantised weight, < 2^19)
+blocks.5.q.weight	SDRAM	0x1874E0	25600	25600	32	800	L5 2	2-bit codes, 16/word, row-major (TiledLinear)
+blocks.5.k.weight	SDRAM	0x18D8E0	25600	25600	32	800	L5 2	2-bit codes, 16/word, row-major (TiledLinear)
+blocks.5.v.weight	SDRAM	0x193CE0	25600	25600	32	800	L5 2	2-bit codes, 16/word, row-major (TiledLinear)
+blocks.5.subln.weight	SDRAM	0x19A0E0	1280	1280	32	40	L5 3	int32 LE
+blocks.5.o.weight	SDRAM	0x19A5E0	25600	25600	32	800	L5 4	2-bit codes
+blocks.5.ffn_norm.weight	SDRAM	0x1A09E0	1280	1280	32	40	L5 5	int32 LE
+blocks.5.up.weight	SDRAM	0x1A0EE0	102400	102400	32	3200	L5 6	2-bit codes
+blocks.5.ffn_subln.weight	SDRAM	0x1B9EE0	5120	5120	32	160	L5 7	int32 LE
+blocks.5.down.weight	SDRAM	0x1BB2E0	102400	102400	32	3200	L5 8	2-bit codes
+blocks.6.scales	SDRAM	0x1D42E0	32	24	32	1	L6 start	u32 x6: dequant (M | k<<16) for q,k,v,o,up,down
+blocks.6.attn_norm.weight	SDRAM	0x1D4300	1280	1280	32	40	L6 1	int32 LE per element (WF-bit-fraction quantised weight, < 2^19)
+blocks.6.q.weight	SDRAM	0x1D4800	25600	25600	32	800	L6 2	2-bit codes, 16/word, row-major (TiledLinear)
+blocks.6.k.weight	SDRAM	0x1DAC00	25600	25600	32	800	L6 2	2-bit codes, 16/word, row-major (TiledLinear)
+blocks.6.v.weight	SDRAM	0x1E1000	25600	25600	32	800	L6 2	2-bit codes, 16/word, row-major (TiledLinear)
+blocks.6.subln.weight	SDRAM	0x1E7400	1280	1280	32	40	L6 3	int32 LE
+blocks.6.o.weight	SDRAM	0x1E7900	25600	25600	32	800	L6 4	2-bit codes
+blocks.6.ffn_norm.weight	SDRAM	0x1EDD00	1280	1280	32	40	L6 5	int32 LE
+blocks.6.up.weight	SDRAM	0x1EE200	102400	102400	32	3200	L6 6	2-bit codes
+blocks.6.ffn_subln.weight	SDRAM	0x207200	5120	5120	32	160	L6 7	int32 LE
+blocks.6.down.weight	SDRAM	0x208600	102400	102400	32	3200	L6 8	2-bit codes
+blocks.7.scales	SDRAM	0x221600	32	24	32	1	L7 start	u32 x6: dequant (M | k<<16) for q,k,v,o,up,down
+blocks.7.attn_norm.weight	SDRAM	0x221620	1280	1280	32	40	L7 1	int32 LE per element (WF-bit-fraction quantised weight, < 2^19)
+blocks.7.q.weight	SDRAM	0x221B20	25600	25600	32	800	L7 2	2-bit codes, 16/word, row-major (TiledLinear)
+blocks.7.k.weight	SDRAM	0x227F20	25600	25600	32	800	L7 2	2-bit codes, 16/word, row-major (TiledLinear)
+blocks.7.v.weight	SDRAM	0x22E320	25600	25600	32	800	L7 2	2-bit codes, 16/word, row-major (TiledLinear)
+blocks.7.subln.weight	SDRAM	0x234720	1280	1280	32	40	L7 3	int32 LE
+blocks.7.o.weight	SDRAM	0x234C20	25600	25600	32	800	L7 4	2-bit codes
+blocks.7.ffn_norm.weight	SDRAM	0x23B020	1280	1280	32	40	L7 5	int32 LE
+blocks.7.up.weight	SDRAM	0x23B520	102400	102400	32	3200	L7 6	2-bit codes
+blocks.7.ffn_subln.weight	SDRAM	0x254520	5120	5120	32	160	L7 7	int32 LE
+blocks.7.down.weight	SDRAM	0x255920	102400	102400	32	3200	L7 8	2-bit codes
+final_norm.weight	SDRAM	0x26E920	1280	1280	32	40	after layers	int32 LE
+embed.weight	SDRAM	0x26EE20	327680	327680	32	10240	row at start, scan at end	2-bit codes (tied head); lookup reads one row, head scans all
+kv.0.K	SDRAM	0x2BEE20	131072	131072	32	4096	L0 attention	K: [head][pos] rows of 64 B = 40 int8 | u32 scale (int16 absmax, <2^15) | zero padding
+kv.0.V	SDRAM	0x2DEE20	131072	131072	32	4096	L0 attention	V: [head][pos] rows of 64 B = 40 int8 | u32 scale (int16 absmax, <2^15) | zero padding
+kv.1.K	SDRAM	0x2FEE20	131072	131072	32	4096	L1 attention	K: [head][pos] rows of 64 B = 40 int8 | u32 scale (int16 absmax, <2^15) | zero padding
+kv.1.V	SDRAM	0x31EE20	131072	131072	32	4096	L1 attention	V: [head][pos] rows of 64 B = 40 int8 | u32 scale (int16 absmax, <2^15) | zero padding
+kv.2.K	SDRAM	0x33EE20	131072	131072	32	4096	L2 attention	K: [head][pos] rows of 64 B = 40 int8 | u32 scale (int16 absmax, <2^15) | zero padding
+kv.2.V	SDRAM	0x35EE20	131072	131072	32	4096	L2 attention	V: [head][pos] rows of 64 B = 40 int8 | u32 scale (int16 absmax, <2^15) | zero padding
+kv.3.K	SDRAM	0x37EE20	131072	131072	32	4096	L3 attention	K: [head][pos] rows of 64 B = 40 int8 | u32 scale (int16 absmax, <2^15) | zero padding
+kv.3.V	SDRAM	0x39EE20	131072	131072	32	4096	L3 attention	V: [head][pos] rows of 64 B = 40 int8 | u32 scale (int16 absmax, <2^15) | zero padding
+kv.4.K	SDRAM	0x3BEE20	131072	131072	32	4096	L4 attention	K: [head][pos] rows of 64 B = 40 int8 | u32 scale (int16 absmax, <2^15) | zero padding
+kv.4.V	SDRAM	0x3DEE20	131072	131072	32	4096	L4 attention	V: [head][pos] rows of 64 B = 40 int8 | u32 scale (int16 absmax, <2^15) | zero padding
+kv.5.K	SDRAM	0x3FEE20	131072	131072	32	4096	L5 attention	K: [head][pos] rows of 64 B = 40 int8 | u32 scale (int16 absmax, <2^15) | zero padding
+kv.5.V	SDRAM	0x41EE20	131072	131072	32	4096	L5 attention	V: [head][pos] rows of 64 B = 40 int8 | u32 scale (int16 absmax, <2^15) | zero padding
+kv.6.K	SDRAM	0x43EE20	131072	131072	32	4096	L6 attention	K: [head][pos] rows of 64 B = 40 int8 | u32 scale (int16 absmax, <2^15) | zero padding
+kv.6.V	SDRAM	0x45EE20	131072	131072	32	4096	L6 attention	V: [head][pos] rows of 64 B = 40 int8 | u32 scale (int16 absmax, <2^15) | zero padding
+kv.7.K	SDRAM	0x47EE20	131072	131072	32	4096	L7 attention	K: [head][pos] rows of 64 B = 40 int8 | u32 scale (int16 absmax, <2^15) | zero padding
+kv.7.V	SDRAM	0x49EE20	131072	131072	32	4096	L7 attention	V: [head][pos] rows of 64 B = 40 int8 | u32 scale (int16 absmax, <2^15) | zero padding

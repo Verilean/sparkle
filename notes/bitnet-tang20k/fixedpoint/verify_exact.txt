@@ -1,0 +1,2 @@
+default bit-identical logits over 40 tokens: True
+rec bit-identical logits over 40 tokens: True
