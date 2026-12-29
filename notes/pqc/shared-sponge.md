@@ -2433,6 +2433,105 @@ STILL ASSUMED / OPEN (precisely):
   replaces only `ly2`, `df`, `dfl`), the dedicated message / digest / layer data path (`gD`, the layer's data inputs
   free); a concrete layer request; liveness; `F`.
 
+### 15.21 Round 15: the digest's idle commands (`DCmdPre`) derived from the sign settings and the memory windows
+
+Files (no Mathlib, no `sorry`, no new axiom, no `debug.skipKernelTC`, no `native_decide`; circuits, generators and
+Verilog unchanged; no existing statement changed), new, in `IP/PQC/Proof/`: `DigFeed.lean`, `TopFdView.lean`,
+`TopDigFeed.lean`, `DcmdFeed.lean`. CI: the step "Build PQC shared-sponge arbiter proofs ..." builds them; every main
+theorem prints its axioms. Build cost (measured, `MEM=24G memlimit lake env lean`, dependencies built): DigFeed about
+10 s (the `decide +kernel` facts over the 111 load offsets and over `BitVec 5` included), TopFdView about 8 s (kernel
+`rfl` view facts), TopDigFeed about 65 s (`top_dfeed`: case analysis on the generated lets), DcmdFeed about 5 s.
+
+Task (reviewer, round 14): derive `DCmdPre` itself without circularity, at bounds that depend neither on the current
+digest result nor on later `LCmdPre`: the settings `bdR` / `capR` from the history up to the sign acceptance; the load
+stream from `LD_D` (`segR`, the address sequence, the read latency, the contents of `bMem` / `mMem`); state `DCmdPre`
+as following from the sign acceptance history and equal memory contents at the corresponding points; say what remains.
+
+1. THE FEEDER CONDITION (DigFeed, `DFeed W E x F`, stated for ANY sequencer `W`, external inputs `E`, digest input
+   stream `x` and feeder signals `F : FdS` = segment / byte counters `seg`, `c`, pointers `fP`, `pP`, `tP`, `mP`,
+   memory CONTENTS `bM`, `mM` (functions of the cycle: contents after the writes of the earlier cycles), settings
+   `bd`, `cap`): `loadEn` = (`st` == 5), `bIn` = `bd`, `attemptCap` = `cap`; `bd` / `cap` latched at `cSOk || cSNo`
+   from the external `bD` / `cap`; in state 5 `stEnd` = (`c == lvD seg`) and `seg == 3` (`lvD` = 31 / 19 / 19 / 39);
+   in state 5 (staying) the generated counter / pointer / memory lines (segment 0 advances `fP` and clears `bM` at
+   `fP`, segment 1 advances `pP` mod 20, segment 2 `tP` mod 20, segment 3 `mP` mod 40, `mM` unchanged); at the
+   `RD -> LD_D` step `seg = c = 0`, `fP` advances by one and `bM` changes at most at the old `fP`; and the byte loaded
+   at a cycle in `LD_D` is `byteOf` (segment 0: `bM` at `fP`, 1: `bM` at `pP + 32`, 2: `bM` at `tP + 64`, else `mM`
+   at `mP`) of the CURRENT pointers read from the memory contents of the PREVIOUS cycle (registered read).
+2. THE TOP SATISFIES IT (TopFdView, the eighth kernel-`rfl` view, and TopDigFeed). `fd_bmem` / `fd_mmem`: `bMem` /
+   `mMem` ARE `Signal.memory` of the generated ports; the read address of `bMem` is `fN` / `pN + 32` / `tN + 64`
+   chosen by `segR` and `segLast` (the next pointer: `fP <~ fN` etc., `fd_next`), of `mMem` is `mN`; `digByte` muxes
+   them by `segR` (`fd_mem`). `top_dfeed`: `DFeed (topW x) (topE x) (inAt (iD x)) (topF x)`, where `topF` takes the
+   registers and `Signal.memState` of the two memories' write ports. So the read latency is one cycle and the address
+   sequence is the pointer sequence.
+3. ONE LOAD PHASE (`ld_run`, `ld_byte`). From the entry `u` (`RD -> LD_D` at `u - 1`) the sequencer is in `LD_D` for
+   exactly 112 cycles and in `LD_F` at `u + 112`; the counters / pointers are in closed form (`segOf`, `cOf`, `fPOf =
+   fP u + min r 32`, `pPOf` / `tPOf` / `mPOf`: iterated wrap-around increments from the entry values; the counter
+   arithmetic is `decide +kernel` over the 111 offsets); the byte loaded at `u + r` is `winAt F u r`: the contents AT
+   THE ENTRY of `bM` / `mM` at the address designated by the ENTRY pointers and `r` (a clear of segment 0 never hits
+   an address read later: distinct `fP` offsets, and segments 1 / 2 read addresses >= 32; `mM` is not written; the
+   `RD` write of the entry step is at the old `fP`).
+4. THE COMMAND LIST (`isCmd_feed`, `phI`, `cmds_pre_blocks`). With `SeqOK` and `DigOK` the digest's idle commands are
+   exactly the cycles in states 5 and 7 (`dig_inv`). The phase invariant `PhI` (by cycles: outside 5 / 6 / 7 the list
+   is the concatenation of the blocks of the phases entered so far; in 5 a prefix of the current block; in 6 / 7 its
+   112 loads) gives `cmds x T <+: FB F (ent W T)`, the blocks (`blkAt F t0` = the 112 loads of `winAt F (t0 + 1)` and
+   the start with `bd t0`, `cap t0`) of the load phases whose entry steps lie before `T`. States 5 / 6 / 7 are entered
+   only from 4 / 5 / 6 (`into5`, `into6`, `into7`).
+5. THE SIGN SETTINGS FROM THE EXTERNAL OFFERS (the reviewer's item 1; `sacc_eoff`, `setl_pre`). `sacc W E T`: the
+   `(bD, cap)` of the accepted sign-OK commands before `T`. `nu_eoff`: (`keyValidR` normalized to the next `IDLE`,
+   `seedCntR`) is a fold of the idle machine `sgS` over the external offer history `eoff` — a branch outcome never
+   changes those registers between two `IDLE` visits (`into2`, `into3`: key generation is entered only by a command;
+   `keyValidR` is set only on `KG_W -> IDLE`). Hence `sacc W E T = sAccL (eoff W E T)` (a function of the offers);
+   `setl_sacc`: the settings at the load phases' entry steps are a prefix of `sacc` (`RD` is entered only by an
+   accepted sign-OK, `into4`; `bdR` / `capR` hold outside `IDLE`). This is stronger than "the history up to the sign
+   acceptance": only EXTERNAL offers enter, no branch outcome and no `LCmdPre`.
+6. MAIN (`dcmdpre_feed`): two configurations with `SeqOK`, `SeqE`, `DigOK`, `DFeed`, with `EPre` up to `B1` / `B2`
+   and `WinPre W1 F1 W2 F2 B1 B2` (for every index `k`, the `k`-th load phases entered before the bounds on both sides
+   have equal windows `winL` = the 112 designated bytes) give `DCmdPre x1 x2 B1 B2` (the two block lists are
+   index-wise equal, so compatible; every `cmds` up to the bounds is a prefix of its side's block concatenation).
+   NO CIRCULARITY: the bounds are the target bounds themselves; nothing uses a digest result, a layer command or any
+   branch outcome (`bpre8_ext` then uses this `DCmdPre` only up to the current exit, as in 15.20).
+7. THE FORMS (DcmdFeed). `dcmdpre_top` (the top vs a dedicated `W` with a feeder of the same shape), `bpre8_feed`,
+   `bpre_ext_f`, `top_layer_chain_f`, `layer_outcome_f`, `top_layer_chain_elive_f`: the 15.20 forms with `DCmdPre`
+   replaced by `DFeed W E xD FD` + `WinPre` at the same bounds as `EPre`.
+8. WHAT THIS IS NOT (the reviewer's item 3). It is NOT equivalence on common external inputs alone: the dedicated
+   side's feeder is a hypothesis (`DFeed`), and `WinPre` compares memory CONTENTS at the load phases, which are not
+   derived from external inputs. In the top, `bMem`'s window bytes are keygen's key / PRF bytes written during `RD`
+   (`kdR`, segments 0..2 of `RD`) and `mMem`'s are the message bytes loaded at `IDLE` (`mLoadEn`, data `loadData`, at
+   `mP`; the sweep at `SWP` clears both). Deriving `WinPre` needs (a) the `RD` phase in closed form (the keygen read
+   addresses and `kdR` latency) plus keygen's key memory from the seed history (`KeyPair`), and (b) `mMem` and `mP`
+   at each entry as a function of the masked message offers since the last sweep; neither is done (not cheap). The
+   closed model `extD` still feeds its digest from the free `gD` (no feeder), so `top_layer_chain_eclosed_d` is
+   unchanged; a closed dedicated feeder was not built.
+
+Main theorems (one line each):
+- `fd_dec`, `fd_seg`, `fd_ptr`, `fd_mem`, `fd_bmem`, `fd_mmem`, `fd_regs`, `fd_next`, `fd_same`: the top's feeder (kernel `rfl`).
+- `top_fd_run`: the feeder registers along the top's run (generated register lines).
+- `top_dfeed`: the generated top's digest feeder satisfies `DFeed`.
+- `into5`, `into6`, `into7`, `into4`, `into2`, `into3`: where states 5, 6, 7, 4, 2, 3 are entered from.
+- `ld_run`: a load phase lasts 112 cycles with counters / pointers in closed form.
+- `ld_byte`: the byte loaded at offset `r` is the entry-memory byte at the address designated from the entry pointers.
+- `isCmd_feed`, `phI`, `cmds_pre_blocks`: the digest's idle commands are a prefix of the blocks of the load phases.
+- `nu_eoff`, `sacc_eoff`: the accepted sign-OK settings are a function of the external offers.
+- `setl_pre`: the settings at the load phases are a prefix of the accepted sign-OK settings.
+- `dcmdpre_feed`: `DCmdPre` from `EPre` + `WinPre` (+ `SeqOK`, `SeqE`, `DigOK`, `DFeed` on both sides).
+- `dcmdpre_top`: `DCmdPre xD (inAt (iD x))` for the top vs a dedicated configuration with a feeder.
+- `bpre8_feed`, `bpre_ext_f`, `top_layer_chain_f`, `layer_outcome_f`, `top_layer_chain_elive_f`: forms without `DCmdPre`.
+
+Axioms (`#print axioms`, recorded by the build): every theorem above: `[propext, Classical.choice, Quot.sound]`. No
+`sorryAx`, no `Lean.ofReduceBool` (the `decide +kernel` facts are checked by the kernel), no new axiom.
+
+DISCHARGED this round: `DCmdPre` as a hypothesis, replaced by `EPre` (the sign settings are derived from the external
+offers) + `WinPre` (memory contents at the load phases) + the dedicated feeder condition `DFeed`; the top's load
+stream connected to `LD_D` (`segR` / counters, the pointer sequence, the registered read, `bMem` / `mMem`).
+
+STILL ASSUMED / OPEN (precisely):
+- `WinPre` (the 112 bytes of `bMem` / `mMem` at the load phases: key / PRF bytes from keygen via `RD`, message bytes
+  from the `IDLE` loads) — not derived from the external inputs.
+- `DFeed` for a dedicated configuration (an explicit hypothesis; proved for the top; no closed dedicated feeder).
+- `LCmdPre` data (the layer's command data); `FCmdPre`; `LyOK` / `DigOK` of other dedicated sequencers (proved for
+  the top and for `extC` / `extD`); the dedicated `CopySeq` and `RD` read; the rest of the dedicated data path; a
+  concrete layer request; liveness; `F`.
+
 ### 15.4 Not done
 
 - B (the stutter variant) for keygen, FORS and the layer's four ports (for keygen and FORS superseded by the
@@ -2485,8 +2584,12 @@ STILL ASSUMED / OPEN (precisely):
   the closed model `extD`, which runs its own dedicated digest unit on its own sponge), `BPre8` from `DigOK` and
   `DCmdPre` up to the current exit, and the chain / outcome / live / closed forms with `BPre` fully removed are done
   (15.20);
+  the top's digest feeder (`DFeed`: `LD_D` counters, pointer sequence, registered reads of `bMem` / `mMem`), the
+  sign settings from the external offers alone, and `DCmdPre` from `EPre` + the memory windows (`WinPre`) + a
+  dedicated feeder of the same shape are done (15.21);
   `LyOK` / `DigOK` for a dedicated sequencer other than `extC` / `extD`, `LCmdPre` (the layer's command data),
-  FORS's / digest's same idle commands (`FCmdPre` / `DCmdPre`), the dedicated copy phase (`CopySeq`), the dedicated
+  FORS's same idle commands (`FCmdPre`), the memory windows `WinPre` (key / message bytes in `bMem` / `mMem`), a
+  dedicated feeder (`DFeed`) for a closed model, the dedicated copy phase (`CopySeq`), the dedicated
   `RD` read, the connection of the model's layer and digest to a dedicated message / digest data path (`dE`: `g`
   separate, `lxD` reads only `ext`, the dedicated digest's data `gD` free) and a concrete layer request are not.
 - Liveness; Keccak/SHAKE (`F`); the signature; the Verilog.
