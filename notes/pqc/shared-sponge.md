@@ -2718,6 +2718,92 @@ STILL ASSUMED / OPEN (precisely):
   dedicated `CopySeq` and the dedicated `RD` read beyond `MFeed`; the rest of the dedicated data path; the live-model
   restatement (`top_layer_chain_elive_f` not restated with `KeyPairD` removed); a concrete layer request; liveness; `F`.
 
+### 15.24 Round 18: a closed dedicated feeder (`DFeed` / `MFeed` by construction) and the live form from the external inputs
+
+Files (no Mathlib, no `sorry`, no new axiom, no `debug.skipKernelTC`, no `native_decide`; circuits, generators and
+Verilog unchanged; DedModel / DigClosed unchanged; no existing statement changed), new, in `IP/PQC/Proof/`:
+`FeedClosed.lean`, `FeedLive.lean`. CI: the step "Build PQC shared-sponge arbiter proofs ..." builds them; every main
+theorem prints its axioms. Build cost (measured, `MEM=24G memlimit lake build`, dependencies built): FeedClosed about
+6 s (the `decide +kernel` facts over `BitVec 3` / `BitVec 2` included), FeedLive about 3 s.
+
+Task (reviewer, round 17; `KeyPairD` of 15.23 accepted): (1) a dedicated-side feeder satisfying `DFeed` and `MFeed`:
+extend the closed model with its own `mMem` / `mP` and `bMem` with the top's register lines, driven from the same
+sequencer state, and drive the digest's data and the `RD` inputs / end conditions from that state instead of free
+inputs; (2) the live form of the top's layer against it, driven only by its external inputs, without `KeyPairD` /
+`WinPre` / `DCmdPre` / `BPre`, listing the inputs and hypotheses that remain; (3) `bpre_ext_m` only if needed.
+
+1. THE CLOSED MODEL WITH ITS FEEDER (FeedClosed, `cfR sp ext g`). One state `CF`: the model state (DedModel), the
+   `lyR` counter (as `extC`), the dedicated digest unit and its sponge with the edge register (as `extD`), and the
+   feeder: `seg`, `cc` (segment / byte counters), `kph` (`RD` byte phase), `sw` (sweep counter), `fP`, `pP`, `tP`,
+   `mP` (pointers), `bM`, `mM` (the two byte memories as contents), `pb`, `pm` (the previous contents, for the
+   registered read), `bd`, `cap` (sign settings). Every register line is the generated top's, as a value-level
+   function of the closed state (TopFdView `fd_seg` / `fd_ptr` / `fd_mem` / `fd_next`, TopMemView `mv_next`):
+   `seg` / `cc` restart on a state change and step on `byteStep` (`LD_D`, `LD_F`, `LD_I`, `CP_R`, `LD_L`, `RD` at
+   `kph = 3`) with the generated `segLastV` table (`segLV`); `kph` restarts on a change and counts in `RD` / `CP_F` /
+   `CP_L`; `sw` restarts on a change and counts in `SWP`; `fInc` / `pInc` / `tInc` / `mInc` as generated; `bM` written
+   at `SWP` (0 at `sw[6:0]`), at `RD` with `kph = 3` (the model's own `kdR`, i.e. its keygen's kept word, at
+   `pP + 32` / `tP + 64` / `fP` by segment) and at `LD_D` segment 0 (0 at `fP`); `mM` written at `IDLE` with an
+   offered message byte at `mP` and at `SWP` (0 at `sw[6:0]`); `bd` / `cap` latched at the accepted sign command.
+   DEVIATIONS from the generated lines (stated): the registered read (`Signal.memory`: the contents before the
+   previous cycle's write, at the next-pointer address) is modelled by keeping the previous contents and reading them
+   at the current pointers (`byteOf seg fP pP tP mP pb pm`; the same value, which is what `DFeed.byte` states); the
+   `OUT` branch of `kphR` (it reads the output handshake, not modelled) is replaced by "hold"; the message byte is
+   `g.mB` (the top's is `loadData`; `dE` takes it from `g`).
+   THE MODEL'S INPUTS DRIVEN FROM THAT STATE (`mixF`; `extF sp ext g t = mixF (ext t) (cfR sp ext g t)`): `ly2`,
+   `df`, `dfl` (as `extD`); the sweep end `sw := (sw == 8191)`; the step end `se :=` the generated `stEnd`
+   (`byteStep && segLast && lastSeg`) in EVERY state (so `se` is no longer free at all); keygen's `RD` read address
+   `rdL / rdI / rdB := lvlR seg / 0 / cc[4:0]`. The digest's data (`dgInF`): `loadData` = the feeder's byte, `bIn` =
+   `bd`, `attemptCap` = `cap`, `start` = (`st` == 7), `loadEn` = (`st` == 5); its sponge on its own request stream.
+   So the free digest stream `gD` of `extD` is gone. `dE_extF`: `dE (extF sp ext g) g = dE ext g` (`rfl`: the
+   offers read only fields `mixF` does not change).
+2. THE CONDITIONS BY CONSTRUCTION (FeedClosed, for ANY sponge definition `sp`, ANY `ext`, ANY `g`): `dfeed_F`:
+   `DFeed (WD sp (extF ..)) (dE (extF ..) g) (xDf ..) (FDc ..)`; `mfeed_F`: `MFeed (WD sp (extF ..)) (dE (extF ..) g)
+   (kxD sp (extF ..)) (FDc ..) (MDc ..)`. The proofs follow the top-side ones field by field (`top_dfeed`,
+   `top_mfeed`), but each field is the corresponding line of `cfStep` at the state value (`segLV_4` = `lvR`,
+   `segLV_5` = `lvD`, `bStep_4` = (`kph == 3`), `bStep_5`, `lastSeg_4` / `lastSeg_5`, by `decide +kernel`); the `RD ->
+   LD_D` step uses `w_st4` (`se` true there, so `kph = 3`, `seg = 2`: `fP` advances and `bM` changes only at the old
+   `fP`); `kdl` is `kR_ded`. The model conditions as in DigClosed: `ded_lyOK_F`, `ded_digOK_F`, `ded_dwired_F`,
+   `ded_digCfg_F`; `dR_extF`, `dg_runF`, `sd_runF`, `lyc_extF` identify the components of the closed run.
+3. THE LIVE FORMS (FeedLive, `sp = liveSponge F`; every dedicated hypothesis discharged: `ded_hyps_live`,
+   `ded_svcOK` with `liveSponge_ok`, `ded_seqE`, `ded_lyOK_F`, `ded_digCfg_F`, `dfeed_F`, `mfeed_F`; `KeyPairD`,
+   `WinPre`, `DCmdPre`, `BPre` derived from `EPre` by KeyHist): `winpre_c`, `dcmdpre_c` (from `EPre` alone),
+   `top_layer_chain_elive_c` (the chain: `top_layer_chain_k`), `layer_outcome_c` (the outcome: `layer_outcome_k`).
+   `bpre_ext_m` was not restated (not needed: the chain / outcome forms derive `BPre` internally).
+4. WHAT REMAINS, PRECISELY. Hypotheses of `top_layer_chain_elive_c`: the shared sponge's contracts (`hS`, `hO`);
+   `EPre (WD (liveSponge F) (extF ..)) (dE ext g) (topW x) (topE x) d1 d2` (prefix-compatible external offers);
+   `LCmdPre (lxD ..) (lInAt (lI0 x)) (d1 + 1) (d2 + 1)` (the layer's command data up to the completions); the matched
+   completions `hd1`, `hd2`, `hn`. `layer_outcome_c` adds the dedicated run's end (`hde`, `hidle`, `hfirst`, `hlast`)
+   and has `EPre` up to the result cycles. FREE INPUTS of the dedicated side: in `ext` the commands and seed loads
+   (`clr`, `kgStart`, `signStart`, `loadEn`, `loadData`, `bIn`; these are the offers compared by `EPre`), FORS's `fd`
+   (no dedicated FORS; `FCmdPre` not derived), the copy end `cp` (the dedicated `CopySeq` not modelled), the output
+   `dlIn`, and the layer's data inputs (`lLd`, `lByte`, `lMLd`, `lLayer`, `lTree`, `lLeaf`, `lH`, `lCap`, `lRd`;
+   `LCmdPre` data); in `g` the message bytes and the sign settings (`mLd`, `mB`, `bD`, `cap`; `h`, `nT` unused by the
+   model). Overridden in `ext` (not free): `sw`, `se`, `df`, `dfl`, `ly2`, `rdL`, `rdI`, `rdB`.
+
+Main theorems (one line each):
+- `segLV_4`, `segLV_5`, `bStep_4`, `bStep_5`, `lastSeg_4`, `lastSeg_5`: the generated segment table in `RD` / `LD_D`.
+- `dR_extF`, `dg_runF`, `sd_runF`, `lyc_extF`: the closed run's model, digest, sponge and `lyR` components.
+- `dE_extF`: the closed model's external offers are those of `dE ext g`.
+- `ded_lyOK_F`, `ded_digOK_F`, `ded_dwired_F`, `ded_digCfg_F`: `LyOK`, `DigOK`, `DedWired`, `DigCfg` of the closed model.
+- `dfeed_F`: the closed model's feeder satisfies `DFeed`.
+- `mfeed_F`: the closed model's memories satisfy `MFeed`.
+- `winpre_c`, `dcmdpre_c`: `WinPre` / `DCmdPre` for the top vs the closed model from `EPre` alone.
+- `top_layer_chain_elive_c`: the chain form on the live sponge: only `EPre`, `LCmdPre` and the matched completions.
+- `layer_outcome_c`: the outcome form on the live sponge with the same remaining hypotheses (+ the run's end).
+
+Axioms (`#print axioms`, recorded by the build): every theorem above: `[propext, Classical.choice, Quot.sound]`. No
+`sorryAx`, no `Lean.ofReduceBool` (the `decide +kernel` facts are checked by the kernel), no new axiom.
+
+DISCHARGED this round: `DFeed` and `MFeed` for a dedicated configuration (the closed model `extF`, by construction),
+the free digest data `gD` of `extD`, the free dedicated step end `se`, sweep end `sw` and `RD` read address; the live
+form without `KeyPairD` / `WinPre` / `DCmdPre` / `BPre` / model conditions / feeder hypotheses.
+
+STILL ASSUMED / OPEN (precisely):
+- `LCmdPre` data (the layer's command data; the model's layer inputs are free in `ext`); `FCmdPre` (FORS's idle
+  commands; FORS's `fd` free); the dedicated `CopySeq` (`cp` free); the output phase (`dlIn` free; the `OUT` branch of
+  `kphR` not modelled); a concrete layer request; liveness; `F`.
+- `EPre` itself (the external offers of the two sides) is the comparison hypothesis, not a gap.
+
 ### 15.4 Not done
 
 - B (the stutter variant) for keygen, FORS and the layer's four ports (for keygen and FORS superseded by the
@@ -2780,9 +2866,12 @@ STILL ASSUMED / OPEN (precisely):
   the key pairing at the load phases (`KeyPairD`) derived from the external offers alone (the accepted command
   history as a fold over the offers, equal at the load-phase entries and at the sign starts; no `KeyPair`, `BPre` or
   `LCmdPre`), and the winpre / dcmdpre / chain / outcome forms without it are done (15.23);
-  `LyOK` / `DigOK` for a dedicated sequencer other than `extC` / `extD`, `LCmdPre` (the layer's command data),
-  FORS's same idle commands (`FCmdPre`), a dedicated feeder and memory wiring (`DFeed`, `MFeed`) for a closed model,
-  the dedicated copy phase (`CopySeq`), the dedicated `RD` read, the connection of the model's layer and digest to a dedicated message / digest data path (`dE`: `g`
-  separate, `lxD` reads only `ext`, the dedicated digest's data `gD` free) and a concrete layer request are not.
+  a closed dedicated model with its own feeder (message memory, key buffer, pointers, counters, `RD` phase, sweep,
+  driven from its sequencer state; the generated register lines) satisfying `DFeed` / `MFeed` by construction, and the
+  live chain / outcome forms against it with only `EPre`, `LCmdPre` and the matched completions left are done (15.24);
+  `LyOK` / `DigOK` for a dedicated sequencer other than `extC` / `extD` / `extF`, `LCmdPre` (the layer's command
+  data), FORS's same idle commands (`FCmdPre`), the dedicated copy phase (`CopySeq`), the dedicated output phase, the
+  connection of the model's layer to a dedicated data path (`lxD` reads only `ext`) and a concrete layer request are
+  not.
 - Liveness; Keccak/SHAKE (`F`); the signature; the Verilog.
 
