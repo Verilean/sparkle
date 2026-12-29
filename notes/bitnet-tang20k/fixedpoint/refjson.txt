@@ -1,0 +1,4 @@
+reference.json ids [438, 453, 259, 404, 408, 282, 259, 406]
+float numpy vs reference.json: max|d| 1.43e-06 relL2 1.55e-07 argmax 454/454
+fixed default vs reference.json: max|d| 3.95e-02 relL2 4.60e-03 argmax 454/454
+fixed rec     vs reference.json: max|d| 3.67e-02 relL2 4.75e-03 argmax 454/454

@@ -1,0 +1,5 @@
+default: logit max|d| 0.1480 relL2 [0.00588, 0.00639, 0.0069] TF float 382/384 torch 382 FR float [128, 55, 128] torch [128, 60, 128] sat {}
+rec@rec: logit max|d| 0.1360 relL2 [0.00617, 0.00616, 0.00685] TF float 381/384 torch 383 FR float [128, 55, 128] torch [128, 103, 128] sat {}
+hiprec: logit max|d| 0.1711 relL2 [0.00604, 0.00612, 0.00687] TF float 381/384 torch 383 FR float [128, 55, 128] torch [128, 103, 128] sat {}
+hiprec_exactdiv: logit max|d| 0.1356 relL2 [0.00604, 0.00612, 0.00687] TF float 383/384 torch 383 FR float [128, 55, 128] torch [128, 107, 128] sat {}
+rec_exactdiv@rec: logit max|d| 0.1432 relL2 [0.00625, 0.00657, 0.00699] TF float 382/384 torch 382 FR float [128, 55, 128] torch [128, 60, 128] sat {}
