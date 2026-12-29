@@ -2643,6 +2643,81 @@ STILL ASSUMED / OPEN (precisely):
   dedicated `CopySeq` and the dedicated `RD` read beyond `MFeed`; the rest of the dedicated data path; a concrete
   layer request; liveness; `F`.
 
+### 15.23 Round 17: the key pairing at the load phases (`KeyPairD`) derived from the external offers
+
+Files (no Mathlib, no `sorry`, no new axiom, no `debug.skipKernelTC`, no `native_decide`; circuits, generators and
+Verilog unchanged; no existing statement changed), new: `IP/PQC/Proof/KeyHist.lean`. CI: the step "Build PQC
+shared-sponge arbiter proofs ..." builds it; every main theorem prints its axioms. Build cost (measured,
+`MEM=24G memlimit lake build IP.PQC.Proof.KeyHist`, dependencies built): about 3 s.
+
+Task (reviewer, round 16; the `WinPre` derivation of 15.22 accepted): derive `KeyPairD` WITHOUT the capture-oriented
+`KeyPair` and WITHOUT `BPre` or `LCmdPre`: equal offer histories up to the two load-phase entries (`eoff_entry`,
+`eq_of_last`); the accepted history `hist` as a fold over the offers (the idle machine `sgS`; message-only offers
+excluded; simultaneous load etc. exactly as `cmdAt`), hence `HistPre` up to the entries; no accepted sign between the
+sign start `s0` and the entry, so `nsign` agrees; then CmdHist's `kcmds_at_sign` / `kndone_at_sign`; the dcmdpre /
+chain / outcome forms with `KeyPairD` removed.
+
+1. THE HISTORY AS A FUNCTION OF THE OFFERS (`hOut`, `hL`, `hist_eoff`). `hL s L` folds the offer list `L` carrying
+   the idle machine `sgS` of 15.21 (`keyValidR` normalized to the next `IDLE`, `seedCntR`); each offer contributes
+   `[aCmd a e]` if `aAcc a e` (ExtHist's command lets at state 1 with `a = (1, kv, sc)`), else nothing. So a
+   message-only offer, a refused keygen (`cmdKgNo` is recorded as a command, as in `cmdAt`) and every other offer
+   contribute exactly what `accepted` / `cmdAt` record; the simultaneous seed load and command are one `Cmd` with
+   both flags, data masked by their own enables (`cmd_mask`). `hist_eoff`: `hist W D T = hL (false, 0) (eoff W E T)`
+   for every `SeqOK` + `SeqE` configuration (at `IDLE` the machine state is `(keyValidR, seedCntR)` by `nu_eoff`; the
+   lets and data are those of `SeqE`; outside `IDLE` nothing is accepted, `SeqOK.off`, and nothing is offered).
+   `hist_const`: the history is constant over a stretch without `IDLE` (from `eoff_const`).
+2. AT CORRESPONDING LOAD PHASES (`hist_entry`, `histpre_entry`). With `SeqOK`, `SeqE`, `DFeed` on both sides and
+   `EPre` up to `B1` / `B2`: for the `k`-th `RD -> LD_D` steps `u1 < B1`, `u2 < B2` the offer histories up to
+   `u1 + 1` / `u2 + 1` are EQUAL (`eoff_entry`: each ends with its sign-OK offer, the `k + 1`-th accepted one;
+   `eq_of_last`), so `hist W1 D1 (u1 + 1) = hist W2 D2 (u2 + 1)` and `HistPre` holds up to the entries
+   (`histpre_of_eq`: every earlier history is a prefix of the equal ones).
+3. AT THE SIGN STARTS (`hist_sign`, `hist_eq_sign`). `GKey`'s sign start `s0` (the top's `SignKey` via
+   `gkey_of_signkey`) has `cSOk s0` and sign states (never `IDLE`) over `s0 + 1 .. u`; so no further command, in
+   particular no sign, is accepted there: `hist u = hist (s0 + 1) = hist s0 ++ [cmdAt s0]`. Equal histories at the
+   entries therefore give equal histories at `s0` (and at `s0 + 1`). Hence `nsign` agrees at the two sign starts
+   (instead of the rank argument in `sacc`, the equality of the histories gives it directly) and `HistPre` holds up
+   to `s0 + 1`.
+4. THE KEY PAIRING (`keypair_gen`, `keypaird_ext`). `keypair_gen` (any two configurations with `SeqOK`, `SeqDOK`,
+   `SeqE`, `DFeed`, `LInv2` of their layers and keygen run contracts `KRunOK`): at the `k`-th load phases with `GKey`
+   on both sides, `kndone` agrees at the two sign starts (CmdHist's `kndone_at_sign`, which uses `kcmds_at_sign` and
+   KeygenSync's `kndone_sync_loc`, with `HistPre` up to `s0 + 1`) and `KCmdPre` holds up to them (`kcmdpre_of_hist`
+   with `HistPre` up to `s0`). `keypaird_ext`: `KeyPairD x W i1 B1 B2` for the top vs the dedicated configuration from
+   `EPre W E (topW x) (topE x) B1 B2` (top side: `top_seqOK`, `top_seqDOK`, `top_seqE`, `top_dfeed`, `top_linv2`,
+   `top_keygen_runOK_of`). Neither `KeyPair`, `SignPair`, `BPre`, `LCmdPre` nor any branch outcome is used; the
+   dedicated side needs its data wiring `SeqDOK` and `LInv2` of its layer (both already hypotheses / derived in the
+   chain and outcome forms).
+5. THE FORMS. `winpre_k`, `dcmdpre_k` (`winpre_ded`, `dcmdpre_m` with `KeyPairD` derived; the dedicated `SeqDOK` and
+   `LInv2` of `x1` added as explicit model conditions), `top_layer_chain_k`, `layer_outcome_k` (`top_layer_chain_m`,
+   `layer_outcome_m` with `KeyPairD` derived; `LInv2` from the layer wiring as in DedKeys, `SeqDOK` was already a
+   hypothesis). Remaining hypotheses of the chain / outcome forms: `EPre`, `LCmdPre` up to the completions, the
+   dedicated `DFeed` / `MFeed`, `LyOK`, `DigCfg`, the sponge contracts and the dedicated wiring (`SeqOK`, `SeqDOK`,
+   `SeqE`, `LDedWired`, `KDedWired`). `bpre_ext_m` was not restated.
+
+Main theorems (one line each):
+- `hist_eoff`: the accepted command history is a fold over the external offers carrying `sgS`.
+- `hist_const`: the history is constant over a stretch without `IDLE`.
+- `histpre_of_eq`: equal histories at two points give `HistPre` up to them.
+- `hist_entry`, `histpre_entry`: equal histories / `HistPre` up to the `k`-th load-phase entries from `EPre`.
+- `hist_sign`: from the sign start to the entry only the sign-OK command is added.
+- `hist_eq_sign`: equal histories at the entries give equal histories at the two sign starts.
+- `keypair_gen`: same keygen `done` count before and `KCmdPre` up to the sign starts of the `k`-th load phases.
+- `keypaird_ext`: `KeyPairD` for the top vs the dedicated configuration from `EPre` alone.
+- `winpre_k`, `dcmdpre_k`, `top_layer_chain_k`, `layer_outcome_k`: the forms without `KeyPairD`.
+
+Axioms (`#print axioms`, recorded by the build): every theorem above: `[propext, Classical.choice, Quot.sound]`
+(`histpre_of_eq`: `[propext, Quot.sound]`). No `sorryAx`, no `Lean.ofReduceBool`, no new axiom.
+
+DISCHARGED this round: `KeyPairD` (the key pairing at the load phases), replaced by `EPre` (already a hypothesis) +
+the dedicated data wiring `SeqDOK` (+ `LInv2` of the dedicated layer, derived from the layer wiring in the chain /
+outcome forms); the accepted command history as a function of the external offers alone.
+
+STILL ASSUMED / OPEN (precisely):
+- `DFeed` and `MFeed` for a dedicated configuration (explicit hypotheses; proved for the top), and their connection to
+  the closed model's digest data `gD` (no closed dedicated feeder).
+- `LCmdPre` data (the layer's command data); `FCmdPre`; `LyOK` / `DigOK` of other dedicated sequencers; the
+  dedicated `CopySeq` and the dedicated `RD` read beyond `MFeed`; the rest of the dedicated data path; the live-model
+  restatement (`top_layer_chain_elive_f` not restated with `KeyPairD` removed); a concrete layer request; liveness; `F`.
+
 ### 15.4 Not done
 
 - B (the stutter variant) for keygen, FORS and the layer's four ports (for keygen and FORS superseded by the
@@ -2702,10 +2777,12 @@ STILL ASSUMED / OPEN (precisely):
   in closed form, and the windows `WinPre` derived at each `LD_D` entry from the history up to the entry (message bytes
   from the external offers since the last sweep, key / PRF bytes from keygen's state at the last keygen completion
   before the sign start; `KeyEq` / `KeyPairD` across configurations) are done (15.22);
+  the key pairing at the load phases (`KeyPairD`) derived from the external offers alone (the accepted command
+  history as a fold over the offers, equal at the load-phase entries and at the sign starts; no `KeyPair`, `BPre` or
+  `LCmdPre`), and the winpre / dcmdpre / chain / outcome forms without it are done (15.23);
   `LyOK` / `DigOK` for a dedicated sequencer other than `extC` / `extD`, `LCmdPre` (the layer's command data),
   FORS's same idle commands (`FCmdPre`), a dedicated feeder and memory wiring (`DFeed`, `MFeed`) for a closed model,
-  the key pairing at the load phases (`KeyPairD`), the dedicated copy phase (`CopySeq`), the dedicated
-  `RD` read, the connection of the model's layer and digest to a dedicated message / digest data path (`dE`: `g`
+  the dedicated copy phase (`CopySeq`), the dedicated `RD` read, the connection of the model's layer and digest to a dedicated message / digest data path (`dE`: `g`
   separate, `lxD` reads only `ext`, the dedicated digest's data `gD` free) and a concrete layer request are not.
 - Liveness; Keccak/SHAKE (`F`); the signature; the Verilog.
 
