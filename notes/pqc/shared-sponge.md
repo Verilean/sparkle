@@ -1830,6 +1830,93 @@ Remaining (precisely):
 - A live sponge definition satisfying `SpongeOK` (only the consistency example `deadSponge`); the digest / FORS side
   of the model (free inputs); the dedicated `RD`-phase read. Liveness; Keccak/SHAKE (`F`).
 
+### 15.14 Round 8: a responding sponge and a concrete run, `SignPair` from an extended history, the profile's copy lengths
+
+Files (no Mathlib, no `sorry`, no new axiom, no `debug.skipKernelTC`, no `native_decide`; circuits, generators and
+Verilog unchanged; `KeygenResult.lean`, `ForsResult.lean`, 15.8 / 15.9 not changed; no existing statement changed), all
+new, in `IP/PQC/Proof/`: `DedLive.lean`, `SignHist.lean`, `CopyProfile.lean`. CI: the step "Build PQC shared-sponge
+arbiter proofs ..." builds them; every module prints the axioms of its theorems. Build cost (measured, `MEM=24G memlimit
+lake env lean`, dependencies built): DedLive about 15 s (the kernel evaluations of the run take a few seconds each),
+SignHist about 3 s, CopyProfile about 6 s.
+
+1. A RESPONDING SPONGE AND A CONCRETE RUN (reviewer item 1, priority). DedLive:
+   - `liveSponge F` (a Moore machine over `LPh`: idle / absorbing with the latched `ds`, `len` and the pairs taken /
+     squeezing with the bytes still to emit): idle until an accepted `start`; then `inReady` is high and every offered
+     pair is taken until the pair flagged last; then the bytes `F ds len ins` are emitted one per cycle, `done` with
+     the last; then idle. If `F` returns no byte it stays busy without answering (`done` must come with a byte).
+     `liveSponge_ok`: FOR EVERY `F`, `SpongeOK dom (liveSponge F) F` (`Svc.OK` and `SvcOrdered` on every request
+     stream). Proof: the window invariant `win` (n cycles after a start accepted while idle, with no `done` before,
+     the sponge is absorbing with the pairs taken so far, nothing emitted and no last pair taken, or squeezing with
+     emitted ++ to-emit = `F ds len` of the pairs taken and a last pair taken), then each clause.
+     `ded_hyps_live`, `top_layer_chain_live`: `ded_hyps` / `top_layer_chain_model` with `SpongeOK` discharged.
+   - The concrete run (`F0`: `len` bytes `0xA5`; inputs `ext0`: sweep end at 0, seed bytes 1 .. 32 at cycles 1 .. 32,
+     keygen start at 33; nothing else), every fact by kernel evaluation (`decide +kernel`): `run_seq` (`IDLE` with a
+     full seed and the keygen command at 33, `KG_S` at 34, `KG_W` at 35); `run_req` (keygen's request edge reaches its
+     sponge at 37, none before, the sponge idle at 37 and busy at 38: issued and accepted); `run_acc` (pairs accepted
+     at every cycle 38 .. 110 without the last flag, the pair flagged last at 111: 74 pairs); `run_done` (the first
+     `done` after 37 is at 163, with a byte; bytes at 112 .. 163, 52 = the request's `len`); `run_kdone` (keygen sees
+     the `done` and the byte on its port at 163); `run_kstep` (keygen's state 2 at 163, 3 at 164: it leaves its first
+     wait state); `run_window` (the request is a `ClientOK` window 37 .. 163 of keygen's dedicated port, from
+     `liveSponge_ok` and the evaluated facts via `svc_clientOK`).
+   - NOT shown: a LAYER request / `done` (`top_layer_chain_model`'s `hd1`). The layer starts in `L_S`, reached only
+     through an accepted sign command, which needs `keyValidR`, i.e. a whole key generation (thousands of hashes;
+     beyond kernel evaluation in CI). No general liveness.
+2. `SignPair` FROM AN EXTENDED HISTORY (reviewer item 2). SignHist: `xhist W D G lx T`, the events before `T` (a cycle
+   contributes one `XEv` when something happens): the accepted command with its data (`cmdAt`); a message byte load
+   with its byte; at an accepted sign command (`cmdSignOk` or `cmdSignNo`) the settings the top latches at `cmdSign`
+   (`bDig`, `hIn`, `nTIn`, `attemptCap`; `SgD`, for the top `topG`); the layer's idle command as it reads it (`lxn`:
+   start, loads, layer, tree, leaf, height, attempt cap); a change of the sequencer's state (from, to) — every branch,
+   including the digest's fail (`8 -> 19`), the layer's fail (`16 -> 19`), the loop to the next layer (`17 -> 14`), the
+   reject / abort / reset paths; a layer capture. `XHistPre`: the two extended histories are prefix-compatible up to
+   the bounds. Derived: `hist_of_xhist`, `histpre_of_xhist` (`HistPre`); `lcmds_of_xhist`, `lcmdpre_of_xhist` (the
+   layer's command agreement `LCmdPre`); `ncap_xhist` (capture events = `lncap`); `nsign_key` (for a key history
+   `GKey` of `u`, the accepted sign commands up to `u` are those before `s0` plus one: no command is accepted in the
+   sign states); `eq_of_pre_last'`; `signpair_of_xhist` (paired captures close two prefix-compatible histories with
+   the same number of earlier captures, so the histories are EQUAL up to them, so are the accepted-sign counts, so the
+   sign starts have the same rank; sign commands without a capture — digest fail, layer fail, rejected sign — are
+   counted as well). `top_layer_chain_xhist`, `top_layer_result_xhist`: the top's layer against the dedicated
+   configuration with `LCmdPre` + `HistPre` + `SignPair` replaced by `XHistPre` alone; `top_layer_chain_xlive`: the
+   same for the concrete model on the live sponge (left: the shared sponge's contracts, the matched completions,
+   `XHistPre`; the model's sign inputs `G` are free since it does not model the message path).
+3. THE PROFILE'S COPY LENGTHS (reviewer item 3). CopyProfile: `lLenV_le` / `lLenV_lt2048` (the layer's length is at
+   most 1204 < 2048), `ext11` and `cpl_seq_ext` (the layer's 11-bit read address of the `j`-th byte is `j`);
+   `nt_regs`, `nt_next` (kernel `rfl`: `nTR` is state slot 19, `nTR <~ cmdSign ? nTIn : nTR`), `nTR_step`;
+   `nTR_profile`: with the profile's tied `nTIn = 17`, `nTR = 17` at every cycle in `F_W`, in particular at FORS's
+   `done` (`F_W` is reached only after an accepted sign command, `sign_back`, where `nTR` takes `nTIn`); `cpf_seq_profile`:
+   `cpf_seq` with `nTR <> 0` discharged: a `4 * 3740`-cycle stretch writing FORS's signature memory at its completion at
+   addresses `0 .. 3739` (< 4096). OUTSIDE THE POSITIVE-LENGTH THEOREM: `nTR = 0` (`nTIn = 0` at the sign command, not
+   the profile): `lenR_fors_zero` (the copy length is 0; `cp_stretch` / `cpf_seq` do not apply; the circuit's behaviour
+   there, `cpEnd` needing `aR + 1 = 0`, is not analysed; circuits unchanged).
+4. Dedicated-side `CopySeq` and the dedicated `RD`-phase read: still open (the model leaves the copy phases and the
+   `RD` address as free inputs, so they are not cheap via DedModel).
+
+Main theorems (one line each):
+- `liveSponge_ok`: the live sponge satisfies `SpongeOK` (`Svc.OK` + `SvcOrdered`) for every `F`.
+- `ded_hyps_live`, `top_layer_chain_live`: the model's dedicated-side hypotheses and the top's layer vs the model, live sponge.
+- `run_seq`, `run_req`, `run_acc`, `run_done`, `run_kdone`, `run_kstep`: a keygen request issued (37), accepted, absorbed
+  (38 .. 111), completed (163), by kernel evaluation.
+- `run_window`: that request is a `ClientOK` window 37 .. 163.
+- `histpre_of_xhist`, `lcmdpre_of_xhist`: `XHistPre` gives `HistPre` and `LCmdPre`.
+- `nsign_key`: the key's sign start is the last accepted sign command before the capture.
+- `signpair_of_xhist`: `XHistPre` gives `SignPair`.
+- `top_layer_chain_xhist`, `top_layer_result_xhist`, `top_layer_chain_xlive`: the top's layer vs the dedicated
+  configuration / the live model from `XHistPre` alone.
+- `lLenV_le`, `lLenV_lt2048`, `cpl_seq_ext`: layer copy length <= 1204 < 2048, address `j`.
+- `nTR_step`, `nTR_profile`, `cpf_seq_profile`: `nTR = 17` at FORS's `done` for the profile; the 3740-byte FORS copy.
+- `lenR_fors_zero`: `nTR = 0` gives copy length 0 (outside the positive-length theorem).
+
+Axioms (`#print axioms`, recorded by the build): every theorem above: `[propext, Classical.choice, Quot.sound]`
+(`filterMap_acc`, `eq_of_pre_last'`: `[propext, Quot.sound]`; `ext11`: `[propext]`). No `sorryAx`, no
+`Lean.ofReduceBool` (no `native_decide`), no new axiom. The whole CI step (100 targets) was built in one
+`MEM=24G memlimit lake build ...`: exit 0.
+
+Remaining (precisely):
+- `XHistPre`: that the two configurations accept prefix-compatible extended histories (a statement about the
+  environment driving both and about their outcomes; for the model a condition on its free inputs `ext` and `G`).
+- `FCmdPre`, `DCmdPre`: FORS's and the digest's command agreement (the abstract configuration has no FORS / digest).
+- The dedicated copy phase (`CopySeq` for the dedicated configuration) and the dedicated `RD`-phase read.
+- A layer request / `done` in a concrete run (needs a whole key generation first). Liveness; Keccak/SHAKE (`F`).
+
 ### 15.4 Not done
 
 - B (the stutter variant) for keygen, FORS and the layer's four ports (for keygen and FORS superseded by the
@@ -1862,7 +1949,9 @@ Remaining (precisely):
   of keygen / FORS / digest and the copy addresses (`CP_L` with the layer held, `CP_F` up to FORS's hold) are done
   (15.12); `KeyPair` from a common accepted command history (up to `SignPair`), a concrete dedicated model satisfying
   the dedicated-side wiring, FORS's hold over `CP_F` and the copy length / whole copied sequence for the top are done
-  (15.13); `SignPair`, `HistPre`, the layer's / FORS's / digest's same idle commands and the dedicated copy phase are
-  not.
+  (15.13); a responding sponge with `SpongeOK` and a concrete run of the model completing a keygen request, `SignPair`
+  / `HistPre` / `LCmdPre` from one extended event history (`XHistPre`), and the profile's copy lengths (`nTR = 17` at
+  FORS's `done`, layer length <= 1204 < 2048) are done (15.14); `XHistPre` itself, FORS's / digest's same idle
+  commands, the dedicated copy phase and the dedicated `RD` read are not.
 - Liveness; Keccak/SHAKE (`F`); the signature; the Verilog.
 
