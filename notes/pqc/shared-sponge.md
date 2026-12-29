@@ -2131,6 +2131,109 @@ per run only); the exact equality of the sequencer histories `shist` at the laye
 (the layer's command data up to `d1 + 1` / `d2 + 1`); `FCmdPre`, `DCmdPre`; `CopySeq`, the dedicated `RD` read; the
 connection of the model's layer to a dedicated message / digest data path; a concrete layer request; liveness; `F`.
 
+### 15.18 Round 12: the sequencer histories equal at every layer-run boundary; `BPre` reduced to the digest and last-layer parts
+
+Files (no Mathlib, no `sorry`, no new axiom, no `debug.skipKernelTC`, no `native_decide`; circuits, generators and
+Verilog unchanged; no existing statement changed), new, in `IP/PQC/Proof/`: `LayerRun.lean`, `BoutSplit.lean`,
+`RunHist.lean`. CI: the step "Build PQC shared-sponge arbiter proofs ..." builds them; every main theorem prints its
+axioms. Build cost (measured, `MEM=24G memlimit lake env lean`, dependencies built): LayerRun about 5 s, BoutSplit
+about 3 s, RunHist about 8 s.
+
+Reviewer's point (round 11): the `LCmdPre` reduction is accepted; open are `BPre` and the exact equality of the
+sequencer histories `shist` at the run boundaries. This round proves the equality by an induction over the layer
+runs and discharges the layer's done / fail part of `BPre` (the branch at `L_W`, state 16) for all runs up to the
+bounds.
+
+1. `BPre` SPLIT BY BRANCH STATE (BoutSplit). `boutS s W T`: the transitions out of state `s` before `T`;
+   `BPreS s`: their prefix compatibility up to the bounds; `BPre8` (`D_W`: the digest's found / fail), `BPre16`
+   (`L_W`: the layer's done / fail), `BPre17` (`CP_L`: the last-layer flag). `step_det3` / `vrun_compat3`: the
+   abstract sequencer is determined by its offers and, in each branch state, by the next outcome OF THAT STATE (the
+   interleaving of the three kinds is fixed by the machine), so `shist_pre3`: `EPre` + `BPre8` + `BPre16` + `BPre17`
+   give `SHistPre`. `bpre_of_shist`, `bpreS_of_bpre`, `bpre_iff`: with `EPre`, `BPre` is equivalent to the three
+   parts. Counting facts (`boutS_last`, `boutS_nth`, `boutS_none`) and `bpreS_of_exits`: `BPreS s` follows from the
+   equality of the outcome lists just after every pair of corresponding transitions (same index).
+2. ONE LAYER RUN, START TO RESULT (LayerRun, generic in two layer runs with `LRunOK`).
+   - The shape of a run, from the generated step (`ln_stR`): a started layer goes to `E_LD` (1), stays there or goes
+     to `E_ST` (2) (`st_eld`); `E_ST` starts the encoder (`enc_start`) and goes to `E_W` (3); the encoder's `L`
+     state launches its sponge request (`enc_launch`) while the layer stays in `E_W` (`l_stay_E`). So `run_dn`:
+     every run that returns to `IDLE` contains a launch, hence (`launch_none`) a port completion before its first
+     idle cycle. `st_to_idle` / `first_idle_out`: only `FE` (20) and `FAIL` (21) step into `IDLE`, so the first idle
+     cycle after a busy one shows `done` or `fail`.
+   - `l_run_out`: two runs started at `u1` / `u2` (idle, `start`) with equal completion counts `lnd` there, busy up
+     to their first idle cycles `e1` / `e2` (within the bounds of `LCmdPre` / `LKAgree`), end with EQUAL register
+     outputs `lOutR` (`done`, `fail`, `rdOk`, root, ...) and equal `lnd`. Proof (`l_run_half`): take each run's last
+     completion; the side with the smaller completion index leads; the other side has a completion of that index
+     INSIDE its run (the counts agree at the starts, a completion is never at an idle cycle); `l_chain_loc` relates
+     the states after it; the leader's stretch to its idle cycle is launch-free (`launch_none`) and busy, so
+     `l_lock` carries `LSim` along it; the follower is not idle earlier (`LSim` gives equal states, the leader is busy)
+     and is idle at the end of the lockstep, so that is its first idle cycle; no completion on either side in the
+     stretch. Failed runs and runs without captures are included (only completions are used).
+3. THE RUNS IN THE SEQUENCER (RunHist, generic in a configuration with `SeqOK`).
+   - `run_shape`: the run ending with the transition out of `L_W` at `c` has its entry `u < c` (`L_S -> L_W`) with
+     the sequencer in `L_W` over `u + 1 .. c`; the layer is idle and takes `start` at `u`, is busy over
+     `u + 1 .. c - 1` (an idle cycle inside would show `done` / `fail` and the sequencer would leave `L_W` there),
+     and is idle at `c` (`exit_idle`).
+   - `idle_gap`: from the previous transition out of `L_W` (or reset) to the next entry the layer stays idle (the
+     sequencer passes `L_S` only on its way into `L_W`, and `L_S -> L_W` would need another exit before the entry),
+     so there is no completion: `lnd` at the entry = `lnd` at the previous exit (0 for the first run).
+   - `shist_hold`: the history is unchanged while waiting in `L_W`; `sev_nidle`: outside `IDLE` an event carries only
+     its transition.
+4. THE INDUCTION OVER THE RUNS (`runs_align`, dedicated configuration vs top; strong induction on the run index
+   `k`). Hypotheses: the contracts / wiring, and `LCmdPre`, `EPre`, `BPre8`, `BPre17` up to `B1` / `B2`. At the `k`-th
+   transitions out of `L_W` at `c1 < B1` / `c2 < B2`:
+   - the outcome lists `boutS 16` before them are equal (induction hypothesis), so `BPre16` up to `c1` / `c2`
+     (`bpreS_of_exits`), so `SHistPre` up to there (`shist_pre3`), so `BPre` (`bpre_of_shist`), so `LKAgree` up to
+     there (`lka_ext`: `runpair_ext`, `signpair_of_ext`, `keypair_of_hist`, `ded_otherkeys`, `top_lkagree`);
+   - `lnd` at the run entries `u1` / `u2` equal (`idle_gap` from the previous exits, whose `lnd` agree by the
+     induction hypothesis, or from reset);
+   - `l_run_out`: the same layer `done` / `fail` (all of `lOutR`) at `c1` / `c2` and equal `lnd` there;
+   - so the same transition out of `L_W` (`l16_out`), appended: `boutS 16` equal just after the transitions.
+   `bpre16_ext`: `BPre16` up to the bounds (all runs, any `k`). `bpre_ext`: `BPre` up to the bounds from `BPre8` +
+   `BPre17` (+ `LCmdPre`, `EPre`).
+5. THE HISTORIES AT THE RUN BOUNDARIES (`shist_runs`). For the `k`-th transitions out of `L_W` at `c1 < B1` /
+   `c2 < B2` (any `k`; failed runs and runs with zero captures included) with entries `u1` / `u2`: the histories
+   `shist` are EQUAL at the entries and just after them (`u + 1`), UNCHANGED while waiting in `L_W` (`u + 1 .. c`),
+   EQUAL just before the exits (`c1` / `c2`), the layer's `done` / `fail` AGREE there, the transition out of `L_W` is
+   the SAME, and the histories are EQUAL at the next boundary (`c1 + 1` / `c2 + 1`); `nrun` (at `c + 1`) and `lnd`
+   (at `c`) agree. (Proof: `SHistPre` from `bpre_ext`; at `c + 1` both histories end with the exit event and contain
+   `k + 1` exit events (`boutS_of_shist`), so the compatible histories are equal (`eq_of_pre_last'`); the earlier
+   boundaries follow by cancelling the equal last events.)
+6. THE CHAIN / OUTCOME / LIVE-MODEL THEOREMS WITH `BPre` REPLACED BY `BPre8` + `BPre17`: `top_layer_chain_b`,
+   `layer_outcome_b` (via the primed `layer_outcome_ra'`; `LCmdPre` up to the result cycles, which `bpre_ext` needs
+   there), `top_layer_chain_elive_b` (the concrete model on the live sponge).
+
+Main theorems (one line each):
+- `run_dn`: every layer run that returns to `IDLE` has a port completion.
+- `first_idle_out`: the first idle cycle after a busy one shows `done` or `fail`.
+- `l_run_out`: two runs with equal `lnd` at their starts end with equal `lOutR` and `lnd` at their first idle cycles.
+- `shist_pre3`: `EPre` + `BPre8` + `BPre16` + `BPre17` -> `SHistPre`.
+- `bpre_iff`: with `EPre`, `BPre` <-> `BPre8` /\ `BPre16` /\ `BPre17`.
+- `bpreS_of_exits`: equal outcome lists after corresponding transitions -> `BPreS`.
+- `run_shape`, `idle_gap`, `shist_hold`: a layer run in the sequencer; no completion between runs; history held in `L_W`.
+- `lka_ext`: `LKAgree` up to the bounds from `LCmdPre` + `EPre` + `BPre`.
+- `runs_align`: the induction over the runs (equal outcome lists, `lOutR`, `lnd` at corresponding exits).
+- `bpre16_ext`: `BPre16` discharged; `bpre_ext`: `BPre` from `BPre8` + `BPre17`.
+- `shist_runs`: equal histories at the entries, held in `L_W`, equal before / after the exits, same done / fail.
+- `top_layer_chain_b`, `layer_outcome_b`, `top_layer_chain_elive_b`: chain / outcome / live model with `BPre8` + `BPre17`.
+
+Axioms (`#print axioms`, recorded by the build): every theorem above: `[propext, Classical.choice, Quot.sound]`. No
+`sorryAx`, no `Lean.ofReduceBool`, no new axiom.
+
+DISCHARGED this round: the layer's done / fail part of `BPre` (`BPre16`) for all runs up to the bounds; the exact
+equality of the sequencer histories at every layer-run boundary (entries, wait, exits, next boundary).
+
+STILL ASSUMED / OPEN (precisely):
+- `BPre8` (`BPreS 8#5`): the transitions out of `D_W` (digest found -> 9, fail -> 19) agree up to the bounds. The model
+  leaves the digest free (`dig.found` / `dig.fail` are `DIn` fields).
+- `BPre17` (`BPreS 17#5`): the transitions out of `CP_L` at a layer copy's end (last layer -> 18, otherwise -> 14) agree
+  up to the bounds. In the top the flag is `lyR == 2` with `lyR <~ cmdSign ? 0 : (CP_L & cpEnd) ? lyR + 1 : lyR`
+  (generated `SignerTopHWSharedAll`), i.e. the number, mod 4, of the copy ends at `CP_L` since the last accepted sign
+  command; in the model it is the free `ly2`. What remains: a kernel-`rfl` view of the `lyR` register line (top side)
+  and, for the model, `ly2` at every copy end at `CP_L` = (that count == 2); then `BPre17` follows from the history up
+  to the copy end by the same induction pattern. Not done.
+- `LCmdPre` (the layer's command data); `FCmdPre`, `DCmdPre`; the dedicated `CopySeq` and `RD` read; the dedicated
+  message / digest data path (`dE`'s `g` separate, `lxD` reads only `ext`); a concrete layer request; liveness; `F`.
+
 ### 15.4 Not done
 
 - B (the stutter variant) for keygen, FORS and the layer's four ports (for keygen and FORS superseded by the
@@ -2172,8 +2275,9 @@ connection of the model's layer to a dedicated message / digest data path; a con
   is derived by an induction over the captures carrying `LRel` (`LSim`, equal observations, so equal `lnd` and
   layer commands, equal capture count) and `nrun`, and the chain / result / outcome theorems hold without it
   (15.16); the result / outcome forms need `LCmdPre` only up to the completions `d1 + 1` / `d2 + 1` (15.17);
-  `BPre` as a whole (digest found / fail, layer done / fail — derived per run only —, last-layer flag), the
-  exact equality of the sequencer histories at every layer-run boundary, `LCmdPre` (the layer's command data),
+  the exact equality of the sequencer histories at every layer-run boundary and the layer's done / fail part of
+  `BPre` (`BPre16`, all runs up to the bounds) are done, so `BPre` reduces to `BPre8` + `BPre17` (15.18);
+  the digest's found / fail (`BPre8`), the last-layer flag (`BPre17`), `LCmdPre` (the layer's command data),
   FORS's / digest's same idle commands (`FCmdPre` / `DCmdPre`), the dedicated copy phase (`CopySeq`), the dedicated
   `RD` read, the connection of the model's layer to a dedicated message / digest data path (`dE`: `g` separate,
   `lxD` reads only `ext`) and a concrete layer request are not.
