@@ -1532,6 +1532,93 @@ Remaining: the connection obligations of 15.10.3 (same idle commands; per-captur
 non-conflict over `c .. t - 2`, (b) keygen idle without command over `c .. t - 1`, (c) the `kdR` wiring, (d)
 corresponding key generations; `rdData` read address). Liveness (that `e1` exists) is not claimed.
 
+### 15.11 Round 5: the top's sequencer (second view, invariants, the top side of the connection obligations)
+
+Files (no Mathlib, no `sorry`, no new axiom, no `debug.skipKernelTC`; circuits, generators and Verilog unchanged;
+`KeygenResult.lean`, `ForsResult.lean`, 15.8 / 15.9 not changed), all in `IP/PQC/Proof/`: new `TopSeqView.lean`,
+`TopSeqInv.lean`; changed `TopKeygenChain.lean`, `TopLayerInv.lean`, `TopLayerChain.lean`, `LayerChain.lean`,
+`LayerResult.lean` (new `_of` / `_loc` forms; every existing statement kept). CI: the same step builds the two new
+modules; every module prints the axioms of its theorems. Build cost (measured, `MEM=24G memlimit lake build`, the
+module alone, dependencies built): TopSeqView about 10 s, TopSeqInv about 2.5 min.
+
+The second view (TopSeqView). `TInt` (section 14) exposes only the arbiter registers and the unit instances; the
+existing theorems obtain each unit's input record EXISTENTIALLY from `top_units`, so nothing could be said about which
+top signals drive a unit. `#cdo_widen_rl` (CdoRead's `#cdo_widen_into` with register fields, read by name from the
+binders in scope at the generated `return`) builds `TSeq`: the registers `stR`, `segR`, `cR`, `aR`, `lyR`, `kdR`,
+`bkR`, `capR`, `idxSh`, `nTR`, `keyValidR`, `outValidR`; the lets `idle`, `isKG_S`, `isKG_W`, `isRD`, `isL_S`,
+`isLD_F`, `isLD_I`, `isF_S`, `isCP_F`, `stNew`, `sweepEnd`, the command lets (`cmdClr`, `cmdKgAny`, `cmdKg`, `cmdKgNo`,
+`cmdSign`, `cmdSignOk`, `cmdSignNo`), `stEnd`, `cpEnd`, `outLastV`, `doneLast`, `seedFull`, the layer's and FORS's
+load lets, the port lets of clients 0, 2..6, `shByte`; the instances `kg`, `dig`, `fors`, `lay`. Facts, each by kernel
+`rfl` against the generated text: `sq_regs` / `sq_next` / `sq_init` (slots 0, 14, 21 of the state are `stR`, `kdR`,
+`keyValidR`; `stR <~ stNew`, `kdR <~ kg.rdData`, the `keyValidR` line), `sq_comb` (state decode, command lets,
+`doneLast`, `stNew = stNext ..` where `stNext` is a value-level transcription of the 27-way mux), `sq_units` (`kg =
+kU (kIn0 ..)`, `lay = lU (lIn0 ..)` with EXPLICIT records: keygen `start = isKG_S`, `loadEn = idle &&& loadEn`, read
+inputs `mux isRD .. lay.kRdLevel` etc.; layer `start = isL_S`, `kRdData = kdR`; the same instances as `TInt`'s),
+`sq_ports` (`PortOK` for clients 0, 3..6), `sq_fors` (FORS: `fors = fU (fIn0 ..)`, `start = isF_S`, `loadEn =
+isLD_F`, `loadIdxEn = isLD_I`, `rdAddr = aR`, client 2). `seq_run` / `seq_units`: the same along the top's run
+(`loop_fixS`: `top_loop_fix` restated with the register list `TS`). The existential forms are refactored, not
+duplicated: `top_keygen_runOK_of`, `top_layer_quiet_of`, `top_layer_runOK_of` take any input record with `PortOK`
+(the old theorems are corollaries, statements unchanged).
+
+Proved (TopSeqInv; main theorems, one line each):
+- `seq_inv`: along the top's run, keygen is busy only while the top is in `KG_W` (3) and the layer only while the
+  top is in `L_W` (16) (induction over the run; `KG_W` / `L_W` are left only on the unit's `done` / `fail`, which
+  occur only at the unit's `IDLE`: `InvK.dn`, `LInv2.lD`, and the new `l_fail_run`: `failR` only at `IDLE`).
+  Hypothesis: keygen's port quiet outside requests (`top_kq`, from `Svc.OK` + `SvcOrdered` of the shared sponge).
+- `cap_phase` (15.10.3 (a), (b)): at a capture cycle `t` of the top's layer, over `t - 3 .. t`: the top is in
+  `L_W`, `isRD` is low, keygen is idle with no launch / running operation and gets no command (`kNoCmd`), the
+  layer's read address is constant.
+- `top_kdR` (15.10.3 (c)): `kRdData (t + 1) = kdR (t + 1) = kg.rdData t`.
+- `cap_read`: the captured word is keygen's kept memory at `t - 2` at the address formed at `t - 3` from the
+  layer's read address (`k_rd_port`).
+- `sign_back`, `kv_inv`, `kv_hist`: a sign state (`RD` .. `CP_L`) is reached from a `cmdSignOk` at `s0` through
+  sign states only; the key is invalid in `KG_S` / `KG_W`; a valid key at `s0` has a cycle `d < s0` where the top
+  saw keygen's `done` in `KG_W`, with no `KG_S` / `KG_W` and no seed byte over `d + 1 .. s0 - 1` (so `d` is the
+  LAST keygen completion before the sign start). The cases of `stNext` are split by `stn_cases` (27 branches).
+- `sign_key` (15.9's read obligation and 15.10.3 (d), top side): at every sign-state cycle `u`, keygen got no
+  command over `d .. u` and its state over `d .. u + 1` is its state at `d` (its first idle cycle after the last
+  completion) up to `nrm`.
+- `top_cap_key` (15.10.3 (d), top side, as the reviewer asked: derived from the keygen history of the same sign
+  start, not from capture counting): every capture at `t` reads `kWord (kState (kI0 x) d) (lKAddr ..)`, the kept
+  word of keygen's state at `d` for the sign started at `s0` (`TopKey`).
+- `top_rd_read` (15.9, top side): a read in the top's `RD` phase at `u` returns at `u + 2` the kept word of the same
+  key at the `RD` address (`rdAddrRD`: level 12 / 14 / 13 by `segR`, index 0, byte `cR[4:0]`).
+- `fors_cmd`, `fors_copy`, `fors_copy_nocmd` (15.8's copy obligation, top side): FORS's commands are exactly the
+  states `F_S` / `LD_F` / `LD_I` and its `rdAddr` is `aR`; after the top sees FORS's `done` in `F_W` at `d` it is in
+  `CP_R` / `CP_F` until `LD_L`, so FORS gets no command from `d` through every copy read.
+- `top_lkagree`: `LKAgree x1 (lInAt (lI0 x)) D1 D2` from `OtherKeys x x1 D1 D2` (a hypothesis on the OTHER run only:
+  each of its captures paired with a top capture, same rank and address, returns the top's key word for it).
+- `top_layer_chain_seq`, `top_layer_result_seq`: the top's layer against a dedicated configuration with `LKAgree`
+  discharged; hypotheses left: the sponge contracts, `LDedWired`, `OtherKeys`, and the localized command prefix.
+- `l_chain_loc`, `l_result_loc`, `top_layer_chain_of`, `top_layer_result_of` (reviewer item 1): the idle command
+  sequences are compared only up to the target completion (`LCmdPre x1 x2 (d1 + 1) (d2 + 1)`: prefix-compatible for
+  all lengths `T1 <= d1 + 1`, `T2 <= d2 + 1`), so a command that depends on this result is not constrained;
+  `l_chain` / `l_result` / `top_layer_chain` / `top_layer_result` keep the all-lengths form as corollaries.
+
+Axioms (`#print axioms`, recorded by the build): every theorem above and the view facts: `[propext,
+Classical.choice, Quot.sound]` (`ite_cases2`: none). No `sorryAx`, no new axiom.
+
+Status of the connection obligations (15.10.3, revised; kept until discharged):
+1. SAME IDLE COMMANDS (layer `hext`): NOT proved. Localized for the layer (`LCmdPre`, above); the top side would need
+   the layer's command inputs (`isL_S`, `layLd`, `layByte`, `layMLd`, `lyR`, `treeL`, `leafL`, `hL`, `capR`) as
+   functions of the sign's data (`bMem`, `sMem`, `mCur`, digest outputs), a statement about two tops. For keygen,
+   FORS and the digest the chain / result theorems still take the all-lengths form (`KeygenResult.lean` and
+   `ForsResult.lean` are not edited); the localized obligation there is: `kcmds` / `fcmds` / `dcmds`
+   prefix-compatible for all lengths up to the target `done` + 1 on each side.
+2. PER-CAPTURE KEYGEN READS (`LKAgree`): (a), (b), (c) DISCHARGED for the top (`cap_phase`, `top_kdR`); (d) top side
+   DISCHARGED (`top_cap_key`: the key of a capture is the last keygen completion before its sign start). LEFT:
+   `OtherKeys` for the dedicated configuration, i.e. its capture of rank `k` (paired with the top's capture of rank
+   `k` in the sign started at `s0`) reads a key generation whose kept banks and `bR` equal those of the top's keygen
+   at `d`; with `top_keygen_result` / `top_keygen_idle` this reduces to: the two configurations' paired signs use
+   keygen completions of the same rank (same command history), which is a statement about the dedicated environment.
+3. (DONE in round 4.)
+4. `rdData` of the layer (the top's `CP_L` reads with `aR`): NOT proved (needs the `CP_L` analogue of `fors_copy`
+   and the layer's idle-read theorem; not attempted).
+15.8 (FORS copy): top side DISCHARGED (`fors_copy_nocmd`, `fors_cmd`: no FORS command from FORS's done through every
+copy read; `rdAddr = aR`). LEFT: that both configurations present the same `aR` cycle by cycle relative to the
+`n`-th done (two tops: not stated). 15.9 (keygen reads): top side DISCHARGED (`sign_key`, `top_rd_read`). LEFT: the
+same read inputs in the dedicated configuration. Liveness and `F` as before.
+
 ### 15.4 Not done
 
 - B (the stutter variant) for keygen, FORS and the layer's four ports (for keygen and FORS superseded by the
@@ -1557,8 +1644,10 @@ corresponding key generations; `rdData` read address). Liveness (that `e1` exist
   `svc_clientOK` are generic and are reused as they are.
 - The HT layer: model, port exclusivity, keygen read port, the per-port windows, idle holds, capture history (15.10,
   15.10.1), `LSim`, the whole-layer windows, the chain over the four ports, `top_layer_chain` and `top_layer_result`
-  (15.10.2), the per-capture keygen read form and the derived result cycle (15.10.4) are done; the connection
-  obligations (same idle commands, per-capture keygen reads `LKAgree` via isRD non-conflict / keygen idle / `kdR`
-  wiring / corresponding key generations, the `rdData` address) are not (15.10.3).
+  (15.10.2), the per-capture keygen read form and the derived result cycle (15.10.4) are done; of the connection
+  obligations (15.10.3), the top side of the per-capture keygen reads (isRD non-conflict, keygen idle, `kdR` wiring,
+  the key of a capture from the keygen history of its sign start) and the top sides of 15.8's copy and 15.9's reads
+  are done (15.11); same idle commands, the other configuration's side (`OtherKeys`) and the layer's `rdData`
+  address are not.
 - Liveness; Keccak/SHAKE (`F`); the signature; the Verilog.
 

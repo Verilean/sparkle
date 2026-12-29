@@ -19,6 +19,12 @@
     saw the LAST keygen `done` before `s0` (`TopKey`); keygen gets no command from `d` to the read.
   * `top_lkagree`: `LKAgree x1 (lInAt (lI0 x)) D1 D2` from a hypothesis on the OTHER run only (`OtherKeys`: its
     paired captures return the kept word of the top's key `kWord (kState (kI0 x) d)`).
+  * `sign_key`, `top_rd_read` (15.9's keygen read obligation, top side): at every sign-state cycle keygen has had no
+    command since `d` and holds its state at `d` up to `nrm`; a read in the top's `RD` phase returns the kept word of
+    that key at the `RD` address (`rdAddrRD`: level 12 / 14 / 13 by `segR`, index 0, byte `cR[4:0]`).
+  * `fors_cmd`, `fors_copy`, `fors_copy_nocmd` (15.8's copy obligation, top side): FORS's commands are the states
+    `F_S` / `LD_F` / `LD_I`, its `rdAddr` is `aR`; after the top sees FORS's `done` in `F_W` it stays in `CP_R` / `CP_F`
+    until `LD_L`, so FORS gets no command from its done through every copy read.
   * `top_layer_chain_seq`, `top_layer_result_seq`: `top_layer_chain_of` / `top_layer_result_of` for the top's layer
     with `LKAgree` discharged by `top_lkagree`; left: `OtherKeys` and the command prefix up to the completion.
   NOT PROVED HERE: anything about the other (dedicated) configuration's captures; that corresponding keygen
@@ -496,17 +502,51 @@ theorem cap_read (x : TIn dom) (hq : ∀ t, kReq (R (kInAt (kI0 x)) t) = false �
   · show (if (tSeq x).isRD.val c = true then _ else (tSeq x).lay.kRdByte.val c) = _
     rw [hrd, seq_lay, (l_outs_seq _ c).2.2.2.2]; exact ha3
 
-/-- The key history of a capture at `t` in the top: the sign that contains it was started by `cmdSignOk` at `s0`
-    (`s0 + 3 < t`, sign states only over `s0 + 1 .. t`), and the key it uses comes from the keygen run whose `done`
-    the top saw at `d < s0` in `KG_W` (keygen idle at `d`; the top never in `KG_S` / `KG_W` over `d + 1 .. s0 - 1`, so
-    `d` is the LAST keygen completion before the sign start). -/
-def TopKey (x : TIn dom) (t s0 d : Nat) : Prop :=
-  d < s0 ∧ s0 + 3 < t ∧ st x s0 = 1#5 ∧ (tSeq x).cmdSignOk.val s0 = true ∧
-  (∀ u, s0 < u → u ≤ t → inSign (st x u)) ∧ st x d = 3#5 ∧ (tSeq x).kg.done.val d = true ∧
-  kr_stR (kState (kI0 x) d) = 0#6 ∧ (∀ u, d < u → u < s0 → st x u ≠ 2#5 ∧ st x u ≠ 3#5)
+/-- The key history of a sign-state cycle `u` in the top: the sign that contains it was started by `cmdSignOk` at
+    `s0 < u` (sign states only over `s0 + 1 .. u`), and its key comes from the keygen run whose `done` the top saw at
+    `d < s0` in `KG_W` (keygen idle at `d`; the top never in `KG_S` / `KG_W` over `d + 1 .. s0 - 1`, so `d` is the
+    LAST keygen completion before the sign start). -/
+def SignKey (x : TIn dom) (u s0 d : Nat) : Prop :=
+  d < s0 ∧ s0 < u ∧ st x s0 = 1#5 ∧ (tSeq x).cmdSignOk.val s0 = true ∧
+  (∀ v, s0 < v → v ≤ u → inSign (st x v)) ∧ st x d = 3#5 ∧ (tSeq x).kg.done.val d = true ∧
+  kr_stR (kState (kI0 x) d) = 0#6 ∧ (∀ v, d < v → v < s0 → st x v ≠ 2#5 ∧ st x v ≠ 3#5)
+
+/-- The key history of a capture at `t`: `SignKey`, and the sign started more than three cycles before. -/
+def TopKey (x : TIn dom) (t s0 d : Nat) : Prop := SignKey x t s0 d ∧ s0 + 3 < t
 
 theorem keptRdAt_nrm (s : KSt) (a : BitVec 16) :
     Sparkle.IP.PQC.Proof.KeygenSplit.keptRdAt (nrm s) a = Sparkle.IP.PQC.Proof.KeygenSplit.keptRdAt s a := rfl
+
+/-- KEYGEN DURING A SIGN (the sequencer side of 15.9's read obligation and of 15.10.3 (b), (d)): at every sign-state
+    cycle `u`, with `s0` / `d` of `SignKey`, keygen gets NO command over `d .. u` and its state over `d .. u + 1` is its
+    state at `d` (its first idle cycle after its last completion) up to `nrm` (kept banks, `bR`, idle). -/
+theorem sign_key (x : TIn dom) (hq : ∀ t, kReq (R (kInAt (kI0 x)) t) = false → (kInAt (kI0 x) t).dn = false)
+    (u : Nat) (hsig : inSign (st x u)) :
+    ∃ s0 d, SignKey x u s0 d ∧ (∀ v, d ≤ v → v ≤ u → Sparkle.IP.PQC.Proof.KeygenResult.kNoCmd (kInAt (kI0 x) v)) ∧
+      ∀ m, d + m ≤ u + 1 → nrm (kState (kI0 x) (d + m)) = nrm (kState (kI0 x) d) := by
+  obtain ⟨s0, hs0t, hok, hrange⟩ := sign_back x u hsig
+  obtain ⟨hs1, hkv, hl0⟩ := signOk_facts x s0 hok
+  obtain ⟨d, hds, hd3, hdd, hdr⟩ := kv_hist x s0 hkv
+  have hK : InvK (kState (kI0 x) d) := by
+    rw [← Sparkle.IP.PQC.Proof.TopKeygenChain.k_R]; exact Sparkle.IP.PQC.Proof.KeygenSplit.run_invK _ hq d
+  have hd0 : kr_stR (kState (kI0 x) d) = 0#6 := hK.dn (by rw [← kg_done]; exact hdd)
+  have nocmd : ∀ v, d ≤ v → v ≤ u → Sparkle.IP.PQC.Proof.KeygenResult.kNoCmd (kInAt (kI0 x) v) := by
+    intro v h1 h2
+    by_cases a : v = d
+    · subst a; exact k_nocmd x _ (by rw [hd3]; decide) (by rw [idle_eq, hd3]; rfl)
+    by_cases b : v < s0
+    · obtain ⟨n2, -, nl⟩ := hdr v (by omega) b
+      exact k_nocmd x _ n2 nl
+    by_cases c : v = s0
+    · rw [c]; exact k_nocmd x _ (by rw [hs1]; decide) (by rw [hl0]; simp)
+    · obtain ⟨n1, n2, -⟩ := inSign_ne (hrange v (by omega) (by omega))
+      exact k_nocmd x _ n2 (by rw [idle_eq]; simp [n1])
+  have hd0' : kr_stR (R (kInAt (kI0 x)) d) = 0#6 := by rw [Sparkle.IP.PQC.Proof.TopKeygenChain.k_R]; exact hd0
+  refine ⟨s0, d, ⟨hds, hs0t, hs1, hok, hrange, hd3, hdd, hd0, fun v a b => ⟨(hdr v a b).1, (hdr v a b).2.1⟩⟩,
+    nocmd, fun m hm => ?_⟩
+  have r := Sparkle.IP.PQC.Proof.KeygenResult.k_idle_run _ hq d hd0' m (fun j hj => nocmd (d + j) (by omega) (by omega))
+  rw [Sparkle.IP.PQC.Proof.TopKeygenChain.k_R, Sparkle.IP.PQC.Proof.TopKeygenChain.k_R] at r
+  exact r
 
 /-- THE TOP SIDE OF THE PER-CAPTURE KEYGEN READS (15.10.3 (a)-(d), top side): every capture of the top's layer at `t`
     reads, at its address, the kept word of keygen's state at `d`, where `s0` / `d` are the sign start and the last
@@ -520,39 +560,66 @@ theorem top_cap_key (x : TIn dom) (hq : ∀ t, kReq (R (kInAt (kI0 x)) t) = fals
   obtain ⟨h3, hp⟩ := cap_phase x hq t hc
   have hsig : inSign (st x t) := by
     have := (hp 0 (by omega)).1; rw [Nat.sub_zero] at this; rw [this]; unfold inSign; decide
-  obtain ⟨s0, hs0t, hok, hrange⟩ := sign_back x t hsig
-  obtain ⟨hs1, hkv, hl0⟩ := signOk_facts x s0 hok
+  obtain ⟨s0, d, hk, -, hn⟩ := sign_key x hq t hsig
+  have hs0t := hk.2.1
+  have hds := hk.1
   have hs03 : s0 + 3 < t := by
     apply Classical.byContradiction
-    intro hn
+    intro hc'
     have e := (hp (t - s0) (by omega)).1
-    rw [show t - (t - s0) = s0 by omega, hs1] at e
+    rw [show t - (t - s0) = s0 by omega, hk.2.2.1] at e
     exact absurd e (by decide)
-  obtain ⟨d, hds, hd3, hdd, hdr⟩ := kv_hist x s0 hkv
-  have hK : InvK (kState (kI0 x) d) := by
-    rw [← Sparkle.IP.PQC.Proof.TopKeygenChain.k_R]; exact Sparkle.IP.PQC.Proof.KeygenSplit.run_invK _ hq d
-  have hd0 : kr_stR (kState (kI0 x) d) = 0#6 := hK.dn (by rw [← kg_done]; exact hdd)
-  have nocmd : ∀ j, j < t - 2 - d → Sparkle.IP.PQC.Proof.KeygenResult.kNoCmd (kInAt (kI0 x) (d + j)) := by
-    intro j hj
-    by_cases a : j = 0
-    · subst a; exact k_nocmd x _ (by rw [Nat.add_zero, hd3]; decide) (by rw [Nat.add_zero, idle_eq, hd3]; rfl)
-    by_cases b : d + j < s0
-    · obtain ⟨n2, -, nl⟩ := hdr (d + j) (by omega) b
-      exact k_nocmd x _ n2 nl
-    by_cases c : d + j = s0
-    · rw [c]; exact k_nocmd x _ (by rw [hs1]; decide) (by rw [hl0]; simp)
-    · obtain ⟨n1, n2, -⟩ := inSign_ne (hrange (d + j) (by omega) (by omega))
-      exact k_nocmd x _ n2 (by rw [idle_eq]; simp [n1])
-  have hd0' : kr_stR (R (kInAt (kI0 x)) d) = 0#6 := by rw [Sparkle.IP.PQC.Proof.TopKeygenChain.k_R]; exact hd0
-  have r2 := Sparkle.IP.PQC.Proof.KeygenResult.k_idle_run _ hq d hd0' (t - 2 - d) nocmd
-  have r3 := Sparkle.IP.PQC.Proof.KeygenResult.k_idle_run _ hq d hd0' (t - 3 - d) (fun j hj => nocmd j (by omega))
-  rw [show d + (t - 2 - d) = t - 2 by omega, Sparkle.IP.PQC.Proof.TopKeygenChain.k_R,
-    Sparkle.IP.PQC.Proof.TopKeygenChain.k_R] at r2
-  rw [show d + (t - 3 - d) = t - 3 by omega, Sparkle.IP.PQC.Proof.TopKeygenChain.k_R,
-    Sparkle.IP.PQC.Proof.TopKeygenChain.k_R] at r3
-  refine ⟨s0, d, ⟨hds, hs03, hs1, hok, hrange, hd3, hdd, hd0, fun u a b => ⟨(hdr u a b).1, (hdr u a b).2.1⟩⟩, ?_, r2⟩
+  have r2 := hn (t - 2 - d) (by omega)
+  have r3 := hn (t - 3 - d) (by omega)
+  rw [show d + (t - 2 - d) = t - 2 by omega] at r2
+  rw [show d + (t - 3 - d) = t - 3 by omega] at r3
+  refine ⟨s0, d, ⟨hk, hs03⟩, ?_, r2⟩
   rw [cap_read x hq t hc, ← keptRdAt_nrm, ← Sparkle.IP.PQC.Proof.KeygenResult.rdAddr_nrm, r2, r3, ← kWord_nrm]
   rfl
+
+/-- The address the top's `RD` phase reads (`isRD`: `rdLevel` 12 / 14 / 13 by `segR`, `rdIdx` 0, `rdByte` = `cR[4:0]`). -/
+def rdAddrRD (x : TIn dom) (u : Nat) : BitVec 5 × BitVec 10 × BitVec 5 :=
+  (if (tSeq x).segR.val u == 0#3 then 12#5 else if (tSeq x).segR.val u == 1#3 then 14#5 else 13#5, 0#10,
+   ((tSeq x).cR.val u).extractLsb' 0 5)
+
+set_option maxHeartbeats 4000000 in
+/-- KEYGEN READS OF THE TOP'S `RD` PHASE (15.9's read obligation, top side): a read presented in `RD` at `u` returns
+    two cycles later the kept word of the key of the sign (keygen's state at `d`, `SignKey`) at the `RD` address. -/
+theorem top_rd_read (x : TIn dom) (hq : ∀ t, kReq (R (kInAt (kI0 x)) t) = false → (kInAt (kI0 x) t).dn = false)
+    (u : Nat) (h4 : st x u = 4#5) :
+    ∃ s0 d, SignKey x u s0 d ∧ (kU (kI0 x)).rdData.val (u + 2) = kWord (kState (kI0 x) d) (rdAddrRD x u) := by
+  have hsig : inSign (st x u) := by rw [h4]; unfold inSign; decide
+  obtain ⟨s0, d, hk, -, hn⟩ := sign_key x hq u hsig
+  have hdu : d ≤ u := by have := hk.1; have := hk.2.1; omega
+  have r0 := hn (u - d) (by omega)
+  have r1 := hn (u + 1 - d) (by omega)
+  rw [show d + (u - d) = u by omega] at r0
+  rw [show d + (u + 1 - d) = u + 1 by omega] at r1
+  refine ⟨s0, d, hk, ?_⟩
+  have hst : kr_stR (kState (kI0 x) u) = 0#6 := by
+    have := congrArg kr_stR r0
+    change kr_stR (kState (kI0 x) u) = kr_stR (kState (kI0 x) d) at this
+    rw [this]; exact hk.2.2.2.2.2.2.2.1
+  have hst' : kr_stR (R (kInAt (kI0 x)) u) = 0#6 := by rw [Sparkle.IP.PQC.Proof.TopKeygenChain.k_R]; exact hst
+  obtain ⟨hla, hop, -⟩ := Sparkle.IP.PQC.Proof.KeygenResult.idle_ctl _ hq _ hst'
+  rw [(Sparkle.IP.PQC.Proof.KeygenResult.k_outs (kI0 x) _).2, ← Sparkle.IP.PQC.Proof.TopKeygenChain.k_R,
+    Sparkle.IP.PQC.Proof.KeygenSplit.k_rd_port _ u hst' hla hop, Sparkle.IP.PQC.Proof.TopKeygenChain.k_R,
+    Sparkle.IP.PQC.Proof.TopKeygenChain.k_R, ← keptRdAt_nrm, ← Sparkle.IP.PQC.Proof.KeygenResult.rdAddr_nrm, r0, r1,
+    keptRdAt_nrm, Sparkle.IP.PQC.Proof.KeygenResult.rdAddr_nrm]
+  have hrd : (tSeq x).isRD.val u = true := by
+    rw [(sq_comb x (Signal.loop (nextOf (tI x) (tB x))) u).2.2.2.1]; show (st x u == 4#5) = true; rw [h4]; rfl
+  have e1 : (kInAt (kI0 x) u).rdLevel = (if (tSeq x).isRD.val u = true then
+      (if ((tSeq x).segR.val u == 0#3) = true then 12#5 else if ((tSeq x).segR.val u == 1#3) = true then 14#5
+       else 13#5) else (tSeq x).lay.kRdLevel.val u) := rfl
+  have e2 : (kInAt (kI0 x) u).rdIdx = (if (tSeq x).isRD.val u = true then 0#10 else (tSeq x).lay.kRdIdx.val u) := rfl
+  have e3 : (kInAt (kI0 x) u).rdByte = (if (tSeq x).isRD.val u = true then ((tSeq x).cR.val u).extractLsb' 0 5
+      else (tSeq x).lay.kRdByte.val u) := rfl
+  unfold kWord
+  congr 1
+  apply Sparkle.IP.PQC.Proof.KeygenResult.rdAddr_in
+  · rw [e1, if_pos hrd]; rfl
+  · rw [e2, if_pos hrd]; rfl
+  · rw [e3, if_pos hrd]; rfl
 
 /-- THE TOP SIDE OF `LKAgree`: `LKAgree x1 (lInAt (lI0 x)) D1 D2` (for any other layer run `x1`, e.g. the dedicated
     configuration's) holds as soon as every capture `t1 < D1` of `x1` that is paired with a capture `t2 < D2` of the
@@ -638,6 +705,79 @@ theorem top_layer_result_seq (x : TIn dom) (busy : Nat → Bool)
   exact top_layer_result_of (lI0 x) F hok2 x1 SE SG SK SN hE hG hK hN oE oG oK oN hW fE fG fK fN d1 d2 e1 hext hd1
     hd2 hn hde hidle hfirst hlast (top_lkagree x hq x1 e1 (d2 + (e1 - d1)) hok)
 
+/-! ### FORS's commands and the copy (15.8's sequencer obligation, top side) -/
+
+/-- FORS's input record in the top. -/
+abbrev fI0 (x : TIn dom) : Sparkle.IP.PQC.Proof.ForsLink.FIn dom := fIn0 (tSeq x)
+
+/-- FORS in the top: the instance with its explicit input record, the port facts (client 2). -/
+theorem seq_fors (x : TIn dom) :
+    (tInt x).fors = Sparkle.IP.PQC.Proof.ForsLink.fU (fI0 x) ∧
+    PortOK (tInt x) 2#3 (fI0 x).rdy (fI0 x).ov (fI0 x).dn (fI0 x).ob := by
+  obtain ⟨u1, u2, -, -, -, -, u3⟩ := sq_fors x (Signal.loop (nextOf (tI x) (tB x))) 0
+  exact ⟨u2.symm.trans u1, u3⟩
+
+/-- FORS's commands are the sequencer states `F_S` (10, `start`), `LD_F` (6, `loadEn`), `LD_I` (9, `loadIdxEn`); its
+    `rdAddr` is the register `aR`. -/
+theorem fors_cmd (x : TIn dom) (u : Nat) :
+    (Sparkle.IP.PQC.Proof.ForsLink.fInAt (fI0 x) u).start = (st x u == 10#5) ∧
+    (Sparkle.IP.PQC.Proof.ForsLink.fInAt (fI0 x) u).loadEn = (st x u == 6#5) ∧
+    (Sparkle.IP.PQC.Proof.ForsLink.fInAt (fI0 x) u).loadIdxEn = (st x u == 9#5) ∧
+    (Sparkle.IP.PQC.Proof.ForsLink.fInAt (fI0 x) u).rdAddr = ((tSeq x).aR.val u).extractLsb' 0 12 := by
+  obtain ⟨-, -, a6, a9, a10, -, -⟩ := sq_fors x (Signal.loop (nextOf (tI x) (tB x))) u
+  exact ⟨a10, a6, a9, rfl⟩
+
+theorem nx11 (sw kd se df dfl cp ld lf l2 : Bool) :
+    stNext 11#5 sw false false false false false kd se df dfl true cp ld lf l2 false = 12#5 := by simp [stNext]
+theorem nx12 (sw kd se df dfl fd cp ld lf l2 : Bool) :
+    stNext 12#5 sw false false false false false kd se df dfl fd cp ld lf l2 false = (if se then 13#5 else 12#5) := by
+  cases se <;> simp [stNext]
+theorem nx13 (sw kd se df dfl fd cp ld lf l2 : Bool) :
+    stNext 13#5 sw false false false false false kd se df dfl fd cp ld lf l2 false = (if cp then 14#5 else 13#5) := by
+  cases cp <;> simp [stNext]
+
+/-- THE COPY STRETCH AFTER FORS'S DONE: if the top in `F_W` (11) sees FORS's `done` at `d`, then until it reaches
+    `LD_L` (14) it is in `CP_R` (12) or `CP_F` (13), so FORS gets NO command (`start`, `loadEn`, `loadIdxEn` low) from
+    `d` through every copy read before `LD_L`, and each copy read presents `rdAddr = aR`. -/
+theorem fors_copy (x : TIn dom) (d : Nat) (h11 : st x d = 11#5) (hfd : (tSeq x).fors.done.val d = true) :
+    ∀ k, (∀ j, j ≤ k → st x (d + 1 + j) ≠ 14#5) →
+      ∀ j, j ≤ k → (st x (d + 1 + j) = 12#5 ∨ st x (d + 1 + j) = 13#5) := by
+  have s1 : st x (d + 1) = 12#5 := by
+    rw [st_step x d (by rw [h11]; decide) (by rw [h11]; decide), h11, hfd]; exact nx11 _ _ _ _ _ _ _ _ _
+  intro k
+  induction k with
+  | zero => intro _ j hj; rw [show j = 0 by omega]; exact Or.inl s1
+  | succ k ih =>
+    intro h14 j hj
+    by_cases hjk : j ≤ k
+    · exact ih (fun j' hj' => h14 j' (by omega)) j hjk
+    rw [show j = k + 1 by omega, show d + 1 + (k + 1) = (d + 1 + k) + 1 by omega]
+    have hp := ih (fun j' hj' => h14 j' (by omega)) k (Nat.le_refl _)
+    have hn14 := h14 (k + 1) (Nat.le_refl _)
+    rw [show d + 1 + (k + 1) = (d + 1 + k) + 1 by omega] at hn14
+    rcases hp with hp | hp
+    · rw [st_step x _ (by rw [hp]; decide) (by rw [hp]; decide), hp, nx12]
+      cases (tSeq x).stEnd.val (d + 1 + k) <;> simp
+    · have e := st_step x _ (by rw [hp]; decide) (by rw [hp]; decide)
+      rw [hp, nx13] at e
+      rw [e]
+      cases hc : (tSeq x).cpEnd.val (d + 1 + k)
+      · simp
+      · rw [e, hc] at hn14; exact absurd rfl hn14
+
+/-- FORS gets no command over the copy stretch (`fors_copy`, `fors_cmd`). -/
+theorem fors_copy_nocmd (x : TIn dom) (d : Nat) (h11 : st x d = 11#5) (hfd : (tSeq x).fors.done.val d = true)
+    (k : Nat) (h14 : ∀ j, j ≤ k → st x (d + 1 + j) ≠ 14#5) (v : Nat) (h1 : d ≤ v) (h2 : v ≤ d + 1 + k) :
+    (Sparkle.IP.PQC.Proof.ForsLink.fInAt (fI0 x) v).start = false ∧
+    (Sparkle.IP.PQC.Proof.ForsLink.fInAt (fI0 x) v).loadEn = false ∧
+    (Sparkle.IP.PQC.Proof.ForsLink.fInAt (fI0 x) v).loadIdxEn = false := by
+  obtain ⟨c1, c2, c3, -⟩ := fors_cmd x v
+  rw [c1, c2, c3]
+  by_cases hv : v = d
+  · subst hv; rw [h11]; decide
+  · obtain ⟨j, rfl⟩ : ∃ j, v = d + 1 + j := ⟨v - d - 1, by omega⟩
+    rcases fors_copy x d h11 hfd k h14 j (by omega) with h | h <;> rw [h] <;> decide
+
 end
 
 end T
@@ -683,7 +823,16 @@ end Sparkle.IP.PQC.Proof.TopSeqInv
 #print axioms Sparkle.IP.PQC.Proof.TopSeqInv.kWord_nrm
 #print axioms Sparkle.IP.PQC.Proof.TopSeqInv.cap_read
 #print axioms Sparkle.IP.PQC.Proof.TopSeqInv.keptRdAt_nrm
+#print axioms Sparkle.IP.PQC.Proof.TopSeqInv.sign_key
 #print axioms Sparkle.IP.PQC.Proof.TopSeqInv.top_cap_key
+#print axioms Sparkle.IP.PQC.Proof.TopSeqInv.top_rd_read
 #print axioms Sparkle.IP.PQC.Proof.TopSeqInv.top_lkagree
 #print axioms Sparkle.IP.PQC.Proof.TopSeqInv.top_layer_chain_seq
 #print axioms Sparkle.IP.PQC.Proof.TopSeqInv.top_layer_result_seq
+#print axioms Sparkle.IP.PQC.Proof.TopSeqInv.seq_fors
+#print axioms Sparkle.IP.PQC.Proof.TopSeqInv.fors_cmd
+#print axioms Sparkle.IP.PQC.Proof.TopSeqInv.nx11
+#print axioms Sparkle.IP.PQC.Proof.TopSeqInv.nx12
+#print axioms Sparkle.IP.PQC.Proof.TopSeqInv.nx13
+#print axioms Sparkle.IP.PQC.Proof.TopSeqInv.fors_copy
+#print axioms Sparkle.IP.PQC.Proof.TopSeqInv.fors_copy_nocmd

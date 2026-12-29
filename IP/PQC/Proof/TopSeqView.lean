@@ -24,6 +24,7 @@
 import IP.PQC.Proof.SpArbiterCausal
 import IP.PQC.Proof.KeygenLink
 import IP.PQC.Proof.LayerLink
+import IP.PQC.Proof.ForsLink
 
 set_option linter.unusedVariables false
 
@@ -47,6 +48,8 @@ structure TSeq (dom : DomainConfig) where
   kdR : Signal dom (BitVec 8)
   bkR : Signal dom (BitVec 4)
   capR : Signal dom (BitVec 33)
+  idxSh : Signal dom (BitVec 176)
+  nTR : Signal dom (BitVec 5)
   keyValidR : Signal dom Bool
   outValidR : Signal dom Bool
   idle : Signal dom Bool
@@ -54,6 +57,16 @@ structure TSeq (dom : DomainConfig) where
   isKG_W : Signal dom Bool
   isRD : Signal dom Bool
   isL_S : Signal dom Bool
+  isLD_F : Signal dom Bool
+  isLD_I : Signal dom Bool
+  isF_S : Signal dom Bool
+  isCP_F : Signal dom Bool
+  forsByte : Signal dom (BitVec 8)
+  treeF : Signal dom (BitVec 64)
+  leafF : Signal dom (BitVec 32)
+  rdyF : Signal dom Bool
+  ovF : Signal dom Bool
+  dnF : Signal dom Bool
   stNew : Signal dom (BitVec 5)
   sweepEnd : Signal dom Bool
   cmdClr : Signal dom Bool
@@ -170,8 +183,8 @@ elab "#cdo_widen_rl " src:ident ppSpace dst:ident ppSpace wrap:ident rs:(ppSpace
                        value := v, hints := .abbrev, safety := .safe })
 
 #cdo_widen_rl Sparkle.IP.PQC.SignerTopHWSharedAllKept3Tm.signerTopHWSharedAllKept3Tm topBodyS TSeq
-  stR segR cR aR lyR kdR bkR capR keyValidR outValidR |
-  idle isKG_S isKG_W isRD isL_S stNew sweepEnd cmdClr cmdKgAny cmdKg cmdKgNo cmdSign cmdSignOk cmdSignNo stEnd cpEnd
+  stR segR cR aR lyR kdR bkR capR idxSh nTR keyValidR outValidR |
+  idle isKG_S isKG_W isRD isL_S isLD_F isLD_I isF_S isCP_F forsByte treeF leafF rdyF ovF dnF stNew sweepEnd cmdClr cmdKgAny cmdKg cmdKgNo cmdSign cmdSignOk cmdSignNo stEnd cpEnd
   outLastV doneLast seedFull layLd layByte layMLd treeL leafL hL shByte rdyK ovK dnK rdyE ovE dnE rdyS ovS dnS rdyP ovP
   dnP rdyL ovL dnL kg dig fors lay
 
@@ -294,6 +307,28 @@ theorem sq_ports (x : TIn dom) (live : Signal dom (HList TS)) :
   intro V
   refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;> (intro t; refine ⟨?_, ?_, ?_, ?_⟩ <;> kernel_rfl)
 
+open Sparkle.IP.PQC.Proof.ForsLink (FIn fU) in
+/-- FORS's input record in the top, built from the view (the arguments of the generated `fors` line). -/
+def fIn0 (V : TSeq dom) : FIn dom :=
+  ⟨V.isF_S, V.isLD_F, V.forsByte, V.isLD_I,
+   ((V.idxSh : Signal dom (BitVec 176)).map (fun v => BitVec.extractLsb' 166 10 v) : Signal dom (BitVec 10)),
+   V.treeF, V.leafF, V.nTR, ((V.aR : Signal dom (BitVec 12)).map (fun v => BitVec.extractLsb' 0 12 v) : Signal dom (BitVec 12)),
+   V.rdyF, V.ovF, V.shByte, V.dnF⟩
+
+set_option maxHeartbeats 256000000 in
+set_option maxRecDepth 2000000 in
+open Sparkle.IP.PQC.Proof.ForsLink (FIn fU) in
+/-- FORS in the view: its instance is `fU (fIn0 ..)` (the instance of the first view), its command lets decode the
+    sequencer state (`LD_F` 6, `LD_I` 9, `F_S` 10, `CP_F` 13), its port arguments are client 2's (`PortOK`). -/
+theorem sq_fors (x : TIn dom) (live : Signal dom (HList TS)) (t : Nat) :
+    let V := sV x live
+    V.fors = fU (fIn0 V) ∧ V.fors = (tV x live).fors ∧
+    V.isLD_F.val t = (V.stR.val t == 6#5) ∧ V.isLD_I.val t = (V.stR.val t == 9#5) ∧
+    V.isF_S.val t = (V.stR.val t == 10#5) ∧ V.isCP_F.val t = (V.stR.val t == 13#5) ∧
+    PortOK (tV x live) 2#3 V.rdyF V.ovF V.dnF V.shByte := by
+  intro V
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, fun u => ⟨?_, ?_, ?_, ?_⟩⟩ <;> kernel_rfl
+
 /-! ## 2. At the top's own state loop -/
 
 /-- Keygen's and the layer's input records in the top (at the top's own state loop). -/
@@ -346,6 +381,7 @@ end Sparkle.IP.PQC.Proof.TopSeqView
 #print axioms Sparkle.IP.PQC.Proof.TopSeqView.sq_comb
 #print axioms Sparkle.IP.PQC.Proof.TopSeqView.sq_units
 #print axioms Sparkle.IP.PQC.Proof.TopSeqView.sq_ports
+#print axioms Sparkle.IP.PQC.Proof.TopSeqView.sq_fors
 #print axioms Sparkle.IP.PQC.Proof.TopSeqView.loop_fixS
 #print axioms Sparkle.IP.PQC.Proof.TopSeqView.seq_run
 #print axioms Sparkle.IP.PQC.Proof.TopSeqView.seq_units
