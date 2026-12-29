@@ -1598,26 +1598,131 @@ Proved (TopSeqInv; main theorems, one line each):
 Axioms (`#print axioms`, recorded by the build): every theorem above and the view facts: `[propext,
 Classical.choice, Quot.sound]` (`ite_cases2`: none). No `sorryAx`, no new axiom.
 
-Status of the connection obligations (15.10.3, revised; kept until discharged):
-1. SAME IDLE COMMANDS (layer `hext`): NOT proved. Localized for the layer (`LCmdPre`, above); the top side would need
-   the layer's command inputs (`isL_S`, `layLd`, `layByte`, `layMLd`, `lyR`, `treeL`, `leafL`, `hL`, `capR`) as
-   functions of the sign's data (`bMem`, `sMem`, `mCur`, digest outputs), a statement about two tops. For keygen,
-   FORS and the digest the chain / result theorems still take the all-lengths form (`KeygenResult.lean` and
-   `ForsResult.lean` are not edited); the localized obligation there is: `kcmds` / `fcmds` / `dcmds`
-   prefix-compatible for all lengths up to the target `done` + 1 on each side.
-2. PER-CAPTURE KEYGEN READS (`LKAgree`): (a), (b), (c) DISCHARGED for the top (`cap_phase`, `top_kdR`); (d) top side
-   DISCHARGED (`top_cap_key`: the key of a capture is the last keygen completion before its sign start). LEFT:
-   `OtherKeys` for the dedicated configuration, i.e. its capture of rank `k` (paired with the top's capture of rank
-   `k` in the sign started at `s0`) reads a key generation whose kept banks and `bR` equal those of the top's keygen
-   at `d`; with `top_keygen_result` / `top_keygen_idle` this reduces to: the two configurations' paired signs use
-   keygen completions of the same rank (same command history), which is a statement about the dedicated environment.
+Status of the connection obligations (15.10.3, revised; kept until discharged; UPDATED in round 6, details 15.12):
+1. SAME IDLE COMMANDS. Layer: localized (`LCmdPre`, above); the comparison itself NOT proved (it would need the
+   layer's command inputs `isL_S`, `layLd`, `layByte`, `layMLd`, `lyR`, `treeL`, `leafL`, `hL`, `capR` as functions of
+   the sign's data `bMem`, `sMem`, `mCur` and the digest's outputs, a statement about two tops). Keygen, FORS, digest:
+   LOCALIZED in round 6 (`KCmdPre` / `FCmdPre` / `DCmdPre` up to bounds beyond the target `done`; `k_chain_loc`,
+   `k_result_loc`, `k_idle_loc`, `f_chain_loc`, `f_result_loc`, `f_idle_loc`, `d_chain_loc`, `top_digest_chain_loc`,
+   `top_digest_result_loc`); the comparison itself NOT proved (same reason).
+2. PER-CAPTURE KEYGEN READS (`LKAgree`): top side DISCHARGED in round 5 ((a)-(d): `cap_phase`, `top_kdR`, `cap_read`,
+   `top_cap_key`). `OtherKeys` (the dedicated side) DISCHARGED in round 6 (`ded_otherkeys`) for a dedicated
+   configuration with the sequencer wiring `SeqOK` (an explicit hypothesis: the repository has no generated dedicated
+   top with the same units, 15.12), under the hypothesis `KeyPair`: for paired captures, the same number of keygen port
+   `done`s before the two sign starts and keygen's idle commands prefix-compatible up to them. The key generation of
+   each capture is derived from its own sign start and keygen history (`g_cap_key`, `g_key_port`, `same_key`), NOT
+   from the capture rank. LEFT: `KeyPair` itself (a statement about the two configurations' command histories, part of
+   item 1) and `SeqOK` / `KDedWired` for the dedicated configuration (its definition).
 3. (DONE in round 4.)
-4. `rdData` of the layer (the top's `CP_L` reads with `aR`): NOT proved (needs the `CP_L` analogue of `fors_copy`
-   and the layer's idle-read theorem; not attempted).
-15.8 (FORS copy): top side DISCHARGED (`fors_copy_nocmd`, `fors_cmd`: no FORS command from FORS's done through every
-copy read; `rdAddr = aR`). LEFT: that both configurations present the same `aR` cycle by cycle relative to the
-`n`-th done (two tops: not stated). 15.9 (keygen reads): top side DISCHARGED (`sign_key`, `top_rd_read`). LEFT: the
-same read inputs in the dedicated configuration. Liveness and `F` as before.
+4. `rdData` of the layer (the top's `CP_L` reads with `aR`): top side DISCHARGED in round 6 (`lay_copy`,
+   `lay_copy_nocmd`, `lay_hold`, `cpl_use`, `cp_addr`, `cpl_byte`: the request at `u - 1` with the layer idle, the use
+   at `u`; the `j`-th copied byte is the layer's signature memory at its completion at address `j`). LEFT: the
+   dedicated configuration's copy phase (abstract; not stated).
+15.8 (FORS copy): top side DISCHARGED (`fors_copy_nocmd`, `fors_cmd`; round 6: `cpf_use`, `cp_addr`, `cpf_byte`: the
+`j`-th copied byte is FORS's signature memory one cycle before the write at address `j`). LEFT: FORS's memory held over
+the copy in the top (needs FORS's run contract for the explicit record `fI0`; `top_fors_runOK` is existential) and the
+dedicated configuration's copy phase. 15.9 (keygen reads): top side DISCHARGED (`sign_key`, `top_rd_read`); for the
+layer's captures the dedicated side's reads are now derived from `SeqOK` (`g_cap_read`); the dedicated `RD`-phase read
+(`top_rd_read`'s analogue) is not stated. Liveness and `F` as before.
+
+### 15.12 Round 6: the two-configuration connection (dedicated side of the keygen reads, localized commands, copy addresses)
+
+Files (no Mathlib, no `sorry`, no new axiom, no `debug.skipKernelTC`; circuits, generators and Verilog unchanged;
+`KeygenResult.lean`, `ForsResult.lean`, 15.8 / 15.9 not changed; no existing statement changed), all new, in
+`IP/PQC/Proof/`: `CmdTrunc.lean`, `KeygenLoc.lean`, `ForsLoc.lean`, `DigestLoc.lean`, `SeqGen.lean`, `DedKeys.lean`,
+`TopCopyView.lean`, `TopCopy.lean`. CI: the step "Build PQC shared-sponge arbiter proofs ..." builds them; every module
+prints the axioms of its theorems. Build cost (measured, `MEM=24G memlimit lake build`, the module alone, dependencies
+built): TopCopyView about 30 s, TopCopy 10 s, DedKeys 6 s, the others a few seconds each.
+
+THE DEDICATED SIDE IS ABSTRACT. The repository has no generated dedicated (one sponge per client) signer top built from
+the same units: `SignerTopHW.lean` uses the older units `keygenHW`, `digestHW`, `forsSignHW`, `htLayerHW` with private
+sponges (not `keygenHWKept3PortMem` / `htLayerHWPortMem` / ...), and `SignerTopHWShared*.lean` all share one sponge. So
+the dedicated configuration stays an abstract configuration with EXPLICIT WIRING HYPOTHESES (SeqGen.lean): a keygen run
+`kx` (a dedicated keygen circuit `i1` on its own sponge, `KDedWired`), a layer run `x1` (on four sponges, `LDedWired`)
+and a sequencer `W : SeqW` with `SeqOK W kx x1`: the state follows TopSeqView's `stNext` with keygen's `doneR` and the
+layer's `done` / `fail`; `keyValidR` follows the generated line; command lets low outside `IDLE`, `doneLast` outside
+`OUT`; a sign start has a valid key and no seed byte; keygen `start` = `KG_S`, `loadEn` = the seed load; layer `start` =
+`L_S`; READ WIRING: outside `RD` keygen's read inputs are the layer's `kRdLevel` / `kRdIdx` / `kRdByte`; LATENCY: the
+layer's `kRdData` at `t + 1` is keygen's `rdData` at `t` (`kdR`). `top_seqOK`: the generated top satisfies `SeqOK`
+(from TopSeqView's kernel-`rfl` facts), so these hypotheses are exactly the shared top's wiring.
+
+1. OtherKeys (reviewer item 1). For any `SeqOK` configuration (TopSeqInv's proofs restated for the abstract wiring):
+   non-conflict `g_inv` (keygen busy only in `KG_W`, the layer only in `L_W`), `g_cap_phase` (at a capture, over
+   `t - 3 .. t`: `L_W`, so not `RD`; keygen idle, no launch, no operation, no command), `g_cap_read` (the captured word
+   is the kept memory at `t - 2` at the address formed at `t - 3`), `g_sign_back`, `g_kv_inv`, `g_kv_hist`,
+   `g_sign_key`, `g_key_noload`, `g_key_hold` (for ANY key history `GKey`: no command from the completion `d` to the
+   read, state held up to `nrm`), `g_cap_key` (the configuration's OWN kept word: `kWord` of its keygen at `d`), and
+   `g_key_port` (`d = p + 3` for a keygen port `done` `p`, and the number of keygen port `done`s before the sign start
+   is the number before `p` plus one; from `k_done_phase`, KeygenLoc: `doneR` at `d` means `FE` at `d - 1`, `FO_D` at
+   `d - 2`, `FO_W` with the port's `done` at `d - 3`, since the kind in `FO_W` is the fold, a hash, `run_kind28`).
+   Then (DedKeys) `same_key`: for the top's key history `TopKey x t2 s0 d` and the dedicated one `GKey W kx t1 s0' d'`,
+   if the two keygens had the same number of port `done`s before `s0'` / `s0` and keygen's idle commands are
+   prefix-compatible up to `s0'` / `s0` (`KCmdPre`), then `p'` / `p` are port `done`s of the same rank and
+   `k_result_loc` (stretch 2) gives `nrm` equal at `d'` / `d`: the same key generation, kept banks and `bR`.
+   `ded_otherkeys`: `OtherKeys x x1 D1 D2` from `SeqOK`, the dedicated keygen's contracts, the dedicated layer's `LInv2`
+   and `KeyPair x W i1 x1 D1 D2` (for paired captures: the equal port-`done` counts before the two sign starts and
+   `KCmdPre` up to them). The generation is NOT inferred from the capture rank: each capture's generation comes from its
+   own sign start and keygen history; `KeyPair` only relates the two histories.
+   `top_layer_chain_ded`, `top_layer_result_ded`: `top_layer_chain_seq` / `top_layer_result_seq` with `OtherKeys`
+   discharged; hypotheses: sponge contracts, `LDedWired`, `KDedWired`, `SeqOK`, `LCmdPre` up to the completions,
+   `KeyPair`.
+2. Localized command prefix for keygen, FORS, digest (reviewer item 2). `KCmdPre` / `FCmdPre` / `DCmdPre x1 x2 B1 B2`:
+   prefix-compatible only for lengths up to `B1` / `B2` (`B > d`; `d + 1` suffices). The all-lengths theorems are not
+   re-proved: they are applied to the inputs TRUNCATED at the bounds (`ktr` / `ftr` / `dtr`: no command and no response
+   from the bound on). CmdTrunc: the run of the truncated input equals the original up to the bound (`run_congr`), the
+   run contract survives (a window ending at or after the bound has no `done`; one before it is the original window,
+   `clientOK_congr`), and the truncated command list up to `T` is the original one up to `min T B` (`acc_trunc`,
+   `pre_all`). `k_chain_loc`, `f_chain_loc`, `d_chain_loc`; `k_result_loc`, `k_idle_loc`, `f_result_loc`,
+   `f_idle_loc` (the proofs of `k_result_core` / `k_idle_core` / `f_result_core` / `f_idle_core` with the localized
+   chain), `top_digest_chain_loc`, `top_digest_result_loc`. A command that depends on the result (the next key
+   generation, the next signature's FORS / digest command) is not compared.
+3. CP_L / CP_F addresses (reviewer item 3). TopCopyView: a third widened view (`kphR`, `aR`, `rR`, `changed`, `wEn`,
+   `wData`, the layer's load lets; slots 3 / 4; kernel `rfl`). TopCopy: a copy step takes four cycles (`kphR` 0..3, `aR`
+   constant); the unit's read address is `aR` at every cycle, its `rdData` is the memory word at the address presented
+   ONE CYCLE BEFORE, and the top writes at `kphR = 3`. `cp_use`: at a write cycle `u` the request cycle `u - 1` is in
+   the same state with `kphR = 2` and the same `aR`. `cpf_use`: the byte written at `u` is FORS's signature memory AT
+   `u - 1` at `aR(u)[11:0]` (gated by `okR` at `u`). `cpl_use`: the layer is idle at `u - 1` (`seq_inv`), its read port
+   takes the external `rdAddr = aR(u)[10:0]`, and the byte is its signature memory at `u - 1` there (`l_rd_out`:
+   `rdData = okR ? Dsig : 0`, kernel `rfl`). `cp_addr`: in a copy stretch entered from another state at `e + 1`, `m`
+   cycles in, `kphR = m mod 4` and `aR = m / 4`: the `j`-th byte is written at offset `4 j + 3`, read at `4 j + 2`, at
+   address `j`, whatever the timing before the entry. `lay_copy`, `lay_copy_nocmd` (the `CP_L` analogue of
+   `fors_copy`): after the top sees the layer's `done` in `L_W` at `d` it is in `CP_L` until `LD_L` / `OUT`, and the
+   layer gets no `start` / `loadEn` / `mLoadEn` from `d` through every copy read; `lay_hold`: the layer stays idle and
+   keeps its signature memory and `okR`. `cpl_byte`: the `j`-th byte copied from the layer is its signature memory AT
+   ITS COMPLETION `d` at address `j` (gated by `okR` at `d`); `cpf_byte`: the `j`-th byte copied from FORS is FORS's
+   signature memory one cycle before the write at address `j`.
+
+Main theorems (one line each):
+- `run_congr`, `clientOK_congr`, `acc_trunc`, `pre_all` (CmdTrunc): truncation keeps the run, the contract, the cut list.
+- `k_chain_loc` / `f_chain_loc` / `d_chain_loc`: the unit chain with commands compared only before the bounds.
+- `k_result_loc`, `k_idle_loc`, `f_result_loc`, `f_idle_loc`, `top_digest_chain_loc`, `top_digest_result_loc`: the
+  result / idle theorems with localized commands.
+- `k_done_phase`: keygen's `done` pulse at `d` is three cycles after the fold's port `done`, busy and launch-free between.
+- `top_seqOK`: the generated top satisfies the wiring hypotheses `SeqOK`.
+- `g_inv`, `g_cap_phase`, `g_cap_read`, `g_cap_key`, `g_key_hold`, `g_key_port`: non-conflict, capture phase, captured
+  word, own kept word, keygen held over a key history, keygen port history, for any `SeqOK` configuration.
+- `same_key`: equal port-`done` counts before the paired sign starts + `KCmdPre` up to them -> keygen states equal up to
+  `nrm` at the two last completions.
+- `ded_otherkeys`: `OtherKeys` from `SeqOK` + `KeyPair`.
+- `top_layer_chain_ded`, `top_layer_result_ded`: the top's layer against the dedicated configuration, `OtherKeys` discharged.
+- `cp_use`, `cpf_use`, `cpl_use`: request at `u - 1`, use at `u`, the byte = the unit's memory at `u - 1` at `aR(u)`.
+- `cp_addr`: `kphR = m mod 4`, `aR = m / 4` in a copy stretch.
+- `lay_copy`, `lay_copy_nocmd`, `lay_hold`: the `CP_L` stretch, no layer command, the layer held.
+- `cpl_byte`, `cpf_byte`: the `j`-th copied byte at address `j`.
+
+Axioms (`#print axioms`, recorded by the build): every theorem above and the view facts: `[propext, Classical.choice,
+Quot.sound]` (`pre_all`: `[propext]`; `run_congr`, `clientOK_congr`, `acc_trunc`: `[propext, Quot.sound]`). No `sorryAx`,
+no new axiom. The whole CI step (91 targets) was built in one `MEM=24G memlimit lake build ...`: exit 0.
+
+Remaining (precisely):
+- `KeyPair`: that the two configurations had the same number of keygen port `done`s before the paired sign starts and
+  presented prefix-compatible keygen commands up to them (part of item 1, a statement about the two command histories).
+- The same idle commands for the layer (`LCmdPre`), keygen, FORS, digest (`KCmdPre`, `FCmdPre`, `DCmdPre` at the
+  bounds): the comparison of the two sequencers' commands (two tops / the dedicated environment).
+- The dedicated configuration's definition: `SeqOK`, `KDedWired`, `LDedWired` are hypotheses (no generated dedicated top).
+- `CP_F`: FORS's memory held over the copy in the top (needs `top_fors_runOK` for the explicit record `fI0`); both
+  copies: the dedicated configuration's copy phase (that its `j`-th copied byte is read at address `j`), not stated.
+- The dedicated `RD`-phase keygen read (`top_rd_read`'s analogue), not stated. Liveness; Keccak/SHAKE (`F`).
 
 ### 15.4 Not done
 
@@ -1647,7 +1752,8 @@ same read inputs in the dedicated configuration. Liveness and `F` as before.
   (15.10.2), the per-capture keygen read form and the derived result cycle (15.10.4) are done; of the connection
   obligations (15.10.3), the top side of the per-capture keygen reads (isRD non-conflict, keygen idle, `kdR` wiring,
   the key of a capture from the keygen history of its sign start) and the top sides of 15.8's copy and 15.9's reads
-  are done (15.11); same idle commands, the other configuration's side (`OtherKeys`) and the layer's `rdData`
-  address are not.
+  are done (15.11); the other configuration's side (`OtherKeys`, under `SeqOK` + `KeyPair`), the localized commands
+  of keygen / FORS / digest and the copy addresses (`CP_L` with the layer held, `CP_F` up to FORS's hold) are done
+  (15.12); same idle commands, `KeyPair` and the dedicated copy phase are not.
 - Liveness; Keccak/SHAKE (`F`); the signature; the Verilog.
 
