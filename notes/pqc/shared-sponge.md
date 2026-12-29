@@ -2929,6 +2929,122 @@ STILL ASSUMED / OPEN (precisely):
   copy address (`rdAddr` 0 in the model), the output phase, a concrete layer request, liveness, `F`.
 - `EPre` itself is the comparison hypothesis (scope: item 8).
 
+### 15.26 Round 20: the seed windows (`SWinPreK`) derived from the external seed loads
+
+Files (no Mathlib, no `sorry`, no new axiom, no `debug.skipKernelTC`, no `native_decide`; circuits, generators and
+Verilog unchanged; no existing Lean file or statement changed), new, in `IP/PQC/Proof/`: `SeedWin.lean`,
+`TopSeedFeed.lean`, `SeedClosed.lean`, `SeedLive.lean`. CI: the step "Build PQC shared-sponge arbiter proofs ..."
+builds them; every main theorem prints its axioms. Build cost (measured, `MEM=24G memlimit lake env lean`,
+dependencies built): TopSeedFeed about 50 s (`top_sfeed`: case analysis on the generated lets), SeedWin about 5 s (the
+`decide +kernel` facts over the 71 `LD_L` offsets and over `BitVec 5` x 32 included), SeedClosed about 4 s, SeedLive
+about 3 s.
+
+Task (reviewer, informal check of 15.25 accepted): derive `SWinPreK` (the 32 seed bytes at each `LD_F` entry): (1) the
+window `swinL` is based at `sP`; show that `LD_F` and `LD_L` advance `sP` exactly 32 times in segment 1, so the pointer
+returns, and reduce the window at each `LD_F` entry to the offer history on EACH SIDE INDEPENDENTLY (no equal layer
+counts); (2) distinguish the wipe on clear from the normal sweep and keep the generated write order of a seed byte
+offered with another command; (3) a seed-buffer wiring condition for all states, proved for the top and for the
+closed model by construction, a seed window function of the external offers (like `mwin`) and `swinpre_of` from
+`EPre`; the `FCmdPre` / FORS chain / layer forms without `SWinPreK`; (4) keep FORS's `rdAddr = 0` in the closed model
+listed.
+
+1. THE SEED-BUFFER WIRING CONDITION (SeedWin, `SFeed W E F G M wp`, for ANY sequencer; `G` = ForsFeed's `GS` (`sP`,
+   `sM`), `M` = MemWin's `MS` (the sweep counter `sw`), `wp` = the wipe flag), in EVERY state: `sM` 0 and `wp` false at
+   reset; `wp (t + 1)` = `cClr t ? true : (SWP && sw) ? false : wp t`; at `IDLE`, when the offer has `ld` (WHATEVER
+   command comes with it), `sM` written with `ldD` at `sP` and `sP + 1`; at `SWP` `sP` held and `sM` written with 0
+   at `sw[6:0]` ONLY when `wp`; in every other state `sM` held and `sP` advanced only in `LD_F` / `LD_L` with
+   segment 1; the `LD_L` counters: restarted at the entry, segment ends 19 / 31 / 19 (`lvL`), step end at the end of
+   segment 2. `sid_cmd`: the seed write at `IDLE` is the one the accepted-command record (`cmdAt`'s `ld` / `ldD`, via
+   `SeqE`) names.
+   `top_sfeed` (TopSeedFeed): the generated top satisfies it with `wp` = `wipeR` (`sMem` as `Signal.memState` of its
+   generated port: address `isSWP ? swR[6:0] : 0 ++ sP`, data `isSWP ? 0 : loadData`, enable
+   `idle & loadEn | isSWP & wipeR`; `sP <~ sN`; `wipeR <~ cmdClr ? 1 : (isSWP & sweepEnd) ? 0 : wipeR`; the generated
+   `segR` / `cR` lines with `segLastV` in state 14; `fv_wipe0`: the reset value of `wipeR`, kernel `rfl`).
+   `ded_sfeed_G` (SeedClosed): the closed model `cgR` satisfies it with `wp` = its `wp` register, by construction (its
+   `sP` / `sM` / `wp` lines and FeedClosed's `segN` / `ccN` / `seF`), for any sponge definition, `ext`, `g`.
+2. THE POINTER RETURNS (the reviewer's item 1; `ll_run`, `ll_ret`, `lf_ret`): an `LD_L` phase lasts 72 cycles
+   (20 + 32 + 20; counters by `decide +kernel` over the 71 offsets), `sP` is `sP0 + min (r - 20) 32` at offset `r`;
+   an `LD_F` phase (ForsFeed's `lf_run`) lasts 52 cycles, `sP` is `sP0 + (r - 20)`; in both the last step is in a
+   segment other than 1, so at the exit `sP` has advanced exactly 32 times (`+ 32 = + 0` on 5 bits) and `sM` is
+   unchanged.
+3. THE TWO SWEEPS (the reviewer's item 2; `wp_off`, `wp_entry`, `normal_sweep`, `wipe_step`, `wipe_end`): `wp` is false
+   outside `SWP`; a sweep entered from another state wipes exactly when it was entered by an accepted clear
+   (`wp (t + 1) = cClr t`); the normal sweep (after a sign, an error, the reset: `wp` false) leaves `sM` and `sP`;
+   in a wiping sweep every address below `sw` holds 0 and at its step `SWP -> IDLE` (`sw = 8191 > 127`) EVERY byte of
+   `sM` is 0. (The message memory `mM` is cleared by every sweep, MemWin's `sweep_end`; the seed buffer only by the
+   clear's.)
+4. THE SEED WINDOW (`sStep`, `swin`): a fold over the external offer history `eoff` (MemWin; masked offers at `IDLE`):
+   a clear gives the zero window; otherwise an offer with `ld` shifts its byte in (`spush`: the write at `sP` then the
+   increment, so the 32 bytes from the new `sP` are the old ones from position 1 with the new byte last); other offers
+   leave it. THE WRITE ORDER OF SIMULTANEOUS OFFERS is the generated one: the byte is written at `IDLE` whatever
+   command comes with it; with a clear it is written and then wiped by the clear's sweep (zero window); a sign or a
+   keygen offered with a seed byte is refused (`aSOk` / `aKg` require `!ld`; `ERR`, then a NORMAL sweep), so the byte
+   stays in the window.
+5. THE INVARIANT (`SP`, `SQ`, `sq`; for one configuration, nothing compared): outside `LD_F` / `LD_L`: `wp` false
+   outside `SWP`; in a wiping sweep the swept addresses are 0 and the offer window is the zero window; otherwise the 32
+   bytes of `sM` from `sP` are `swin (eoff W E t)`; in `LD_F` (resp. `LD_L`) the invariant holds at the step before the
+   entry, at most 52 (resp. 72) cycles back, and carries to the exit by item 2 (`sp_hold`: no `IDLE` and no `SWP` in
+   between, so the offers and `wp` are unchanged). Steps: `sp_idle` (offer / no offer, clear / no clear, with or without
+   a seed byte), `sp_swp` (wiping / normal, end / not end), the phases, the other states (buffer held). Layer runs and
+   their number play no role: an `LD_L` phase is one more phase that returns the pointer.
+   `seed_entry`: at an `LD_F` entry `t0 + 1` (`LD_D -> LD_F` at `t0`),
+   `swinL G (t0 + 1) = (List.range 32).map (swin (eoff W E (t0 + 1)))`.
+6. TWO CONFIGURATIONS (`pent_att`, `swinpre_of`, `fwinpre_s`). `pent_att`: the `k`-th phase entries (both `LD_F`) below
+   the bounds lie in attempts whose `RD -> LD_D` steps have the same index `j` in `ent` (phase kinds from `BPre8`,
+   which follows from `DCmdPre`, as in ForsWin's `fwinpre_of`), and the offer history at each entry is the one at its
+   attempt's `LD_D` entry (`ent_last`: no `IDLE` in between). `swinpre_of`: by `eoff_entry` both histories end with
+   the `j + 1`-th accepted sign-OK offer, so `EPre` makes them equal (`eq_of_last`) and `seed_entry` on each side gives
+   `SWinPreK`. Hypotheses: `SeqOK`, `SeqE`, `DFeed`, `MFeed`, `FFeed`, `SFeed`, `DigOK`, the digests' run contracts,
+   `DCmdPre` (attempt alignment) and `EPre`. `fwinpre_s`: `FWinPreK` from `WinPre` + `EPre` (no `SWinPreK`).
+7. THE FORMS (SeedLive; the reviewer's item 3). `swinpre_cg`: `SWinPreK` for the top vs the closed model on the live
+   sponge from `EPre` alone (every condition discharged on both sides; `DCmdPre` from `EPre`, FeedLive's `dcmdpre_c`).
+   `fcmdpre_cgx`: `FCmdPre (xfG ..) (fInAt (fI0 x)) B1 B2` from `EPre` alone; `top_fors_chain_cgx`: FORS in the top vs
+   the closed model's FORS at port completions of the same rank (`FSim`, same requests, accepted pairs, received bytes)
+   from `EPre` up to `d1 + 1` / `d2 + 1` and the matched completions only. The layer forms (`top_layer_chain_cg`,
+   `layer_outcome_cg`, ForsLive) never assumed `SWinPreK`; their hypotheses stay `EPre`, `LCmdPre` up to the
+   completions and the matched completions.
+8. NOT CHANGED (the reviewer's item 4): FORS's copy read address `rdAddr` is 0 in the closed model (ForsClosed's stated
+   deviation; the copy phase is not modelled and is not read by FORS's commands, its run contract or `FDedWired`).
+   When the dedicated `CopySeq` is built it must drive `rdAddr` from the real address (the top's `aR`), including the
+   registered read of the previous cycle and the read-valid `okR`; listed below.
+
+Main theorems (one line each):
+- `sid_cmd`: the seed write at `IDLE` is the accepted-command record's `ld` / `ldD`.
+- `ll_run`, `ll_ret`: an `LD_L` phase in closed form (72 cycles); `sP` returns after 32 increments, `sM` unchanged.
+- `lf_ret`: the same for an `LD_F` phase (52 cycles).
+- `wp_off`, `wp_entry`, `normal_sweep`: `wp` only in `SWP`, set exactly by a clear; the normal sweep keeps the buffer.
+- `wipe_step`, `wipe_end`: a wiping sweep clears the swept addresses; at its end the whole buffer is 0.
+- `sq`: the seed invariant at every cycle.
+- `seed_entry`: the 32 seed bytes at an `LD_F` entry are the window of the external offers (`swin`).
+- `pent_att`: the `k`-th `LD_F` entries lie in attempts with the same `ent` index; their offer histories.
+- `swinpre_of`: `SWinPreK` from `EPre` (+ the wiring conditions, `DCmdPre` for the attempt index).
+- `fwinpre_s`: `FWinPreK` from `WinPre` + `EPre`.
+- `fv_wipe0`, `top_sfeed`: the generated top satisfies `SFeed`.
+- `ded_sfeed_G`: the closed model satisfies `SFeed` by construction.
+- `swinpre_cg`, `fcmdpre_cgx`, `top_fors_chain_cgx`: the live forms, top vs closed model, from `EPre` alone.
+
+Axioms (`#print axioms`, recorded by the build): every theorem above: `[propext, Classical.choice, Quot.sound]`. No
+`sorryAx`, no `Lean.ofReduceBool` (the `decide +kernel` facts are checked by the kernel), no new axiom.
+
+DISCHARGED this round: `SWinPreK` (the seed windows at the `LD_F` entries), replaced by the seed-buffer wiring condition
+`SFeed` (proved for the top and for the closed model) and `EPre`; so FORS's idle commands and FORS's chain for the top
+vs the closed model need only `EPre` (and the matched completions for the chain).
+
+FREE INPUTS of the dedicated side (unchanged from 15.24 / 15.25): in `ext` the commands and seed loads (`clr`,
+`kgStart`, `signStart`, `loadEn`, `loadData`, `bIn`; compared by `EPre`), the copy end `cp` (no dedicated `CopySeq`),
+the output `dlIn`, the layer's data inputs (`lLd`, `lByte`, `lMLd`, `lLayer`, `lTree`, `lLeaf`, `lH`, `lCap`, `lRd`);
+in `g` the message bytes and the sign settings (`mLd`, `mB`, `bD`, `cap`, `h`, `nT`). Overridden (not free): `fd`
+(FORS's `done`), `sw`, `se`, `df`, `dfl`, `ly2`, `rdL`, `rdI`, `rdB`.
+
+STILL ASSUMED / OPEN (precisely):
+- `LCmdPre` (the layer's command data; the layer's loads and settings are still free in `ext`).
+- FORS's result as a value-stream form for the closed model (the public key at its `done`; `f_result_loc` is stated
+  for signal-level records).
+- The dedicated `CopySeq` / copy address and the output phase: `rdAddr` is 0 in the closed model; a `CopySeq` must
+  connect it to the real address (`aR`), including the previous-cycle registered read and `okR`; `cp`, `dlIn` free.
+- A concrete layer request; liveness; `F`.
+- `EPre` itself is the comparison hypothesis (scope: 15.25 item 8).
+
 ### 15.4 Not done
 
 - B (the stutter variant) for keygen, FORS and the layer's four ports (for keygen and FORS superseded by the
@@ -2999,9 +3115,15 @@ STILL ASSUMED / OPEN (precisely):
   (`FFeed`, proved for the top and the closed model), and FORS's idle commands (`FCmdPre`) derived from `EPre` and the
   seed windows at the `LD_F` entries (`SWinPreK`; the key bytes from the digest's load windows, the index / tree /
   leaf from the digest states at matched exits, `nT` from the offers) are done (15.25);
+  the seed windows `SWinPreK` derived from the external seed loads (the seed-buffer wiring condition `SFeed` in all
+  states, proved for the top and for the closed model by construction; the `LD_F` / `LD_L` phases returning `sP` after
+  32 increments; the clear's wiping sweep vs the normal sweep; the seed window as a fold over the offers, per side;
+  `swinpre_of` from `EPre`), and `FCmdPre` / FORS's chain for the top vs the closed model from `EPre` alone are done
+  (15.26);
   `LyOK` / `DigOK` for a dedicated sequencer other than `extC` / `extD` / `extF`, `LCmdPre` (the layer's command
-  data), the seed windows `SWinPreK`, the dedicated copy phase (`CopySeq`), the dedicated output phase, the
-  connection of the model's layer to a dedicated data path (`lxD` reads only `ext`) and a concrete layer request are
-  not.
+  data), FORS's result as a value-stream form, the dedicated copy phase (`CopySeq`; the closed model's FORS `rdAddr`
+  is 0 and must be connected to the real address with the previous-cycle read and `okR`), the dedicated output phase,
+  the connection of the model's layer to a dedicated data path (`lxD` reads only `ext`) and a concrete layer request
+  are not.
 - Liveness; Keccak/SHAKE (`F`); the signature; the Verilog.
 
