@@ -4,17 +4,24 @@
 
   Two runs of the layer from reset (inputs `x1`, `x2`), each with the run contract `LRunOK` (every port quiet while
   its adapter does not request; every request window of every port, from the cycle after its launch to its first
-  `done`, a `ClientOK` window, the same `F`), the same idle commands (`lcmds`, prefix-compatible) and the keygen read
-  obligation `LKRd` with the SAME word source `kw` in both runs (at every capture cycle `kRdData` is `kw` of the
-  layer's read address registers). Completions are counted over the union of the four ports (`ltags`: the port tag of
-  every `done`; by `l_excl` and `LQuiet` at most one port completes at a cycle). `l_chain`: for every `n`, after the
-  `n`-th completion of each run the two states are `LSim`, the completion's port tag is the same (DERIVED: `LSim` at
-  the previous completion fixes which port the layer launches next), and up to there the two runs made the same
-  requests (`ds` / `len` latched at each launch) on every port, had the same pairs accepted and received the same bytes
-  on every port, and presented the same idle commands. Scope: completions of the same rank are compared; command
-  sequences need only be prefix-compatible; no liveness is claimed.
+  `done`, a `ClientOK` window, the same `F`) and the same idle commands (`lcmds`, prefix-compatible). The keygen read
+  obligation is PER CAPTURE and only up to the target: `LKAgree x1 x2 D1 D2` = at the `k`-th capture cycle (`lCap`,
+  counted by `lncap`) of each run before `D1` / `D2`, the same read address gives the same captured `kRdData`. No
+  address -> word function fixed for all time is assumed (with re-keygen the word at an address changes between keys;
+  each pair of corresponding captures may read its own key generation); the single-key form `LKRd x kw` implies it
+  (`lkagree_of_kw`). Completions are counted over the union of the four ports (`ltags`: the port tag of every `done`;
+  by `l_excl` and `LQuiet` at most one port completes at a cycle). `l_chain`: for every `n`, if `LKAgree` holds up to
+  the two `n`-th completions, after them the two states are `LSim`, the completion's port tag is the same (DERIVED:
+  `LSim` at the previous completion fixes which port the layer launches next), and up to there the two runs made the
+  same requests (`ds` / `len` latched at each launch) on every port, had the same pairs accepted and received the same
+  bytes on every port, presented the same idle commands and made the same number of captures (the induction carries
+  the capture count, so the `k`-th captures of the two runs are paired). Scope: completions of the same rank are
+  compared; command sequences need only be prefix-compatible; no liveness is claimed. Phase facts used by the result
+  (LayerResult): `done_wait` (a completion comes in a wait state), `l_wait_next` (a wait state never steps into
+  `IDLE`).
 -/
 import IP.PQC.Proof.LayerWin
+import IP.PQC.Proof.LayerKRead
 import IP.PQC.Proof.DigestChain
 
 set_option linter.unusedVariables false
@@ -32,6 +39,7 @@ open Sparkle.IP.PQC.Proof.WencWin (eWait)
 open Sparkle.IP.PQC.Proof.WsgnWin (gWait GLat)
 open Sparkle.IP.PQC.Proof.WpkWin (pWait PLat)
 open Sparkle.IP.PQC.Proof.LayerNodeWin (ndWait)
+open Sparkle.IP.PQC.Proof.LayerKRead (lCap)
 open Sparkle.IP.PQC.Proof.SpArbiter (acc acc_succ acc_nil)
 open Sparkle.IP.PQC.Proof.Stutter (run acc_append)
 open Sparkle.IP.PQC.Proof.DigestModel (acc_step prefix_last)
@@ -121,14 +129,90 @@ structure LRunOK (x : Nat → LInV) (F : BitVec 8 → BitVec 16 → List (BitVec
     (∀ u, L + 1 ≤ u → u < d → (x u).lDone = false) →
     ClientOK (nPort (R x) x) F (cDs (R x (L + 1)).C) (cLen (R x (L + 1)).C) (L + 1) d
 
-/-- The keygen read obligation: at every capture cycle `kRdData` is the word `kw` of the layer's read address
-    registers (the same `kw` in both runs: keygen's kept memory). -/
+-- A capture cycle (`lCap`, LayerKRead): the layer latches `kRdData` (`T_RD` / `R_RD` with `kphR = 3`).
+
+/-- The keygen read address registers. -/
+def lKAddr (s : LSt) : BitVec 5 × BitVec 10 × BitVec 5 := (lr_kLvR s, lr_kIxR s, lr_kBR s)
+
+/-- The number of captures before cycle `T`. -/
+def lncap (x : Nat → LInV) : Nat → Nat
+  | 0 => 0
+  | t + 1 => lncap x t + (if lCap (R x t) then 1 else 0)
+
+theorem lncap_succ (x : Nat → LInV) (t : Nat) : lncap x (t + 1) = lncap x t + (if lCap (R x t) then 1 else 0) := rfl
+
+/-- THE KEYGEN READ OBLIGATION, PER CAPTURE, up to the cycles `D1` / `D2` (exclusive): at the `k`-th capture of each
+    run before `D1` / `D2`, if the two runs present the same read address, they capture the same word. Nothing is
+    required of captures at or after `D1` / `D2`, and no fixed address -> word function is assumed (with re-keygen the
+    word at an address changes between keys; each pair of corresponding captures may read its own key generation). -/
+def LKAgree (x1 x2 : Nat → LInV) (D1 D2 : Nat) : Prop :=
+  ∀ t1 t2, t1 < D1 → t2 < D2 → lCap (R x1 t1) = true → lCap (R x2 t2) = true → lncap x1 t1 = lncap x2 t2 →
+    lKAddr (R x1 t1) = lKAddr (R x2 t2) → (x1 t1).kRdData = (x2 t2).kRdData
+
+theorem lkagree_mono {x1 x2 : Nat → LInV} {D1 D2 D1' D2' : Nat} (h : LKAgree x1 x2 D1 D2) (h1 : D1' ≤ D1)
+    (h2 : D2' ≤ D2) : LKAgree x1 x2 D1' D2' :=
+  fun t1 t2 a b => h t1 t2 (by omega) (by omega)
+
+/-- The single-key special case: a fixed word source `kw` (address -> word) at every capture of a run. -/
 def LKRd (x : Nat → LInV) (kw : BitVec 5 → BitVec 10 → BitVec 5 → BitVec 8) : Prop :=
-  ∀ t, ((ll_isT_RD (R x t) || ll_isR_RD (R x t)) && ll_kCap (R x t)) = true →
-    (x t).kRdData = kw (lr_kLvR (R x t)) (lr_kIxR (R x t)) (lr_kBR (R x t))
+  ∀ t, lCap (R x t) = true → (x t).kRdData = kw (lr_kLvR (R x t)) (lr_kIxR (R x t)) (lr_kBR (R x t))
+
+/-- Within one key generation (the same `kw` in both runs) the per-capture obligation holds for any bounds. -/
+theorem lkagree_of_kw (x1 x2 : Nat → LInV) (kw : BitVec 5 → BitVec 10 → BitVec 5 → BitVec 8) (h1 : LKRd x1 kw)
+    (h2 : LKRd x2 kw) (D1 D2 : Nat) : LKAgree x1 x2 D1 D2 := by
+  intro t1 t2 _ _ c1 c2 _ ha
+  simp only [lKAddr, Prod.mk.injEq] at ha
+  rw [h1 t1 c1, h2 t2 c2, ha.1, ha.2.1, ha.2.2]
 
 /-- No port requests. -/
 def LNoReq (s : LSt) : Prop := eReq s.E = false ∧ gReq s.G = false ∧ kReq s.K = false ∧ lReq s = false
+
+/-! ## Captures and phases -/
+
+theorem lcap_wait (s : LSt) (h : lWait s) : lCap s = false := by
+  rcases h with h | h | h | h <;> simp [lCap, ll_isT_RD, ll_isR_RD, h]
+
+theorem lcap_idle (s : LSt) (h : lr_stR s = 0#5) : lCap s = false := by
+  simp [lCap, ll_isT_RD, ll_isR_RD, h]
+
+theorem lcap_sim {s s' : LSt} (h : LSim s s') : lCap s = lCap s' := by
+  by_cases h0 : lr_stR s = 0#5
+  · rw [lcap_idle s h0, lcap_idle s' (by rw [← lsim_st h]; exact h0)]
+  · simp only [lCap, ll_isT_RD, ll_isR_RD, ll_kCap, lr_stR, lr_kphR, lsim_L h h0]
+
+theorem lkaddr_sim {s s' : LSt} (h : LSim s s') (h0 : lr_stR s ≠ 0#5) : lKAddr s = lKAddr s' := by
+  simp only [lKAddr, lr_kLvR, lr_kIxR, lr_kBR, lsim_L h h0]
+
+/-- No capture in a window of wait states. -/
+theorem lncap_win (x : Nat → LInV) (w d : Nat) (hle : w ≤ d) (h : ∀ u, w ≤ u → u ≤ d → lWait (R x u)) :
+    lncap x (d + 1) = lncap x w :=
+  along (lncap x) w d hle (fun t a b => by rw [lncap_succ, lcap_wait _ (h t a b)]; rfl)
+
+/-- The step out of a wait state never enters `IDLE` (E_W -> E_W / D_LD / FAIL, S_W -> S_W / CP_C, L_W -> L_W / EV,
+    ND_W -> ND_W / EV; read in the transcription of `stR`). -/
+theorem l_wait_next (s : LSt) (x : LInV) (h : lWait s) : lr_stR (lP s x) ≠ 0#5 := by
+  show ln_stR s x ≠ 0#5
+  rcases h with h | h | h | h <;>
+  simp [ln_stR, ll_isIDLE, ll_isE_LD, ll_isE_ST, ll_isE_W, ll_isD_LD, ll_isS_ST, ll_isS_W, ll_isCP_C, ll_isCP_M,
+    ll_isL_ST, ll_isL_W, ll_isEV, ll_isPW, ll_isEV2, ll_isND_L, ll_isND_W, ll_isT_NX, ll_isT_RD, ll_isR_NX, ll_isR_RD,
+    ll_isFE, ll_isFAIL, ll_isPUSH, ll_isPOP, h, vmux, band_def] <;>
+  (repeat' split) <;> decide
+
+theorem req_of_dn {r d : Bool} (q : r = false → d = false) (h : d = true) : r = true := by
+  cases r
+  · rw [q rfl] at h; exact absurd h (by decide)
+  · rfl
+
+/-- At a completion the layer is in a wait state (the completing port requests, `LQuietOV`, and a request pins the
+    layer to that port's wait state, `LInv`). -/
+theorem done_wait (s : LSt) (y : LInV) (hI : LInv s) (hq : LQuietOV s y) (hd : lDn y = true) : lWait s := by
+  obtain ⟨q1, q2, q3, q4⟩ := hq
+  simp only [lDn, Bool.or_eq_true] at hd
+  rcases hd with ((h | h) | h) | h
+  · exact Or.inl (e_busy s hI (req_of_dn (fun r => (q1 r).2) h))
+  · exact Or.inr (Or.inl (g_busy s hI (req_of_dn (fun r => (q2 r).2) h)))
+  · exact Or.inr (Or.inr (Or.inl (k_busy s hI (req_of_dn (fun r => (q3 r).2) h))))
+  · exact Or.inr (Or.inr (Or.inr (l_busy s hI (req_of_dn (fun r => (q4 r).2) h))))
 
 /-! ## Generic list facts -/
 
@@ -568,9 +652,10 @@ structure LRel (x1 x2 : Nat → LInV) (t1 t2 : Nat) : Prop where
   sim : LSim (R x1 t1) (R x2 t2)
   nreq : LNoReq (R x1 t1)
   obs : lobs x1 t1 = lobs x2 t2
+  cap : lncap x1 t1 = lncap x2 t2
 
 theorem lrel_init (x1 x2 : Nat → LInV) : LRel x1 x2 0 0 := by
-  refine ⟨lsim_refl _, ⟨rfl, rfl, rfl, rfl⟩, ?_⟩
+  refine ⟨lsim_refl _, ⟨rfl, rfl, rfl, rfl⟩, ?_, rfl⟩
   simp [lobs, Port.ins, Port.outs, reqsE, reqsG, reqsK, reqsN, ltags, lcmds, acc]
 
 /-- After a step whose launches are all low, every port whose `done` came or that did not request requests no more. -/
@@ -595,9 +680,10 @@ theorem noreq_next (s : LSt) (y : LInV) (he : eL s = false) (hg : gL s = false) 
     simp only [clNext, this]; simp only [lReq] at q4
     rcases q4 with h | h <;> simp [h]
 
-/-- A lockstep step outside `IDLE`: the same `lxn` (the keygen word at a capture comes from `LKRd`). -/
-theorem lxn_nidle (x1 x2 : Nat → LInV) (kw : BitVec 5 → BitVec 10 → BitVec 5 → BitVec 8)
-    (hk1 : LKRd x1 kw) (hk2 : LKRd x2 kw) (t1 t2 : Nat) (hI1 : LInv (R x1 t1)) (hI2 : LInv (R x2 t2))
+/-- A lockstep step outside `IDLE`: the same `lxn` (the keygen word at a capture comes from `LKAgree`: both runs are
+    at their capture of the same rank, before the bounds, with the same address by `LSim`). -/
+theorem lxn_nidle (x1 x2 : Nat → LInV) (D1 D2 : Nat) (hk : LKAgree x1 x2 D1 D2) (t1 t2 : Nat) (hb1 : t1 < D1)
+    (hb2 : t2 < D2) (hnc : lncap x1 t1 = lncap x2 t2) (hI1 : LInv (R x1 t1)) (hI2 : LInv (R x2 t2))
     (hR : LSim (R x1 t1) (R x2 t2)) (hn1 : LNoReq (R x1 t1)) (hn2 : LNoReq (R x2 t2))
     (hq1 : LQuietOV (R x1 t1) (x1 t1)) (hq2 : LQuietOV (R x2 t2) (x2 t2)) (h0 : lr_stR (R x1 t1) ≠ 0#5) :
     lxn (R x1 t1) (x1 t1) = lxn (R x2 t2) (x2 t2) := by
@@ -614,8 +700,7 @@ theorem lxn_nidle (x1 x2 : Nat → LInV) (kw : BitVec 5 → BitVec 10 → BitVec
     and_true]
   by_cases hcap : ((ll_isT_RD (R x1 t1) || ll_isR_RD (R x1 t1)) && ll_kCap (R x1 t1)) = true
   · simp only [hcap, ite_true]
-    rw [hk1 t1 hcap, hk2 t2 (hc ▸ hcap)]
-    simp only [lr_kLvR, lr_kIxR, lr_kBR, hL]
+    exact hk t1 t2 hb1 hb2 hcap (show lCap (R x2 t2) = true by unfold lCap; rw [hc]; exact hcap) hnc (lkaddr_sim hR h0)
   · simp only [hcap, Bool.false_eq_true, ite_false]
 
 
@@ -722,6 +807,7 @@ theorem caseE (x1 x2 : Nat → LInV) (F : BitVec 8 → BitVec 16 → List (BitVe
     (ok1 : LRunOK x1 F) (ok2 : LRunOK x2 F) (t1 t2 d1 d2 : Nat) (hn1 : LNoReq (R x1 t1)) (hn2 : LNoReq (R x2 t2))
     (hl1 : eL (R x1 t1) = true) (hl2 : eL (R x2 t2) = true)
     (hS : LSim (R x1 (t1 + 1)) (R x2 (t2 + 1))) (hO : lobs x1 (t1 + 1) = lobs x2 (t2 + 1))
+    (hC : lncap x1 (t1 + 1) = lncap x2 (t2 + 1))
     (h1 : t1 < d1) (hd1 : lDn (x1 d1) = true) (hf1 : ∀ u, t1 ≤ u → u < d1 → lDn (x1 u) = false)
     (h2 : t2 < d2) (hd2 : lDn (x2 d2) = true) (hf2 : ∀ u, t2 ≤ u → u < d2 → lDn (x2 u) = false) :
     LRel x1 x2 (d1 + 1) (d2 + 1) := by
@@ -737,7 +823,7 @@ theorem caseE (x1 x2 : Nat → LInV) (F : BitVec 8 → BitVec 16 → List (BitVe
     ⟨fun t => rfl, fun t _ _ => run_inv x2 F ok2 t, fun t _ _ => quiet_of _ _ (ok2.quiet t)⟩
   obtain ⟨i, o, -, sim⟩ := lwin_E (R x1) (R x2) x1 x2 (t1 + 1) d1 (t2 + 1) d2 F _ _ c1 c2 ok1w ok2w
     (W1 (t1 + 1) (by omega) (by omega)) hS
-  refine ⟨sim, ?_, ?_⟩
+  refine ⟨sim, ?_, ?_, ?_⟩
   · have hst : lr_stR (R x1 d1) = 3#5 := (run_inv x1 F ok1 d1).1.eB (by rw [(W1 d1 (by omega) (Nat.le_refl _)).1]; decide)
     have hW : lWait (R x1 d1) := by simp [lWait, hst]
     have F1 := wf (R x1 d1) (x1 d1) (run_inv x1 F ok1 d1).1 hW
@@ -745,6 +831,9 @@ theorem caseE (x1 x2 : Nat → LInV) (F : BitVec 8 → BitVec 16 → List (BitVe
       (Or.inr dp1) (Or.inl ((F1).2.1 (by rw [hst]; decide)).1) (Or.inl ((F1).2.2.1 (by rw [hst]; decide)).1) (Or.inl ((F1).2.2.2.1 (by rw [hst]; decide)).1)
   · rw [lobs_winE x1 F ok1 (t1 + 1) d1 (by omega) W1 dn1 dp1, lobs_winE x2 F ok2 (t2 + 1) d2 (by omega) W2 dn2 dp2,
       hO, i, o]
+  · rw [lncap_win x1 (t1 + 1) d1 (by omega) (fun u a b => Or.inl ((run_inv x1 F ok1 u).1.eB (by rw [(W1 u a b).1]; decide))),
+      lncap_win x2 (t2 + 1) d2 (by omega) (fun u a b => Or.inl ((run_inv x2 F ok2 u).1.eB (by rw [(W2 u a b).1]; decide)))]
+    exact hC
 
 set_option maxHeartbeats 4000000 in
 /-- A window of port G in both runs (launched at `t1` / `t2`, the launch step already related). -/
@@ -752,6 +841,7 @@ theorem caseG (x1 x2 : Nat → LInV) (F : BitVec 8 → BitVec 16 → List (BitVe
     (ok1 : LRunOK x1 F) (ok2 : LRunOK x2 F) (t1 t2 d1 d2 : Nat) (hn1 : LNoReq (R x1 t1)) (hn2 : LNoReq (R x2 t2))
     (hl1 : gL (R x1 t1) = true) (hl2 : gL (R x2 t2) = true)
     (hS : LSim (R x1 (t1 + 1)) (R x2 (t2 + 1))) (hO : lobs x1 (t1 + 1) = lobs x2 (t2 + 1))
+    (hC : lncap x1 (t1 + 1) = lncap x2 (t2 + 1))
     (h1 : t1 < d1) (hd1 : lDn (x1 d1) = true) (hf1 : ∀ u, t1 ≤ u → u < d1 → lDn (x1 u) = false)
     (h2 : t2 < d2) (hd2 : lDn (x2 d2) = true) (hf2 : ∀ u, t2 ≤ u → u < d2 → lDn (x2 u) = false) :
     LRel x1 x2 (d1 + 1) (d2 + 1) := by
@@ -768,7 +858,7 @@ theorem caseG (x1 x2 : Nat → LInV) (F : BitVec 8 → BitVec 16 → List (BitVe
   obtain ⟨i, o, -, sim⟩ := lwin_G (R x1) (R x2) x1 x2 (t1 + 1) d1 (t2 + 1) d2 F _ _ c1 c2 ok1w ok2w
     (W1 (t1 + 1) (by omega) (by omega)) (W2 (t2 + 1) (by omega) (by omega)) (ws_launch _ (lSgnU (R x1 t1) (x1 t1)) (run_inv x1 F ok1 t1).1.G (Bool.and_eq_true _ _ |>.mp hl1).1 (Bool.and_eq_true _ _ |>.mp hl1).2 ((ok1.quiet t1).2.1 hn1.2.1).2).2
     (ws_launch _ (lSgnU (R x2 t2) (x2 t2)) (run_inv x2 F ok2 t2).1.G (Bool.and_eq_true _ _ |>.mp hl2).1 (Bool.and_eq_true _ _ |>.mp hl2).2 ((ok2.quiet t2).2.1 hn2.2.1).2).2 hS
-  refine ⟨sim, ?_, ?_⟩
+  refine ⟨sim, ?_, ?_, ?_⟩
   · have hst : lr_stR (R x1 d1) = 6#5 := (run_inv x1 F ok1 d1).1.gB (g_w_noidle (W1 d1 (by omega) (Nat.le_refl _)).1)
     have hW : lWait (R x1 d1) := by simp [lWait, hst]
     have F1 := wf (R x1 d1) (x1 d1) (run_inv x1 F ok1 d1).1 hW
@@ -776,6 +866,9 @@ theorem caseG (x1 x2 : Nat → LInV) (F : BitVec 8 → BitVec 16 → List (BitVe
       (Or.inl ((F1).1 (by rw [hst]; decide)).1) (Or.inr dp1) (Or.inl ((F1).2.2.1 (by rw [hst]; decide)).1) (Or.inl ((F1).2.2.2.1 (by rw [hst]; decide)).1)
   · rw [lobs_winG x1 F ok1 (t1 + 1) d1 (by omega) W1 dn1 dp1, lobs_winG x2 F ok2 (t2 + 1) d2 (by omega) W2 dn2 dp2,
       hO, i, o]
+  · rw [lncap_win x1 (t1 + 1) d1 (by omega) (fun u a b => Or.inr (Or.inl ((run_inv x1 F ok1 u).1.gB (g_w_noidle (W1 u a b).1)))),
+      lncap_win x2 (t2 + 1) d2 (by omega) (fun u a b => Or.inr (Or.inl ((run_inv x2 F ok2 u).1.gB (g_w_noidle (W2 u a b).1))))]
+    exact hC
 
 set_option maxHeartbeats 4000000 in
 /-- A window of port K in both runs (launched at `t1` / `t2`, the launch step already related). -/
@@ -783,6 +876,7 @@ theorem caseK (x1 x2 : Nat → LInV) (F : BitVec 8 → BitVec 16 → List (BitVe
     (ok1 : LRunOK x1 F) (ok2 : LRunOK x2 F) (t1 t2 d1 d2 : Nat) (hn1 : LNoReq (R x1 t1)) (hn2 : LNoReq (R x2 t2))
     (hl1 : kL (R x1 t1) = true) (hl2 : kL (R x2 t2) = true)
     (hS : LSim (R x1 (t1 + 1)) (R x2 (t2 + 1))) (hO : lobs x1 (t1 + 1) = lobs x2 (t2 + 1))
+    (hC : lncap x1 (t1 + 1) = lncap x2 (t2 + 1))
     (h1 : t1 < d1) (hd1 : lDn (x1 d1) = true) (hf1 : ∀ u, t1 ≤ u → u < d1 → lDn (x1 u) = false)
     (h2 : t2 < d2) (hd2 : lDn (x2 d2) = true) (hf2 : ∀ u, t2 ≤ u → u < d2 → lDn (x2 u) = false) :
     LRel x1 x2 (d1 + 1) (d2 + 1) := by
@@ -799,7 +893,7 @@ theorem caseK (x1 x2 : Nat → LInV) (F : BitVec 8 → BitVec 16 → List (BitVe
   obtain ⟨i, o, -, sim⟩ := lwin_K (R x1) (R x2) x1 x2 (t1 + 1) d1 (t2 + 1) d2 F _ _ c1 c2 ok1w ok2w
     (W1 (t1 + 1) (by omega) (by omega)) (W2 (t2 + 1) (by omega) (by omega)) (wp_launch _ (lPkU (R x1 t1) (x1 t1)) (run_inv x1 F ok1 t1).1.K (Bool.and_eq_true _ _ |>.mp hl1).1 (Bool.and_eq_true _ _ |>.mp hl1).2 ((ok1.quiet t1).2.2.1 hn1.2.2.1).2).2
     (wp_launch _ (lPkU (R x2 t2) (x2 t2)) (run_inv x2 F ok2 t2).1.K (Bool.and_eq_true _ _ |>.mp hl2).1 (Bool.and_eq_true _ _ |>.mp hl2).2 ((ok2.quiet t2).2.2.1 hn2.2.2.1).2).2 hS
-  refine ⟨sim, ?_, ?_⟩
+  refine ⟨sim, ?_, ?_, ?_⟩
   · have hst : lr_stR (R x1 d1) = 10#5 := (run_inv x1 F ok1 d1).1.kB (k_w_noidle (W1 d1 (by omega) (Nat.le_refl _)).1)
     have hW : lWait (R x1 d1) := by simp [lWait, hst]
     have F1 := wf (R x1 d1) (x1 d1) (run_inv x1 F ok1 d1).1 hW
@@ -807,6 +901,9 @@ theorem caseK (x1 x2 : Nat → LInV) (F : BitVec 8 → BitVec 16 → List (BitVe
       (Or.inl ((F1).1 (by rw [hst]; decide)).1) (Or.inl ((F1).2.1 (by rw [hst]; decide)).1) (Or.inr dp1) (Or.inl ((F1).2.2.2.1 (by rw [hst]; decide)).1)
   · rw [lobs_winK x1 F ok1 (t1 + 1) d1 (by omega) W1 dn1 dp1, lobs_winK x2 F ok2 (t2 + 1) d2 (by omega) W2 dn2 dp2,
       hO, i, o]
+  · rw [lncap_win x1 (t1 + 1) d1 (by omega) (fun u a b => Or.inr (Or.inr (Or.inl ((run_inv x1 F ok1 u).1.kB (k_w_noidle (W1 u a b).1))))),
+      lncap_win x2 (t2 + 1) d2 (by omega) (fun u a b => Or.inr (Or.inr (Or.inl ((run_inv x2 F ok2 u).1.kB (k_w_noidle (W2 u a b).1)))))]
+    exact hC
 
 set_option maxHeartbeats 4000000 in
 /-- A window of port N in both runs (launched at `t1` / `t2`, the launch step already related). -/
@@ -814,6 +911,7 @@ theorem caseN (x1 x2 : Nat → LInV) (F : BitVec 8 → BitVec 16 → List (BitVe
     (ok1 : LRunOK x1 F) (ok2 : LRunOK x2 F) (t1 t2 d1 d2 : Nat) (hn1 : LNoReq (R x1 t1)) (hn2 : LNoReq (R x2 t2))
     (hl1 : nL (R x1 t1) = true) (hl2 : nL (R x2 t2) = true)
     (hS : LSim (R x1 (t1 + 1)) (R x2 (t2 + 1))) (hO : lobs x1 (t1 + 1) = lobs x2 (t2 + 1))
+    (hC : lncap x1 (t1 + 1) = lncap x2 (t2 + 1))
     (h1 : t1 < d1) (hd1 : lDn (x1 d1) = true) (hf1 : ∀ u, t1 ≤ u → u < d1 → lDn (x1 u) = false)
     (h2 : t2 < d2) (hd2 : lDn (x2 d2) = true) (hf2 : ∀ u, t2 ≤ u → u < d2 → lDn (x2 u) = false) :
     LRel x1 x2 (d1 + 1) (d2 + 1) := by
@@ -829,7 +927,7 @@ theorem caseN (x1 x2 : Nat → LInV) (F : BitVec 8 → BitVec 16 → List (BitVe
     ⟨fun t => rfl, fun t _ _ => run_inv x2 F ok2 t, fun t _ _ => quiet_of _ _ (ok2.quiet t)⟩
   obtain ⟨i, o, -, sim⟩ := lwin_N (R x1) (R x2) x1 x2 (t1 + 1) d1 (t2 + 1) d2 F _ _ c1 c2 ok1w ok2w
     (W1 (t1 + 1) (by omega) (by omega)) hS
-  refine ⟨sim, ?_, ?_⟩
+  refine ⟨sim, ?_, ?_, ?_⟩
   · have hst : lr_stR (R x1 d1) = 15#5 := (W1 d1 (by omega) (Nat.le_refl _)).1
     have hW : lWait (R x1 d1) := by simp [lWait, hst]
     have F1 := wf (R x1 d1) (x1 d1) (run_inv x1 F ok1 d1).1 hW
@@ -837,6 +935,9 @@ theorem caseN (x1 x2 : Nat → LInV) (F : BitVec 8 → BitVec 16 → List (BitVe
       (Or.inl ((F1).1 (by rw [hst]; decide)).1) (Or.inl ((F1).2.1 (by rw [hst]; decide)).1) (Or.inl ((F1).2.2.1 (by rw [hst]; decide)).1) (Or.inr dp1)
   · rw [lobs_winN x1 F ok1 (t1 + 1) d1 (by omega) W1 dn1 dp1, lobs_winN x2 F ok2 (t2 + 1) d2 (by omega) W2 dn2 dp2,
       hO, i, o]
+  · rw [lncap_win x1 (t1 + 1) d1 (by omega) (fun u a b => Or.inr (Or.inr (Or.inr (W1 u a b).1))),
+      lncap_win x2 (t2 + 1) d2 (by omega) (fun u a b => Or.inr (Or.inr (Or.inr (W2 u a b).1)))]
+    exact hC
 
 
 theorem lcmd_parts (s : LSt) (y : LInV) (hi : ll_isIDLE s = true) (h : lIsCmd s y = false) :
@@ -847,17 +948,16 @@ theorem lcmd_parts (s : LSt) (y : LInV) (hi : ll_isIDLE s = true) (h : lIsCmd s 
 set_option maxHeartbeats 8000000 in
 /-- ONE MORE COMPLETION: from related boundaries up to the next completion (on any port) of each run. -/
 theorem lnext (x1 x2 : Nat → LInV) (F : BitVec 8 → BitVec 16 → List (BitVec 8 × Bool) → List (BitVec 8))
-    (kw : BitVec 5 → BitVec 10 → BitVec 5 → BitVec 8) (ok1 : LRunOK x1 F) (ok2 : LRunOK x2 F)
-    (hk1 : LKRd x1 kw) (hk2 : LKRd x2 kw)
+    (ok1 : LRunOK x1 F) (ok2 : LRunOK x2 F)
     (hext : ∀ T1 T2, lcmds x1 T1 <+: lcmds x2 T2 ∨ lcmds x2 T2 <+: lcmds x1 T1) :
     ∀ m t1 t2 d1 d2, (d1 - t1) + (d2 - t2) = m → LRel x1 x2 t1 t2 → t1 ≤ d1 → t2 ≤ d2 →
       lDn (x1 d1) = true → (∀ u, t1 ≤ u → u < d1 → lDn (x1 u) = false) →
-      lDn (x2 d2) = true → (∀ u, t2 ≤ u → u < d2 → lDn (x2 u) = false) →
+      lDn (x2 d2) = true → (∀ u, t2 ≤ u → u < d2 → lDn (x2 u) = false) → LKAgree x1 x2 d1 d2 →
       LRel x1 x2 (d1 + 1) (d2 + 1) := by
   intro m
   induction m using Nat.strongRecOn with
   | _ m ih =>
-  intro t1 t2 d1 d2 hm hR h1 h2 hd1 hf1 hd2 hf2
+  intro t1 t2 d1 d2 hm hR h1 h2 hd1 hf1 hd2 hf2 hk
   have hI1 := run_inv x1 F ok1 t1
   have hI2 := run_inv x2 F ok2 t2
   have hn1 := hR.nreq
@@ -878,31 +978,33 @@ theorem lnext (x1 x2 : Nat → LInV) (F : BitVec 8 → BitVec 16 → List (BitVe
       subst this; rw [hd2] at hz2; exact absurd hz2 (by decide)
   obtain ⟨l1, l2, l3, l4⟩ := lsim_launch hR.sim
   have lock : lxn (R x1 t1) (x1 t1) = lxn (R x2 t2) (x2 t2) →
-      LSim (R x1 (t1 + 1)) (R x2 (t2 + 1)) ∧ lobs x1 (t1 + 1) = lobs x2 (t2 + 1) := fun hx => by
+      LSim (R x1 (t1 + 1)) (R x2 (t2 + 1)) ∧ lobs x1 (t1 + 1) = lobs x2 (t2 + 1) ∧
+      lncap x1 (t1 + 1) = lncap x2 (t2 + 1) := fun hx => by
     have hS := lsim_step _ _ _ _ hI1.1 hI2.1 hR.sim hx
-    exact ⟨hS, lobs_lock x1 x2 t1 t2 hI1.1 hI2.1 hn1 hn2 hq1 hq2 hR.sim hS hx hR.obs⟩
+    refine ⟨hS, lobs_lock x1 x2 t1 t2 hI1.1 hI2.1 hn1 hn2 hq1 hq2 hR.sim hS hx hR.obs, ?_⟩
+    rw [lncap_succ, lncap_succ, hR.cap, lcap_sim hR.sim]
   have nid : lr_stR (R x1 t1) ≠ 0#5 → lxn (R x1 t1) (x1 t1) = lxn (R x2 t2) (x2 t2) := fun h0 =>
-    lxn_nidle x1 x2 kw hk1 hk2 t1 t2 hI1.1 hI2.1 hR.sim hn1 hn2 hq1 hq2 h0
+    lxn_nidle x1 x2 d1 d2 hk t1 t2 hlt1 hlt2 hR.cap hI1.1 hI2.1 hR.sim hn1 hn2 hq1 hq2 h0
   by_cases hE : eL (R x1 t1) = true
   · have h0 : lr_stR (R x1 t1) ≠ 0#5 := by
       have := hI1.1.eB (by rw [(hI1.1.E.la hE).1]; decide); rw [this]; decide
-    obtain ⟨hS, hO⟩ := lock (nid h0)
-    exact caseE x1 x2 F ok1 ok2 t1 t2 d1 d2 hn1 hn2 hE (l1 ▸ hE) hS hO hlt1 hd1 hf1 hlt2 hd2 hf2
+    obtain ⟨hS, hO, hC⟩ := lock (nid h0)
+    exact caseE x1 x2 F ok1 ok2 t1 t2 d1 d2 hn1 hn2 hE (l1 ▸ hE) hS hO hC hlt1 hd1 hf1 hlt2 hd2 hf2
   by_cases hG : gL (R x1 t1) = true
   · have h0 : lr_stR (R x1 t1) ≠ 0#5 := by
       have := hI1.1.gB (g_w_noidle (hI1.1.G.la (Bool.and_eq_true _ _ |>.mp hG).1).1); rw [this]; decide
-    obtain ⟨hS, hO⟩ := lock (nid h0)
-    exact caseG x1 x2 F ok1 ok2 t1 t2 d1 d2 hn1 hn2 hG (l2 ▸ hG) hS hO hlt1 hd1 hf1 hlt2 hd2 hf2
+    obtain ⟨hS, hO, hC⟩ := lock (nid h0)
+    exact caseG x1 x2 F ok1 ok2 t1 t2 d1 d2 hn1 hn2 hG (l2 ▸ hG) hS hO hC hlt1 hd1 hf1 hlt2 hd2 hf2
   by_cases hK : kL (R x1 t1) = true
   · have h0 : lr_stR (R x1 t1) ≠ 0#5 := by
       have := hI1.1.kB (k_w_noidle (hI1.1.K.la (Bool.and_eq_true _ _ |>.mp hK).1).1); rw [this]; decide
-    obtain ⟨hS, hO⟩ := lock (nid h0)
-    exact caseK x1 x2 F ok1 ok2 t1 t2 d1 d2 hn1 hn2 hK (l3 ▸ hK) hS hO hlt1 hd1 hf1 hlt2 hd2 hf2
+    obtain ⟨hS, hO, hC⟩ := lock (nid h0)
+    exact caseK x1 x2 F ok1 ok2 t1 t2 d1 d2 hn1 hn2 hK (l3 ▸ hK) hS hO hC hlt1 hd1 hf1 hlt2 hd2 hf2
   by_cases hN : nL (R x1 t1) = true
   · have h0 : lr_stR (R x1 t1) ≠ 0#5 := by
       have := (hI1.1.la hN).1; rw [this]; decide
-    obtain ⟨hS, hO⟩ := lock (nid h0)
-    exact caseN x1 x2 F ok1 ok2 t1 t2 d1 d2 hn1 hn2 hN (l4 ▸ hN) hS hO hlt1 hd1 hf1 hlt2 hd2 hf2
+    obtain ⟨hS, hO, hC⟩ := lock (nid h0)
+    exact caseN x1 x2 F ok1 ok2 t1 t2 d1 d2 hn1 hn2 hN (l4 ▸ hN) hS hO hC hlt1 hd1 hf1 hlt2 hd2 hf2
   have le1 : eL (R x1 t1) = false := by simpa using hE
   have lg1 : gL (R x1 t1) = false := by simpa using hG
   have lk1 : kL (R x1 t1) = false := by simpa using hK
@@ -928,26 +1030,28 @@ theorem lnext (x1 x2 : Nat → LInV) (F : BitVec 8 → BitVec 16 → List (BitVe
           have := hext (t1 + 1) (t2 + 1)
           rw [e1, e2, e0] at this
           exact prefix_last _ _ _ this
-        obtain ⟨hS, hO⟩ := lock hc
-        exact ih _ (by omega) (t1 + 1) (t2 + 1) d1 d2 rfl ⟨hS, nr1, hO⟩ (by omega) (by omega) hd1
-          (fun u a b => hf1 u (by omega) b) hd2 (fun u a b => hf2 u (by omega) b)
+        obtain ⟨hS, hO, hC⟩ := lock hc
+        exact ih _ (by omega) (t1 + 1) (t2 + 1) d1 d2 rfl ⟨hS, nr1, hO, hC⟩ (by omega) (by omega) hd1
+          (fun u a b => hf1 u (by omega) b) hd2 (fun u a b => hf2 u (by omega) b) hk
       · have c2' : lIsCmd (R x2 t2) (x2 t2) = false := by simpa using c2
         obtain ⟨s2, l2', m2⟩ := lcmd_parts _ _ hi2 c2'
         have hold := l_idle_hold _ _ hI2.1 hI2.2 h0' s2 l2' m2 (quiet_of _ _ hq2)
         have hR' : LRel x1 x2 t1 (t2 + 1) :=
-          ⟨lsim_trans hR.sim (lsim_symm hold), hn1, hR.obs.trans (lobs_hold x2 t2 hI2.1 hn2 hq2 h0' c2').symm⟩
+          ⟨lsim_trans hR.sim (lsim_symm hold), hn1, hR.obs.trans (lobs_hold x2 t2 hI2.1 hn2 hq2 h0' c2').symm,
+           by rw [lncap_succ x2 t2, lcap_idle _ h0', hR.cap]; rfl⟩
         exact ih _ (by omega) t1 (t2 + 1) d1 d2 rfl hR' h1 (by omega) hd1 hf1 hd2
-          (fun u a b => hf2 u (by omega) b)
+          (fun u a b => hf2 u (by omega) b) hk
     · have c1' : lIsCmd (R x1 t1) (x1 t1) = false := by simpa using c1
       obtain ⟨s1, l1', m1⟩ := lcmd_parts _ _ hi1 c1'
       have hold := l_idle_hold _ _ hI1.1 hI1.2 h0 s1 l1' m1 (quiet_of _ _ hq1)
       have hR' : LRel x1 x2 (t1 + 1) t2 :=
-        ⟨lsim_trans hold hR.sim, nr1, (lobs_hold x1 t1 hI1.1 hn1 hq1 h0 c1').trans hR.obs⟩
+        ⟨lsim_trans hold hR.sim, nr1, (lobs_hold x1 t1 hI1.1 hn1 hq1 h0 c1').trans hR.obs,
+         by rw [lncap_succ x1 t1, lcap_idle _ h0, ← hR.cap]; rfl⟩
       exact ih _ (by omega) (t1 + 1) t2 d1 d2 rfl hR' (by omega) h2 hd1
-        (fun u a b => hf1 u (by omega) b) hd2 hf2
-  · obtain ⟨hS, hO⟩ := lock (nid h0)
-    exact ih _ (by omega) (t1 + 1) (t2 + 1) d1 d2 rfl ⟨hS, nr1, hO⟩ (by omega) (by omega) hd1
-      (fun u a b => hf1 u (by omega) b) hd2 (fun u a b => hf2 u (by omega) b)
+        (fun u a b => hf1 u (by omega) b) hd2 hf2 hk
+  · obtain ⟨hS, hO, hC⟩ := lock (nid h0)
+    exact ih _ (by omega) (t1 + 1) (t2 + 1) d1 d2 rfl ⟨hS, nr1, hO, hC⟩ (by omega) (by omega) hd1
+      (fun u a b => hf1 u (by omega) b) hd2 (fun u a b => hf2 u (by omega) b) hk
 
 /-- The number of completions (over the four ports) before cycle `T`. -/
 def lnd (x : Nat → LInV) (T : Nat) : Nat := (ltags x T).length
@@ -992,38 +1096,39 @@ theorem lnd_last (x : Nat → LInV) : ∀ d j, lnd x d = j + 1 →
       · have : u = d := by omega
         subst this; simpa using hx
 
-/-- THE HT LAYER, COMPLETION AFTER COMPLETION (see the header): for every `n`, after the `n`-th completion (over the
-    union of the four ports) of each run, the two states are `LSim`, no port requests, the completion was on the SAME
-    port (derived, not assumed), and up to there the two runs made the same requests (`ds` / `len`) on every port, had
-    the same pairs accepted and received the same bytes on every port, and presented the same idle commands. -/
+/-- THE HT LAYER, COMPLETION AFTER COMPLETION (see the header): for every `n`, if the two runs agree at every capture
+    BEFORE their `n`-th completions (`LKAgree x1 x2 d1 d2`), then after the `n`-th completion (over the union of the
+    four ports) of each run, the two states are `LSim`, no port requests, the completion was on the SAME port
+    (derived, not assumed), up to there the two runs made the same requests (`ds` / `len`) on every port, had the
+    same pairs accepted and received the same bytes on every port, presented the same idle commands, and made the
+    same number of captures. -/
 theorem l_chain (x1 x2 : Nat → LInV) (F : BitVec 8 → BitVec 16 → List (BitVec 8 × Bool) → List (BitVec 8))
-    (kw : BitVec 5 → BitVec 10 → BitVec 5 → BitVec 8) (ok1 : LRunOK x1 F) (ok2 : LRunOK x2 F)
-    (hk1 : LKRd x1 kw) (hk2 : LKRd x2 kw)
+    (ok1 : LRunOK x1 F) (ok2 : LRunOK x2 F)
     (hext : ∀ T1 T2, lcmds x1 T1 <+: lcmds x2 T2 ∨ lcmds x2 T2 <+: lcmds x1 T1) :
-    ∀ d1 d2, lDn (x1 d1) = true → lDn (x2 d2) = true → lnd x1 d1 = lnd x2 d2 →
+    ∀ d1 d2, lDn (x1 d1) = true → lDn (x2 d2) = true → lnd x1 d1 = lnd x2 d2 → LKAgree x1 x2 d1 d2 →
       LSim (R x1 (d1 + 1)) (R x2 (d2 + 1)) ∧ LNoReq (R x1 (d1 + 1)) ∧ tagOf (x1 d1) = tagOf (x2 d2) ∧
-      lobs x1 (d1 + 1) = lobs x2 (d2 + 1) := by
-  have key : ∀ d1 d2, lDn (x1 d1) = true → lDn (x2 d2) = true → lnd x1 d1 = lnd x2 d2 →
+      lobs x1 (d1 + 1) = lobs x2 (d2 + 1) ∧ lncap x1 (d1 + 1) = lncap x2 (d2 + 1) := by
+  have key : ∀ d1 d2, lDn (x1 d1) = true → lDn (x2 d2) = true → lnd x1 d1 = lnd x2 d2 → LKAgree x1 x2 d1 d2 →
       LRel x1 x2 (d1 + 1) (d2 + 1) := by
     intro d1
     induction d1 using Nat.strongRecOn with
     | _ d1 ih =>
-    intro d2 hd1 hd2 hn
+    intro d2 hd1 hd2 hn hka
     cases hk : lnd x1 d1 with
     | zero =>
       have z1 := lnd_zero x1 d1 hk
       have z2 := lnd_zero x2 d2 (hn ▸ hk)
-      exact lnext x1 x2 F kw ok1 ok2 hk1 hk2 hext _ 0 0 d1 d2 rfl (lrel_init x1 x2) (Nat.zero_le _)
-        (Nat.zero_le _) hd1 (fun u _ b => z1 u b) hd2 (fun u _ b => z2 u b)
+      exact lnext x1 x2 F ok1 ok2 hext _ 0 0 d1 d2 rfl (lrel_init x1 x2) (Nat.zero_le _)
+        (Nat.zero_le _) hd1 (fun u _ b => z1 u b) hd2 (fun u _ b => z2 u b) hka
     | succ j =>
       obtain ⟨p1, hp1, hpd1, hpn1, hpf1⟩ := lnd_last x1 d1 j hk
       obtain ⟨p2, hp2, hpd2, hpn2, hpf2⟩ := lnd_last x2 d2 j (hn ▸ hk)
-      have hR := ih p1 hp1 p2 hpd1 hpd2 (by rw [hpn1, hpn2])
-      exact lnext x1 x2 F kw ok1 ok2 hk1 hk2 hext _ (p1 + 1) (p2 + 1) d1 d2 rfl hR (by omega) (by omega)
-        hd1 (fun u a b => hpf1 u (by omega) b) hd2 (fun u a b => hpf2 u (by omega) b)
-  intro d1 d2 hd1 hd2 hn
-  have hR := key d1 d2 hd1 hd2 hn
-  refine ⟨hR.sim, hR.nreq, ?_, hR.obs⟩
+      have hR := ih p1 hp1 p2 hpd1 hpd2 (by rw [hpn1, hpn2]) (lkagree_mono hka (by omega) (by omega))
+      exact lnext x1 x2 F ok1 ok2 hext _ (p1 + 1) (p2 + 1) d1 d2 rfl hR (by omega) (by omega)
+        hd1 (fun u a b => hpf1 u (by omega) b) hd2 (fun u a b => hpf2 u (by omega) b) hka
+  intro d1 d2 hd1 hd2 hn hka
+  have hR := key d1 d2 hd1 hd2 hn hka
+  refine ⟨hR.sim, hR.nreq, ?_, hR.obs, hR.cap⟩
   have ht := congrArg LObs.tg hR.obs
   simp only [lobs] at ht
   unfold ltags at ht
@@ -1036,6 +1141,11 @@ theorem l_chain (x1 x2 : Nat → LInV) (F : BitVec 8 → BitVec 16 → List (Bit
 
 end Sparkle.IP.PQC.Proof.LayerChain
 
+#print axioms Sparkle.IP.PQC.Proof.LayerChain.lkagree_of_kw
+#print axioms Sparkle.IP.PQC.Proof.LayerChain.lcap_sim
+#print axioms Sparkle.IP.PQC.Proof.LayerChain.lncap_win
+#print axioms Sparkle.IP.PQC.Proof.LayerChain.l_wait_next
+#print axioms Sparkle.IP.PQC.Proof.LayerChain.done_wait
 #print axioms Sparkle.IP.PQC.Proof.LayerChain.lobs_lock
 #print axioms Sparkle.IP.PQC.Proof.LayerChain.lobs_hold
 #print axioms Sparkle.IP.PQC.Proof.LayerChain.lxn_nidle

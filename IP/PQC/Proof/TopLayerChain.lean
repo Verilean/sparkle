@@ -10,11 +10,13 @@
   `LDedWired`: four dedicated sponges, one per port (clients 3..6). `l_ded_runOK`: the dedicated configuration
   satisfies `LRunOK` (quiet and windows DERIVED for the dedicated side too). `top_layer_runOK`: the layer instance of
   `signerTopHWSharedAllKept3Tm` satisfies `LRunOK` when the top's shared sponge satisfies `Svc.OK` and `SvcOrdered`.
-  `top_layer_chain`: with four dedicated sponges (same `F`), prefix-compatible idle commands and the keygen read
-  obligation `LKRd` with the same word source in both configurations, after the `n`-th completion (counted over the
-  union of the four ports) of each the two layer states are `LSim`, the completion is on the same port, and the
-  requests, accepted pairs and received bytes agree per port up to there. Scope: completions of the same rank; command
-  sequences prefix-compatible; no liveness. The sequencer obligations (same idle commands, `LKRd`) are hypotheses.
+  `top_layer_chain`: with four dedicated sponges (same `F`), prefix-compatible idle commands and the per-capture keygen
+  read obligation `LKAgree` up to the two `n`-th completions (at the `k`-th capture of each configuration before
+  them, the same read address gives the same captured word; no fixed address -> word function, so re-keygen between
+  layer runs is allowed), after the `n`-th completion (counted over the union of the four ports) of each the two
+  layer states are `LSim`, the completion is on the same port, and the requests, accepted pairs, received bytes and
+  capture counts agree up to there. Scope: completions of the same rank; command sequences prefix-compatible; no
+  liveness. The sequencer obligations (same idle commands, `LKAgree`) are hypotheses.
 -/
 import IP.PQC.Proof.LayerChain
 import IP.PQC.Proof.TopLayerInv
@@ -464,19 +466,19 @@ theorem top_layer_chain (x : TIn dom) (busy : Nat → Bool)
     ∀ (x1 : Nat → LInV) (SE SG SK SN : Svc dom), SE.OK → SG.OK → SK.OK → SN.OK →
       SvcOrdered SE → SvcOrdered SG → SvcOrdered SK → SvcOrdered SN → LDedWired x1 SE SG SK SN →
       SE.F = F → SG.F = F → SK.F = F → SN.F = F →
-      ∀ kw : BitVec 5 → BitVec 10 → BitVec 5 → BitVec 8, LKRd x1 kw → LKRd (lInAt i) kw →
       (∀ T1 T2, lcmds x1 T1 <+: lcmds (lInAt i) T2 ∨ lcmds (lInAt i) T2 <+: lcmds x1 T1) →
       ∀ d1 d2, lDn (x1 d1) = true → lDn (lInAt i d2) = true → lnd x1 d1 = lnd (lInAt i) d2 →
+      LKAgree x1 (lInAt i) d1 d2 →
         LSim (R x1 (d1 + 1)) (lState i (d2 + 1)) ∧ tagOf (x1 d1) = tagOf (lInAt i d2) ∧
-        lobs x1 (d1 + 1) = lobs (lInAt i) (d2 + 1) := by
+        lobs x1 (d1 + 1) = lobs (lInAt i) (d2 + 1) ∧ lncap x1 (d1 + 1) = lncap (lInAt i) (d2 + 1) := by
   obtain ⟨i, hlay, hok2⟩ := top_layer_runOK x busy F hS hO
-  refine ⟨i, hlay, fun x1 SE SG SK SN hE hG hK hN oE oG oK oN hW fE fG fK fN kw hk1 hk2 hext d1 d2 hd1 hd2 hn => ?_⟩
+  refine ⟨i, hlay, fun x1 SE SG SK SN hE hG hK hN oE oG oK oN hW fE fG fK fN hext d1 d2 hd1 hd2 hn hka => ?_⟩
   have hok1 : LRunOK x1 F := fE ▸ l_ded_runOK x1 SE SG SK SN hE hG hK hN oE oG oK oN hW (fG.trans fE.symm)
     (fK.trans fE.symm) (fN.trans fE.symm)
-  obtain ⟨h1, -, h2, h3⟩ := l_chain x1 (lInAt i) F kw hok1 hok2 hk1 hk2 hext d1 d2 hd1 hd2 hn
+  obtain ⟨h1, -, h2, h3, h4⟩ := l_chain x1 (lInAt i) F hok1 hok2 hext d1 d2 hd1 hd2 hn hka
   have hRl : R (lInAt i) (d2 + 1) = lState i (d2 + 1) := l_R i (d2 + 1)
   rw [hRl] at h1
-  exact ⟨h1, h2, h3⟩
+  exact ⟨h1, h2, h3, h4⟩
 
 end Sparkle.IP.PQC.Proof.TopLayerChain
 
