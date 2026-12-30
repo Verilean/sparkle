@@ -36,11 +36,12 @@ private def isModAtom (e : Expr) : Option (Expr × Nat) :=
 /-- debugging only (`VED_SEXT_DEBUG` set): why the tactic stopped, on stderr (a failed `first`
 alternative rolls back logged messages) -/
 private def dbg (msg : MessageData) : MetaM Unit := do
-  if (← IO.getEnv "VED_SEXT_DEBUG").isSome then IO.eprintln s!"ved_sext_shared: {← msg.toString}"
+  if (← IO.getEnv "VED_SEXT_DEBUG").isSome then
+    IO.eprintln s!"ved_sext_shared: {((← msg.toString).replace "\n" " ").take 400}"
 
 elab "ved_sext_shared" : tactic => withMainContext do
   let tgt ← instantiateMVars (← getMainTarget)
-  dbg m!"goal {tgt}"
+  dbg m!"goal {← ppExpr tgt}"
   let ops ← IO.mkRef (#[] : Array Expr)
   let mods ← IO.mkRef (#[] : Array (Expr × Nat))
   let rec go (e : Expr) : MetaM Unit := do
@@ -58,7 +59,7 @@ elab "ved_sext_shared" : tactic => withMainContext do
     | .proj _ _ b => go b
     | _ => pure ()
   go tgt
-  dbg m!"operands {← ops.get}; mod atoms {(← mods.get).map (·.1)}"
+  dbg m!"operands {← (← ops.get).mapM ppExpr}"
   let #[b] ← ops.get | throwError "ved_sext_shared: not exactly one signExtend operand"
   let some w ← (evalNat ((← whnfR (← inferType b)).appArg!)).run | throwError "ved_sext_shared: width"
   unless w ≤ 16 do throwError "ved_sext_shared: operand wider than 16 bits"
@@ -92,24 +93,29 @@ elab "ved_sext_shared" : tactic => withMainContext do
         let sF ← getFVarId s
         let t ← instantiateMVars (← getMainTarget)
         if ((Lean.collectFVars {} t).fvarIds).any (· != sF) then
-          dbg m!"candidate {x}: inputs left in {t}"
+          dbg m!"candidate {← ppExpr x}: inputs left in {← ppExpr t}"
           throwError "ved_sext_shared: the goal still mentions the inputs"
       found := true
     catch e =>
-      dbg m!"candidate {x}: {e.toMessageData}"
+      dbg m!"candidate {← ppExpr x}: {e.toMessageData}"
       st.restore
   unless found do throwError "ved_sext_shared: no shared value"
-  evalTactic (← `(tactic| revert $hlt:ident $s:ident))
-  if w ≤ 12 then
-    evalTactic (← `(tactic| decide +kernel))
-  else
-    let k := 2 ^ (w - 12)
-    let mut t : Term ← `(Tools.VedInvocationDom.allLt_zero _)
-    for _ in [0:k] do
-      t ← `(Tools.VedInvocationDom.allLt_succ _ _ $t ?_)
-    let kS := Syntax.mkNumLit (toString k)
-    evalTactic (← `(tactic| apply Tools.VedInvocationDom.chunks 4096 $kS))
-    evalTactic (← `(tactic| refine $t))
-    evalTactic (← `(tactic| all_goals decide +kernel))
+  dbg m!"shared value found; deciding"
+  try
+      evalTactic (← `(tactic| revert $hlt:ident $s:ident))
+      if w ≤ 12 then
+        evalTactic (← `(tactic| decide +kernel))
+      else
+        let k := 2 ^ (w - 12)
+        let mut t : Term ← `(Tools.VedInvocationDom.allLt_zero _)
+        for _ in [0:k] do
+          t ← `(Tools.VedInvocationDom.allLt_succ _ _ $t ?_)
+        let kS := Syntax.mkNumLit (toString k)
+        evalTactic (← `(tactic| apply Tools.VedInvocationDom.chunks 4096 $kS))
+        evalTactic (← `(tactic| refine $t))
+        evalTactic (← `(tactic| all_goals decide +kernel))
+  catch e =>
+    dbg m!"decide: {e.toMessageData}"
+    throw e
 
 end Tools.VedU1SextShared
