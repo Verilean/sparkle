@@ -474,6 +474,45 @@ def m6_other_pin_async(b):       # another input pin into an async preset of its
     b.ff("0", b.nets["clk_div"]["bits"][0], "DFFP", PRESET=inv)
 
 
+def _eq_lut(b, width, pred):
+    """The comparison LUT of the counter bus of `width` bits: replace its INIT by pred(value)."""
+    c = next(x for x in b.cells.values() if x["type"] == f"LUT{width}" and len(set(x["connections"][f"I{i}"][0] for i in range(width))) == width
+             and x["connections"]["F"] != ff_gate_d(b))
+    c["parameters"]["INIT"] = "".join("1" if pred(i) else "0" for i in reversed(range(1 << width)))
+
+
+def m6_early_9_or_10(b):         # debounce: eq(9) OR eq(10)  (9 = 1001, 10 = 1010: two bits differ)
+    _eq_lut(b, 4, lambda v: v in (9, 10))
+
+
+def m6_early_ge_8(b):            # debounce: count >= target - 2
+    _eq_lut(b, 4, lambda v: v >= 8)
+
+
+def m6_early_ge_target(b):       # debounce: count >= target (also releases after the target)
+    _eq_lut(b, 4, lambda v: v >= 10)
+
+
+def m6_early_other_count(b):     # debounce: a different count entirely (5 = 0101 vs 10 = 1010: all bits differ)
+    _eq_lut(b, 4, lambda v: v == 5)
+
+
+def m6_early_lock_2(b):          # LOCK counter: eq(2) instead of eq(5): three bits differ
+    _eq_lut(b, 3, lambda v: v == 2)
+
+
+def m6_early_lock_ge_2(b):       # LOCK counter: count >= 2
+    _eq_lut(b, 3, lambda v: v >= 2)
+
+
+def m6_early_lock_4_or_5(b):     # LOCK counter: eq(4) OR eq(5) (one bit differs, but a second release value)
+    _eq_lut(b, 3, lambda v: v in (4, 5))
+
+
+def m6_gate_constant_release(b):  # gate LUT is constant 0: always released
+    gate_lut(b)["parameters"]["INIT"] = "0" * 8
+
+
 def spec6(**kv):
     s = json.loads(json.dumps(SPEC6))
     for k, v in kv.items():
@@ -490,6 +529,14 @@ CASES6 = [
     ("C6 release gate without the LOCK count", mutate6(m6_gate_no_lock), SPEC6, {"C6": "FAIL"}),
     ("C6 release gate without the debounce count", mutate6(m6_gate_no_debounce), SPEC6, {"C6": "FAIL"}),
     ("C6 release gate without the capture chain", mutate6(m6_gate_no_capture), SPEC6, {"C6": "FAIL"}),
+    ("C6 early release: debounce eq(9) OR eq(10) (2-bit difference)", mutate6(m6_early_9_or_10), SPEC6, {"C6": "FAIL"}),
+    ("C6 early release: debounce count >= target-2", mutate6(m6_early_ge_8), SPEC6, {"C6": "FAIL"}),
+    ("C6 release not closed: debounce count >= target", mutate6(m6_early_ge_target), SPEC6, {"C6": "FAIL"}),
+    ("C6 early release: debounce a different count entirely", mutate6(m6_early_other_count), SPEC6, {"C6": "FAIL"}),
+    ("C6 early release: LOCK count eq(2), three bits early", mutate6(m6_early_lock_2), SPEC6, {"C6": "FAIL"}),
+    ("C6 early release: LOCK count >= 2", mutate6(m6_early_lock_ge_2), SPEC6, {"C6": "FAIL"}),
+    ("C6 second release value: LOCK count eq(4) OR eq(5)", mutate6(m6_early_lock_4_or_5), SPEC6, {"C6": "FAIL"}),
+    ("C6 gate constant 0 (always released)", mutate6(m6_gate_constant_release), SPEC6, {"C6": "FAIL"}),
     ("C6 only one release stage", mutate6(m6_one_release_stage), SPEC6, {"C6": "FAIL"}),
     ("C6 release stage read by other logic", mutate6(m6_release_q_branch), SPEC6, {"C6": "FAIL"}),
     ("C6 preset inverter reads LOCK, not the pin", mutate6(m6_preset_from_lock), SPEC6, {"C6": "FAIL"}),

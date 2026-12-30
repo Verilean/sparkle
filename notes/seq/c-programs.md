@@ -10,9 +10,14 @@ Each is checked against a Lean model of the C function on the value AND the cycl
 (29 cases: 7 gcd, 7 mul, 9 isqrt, 6 Collatz; up to 255 loop iterations). `#synthesizeVerilog` emits a
 Verilog module for each.
 
-Contract: C `uintN_t` arithmetic, every value modulo 2^N after each operation, the same as `BitVec N`.
-The models compute on `Nat` and reduce modulo 2^N where the C code wraps, and return `none` when their
-fuel runs out; such a case fails the test (it is not a finished C run). Domains: gcd needs `a, b > 0`;
+Contract: a fixed-width model. Every operation is computed modulo 2^N, the same as `BitVec N`. This is
+not C's rule in general: in C, `uint8_t` and `uint16_t` operands are first converted to `int`, so an
+intermediate such as `(r + 1) * (r + 1)` does not wrap at 16 bits, and a comparison sees the `int`
+value (32-bit `int` assumed). No agreement with C is claimed for these programs in general; the
+isqrt source comment argues it for its loop test only. The models compute on `Nat` and reduce
+modulo 2^N where the program wraps, and return `none` when their fuel runs out; such a case fails the
+test (it is not a finished run). Domains: gcd needs `a, b > 0` (exactly one of them 0 never ends;
+`(0, 0)` ends at once with 0);
 isqrt holds for every 16-bit `n` (the loop test is written so it is exact in 16 bits, see the source
 comment; boundary cases 65024, 65025, 65535); mul is the product modulo 2^16 (cases 256*256 and
 65535*65535 wrap); Collatz is the 16-bit wrapping program (case 21845 wraps `3n+1` to 0), which equals the
