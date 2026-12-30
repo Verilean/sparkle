@@ -275,9 +275,10 @@ def outcome (decl : Name) : TermElabM String := do
     fun e => do
       if e.isRuntime then return "limit"
       let msg ← e.toMessageData.toString
-      let stage := match (msg.splitOn "] ").head?.bind (fun h => (h.splitOn " [").getLast?) with
-        | some st => st
-        | none => "error"
+      -- `VED U1 REFUSED <decl> [<stage>]: …`: the text between the first `[` and the next `]`
+      let stage := match msg.splitOn " [" with
+        | _ :: rest :: _ => (rest.splitOn "]").headD "error"
+        | _ => "error"
       if !msg.startsWith "VED U1 REFUSED" then pure "error"
       else if stage == "proof" then
         if (msg.splitOn "ShapeStmt").length > 1 then pure "proof:shape"
