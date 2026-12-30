@@ -53,9 +53,9 @@ elab "ved_sext_shared" : tactic => withMainContext do
     | _ => pure ()
   go tgt
   let #[b] ← ops.get | throwError "ved_sext_shared: not exactly one signExtend operand"
-  let some w ← evalNat ((← whnfR (← inferType b)).appArg!) | throwError "ved_sext_shared: width"
+  let some w ← (evalNat ((← whnfR (← inferType b)).appArg!)).run | throwError "ved_sext_shared: width"
   unless w ≤ 16 do throwError "ved_sext_shared: operand wider than 16 bits"
-  let cands := (← mods.get).filter (·.2 == 2 ^ w)
+  let cands := (← mods.get).filter fun (m : Expr × Nat) => m.2 == 2 ^ w
   let #[(x, _)] := cands | throwError "ved_sext_shared: not exactly one shared value"
   let xS ← Term.exprToSyntax x
   let bS ← Term.exprToSyntax b
