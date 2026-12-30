@@ -1397,14 +1397,6 @@ def isMapUnaryOnWire (opName : Name) : Bool :=
   opName == ``BitVec.signExtend || opName == ``BitVec.sshiftRight
     || opName == ``BitVec.shiftLeft || opName == ``BitVec.ushiftRight
 
-/-- `f` eta-expanded when it is a partial application of an `isMapUnaryOnWire` head (`BitVec.signExtend 8`),
-    otherwise `f` itself. -/
-def etaMapUnary (f : Lean.Expr) : CompilerM Lean.Expr := do
-  if f.isLambda then return f
-  let .const n _ := f.getAppFn | return f
-  unless isMapUnaryOnWire n do return f
-  CompilerM.liftMetaM (try Meta.etaExpand f catch _ => pure f)
-
 /-- `isMapUnaryOnWire`'s lowering (`bodyArgs`: the lambda body's arguments, `wireS`: the operand);
     `none` when the body is not of the shape (the caller goes on). -/
 def lowerMapUnaryOnWire (opName : Name) (bodyArgs : Array Lean.Expr) (wireS hint : String)
@@ -1954,9 +1946,6 @@ mutual
                CompilerM.emitAssign resWire (.slice (.ref wireS) hi 0)
                return resWire
 
-           -- a partial application of a shared unary op (`BitVec.signExtend 8`, the lambda eta-reduced,
-           -- as `circuit do` leaves it) is read as its eta-expansion
-           let f ← etaMapUnary f
            -- Handle lambda functions in Signal.map (extractLsb', unary primitives)
            if let .lam _ _ body _ := f then
              let bodyFn := body.getAppFn
@@ -2303,7 +2292,7 @@ mutual
                    pure ()
 
         if name == ``Functor.map && args.size >= 2 then
-             let f ← etaMapUnary args[args.size-2]!
+             let f := args[args.size-2]!
              let a := args[args.size-1]!
 
              -- Try to extract lambda body for partial application detection
