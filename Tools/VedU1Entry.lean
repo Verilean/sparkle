@@ -513,6 +513,109 @@ def scriptFor (nm : Names) (F : Name) (nDom : Nat) (reg? : Option (String × Nat
   -- multi-output: the statement term is the bundled lambda itself
   if let some fs := fStx? then f := fs
   let B := mkCIdent nm.body
+  -- the input domain closes what the rewriting leaves (`==` against constants,
+  -- a table's mux chain) when the data inputs total at most 16 bits (`wide` below
+  -- is false): every data input generalised, the goal reverted to
+  -- `∀ x₀, x₀ < 2^w₀ → … → G` and decided by the kernel
+  let insI := mkIdent `ins
+  let sI := mkIdent `s
+  let hinI := mkIdent `hin
+  let xs := (List.range inNames.length).map fun i => mkIdent (Name.mkSimple s!"x{i}")
+  let hs := (List.range inNames.length).map fun i => mkIdent (Name.mkSimple s!"hx{i}")
+  let mut dom : Array (TSyntax `tactic) := #[]
+  if inNames.length == 1 then
+    dom := dom.push (← `(tactic| generalize $insI $sI $(Syntax.mkStrLit inNames[0]!) = $(xs[0]!) at $hinI:ident ⊢))
+    dom := dom.push (← `(tactic| revert $hinI:ident))
+    dom := dom.push (← `(tactic| revert $(xs[0]!)))
+  else if inNames.length > 1 then
+    let k := inNames.length
+    for i in [0:k] do
+      let mut t : Term := hinI
+      for _ in [0:i] do t ← `($t.2)
+      if i + 1 < k then t ← `($t.1)
+      dom := dom.push (← `(tactic| have $(hs[i]!):ident := $t))
+    for (n, (x, h)) in inNames.zip (xs.zip hs) do
+      dom := dom.push (← `(tactic| generalize $insI $sI $(Syntax.mkStrLit n) = $x at $h:ident ⊢))
+    for (x, h) in (xs.zip hs).reverse do
+      dom := dom.push (← `(tactic| revert $h:ident))
+      dom := dom.push (← `(tactic| revert $x:ident))
+  -- one input of at least 13 bits: the domain is checked in chunks of 2^12 (Tools/VedInvocationDom.lean)
+  -- (decided after `wide`: a wide input never builds the 2^(w-12) chunk nodes)
+  let wide := inWidths.length == inNames.length && inWidths.foldl (· + ·) 0 > 16
+  let chunked := !wide && inWidths.length == 1 && inNames.length == 1 &&
+    13 ≤ inWidths.head! && inWidths.head! ≤ 16
+  let domClose ← if chunked then
+      let K := Syntax.mkNumLit (toString (2 ^ (inWidths.head! - 12)))
+      let mut t : Term ← `(Tools.VedInvocationDom.allLt_zero _)
+      for _ in [0:2 ^ (inWidths.head! - 12)] do
+        t ← `(Tools.VedInvocationDom.allLt_succ _ _ $t ?_)
+      `(tactic| open Tools.VedInvocationDom in
+        (apply Tools.VedInvocationDom.chunks 4096 $K; refine $t; all_goals decide +kernel))
+    else
+      `(tactic| open Tools.VedInvocationDom in decide +kernel)
+  let domSmall ← `(tactic| all_goals
+    $dom*
+    $domClose:tactic)
+  -- a domain too large to enumerate (`2^(Σ widths) > 2^16`): only the narrow
+  -- inputs (the `==` selectors, ≤ 6 bits) are case-split, wide data stays symbolic
+  -- and the leftover `BitVec` field extraction is closed by `omega`
+  let domAll : Array (TSyntax `tactic) ←
+    if !wide then pure #[domSmall] else do
+      let mut gen : Array (TSyntax `tactic) := #[]
+      let k := inNames.length
+      for i in [0:k] do
+        let mut t : Term := hinI
+        for _ in [0:i] do t ← `($t.2)
+        if i + 1 < k then t ← `($t.1)
+        gen := gen.push (← `(tactic| all_goals have $(hs[i]!):ident := $t))
+      for (n, (x, h)) in inNames.zip (xs.zip hs) do
+        gen := gen.push (← `(tactic| all_goals generalize $insI $sI $(Syntax.mkStrLit n) = $x at $h:ident ⊢))
+      -- `x < 2^w` becomes `x = 0 ∨ … ∨ x = 2^w - 1`, then one goal per value
+      let hc := mkIdent `hcase
+      let rflI := mkIdent `rfl
+      let mut narrow : Array (TSyntax `tactic) := #[]
+      for (w, x, h) in inWidths.zip (xs.zip hs) do
+        if w ≤ 6 then
+          let mut dj : Term ← `($x = $(Syntax.mkNumLit (toString (2 ^ w - 1))))
+          for v in (List.range (2 ^ w - 1)).reverse do
+            dj ← `($x = $(Syntax.mkNumLit (toString v)) ∨ $dj)
+          narrow := narrow.push (← `(tactic| all_goals (have $hc:ident : $dj := (by omega); clear $h:ident)))
+          narrow := narrow.push (← `(tactic| all_goals (repeat' first | (rcases $hc:ident with $rflI:ident | $hc:ident) | subst $hc:ident)))
+      -- the wide values are in range: `x % 2^w` folds back to `x`
+      let mut modLs : Array (TSyntax ``Lean.Parser.Tactic.simpLemma) := #[]
+      for (w, h) in inWidths.zip hs do
+        if w > 6 then
+          modLs := modLs.push (← `(Lean.Parser.Tactic.simpLemma| Nat.mod_eq_of_lt $h:ident))
+          modLs := modLs.push (← `(Lean.Parser.Tactic.simpLemma| $h:ident))
+      let modL : Syntax.TSepArray [``Lean.Parser.Tactic.simpStar, ``Lean.Parser.Tactic.simpErase, ``Lean.Parser.Tactic.simpLemma] "," :=
+        Syntax.TSepArray.ofElems (modLs.map fun x => (⟨x.raw⟩ : TSyntax _))
+      let flat : Array (TSyntax `tactic) := narrow ++ (#[← `(tactic| all_goals ((try simp [BitVec.extractLsb'_toNat, BitVec.toNat_ofNat, Nat.shiftRight_eq_div_pow, Nat.shiftLeft_eq, Tools.VedU1Lemmas.bit1_eq, Tools.VedU1Lemmas.toNat_append', BitVec.toNat_neg, BitVec.toInt_eq_toNat_cond, Sparkle.IR.Semantics.toSigned, Tools.VedU1Lemmas.or_hi_8, Tools.VedU1Lemmas.or_hi_16, Tools.VedU1Lemmas.or_hi_24, Tools.VedU1Lemmas.or_hi_32, Tools.VedU1Lemmas.or_hi_40, Tools.VedU1Lemmas.or_hi_48, Tools.VedU1Lemmas.or_hi_64, Tools.VedU1Lemmas.and_mod_r, Tools.VedU1Lemmas.and_mod_l, Tools.VedU1Lemmas.toNat_sshiftRight', Tools.VedU1Lemmas.toInt_ofNat_toSigned, Tools.VedU1Lemmas.beq_ofNat, Tools.VedU1Lemmas.toNat_decide_ite, Tools.VedU1Lemmas.toNat_not_decide_ite, Tools.VedU1Lemmas.toNat_ite_true, Tools.VedU1Lemmas.ofNat_eq_iff, Tools.VedU1Lemmas.ule_decide, Tools.VedU1Lemmas.ult_decide, Tools.VedU1Lemmas.xor_one_one, Nat.reduceXor, Nat.reduceOr, Nat.reduceAnd, apply_ite BitVec.toNat, -Nat.reduceAdd, $modL,*]) <;> (first | omega | ((repeat' split) <;> (try simp only [Nat.reduceAdd, Nat.reducePow, Nat.reduceMod, Nat.reduceMul, Nat.reduceXor, Nat.reduceOr, Nat.reduceAnd, Nat.reduceDiv, Tools.VedU1Lemmas.xor_one_one, not_true_eq_false] at *) <;> omega) | ((repeat' split) <;> (try simp only [Nat.reduceAdd, Nat.reducePow, Nat.reduceMod, Nat.reduceMul, Nat.reduceXor, Nat.reduceOr, Nat.reduceAnd, Nat.reduceDiv, Tools.VedU1Lemmas.xor_one_one, not_true_eq_false] at *) <;> (try ved_or_lit) <;> (try ved_bits_facts) <;> (try simp (disch := omega) only [Nat.mod_eq_of_lt]) <;> (try ved_or_lit) <;> omega) | ((repeat' split) <;> (try simp only [Nat.reduceAdd, Nat.reducePow, Nat.reduceMod, Nat.reduceMul, Nat.reduceXor, Nat.reduceOr, Nat.reduceAnd, Nat.reduceDiv, Tools.VedU1Lemmas.xor_one_one, not_true_eq_false] at *) <;> (try ved_or_lit) <;> (try (ved_budget 60000 ved_bits_facts)) <;> (try simp (disch := omega) only [Nat.mod_eq_of_lt, Tools.VedU1SmallReg.concat_div]) <;> (try (ved_budget 60000 ved_bits_facts)) <;> (try simp (disch := omega) only [Nat.mod_eq_of_lt, Tools.VedU1SmallReg.concat_div]) <;> (try ved_or_lit) <;> omega))))] : Array (TSyntax `tactic))
+      -- `heavy` (`Tools.VedU1Heavy`): 1 = the same script with a capped first try of the signed-arithmetic
+      -- closing in place of `flat` (any failure of the try, a heartbeat cap or too many cases included, runs
+      -- `flat` from the same state); 2 = the heavy closing alone, under the same cap (controls)
+      if heavy != 0 then
+        let s2 ← `(Lean.Parser.Tactic.tacticSeq| $(narrow.push (← `(tactic| skip)))*)
+        let sH ← `(Lean.Parser.Tactic.tacticSeq| all_goals ved_heavy_norm; all_goals (try ved_gen_atoms); all_goals ved_heavy_finish ($s2))
+        if heavy == 2 then pure (gen ++ #[← `(tactic| ved_heavy_try ($sH))])
+        else
+          let sF ← `(Lean.Parser.Tactic.tacticSeq| $flat*)
+          pure (gen ++ #[← `(tactic| first | (ved_heavy_try ($sH)) | ($sF))])
+      else pure (gen ++ flat)
+  -- a body with `==` goes straight to the input domain (the range tactics
+  -- below only fail on it, after costly case splits)
+  let tail : Array (TSyntax `tactic) ←
+    if eqs then pure domAll else pure (#[
+      -- one goal per output (several outputs)
+      ← `(tactic| all_goals
+        first
+        | omega
+        -- a `Bool` port
+        | exact toNat_bne _ (by omega)
+        -- a `mux`: both arms in range
+        | (split <;> simp <;> omega)
+        -- a `concat`: fields in range
+        | (rw [BitVec.toNat_append]; simp [BitVec.toNat_ofNat]; rw [Nat.mod_eq_of_lt $hinI.1, Nat.mod_eq_of_lt $hinI.2])
+        | skip)] ++ domAll)
   match reg? with
   | none =>
     -- a constant table (`kLut!` mux chain): NOT unfolded by `simp`.  The kernel checks that the body
@@ -567,109 +670,6 @@ def scriptFor (nm : Names) (F : Name) (nDom : Nat) (reg? : Option (String × Nat
             have hti : ($Dc).t ≤ 2 ^ ($Dc).iw := (Tools.VedU1TableGen.TblData.ok_sound $Dc hD).2.2.2.1
             exact (Tools.VedU1Table.lutBV_toNat ($Dc).iw ($Dc).w ($insI $sI ($Dc).inp) hin1 _ 0 _
               (by rw [hlen]; omega)).symm.trans (congrArg BitVec.toNat hsig.symm))
-    -- the input domain closes what the rewriting leaves (`==` against constants,
-    -- a table's mux chain) when the data inputs total at most 16 bits (`wide` below
-    -- is false): every data input generalised, the goal reverted to
-    -- `∀ x₀, x₀ < 2^w₀ → … → G` and decided by the kernel
-    let insI := mkIdent `ins
-    let sI := mkIdent `s
-    let hinI := mkIdent `hin
-    let xs := (List.range inNames.length).map fun i => mkIdent (Name.mkSimple s!"x{i}")
-    let hs := (List.range inNames.length).map fun i => mkIdent (Name.mkSimple s!"hx{i}")
-    let mut dom : Array (TSyntax `tactic) := #[]
-    if inNames.length == 1 then
-      dom := dom.push (← `(tactic| generalize $insI $sI $(Syntax.mkStrLit inNames[0]!) = $(xs[0]!) at $hinI:ident ⊢))
-      dom := dom.push (← `(tactic| revert $hinI:ident))
-      dom := dom.push (← `(tactic| revert $(xs[0]!)))
-    else if inNames.length > 1 then
-      let k := inNames.length
-      for i in [0:k] do
-        let mut t : Term := hinI
-        for _ in [0:i] do t ← `($t.2)
-        if i + 1 < k then t ← `($t.1)
-        dom := dom.push (← `(tactic| have $(hs[i]!):ident := $t))
-      for (n, (x, h)) in inNames.zip (xs.zip hs) do
-        dom := dom.push (← `(tactic| generalize $insI $sI $(Syntax.mkStrLit n) = $x at $h:ident ⊢))
-      for (x, h) in (xs.zip hs).reverse do
-        dom := dom.push (← `(tactic| revert $h:ident))
-        dom := dom.push (← `(tactic| revert $x:ident))
-    -- one input of at least 13 bits: the domain is checked in chunks of 2^12 (Tools/VedInvocationDom.lean)
-    -- (decided after `wide`: a wide input never builds the 2^(w-12) chunk nodes)
-    let wide := inWidths.length == inNames.length && inWidths.foldl (· + ·) 0 > 16
-    let chunked := !wide && inWidths.length == 1 && inNames.length == 1 &&
-      13 ≤ inWidths.head! && inWidths.head! ≤ 16
-    let domClose ← if chunked then
-        let K := Syntax.mkNumLit (toString (2 ^ (inWidths.head! - 12)))
-        let mut t : Term ← `(Tools.VedInvocationDom.allLt_zero _)
-        for _ in [0:2 ^ (inWidths.head! - 12)] do
-          t ← `(Tools.VedInvocationDom.allLt_succ _ _ $t ?_)
-        `(tactic| open Tools.VedInvocationDom in
-          (apply Tools.VedInvocationDom.chunks 4096 $K; refine $t; all_goals decide +kernel))
-      else
-        `(tactic| open Tools.VedInvocationDom in decide +kernel)
-    let domSmall ← `(tactic| all_goals
-      $dom*
-      $domClose:tactic)
-    -- a domain too large to enumerate (`2^(Σ widths) > 2^16`): only the narrow
-    -- inputs (the `==` selectors, ≤ 6 bits) are case-split, wide data stays symbolic
-    -- and the leftover `BitVec` field extraction is closed by `omega`
-    let domAll : Array (TSyntax `tactic) ←
-      if !wide then pure #[domSmall] else do
-        let mut gen : Array (TSyntax `tactic) := #[]
-        let k := inNames.length
-        for i in [0:k] do
-          let mut t : Term := hinI
-          for _ in [0:i] do t ← `($t.2)
-          if i + 1 < k then t ← `($t.1)
-          gen := gen.push (← `(tactic| all_goals have $(hs[i]!):ident := $t))
-        for (n, (x, h)) in inNames.zip (xs.zip hs) do
-          gen := gen.push (← `(tactic| all_goals generalize $insI $sI $(Syntax.mkStrLit n) = $x at $h:ident ⊢))
-        -- `x < 2^w` becomes `x = 0 ∨ … ∨ x = 2^w - 1`, then one goal per value
-        let hc := mkIdent `hcase
-        let rflI := mkIdent `rfl
-        let mut narrow : Array (TSyntax `tactic) := #[]
-        for (w, x, h) in inWidths.zip (xs.zip hs) do
-          if w ≤ 6 then
-            let mut dj : Term ← `($x = $(Syntax.mkNumLit (toString (2 ^ w - 1))))
-            for v in (List.range (2 ^ w - 1)).reverse do
-              dj ← `($x = $(Syntax.mkNumLit (toString v)) ∨ $dj)
-            narrow := narrow.push (← `(tactic| all_goals (have $hc:ident : $dj := (by omega); clear $h:ident)))
-            narrow := narrow.push (← `(tactic| all_goals (repeat' first | (rcases $hc:ident with $rflI:ident | $hc:ident) | subst $hc:ident)))
-        -- the wide values are in range: `x % 2^w` folds back to `x`
-        let mut modLs : Array (TSyntax ``Lean.Parser.Tactic.simpLemma) := #[]
-        for (w, h) in inWidths.zip hs do
-          if w > 6 then
-            modLs := modLs.push (← `(Lean.Parser.Tactic.simpLemma| Nat.mod_eq_of_lt $h:ident))
-            modLs := modLs.push (← `(Lean.Parser.Tactic.simpLemma| $h:ident))
-        let modL : Syntax.TSepArray [``Lean.Parser.Tactic.simpStar, ``Lean.Parser.Tactic.simpErase, ``Lean.Parser.Tactic.simpLemma] "," :=
-          Syntax.TSepArray.ofElems (modLs.map fun x => (⟨x.raw⟩ : TSyntax _))
-        let flat : Array (TSyntax `tactic) := narrow ++ (#[← `(tactic| all_goals ((try simp [BitVec.extractLsb'_toNat, BitVec.toNat_ofNat, Nat.shiftRight_eq_div_pow, Nat.shiftLeft_eq, Tools.VedU1Lemmas.bit1_eq, Tools.VedU1Lemmas.toNat_append', BitVec.toNat_neg, BitVec.toInt_eq_toNat_cond, Sparkle.IR.Semantics.toSigned, Tools.VedU1Lemmas.or_hi_8, Tools.VedU1Lemmas.or_hi_16, Tools.VedU1Lemmas.or_hi_24, Tools.VedU1Lemmas.or_hi_32, Tools.VedU1Lemmas.or_hi_40, Tools.VedU1Lemmas.or_hi_48, Tools.VedU1Lemmas.or_hi_64, Tools.VedU1Lemmas.and_mod_r, Tools.VedU1Lemmas.and_mod_l, Tools.VedU1Lemmas.toNat_sshiftRight', Tools.VedU1Lemmas.toInt_ofNat_toSigned, Tools.VedU1Lemmas.beq_ofNat, Tools.VedU1Lemmas.toNat_decide_ite, Tools.VedU1Lemmas.toNat_not_decide_ite, Tools.VedU1Lemmas.toNat_ite_true, Tools.VedU1Lemmas.ofNat_eq_iff, Tools.VedU1Lemmas.ule_decide, Tools.VedU1Lemmas.ult_decide, Tools.VedU1Lemmas.xor_one_one, Nat.reduceXor, Nat.reduceOr, Nat.reduceAnd, apply_ite BitVec.toNat, -Nat.reduceAdd, $modL,*]) <;> (first | omega | ((repeat' split) <;> (try simp only [Nat.reduceAdd, Nat.reducePow, Nat.reduceMod, Nat.reduceMul, Nat.reduceXor, Nat.reduceOr, Nat.reduceAnd, Nat.reduceDiv, Tools.VedU1Lemmas.xor_one_one, not_true_eq_false] at *) <;> omega) | ((repeat' split) <;> (try simp only [Nat.reduceAdd, Nat.reducePow, Nat.reduceMod, Nat.reduceMul, Nat.reduceXor, Nat.reduceOr, Nat.reduceAnd, Nat.reduceDiv, Tools.VedU1Lemmas.xor_one_one, not_true_eq_false] at *) <;> (try ved_or_lit) <;> (try ved_bits_facts) <;> (try simp (disch := omega) only [Nat.mod_eq_of_lt]) <;> (try ved_or_lit) <;> omega) | ((repeat' split) <;> (try simp only [Nat.reduceAdd, Nat.reducePow, Nat.reduceMod, Nat.reduceMul, Nat.reduceXor, Nat.reduceOr, Nat.reduceAnd, Nat.reduceDiv, Tools.VedU1Lemmas.xor_one_one, not_true_eq_false] at *) <;> (try ved_or_lit) <;> (try (ved_budget 60000 ved_bits_facts)) <;> (try simp (disch := omega) only [Nat.mod_eq_of_lt, Tools.VedU1SmallReg.concat_div]) <;> (try (ved_budget 60000 ved_bits_facts)) <;> (try simp (disch := omega) only [Nat.mod_eq_of_lt, Tools.VedU1SmallReg.concat_div]) <;> (try ved_or_lit) <;> omega))))] : Array (TSyntax `tactic))
-        -- `heavy` (`Tools.VedU1Heavy`): 1 = the same script with a capped first try of the signed-arithmetic
-        -- closing in place of `flat` (any failure of the try, a heartbeat cap or too many cases included, runs
-        -- `flat` from the same state); 2 = the heavy closing alone, under the same cap (controls)
-        if heavy != 0 then
-          let s2 ← `(Lean.Parser.Tactic.tacticSeq| $(narrow.push (← `(tactic| skip)))*)
-          let sH ← `(Lean.Parser.Tactic.tacticSeq| all_goals ved_heavy_norm; all_goals (try ved_gen_atoms); all_goals ved_heavy_finish ($s2))
-          if heavy == 2 then pure (gen ++ #[← `(tactic| ved_heavy_try ($sH))])
-          else
-            let sF ← `(Lean.Parser.Tactic.tacticSeq| $flat*)
-            pure (gen ++ #[← `(tactic| first | (ved_heavy_try ($sH)) | ($sF))])
-        else pure (gen ++ flat)
-    -- a body with `==` goes straight to the input domain (the range tactics
-    -- below only fail on it, after costly case splits)
-    let tail : Array (TSyntax `tactic) ←
-      if eqs then pure domAll else pure (#[
-        -- one goal per output (several outputs)
-        ← `(tactic| all_goals
-          first
-          | omega
-          -- a `Bool` port
-          | exact toNat_bne _ (by omega)
-          -- a `mux`: both arms in range
-          | (split <;> simp <;> omega)
-          -- a `concat`: fields in range
-          | (rw [BitVec.toNat_append]; simp [BitVec.toNat_ofNat]; rw [Nat.mod_eq_of_lt $hinI.1, Nat.mod_eq_of_lt $hinI.2])
-          | skip)] ++ domAll)
     `(by
         have hord : OrderOk $M $B = true := by decide +kernel
         refine ⟨by decide +kernel, by decide +kernel, by decide +kernel, ⟨$B, hord⟩, ?_⟩
@@ -708,6 +708,14 @@ def scriptFor (nm : Names) (F : Name) (nDom : Nat) (reg? : Option (String × Nat
       #[``Sparkle.Core.Signal.bundle2, ``Seq.seq, ``Signal.seq, ``Signal.ap, ``Functor.map, ``Signal.map,
         ``Sparkle.Core.Signal.Signal.map, ``List.lookup, ``Option.getD_some, ``Option.getD_none].mapM fun n =>
         `(Lean.Parser.Tactic.simpLemma| $(mkIdent n):ident)
+    -- the second alternative's extra `ved_core_simp` lemmas: the module, the declaration and its helpers
+    -- (without the `-Nat.reduceAdd` of `hlp`, which `ved_core_simp` erases itself), the bundle lemmas
+    let coreEx : Array (TSyntax ``Lean.Parser.Tactic.simpLemma) :=
+      #[← `(Lean.Parser.Tactic.simpLemma| $O:ident), ← `(Lean.Parser.Tactic.simpLemma| $M:ident),
+        ← `(Lean.Parser.Tactic.simpLemma| $B:ident), ← `(Lean.Parser.Tactic.simpLemma| $C:ident),
+        ← `(Lean.Parser.Tactic.simpLemma| $fI:ident), ← `(Lean.Parser.Tactic.simpLemma| hrst),
+        ← `(Lean.Parser.Tactic.simpLemma| $hinI:ident), ← `(Lean.Parser.Tactic.simpLemma| Tools.VedU1SmallReg.regEn_succ)]
+        ++ hsA ++ bundleLemmas
     `(by
         have hord : OrderOk $M $B = true := by decide +kernel
         refine ⟨by decide +kernel, by decide +kernel, by decide +kernel, ⟨$B, hord⟩, ?_⟩
@@ -717,22 +725,40 @@ def scriptFor (nm : Names) (F : Name) (nDom : Nat) (reg? : Option (String × Nat
         · intro ins hok
           simp [st0, $C:ident, contractOf, regsOf, $M:ident, srcOf, applyIns, $fI:ident,
             Signal.register, OTy.obs, PTy.obs, PTy.sig, encodeInit, mask, declWidth, Tools.VedU1SmallReg.regEn_zero, $bundleLemmas,*]
-        · intro ins hok s st mems hR
-          have hin := hok.1 s
-          have hrst := hok.2 s
-          simp [$C:ident, contractOf, Contract.dataInputs, $M:ident, declWidth] at hin hrst
-          simp [stepModule, evalAssigns, regNexts, memNexts, Sparkle.IR.Semantics.evalExpr,
-            Sparkle.IR.Semantics.evalList, Sparkle.IR.Semantics.evalExpr.go,
-            widthOf, seedIn, applyNexts, $O:ident, $M:ident, $B:ident, declWidth, srcOf, $C:ident, contractOf, applyIns, $fI:ident,
-            Signal.register, OTy.obs, PTy.obs, PTy.sig, mask, hrst, or_mod _ _ _ _ rfl,
-            Tools.VedU1SmallReg.regEn_succ, Tools.VedU1Lemmas.evalOp_mux_lit, Nat.shiftRight_eq_div_pow, $bundleLemmas,*] at hR ⊢
-          have hlt : st $rS < 2 ^ $wS := by rw [hR]; exact BitVec.isLt _
-          refine ⟨_, _, ⟨rfl, rfl⟩, ?_⟩
-          try rw [← hR]
-          simp
-          try omega
-          -- an enabled register: both arms of the `if`
-          all_goals (try (split <;> (try simp [BitVec.toNat_ofNat]) <;> omega)))
+        · intro $insI hok $sI st mems hR
+          have $hinI := hok.1 $sI
+          have hrst := hok.2 $sI
+          simp [$C:ident, contractOf, Contract.dataInputs, $M:ident, declWidth] at $hinI:ident hrst
+          -- the delay of an input (`Signal.register i x`): the original script.  A register fed by
+          -- combinational logic (`Signal.register i (a + b)`, GitHub #269) leaves the operator
+          -- (`evalOp`) and the specification's `Signal.map`/`BitVec` terms unreduced there; the
+          -- second alternative evaluates them with the register-free path's lemmas
+          -- (`ved_core_simp`) and closes the next-state equation with the register-free path's
+          -- closing tactics (`tail`).
+          first
+          | (
+              simp [stepModule, evalAssigns, regNexts, memNexts, Sparkle.IR.Semantics.evalExpr,
+                Sparkle.IR.Semantics.evalList, Sparkle.IR.Semantics.evalExpr.go,
+                widthOf, seedIn, applyNexts, $O:ident, $M:ident, $B:ident, declWidth, srcOf, $C:ident, contractOf, applyIns, $fI:ident,
+                Signal.register, OTy.obs, PTy.obs, PTy.sig, mask, hrst, or_mod _ _ _ _ rfl,
+                Tools.VedU1SmallReg.regEn_succ, Tools.VedU1Lemmas.evalOp_mux_lit, Nat.shiftRight_eq_div_pow, $bundleLemmas,*] at hR ⊢
+              have hlt : st $rS < 2 ^ $wS := by rw [hR]; exact BitVec.isLt _
+              refine ⟨_, _, ⟨rfl, rfl⟩, ?_⟩
+              try rw [← hR]
+              simp
+              try omega
+              -- an enabled register: both arms of the `if`
+              all_goals (try (split <;> (try simp [BitVec.toNat_ofNat]) <;> omega))
+              done)
+          | (
+              ved_core_simp [$coreEx,*] at hR ⊢
+              -- a `Bool` register holds `Bool.toNat`
+              have hlt : st $rS < 2 ^ $wS := by rw [hR]; first | exact BitVec.isLt _ | exact Bool.toNat_lt _
+              refine ⟨_, _, ⟨rfl, rfl⟩, ?_⟩
+              try rw [← hR]
+              try simp
+              try (repeat' apply And.intro)
+              $tail*))
 
 /-- The generated (untrusted) proof script for a module whose registers come from ONE
 `Signal.loop` over their tuple (`circuit do`): the invariant "register `n` of the module is the

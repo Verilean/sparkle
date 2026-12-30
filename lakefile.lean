@@ -673,6 +673,10 @@ lean_lib «Tests.Ved.U1EqLutCheck» where
 lean_lib «Tests.Ved.U1LeafCheck» where
   roots := #[`Tests.Ved.U1LeafCheck]
 
+-- one register fed by combinational logic (GitHub #269)
+lean_lib «Tests.Ved.U1RegOpCheck» where
+  roots := #[`Tests.Ved.U1RegOpCheck]
+
 -- the real `rconHW` (imports the AES IP); not in the VED CI workflow
 lean_lib «Tests.Ved.U1RconCheck» where
   roots := #[`Tests.Ved.U1RconCheck]
