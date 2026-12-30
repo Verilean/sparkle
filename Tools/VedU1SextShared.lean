@@ -63,8 +63,7 @@ elab "ved_sext_shared" : tactic => withMainContext do
   let some w ← (evalNat ((← whnfR (← inferType b)).appArg!)).run | throwError "ved_sext_shared: width"
   unless w ≤ 16 do throwError "ved_sext_shared: operand wider than 16 bits"
   let cands := (← mods.get).filter fun (m : Expr × Nat) => m.2 == 2 ^ w
-  let #[(x, _)] := cands | throwError "ved_sext_shared: not exactly one shared value"
-  let xS ← Term.exprToSyntax x
+  dbg m!"{cands.size} candidates of width {w}"
   let bS ← Term.exprToSyntax b
   let wS := Syntax.mkNumLit (toString w)
   let mS := Syntax.mkNumLit (toString (2 ^ w))
@@ -72,22 +71,34 @@ elab "ved_sext_shared" : tactic => withMainContext do
   let hs := mkIdent `ved_hs
   let hb := mkIdent `ved_hb
   let hlt := mkIdent `ved_hlt
-  evalTactic (← `(tactic| generalize $hs:ident : $xS % $mS = $s:ident))
-  evalTactic (← `(tactic| have $hb:ident : $bS = BitVec.ofNat $wS $s := by
-      apply BitVec.eq_of_toNat_eq
-      simp only [BitVec.toNat_add, BitVec.toNat_sub, BitVec.toNat_mul, BitVec.toNat_ofNat,
-        BitVec.toNat_neg, Nat.reducePow]
-      omega))
-  evalTactic (← `(tactic| rw [$hb:ident]))
-  evalTactic (← `(tactic| have $hlt:ident : $s < 2 ^ $wS := by omega))
-  evalTactic (← `(tactic| clear $hb:ident $hs:ident))
-  -- no input may be left: the goal is a statement about `ved_s` alone
-  withMainContext do
-    let sF ← getFVarId s
-    let t ← instantiateMVars (← getMainTarget)
-    dbg m!"after the rewrite {t}"
-    if ((Lean.collectFVars {} t).fvarIds).any (· != sF) then
-      throwError "ved_sext_shared: the goal still mentions the inputs"
+  -- the shared value is the candidate `X % 2^w` with `B = ofNat w (X % 2^w)` after which no input is left
+  let mut found := false
+  for (x, _) in cands do
+    if found then continue
+    let st ← saveState
+    try
+      let xS ← Term.exprToSyntax x
+      evalTactic (← `(tactic| generalize $hs:ident : $xS % $mS = $s:ident))
+      evalTactic (← `(tactic| have $hb:ident : $bS = BitVec.ofNat $wS $s := by
+          apply BitVec.eq_of_toNat_eq
+          simp only [BitVec.toNat_add, BitVec.toNat_sub, BitVec.toNat_mul, BitVec.toNat_ofNat,
+            BitVec.toNat_neg, Nat.reducePow]
+          omega))
+      evalTactic (← `(tactic| rw [$hb:ident]))
+      evalTactic (← `(tactic| have $hlt:ident : $s < 2 ^ $wS := by omega))
+      evalTactic (← `(tactic| clear $hb:ident $hs:ident))
+      -- no input may be left: the goal is a statement about `ved_s` alone
+      withMainContext do
+        let sF ← getFVarId s
+        let t ← instantiateMVars (← getMainTarget)
+        if ((Lean.collectFVars {} t).fvarIds).any (· != sF) then
+          dbg m!"candidate {x}: inputs left in {t}"
+          throwError "ved_sext_shared: the goal still mentions the inputs"
+      found := true
+    catch e =>
+      dbg m!"candidate {x}: {e.toMessageData}"
+      st.restore
+  unless found do throwError "ved_sext_shared: no shared value"
   evalTactic (← `(tactic| revert $hlt:ident $s:ident))
   if w ≤ 12 then
     evalTactic (← `(tactic| decide +kernel))
