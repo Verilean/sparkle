@@ -8,7 +8,7 @@ open Lean Elab Command Term Tests.Ved.U1OpSurveyCases
 
 /--
 info: VED U1 SURVEY 1
-r_sub_sext proof:omega
+r_sub_sext OK
 c_add_zext OK
 r_add_zext OK
 c_sext_add proof:omega

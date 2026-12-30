@@ -27,10 +27,10 @@ r_extract OK
 c_extract1 OK
 c_append OK
 r_append OK
-c_add_sext proof:omega
-r_add_sext proof:omega
+c_add_sext OK
+r_add_sext OK
 r_add_sext8 OK
-c_sub_sext proof:omega
+c_sub_sext OK
 -/
 #guard_msgs in
 run_cmd liftTermElabM do logInfo m!"VED U1 SURVEY 0\n{← tableOf (part 0)}"

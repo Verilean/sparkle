@@ -65,13 +65,14 @@ Not surveyed (listed in `notSurveyed` or not reachable by the scan):
 ## Results: main, PR #270, this branch
 
 Measured with the same cases file (`c1bd66ccb`) at main `24f99f78a`, PR #270 `9e1669f8b`, and this
-branch (kjob runs `run-977e`, `run-5463`, `run2-9da3`).
+branch (kjob runs `run-977e`, `run-5463`, `run2-9da3`; the four rows of an operation feeding a
+`signExtend` after `ved_sext_shared`: `run2-1060`).
 
 | | OK | proof | proof:omega | proof:shape | synthesis |
 |---|---|---|---|---|---|
 | main | 33 | 34 | 4 | 8 | 10 |
 | PR #270 | 62 | 2 | 7 | 8 | 10 |
-| this branch | 81 | 0 | 6 | 0 | 2 |
+| this branch | 85 | 0 | 2 | 0 | 2 |
 
 No case is worse on this branch than on main or on PR #270.
 
@@ -96,11 +97,11 @@ No case is worse on this branch than on main or on PR #270.
 | `c_extract1` | proof:shape | proof:shape | OK |
 | `c_append` | OK | OK | OK |
 | `r_append` | proof | OK | OK |
-| `c_add_sext` | proof:omega | proof:omega | proof:omega |
-| `r_add_sext` | proof | proof:omega | proof:omega |
+| `c_add_sext` | proof:omega | proof:omega | OK |
+| `r_add_sext` | proof | proof:omega | OK |
 | `r_add_sext8` | proof | OK | OK |
-| `c_sub_sext` | proof:omega | proof:omega | proof:omega |
-| `r_sub_sext` | proof | proof:omega | proof:omega |
+| `c_sub_sext` | proof:omega | proof:omega | OK |
+| `r_sub_sext` | proof | proof:omega | OK |
 | `c_add_zext` | OK | OK | OK |
 | `r_add_zext` | proof | OK | OK |
 | `c_sext_add` | proof:omega | proof:omega | proof:omega |
@@ -178,6 +179,8 @@ Where a fix could be made once for a class of cases, it was:
 | `Signal.sle`: `sle` had no lemma pair like `slt` | 3 | `sle_eq`, `evalOp_le_s_lit` in every U1 lemma list | common (lemma lists) |
 | `Signal.lt` / `Signal.le`: the lambda `decide (x < y)` was not lowered | 4 | `decide (x < y)` / `decide (x ≤ y)` on `BitVec` lowered to `lt_u` / `le_u` (standard instance required); `decide_lt_eq` / `decide_le_eq` | individual (compiler) |
 | a constant shift through `Signal.map` was not lowered | 4 | `shl` / `shr` with a constant wire (`lowerMapUnaryOnWire`, shared with `signExtend` / `sshiftRight`) | common lowering |
+| an operation feeding a `signExtend` over inputs wider than 16 bits in total: 2^32 values, and `omega` reads neither the specification's `signExtend` nor the circuit's replicated MSB | 4 | `ved_sext_shared` (`Tools/VedU1SextShared.lean`): the one value both sides depend on (`(x0 + x1) % 2^16`) is generalized, the specification's operand proved equal to `ofNat 16 s`, both sides brought to `Nat` arithmetic and decided over 2^16 in chunks; the circuit is unchanged | common (wide path) |
+| `signExtend` / a shift by a constant in a map whose operand is not the lambda parameter: the inner operation was dropped (`signExtend 16 (~~~x)` lowered as `signExtend 16 x`) | — | lowered only on the parameter, any other body refused; shift amounts (`sshiftRight` too) must fit the operand; a narrowing `signExtend` is the low bits (`Tests/Ved/MapUnaryLowerCheck.lean`, both syntaxes) | common (compiler) |
 | division / modulo: no IR operator | 0 | refusal message names the reason (`Division / modulo … is not supported`) | message |
 
 ## Child instances (hierarchical form)
@@ -204,9 +207,9 @@ Where a fix could be made once for a class of cases, it was:
 
 | Item | Cases | Why it is not fixed here | Options |
 |---|---|---|---|
-| an operation feeding a `signExtend`, inputs wider than 16 bits in total | `c_/r_add_sext`, `c_/r_sub_sext`, `c_/r_sext_add` | the domain (2^32) is too large to decide; on the `omega` path the specification's `signExtend` and the circuit's replicated MSB (a `|||` chain) are both opaque to `omega`.  A sign-bit case split with the MSB fixed by the case was tried and exceeded 8 000 000 heartbeats on all three, so it was removed | (a) generalize the shared operand (`(a + b) % 2^16`) and decide over 16 bits; (b) lower `signExtend` as `mux msb ones 0` (a hardware change); (c) keep refused |
-| a `Bool` child output into a parent register | `pSle` | the connection script's one-bit port line rewrites with `bit_obs` (a `bif`); the goal has `if v = true then 1#1 else 0#1` | an `ite` form of `bit_obs` in `Tools/VedComposeConnectGen.lean` (to be checked against the existing compose rows) |
-| `signExtend` / a constant shift in `Signal.map` inside `circuit do` | `iSext`, `iAddSext`, `iShl` | the map is inlined through `runCircuitH` and reaches neither lowering of `Elab.lean`; an eta-expansion of the map's function did not change it | the `circuit do` translation of `Signal.map` (compiler) |
+| two sign extensions added (`signExtend 32 a + signExtend 32 b`, 16-bit `a`, `b`) | `c_sext_add`, `r_sext_add` | two independent 16-bit values (no single shared value): 2^32, and `omega` reads neither side's `signExtend`.  A sign-bit case split was tried and exceeded 8 000 000 heartbeats | (a) one case split per operand's sign bit with both sides as arithmetic (4 cases), bounded; (b) lower `signExtend` as `mux msb ones 0` (a hardware change); (c) keep refused |
+| a `Bool` child output into a parent register (sparkle-ved-hier-bool-port) | `pSle` | the connection script's one-bit port line rewrites with `bit_obs` (a `bif`); the goal has `if v = true then 1#1 else 0#1` | an `ite` form of `bit_obs` in `Tools/VedComposeConnectGen.lean` (to be checked against the existing compose rows) |
+| `signExtend` / a constant shift in `Signal.map` inside `circuit do` (sparkle-ved-circuitdo-map) | `iSext`, `iAddSext`, `iShl` | the map is inlined through `runCircuitH` and reaches neither lowering of `Elab.lean`; an eta-expansion of the map's function did not change it | the `circuit do` translation of `Signal.map` (compiler) |
 | division, modulo | `c_div`, `c_mod` | no IR operator; a divider is a design choice (combinational or sequential, width, latency) | keep refused (decision) |
 
 ## Wrong acceptance
@@ -220,20 +223,26 @@ None of the fixes widens what the statement allows:
 * the new lemmas are equalities proved in Lean (`rfl` or core lemmas);
 * the `decide` lowering requires the standard `<` / `≤` instance on `BitVec` (`nonStandardOpMsg?`),
   otherwise it refuses; a constant shift amount that does not fit the operand's width is refused;
+* `ved_sext_shared` proves `B = ofNat w s` and the decided statement in the kernel; a goal that still
+  mentions an input after the rewrite is not decided (the tactic fails, the other closers run);
+* the map lowering refuses a body it does not lower exactly (`Tests/Ved/MapUnaryLowerCheck.lean`);
 * each fix has a control (`Tests/Ved/U1OpFixCheck.lean`): another declaration's module of the same port
   widths against the statement is refused at `[proof]` and leaves nothing (`sext1` vs `zext1`,
-  `sle` vs `slt` in both forms, `lt` vs `le`, `shl` vs `shr`).
+  `sle` vs `slt` in both forms, `lt` vs `le`, `shl` vs `shr`, the `add` chain against the `sub` chain
+  and the zero-extension chain, register-free and behind a register).
 
 ## CI: regressions and new operators
 
 The CI part `u1-op-survey` (`.github/workflows/ved-run.yml`, PR and full sets) builds
-`Tests.Ved.U1OpSurvey` (table and coverage), `Tests.Ved.U1OpFixCheck` and `Tests.Ved.U2HierRegOpCheck`.
+`Tests.Ved.U1OpSurvey` and `U1OpSurveyT0` … `T3` (coverage and table), `U1OpFixCheck`,
+`MapUnaryLowerCheck` and `U2HierRegOpCheck`.  The pinned table caught the four rows that
+`ved_sext_shared` changed (kjob `run2-1060`), which is how a change shows up.
 
 * A case that changes stage fails the pinned table: a regression, or an improvement that must be
   written into the table and this page.
 * A new operator in `primitiveRegistry`, or a new `== ``X` comparison in `Elab.lean`, fails the coverage
   check until a case or a reason is added.  Names matched another way (`isSignalPrim` strings,
   `isConstOf`) are not seen.
-* Cost (kjob, 12 CPUs): the four table parts 203 s, 194 s, 49 s and 15 s in parallel; `U1OpFixCheck`
-  and `U2HierRegOpCheck` add their entries (see the CI run on the review SHA).  One extra runner per
-  toolchain in the VED workflow.
+* Cost: kjob (12 CPUs) the four table parts 152–204 s, 180 s, 53 s and 16 s in parallel, `U1OpFixCheck`
+  188 s; GitHub CI (`c28ce4661`, before the `signExtend` chain rows) the part took 6.8 / 11.5 / 14.2 min
+  on pinned / v4.35.0 / v4.32.1.  One extra runner per toolchain in the VED workflow.
