@@ -14,8 +14,8 @@ the operation's result.  `ved_sext_shared`:
    value `X % 2^w` (exactly one such atom with a compound `X`);
 2. names it: `generalize X % 2^w = s`, and proves `B = BitVec.ofNat w s` (`toNat` and `omega`, from the
    input range facts), rewrites with it;
-3. if no input is left in the goal, decides `∀ s < 2^w` by the kernel (in chunks of 2^12 above 12 bits,
-   `Tools.VedInvocationDom.chunks`), as for one input of that width.
+3. if no input is left in the goal, brings both sides to `Nat` arithmetic (`toNat_signExtend`,
+   numerals) and decides `∀ s < 2^w` by the kernel in chunks of 2^10 (`Tools.VedInvocationDom.chunks`).
 
 Any step that does not apply fails the tactic (the caller's other closers run).  The script is
 UNTRUSTED: the kernel checks the proof term.
@@ -102,16 +102,22 @@ elab "ved_sext_shared" : tactic => withMainContext do
   unless found do throwError "ved_sext_shared: no shared value"
   dbg m!"shared value found; deciding"
   try
+      -- the kernel's evaluation is shallower on numerals and `Nat` arithmetic than on unfolded
+      -- `2 ^ (1 + … + 1)` and on `signExtend` through `BitVec.ofInt`
+      evalTactic (← `(tactic| try simp only [BitVec.toNat_signExtend, BitVec.msb_eq_decide, BitVec.toNat_setWidth,
+          BitVec.toNat_ofNat, Nat.reduceAdd, Nat.reducePow, Nat.reduceSub, Nat.reduceMul, Nat.reduceMod,
+          decide_eq_true_eq]))
+      dbg m!"to decide {← ppExpr (← getMainTarget)}"
       evalTactic (← `(tactic| revert $hlt:ident $s:ident))
-      if w ≤ 12 then
+      if w ≤ 10 then
         evalTactic (← `(tactic| decide +kernel))
       else
-        let k := 2 ^ (w - 12)
+        let k := 2 ^ (w - 10)
         let mut t : Term ← `(Tools.VedInvocationDom.allLt_zero _)
         for _ in [0:k] do
           t ← `(Tools.VedInvocationDom.allLt_succ _ _ $t ?_)
         let kS := Syntax.mkNumLit (toString k)
-        evalTactic (← `(tactic| apply Tools.VedInvocationDom.chunks 4096 $kS))
+        evalTactic (← `(tactic| apply Tools.VedInvocationDom.chunks 1024 $kS))
         evalTactic (← `(tactic| refine $t))
         evalTactic (← `(tactic| all_goals decide +kernel))
   catch e =>
