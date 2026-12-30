@@ -151,11 +151,13 @@ root, `_0`/`_1` for product sides), checked against the module's output names.
 
 * Checks: `Tests/Ved/U1ContractCheck.lean`, `U1EntryCheck.lean`, `U1MultiOutCheck.lean`,
   `U1EqLutCheck.lean`, `U1RconCheck.lean`, `U1DomainCheck.lean`, `U1StageCheck.lean`,
-  `U1RegOpCheck.lean`.
-* Limits: concatenation of more than two fields is not covered by the plain script; shifts by a
-  signal (`<<<`, `>>>`, `Signal.ashr`) and `BitVec.sshiftRight` by a constant are, but a constant
-  `shiftLeft` / `ushiftRight` written through `Signal.map` is refused at synthesis (the table by
-  operation lists each case); large tables can stop at `maxRecDepth` in the checker.
+  `U1RegOpCheck.lean`, `U1OpFixCheck.lean`; the table by operation `U1OpSurvey.lean` (pinned, with a
+  check that every operator of the compiler has a case), `U2HierRegOpCheck.lean` (child instances).
+* Limits: concatenation of more than two fields is not covered by the plain script; an operation
+  feeding a `signExtend` over inputs wider than 16 bits in total (`(a + b).map (signExtend 32 ·)`,
+  16-bit `a`, `b`) is refused at `[proof]` (the 8-bit form is accepted); division and modulo are refused
+  at synthesis (no IR operator); large tables can stop at `maxRecDepth` in the checker.  A one-bit
+  `BitVec` port is a `bit` port, as the synthesizer emits it.
 
 ### Single module: several registers
 
