@@ -288,12 +288,24 @@ def outcome (decl : Name) : TermElabM String := do
   s.restore
   return r
 
-/-- The table, one line per case: `<decl> <outcome>`. -/
-def table : TermElabM String := do
+/-- The table of `cs`, one line per case: `<decl> <outcome>`. -/
+def tableOf (cs : List Case) : TermElabM String := do
   let mut out := ""
-  for c in cases do
+  for c in cs do
     out := out ++ s!"{c.decl.componentsRev.head!} {← outcome c.decl}\n"
   return out
+
+/-- The whole table (the comparison script). -/
+def table : TermElabM String := tableOf cases
+
+/-- The pinned table is split into `parts` modules (`Tests/Ved/U1OpSurveyT<k>.lean`) that build in
+parallel: one `#ved_u1` per case, about 8 s each, 12 min for the whole table in one module. -/
+def parts : Nat := 4
+
+/-- Part `k` (`0 ≤ k < parts`) of the cases, in table order. -/
+def part (k : Nat) : List Case :=
+  let n := (cases.length + parts - 1) / parts
+  (cases.drop (k * n)).take n
 
 -- `VED_U1_SURVEY=1 lake env lean Tests/Ved/U1OpSurveyCases.lean` prints the table (the comparison
 -- script); a build without the variable runs nothing here

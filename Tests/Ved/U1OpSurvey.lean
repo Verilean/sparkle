@@ -4,7 +4,7 @@ import Tests.Ved.U1OpSurveyCases
 # `#ved_u1` by operation: the pinned table and the coverage check (GitHub #269)
 
 1. The table (`Tests/Ved/U1OpSurveyCases.lean`: `OK` or the refusal stage per case) is pinned with
-   `#guard_msgs`.  A case that stops being accepted (a regression) or starts being accepted (the
+   `#guard_msgs` in `Tests/Ved/U1OpSurveyT0.lean` … `T3.lean` (four parts, built in parallel).  A case that stops being accepted (a regression) or starts being accepted (the
    table and docs/known-issues/ved-u1-op-survey.md need updating) fails the build.
 2. Coverage: every operator of `primitiveRegistry` and every name `Sparkle/Compiler/Elab.lean`
    compares a head constant with (`== ``X`) is exercised by a case or listed in `notSurveyed` with
@@ -71,12 +71,5 @@ run_cmd liftTermElabM do
   unless stale.isEmpty do
     throwError "names the compiler no longer compares with (update the cases / `notSurveyed`): {stale}"
   logInfo "coverage: every compiler operator is surveyed or listed"
-
-/--
-info: VED U1 SURVEY
-TABLE
--/
-#guard_msgs in
-run_cmd liftTermElabM do logInfo m!"VED U1 SURVEY\n{← table}"
 
 end Tests.Ved.U1OpSurvey
