@@ -52,7 +52,7 @@ def notSurveyed : List (Name × String) :=
 /-- The names after `== ``` in `src`. -/
 def comparedNames (src : String) : List Name :=
   ((src.splitOn "== ``").drop 1).filterMap fun piece =>
-    let s := String.mk (piece.toList.takeWhile fun c => c.isAlphanum || c == '_' || c == '.' || c == '\'')
+    let s := String.ofList (piece.toList.takeWhile fun c => c.isAlphanum || c == '_' || c == '.' || c == '\'')
     if s.isEmpty then none else some s.toName
 
 /-- info: coverage: every compiler operator is surveyed or listed -/
