@@ -1429,7 +1429,7 @@ theorem call_causal {ck : Contract} {c : Module} {g : ck.table.Ty} (hU : U1Stmt 
       have h1 := streamOf_lt ck.table.ins ck.inNames X t hnd hlen n pt hmem
       have h2 := (hwid.2.1 ⟨n, pt.hw⟩ (List.mem_map.mpr ⟨(n, pt), hmem, rfl⟩)).2
       rw [h2]
-      cases pt <;> simpa [PTy.hw, PTy.width, HWType.bitWidth] using h1
+      rw [PTy.hw_bitWidth]; exact h1
     · intro t kr hkr
       simp only [streamOf]
       rw [List.lookup_eq_none_iff.mpr (fun q hq => by

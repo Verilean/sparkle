@@ -1357,6 +1357,21 @@ def lowerLam2General (f : Lean.Expr) (wa wb : String) :
         match (← go fuel args[args.size-2]!), (← go fuel args[args.size-1]!) with
         | some x, some y => return some (.concat [x, y])
         | _, _ => return none
+      else if nm == ``Decidable.decide && args.size == 2 then
+        -- `decide (x < y)` / `decide (x ≤ y)` (the bodies of `Signal.lt` / `Signal.le`): the value
+        -- of `decide` does not depend on the `Decidable` instance; the order's instance must be
+        -- the standard one on `BitVec` (anything else is refused, as for the other operators)
+        let p := args[0]!
+        let .const pn _ := p.getAppFn | return none
+        unless pn == ``LT.lt || pn == ``LE.le do return none
+        let pargs := p.getAppArgs
+        if let some m ← CompilerM.liftMetaM (nonStandardOpMsg? p.getAppFn pargs) then
+          CompilerM.liftMetaM (throwNonStandard m f)
+        let some op := getOperator pn | return none
+        if pargs.size < 2 then return none
+        match (← go fuel pargs[pargs.size-2]!), (← go fuel pargs[pargs.size-1]!) with
+        | some x, some y => return some (.op op [x, y])
+        | _, _ => return none
       else match getOperator nm with
         | some op =>
           if op == .not || op == .neg then
@@ -1399,7 +1414,7 @@ def lowerNonExactLam2 (e f : Lean.Expr) (wa wb hint : String) (isNamed : Bool) :
         "Unsupported 2-argument lambda in `<$> … <*> …`: the body is not a single \
          binary operator applied to the two parameters, and it uses constructs the \
          wire lowering cannot translate (supported: parameters, BitVec literals, \
-         ++, &&&, |||, ^^^, +, -, *, ==, ~~~, unary -). Lambda: {f}"
+         ++, &&&, |||, ^^^, +, -, *, ==, ~~~, unary -, decide (x < y), decide (x ≤ y)). Lambda: {f}"
 
 def canonHardwareKey (value : Lean.Expr) : CompilerM CanonKey := do
   return ⟨← canonHardwareExpr value⟩
@@ -1937,6 +1952,24 @@ mutual
                    let shiftWire ← CompilerM.makeWire "ashr_amt" (.bitVector srcWidth)
                    CompilerM.emitAssign shiftWire (.const shiftAmt srcWidth)
                    CompilerM.emitAssign resWire (.op .asr [.ref wireS, .ref shiftWire])
+                   return resWire
+               -- BitVec.shiftLeft / BitVec.ushiftRight by a constant → shl / shr (the amount
+               -- is a constant wire of the operand's width, as for `sshiftRight` above)
+               if opName == ``BitVec.shiftLeft || opName == ``BitVec.ushiftRight then
+                 let bodyArgs := body.getAppArgs
+                 if bodyArgs.size == 3 && bodyArgs[1]! == .bvar 0 && !bodyArgs[2]!.hasLooseBVars then
+                   let shiftAmt ← extractNat bodyArgs[2]!
+                   let wireS ← translateExprToWire s "s" (isTopLevel := false)
+                   let srcWidth ← CompilerM.getWireWidth wireS
+                   -- the amount must fit the constant wire (a wider one would be truncated)
+                   unless shiftAmt < 2 ^ srcWidth do
+                     CompilerM.liftMetaM $ throwError
+                       s!"constant shift amount {shiftAmt} does not fit the {srcWidth}-bit operand's width"
+                   let resWire ← CompilerM.makeWire hint (.bitVector srcWidth) (named := isNamed)
+                   let shiftWire ← CompilerM.makeWire "shift_amt" (.bitVector srcWidth)
+                   CompilerM.emitAssign shiftWire (.const shiftAmt srcWidth)
+                   let op := if opName == ``BitVec.shiftLeft then Operator.shl else Operator.shr
+                   CompilerM.emitAssign resWire (.op op [.ref wireS, .ref shiftWire])
                    return resWire
                -- Unary primitives (neg, not, etc.).  ONLY take
                -- this shortcut when the body is genuinely
@@ -2994,6 +3027,13 @@ mutual
             let resWire ← CompilerM.makeWire hint hwType (named := isNamed)
             CompilerM.emitAssign resWire (.op .asr [.ref wireA, .ref wireB])
             return some resWire
+          -- division / modulo: the IR has no divider operator (`Sparkle.IR.AST.Operator`)
+          if opName == ``HDiv.hDiv || opName == ``HMod.hMod || opName == ``BitVec.udiv
+              || opName == ``BitVec.umod || opName == ``BitVec.sdiv || opName == ``BitVec.smod
+              || opName == ``BitVec.srem then
+            CompilerM.liftMetaM $ throwError
+              s!"Division / modulo ({opName}) is not supported: the IR has no divider operator; \
+                write the divider as a circuit (for example a restoring divider over registers)"
           CompilerM.liftMetaM $ throwError s!"Complex lift of {opName} not yet supported: operator not found"
     return none
 

@@ -132,7 +132,7 @@ def pkNextAt (tm : Term) (ex : Syntax.TSepArray ``Lean.Parser.Tactic.simpLemma "
         (fun _ _ => rfl) (fun s1 s2 t h => by ved_pk_simp [$exh,*]) $tm))
     evalTactic (← `(tactic| ved_seq_aux $hU:ident (
       try dsimp only [$ex,*, Sparkle.Core.Signal.Signal.map, Signal.register, Signal.beq, Signal.seq, Signal.ap,
-        Sparkle.Core.Signal.bundle2, Functor.map, Seq.seq, Signal.slt, Signal.ult, Signal.ule, Signal.ashr, Signal.lt, Signal.le,
+        Sparkle.Core.Signal.bundle2, Functor.map, Seq.seq, Signal.slt, Signal.sle, Signal.ult, Signal.ule, Signal.ashr, Signal.lt, Signal.le,
         OTy.obs, PTy.obs, PTy.sig, -Nat.reduceAdd] at $hU:ident
       try ved_pk_simp [$ex,*] at $hU:ident
       try ved_seq_sub at $hU:ident)))
@@ -497,7 +497,7 @@ def packedSeqScript (C M O B F : Name) (nDom : Nat) (m : Sparkle.IR.AST.Module) 
   tacs := tacs.push (← `(tactic| rw [key] at $hv:ident))
   let hvDs ← `(tactic| try dsimp only [$Oi:ident, $Mi:ident, $Bi:ident, Tools.VedU1Contract.declWidth, srcOf, $Cc:ident, Tools.VedU1Packed.PContract.core, Tools.VedU1Packed.collapse, contractOf, applyIns, $fI:ident,
         Signal.fst, Signal.snd, Sparkle.Core.Signal.Signal.map, Signal.register, Signal.beq, Signal.seq, Signal.ap, Sparkle.Core.Signal.bundle2, Functor.map, Seq.seq,
-        Signal.slt, Signal.ult, Signal.ule, Signal.ashr, Signal.lt, Signal.le, OTy.obs, PTy.obs, PTy.sig, -Nat.reduceAdd, $(mk hsA),*] at $hv:ident)
+        Signal.slt, Signal.sle, Signal.ult, Signal.ule, Signal.ashr, Signal.lt, Signal.le, OTy.obs, PTy.obs, PTy.sig, -Nat.reduceAdd, $(mk hsA),*] at $hv:ident)
   let hvSimp ← `(tactic| ved_seq_simp [$Oi:ident, $Mi:ident, $Bi:ident, declWidth, srcOf, $Cc:ident, Tools.VedU1Packed.PContract.core, Tools.VedU1Packed.collapse, contractOf, applyIns, $fI:ident, Tools.VedU1PackedSeq2.OTy_packNat_pair_mod, Tools.VedU1MultiSeqLemmas.OTy_packNat_leaf, OTy.width, PTy.width, Signal.fst, Signal.snd, $(mk hsA),*] at $hv:ident)
   tacs := tacs.push (← `(tactic| ved_pk_aux $hv:ident ($hvDs:tactic; ved_pk_mark "hv-dsimp"; $hvSimp:tactic; ved_pk_mark "hv-simp")))
   tacs := tacs ++ (← mark "hv")
