@@ -689,6 +689,10 @@ lean_lib «Tests.Ved.U1OpSurvey» where
 lean_lib «Tests.Ved.U1OpFixCheck» where
   roots := #[`Tests.Ved.U1OpFixCheck]
 
+-- `signExtend` / constant shifts in a map: lowered on the parameter only, or refused
+lean_lib «Tests.Ved.MapUnaryLowerCheck» where
+  roots := #[`Tests.Ved.MapUnaryLowerCheck]
+
 -- a real child instance between two parent registers, with inline twins (hierarchical #269 form)
 lean_lib «Tests.Ved.U2HierRegOpCheck» where
   roots := #[`Tests.Ved.U2HierRegOpCheck]

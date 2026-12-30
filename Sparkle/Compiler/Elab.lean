@@ -1397,46 +1397,58 @@ def isMapUnaryOnWire (opName : Name) : Bool :=
   opName == ``BitVec.signExtend || opName == ``BitVec.sshiftRight
     || opName == ``BitVec.shiftLeft || opName == ``BitVec.ushiftRight
 
-/-- `isMapUnaryOnWire`'s lowering (`bodyArgs`: the lambda body's arguments, `wireS`: the operand);
-    `none` when the body is not of the shape (the caller goes on). -/
+/-- `isMapUnaryOnWire`'s lowering (`bodyArgs`: the lambda body's arguments, `wireS`: the operand's
+    wire).  The body must be the operation applied to the lambda PARAMETER itself (`.bvar 0`), every other
+    argument closed: `signExtend w x`, `sshiftRight x n`, `shiftLeft x n`, `ushiftRight x n`.  Any other
+    body (`signExtend 16 (~~~x)`, a constant body) is refused, never lowered on `wireS` (that would drop
+    the inner operation); so is a shift amount that does not fit the operand's width (the amount is a
+    constant wire of that width). -/
 def lowerMapUnaryOnWire (opName : Name) (bodyArgs : Array Lean.Expr) (wireS hint : String)
     (isNamed : Bool) : CompilerM (Option String) := do
-  if opName == ``BitVec.signExtend && bodyArgs.size >= 2 then
-    -- signExtend w val : args are [.., w, val] (w is the target width)
-    let targetWidth ← extractNat bodyArgs[bodyArgs.size - 2]!
+  -- `[implicit width, a, b]`: the operand position `iArg` must be the parameter, the others closed
+  let shapeOk (iArg : Nat) : Bool :=
+    bodyArgs.size == 3 && bodyArgs[iArg]! == .bvar 0 &&
+      (List.range 3).all fun k => k == iArg || !bodyArgs[k]!.hasLooseBVars
+  let refuseShape : CompilerM (Option String) :=
+    CompilerM.liftMetaM $ throwError
+      s!"`{opName}` in a map: the body must be `{opName}` applied to the lambda parameter itself, the \
+        other arguments constant (got the arguments {bodyArgs}); write the inner operation as its own \
+        `Signal` step"
+  let amountOk (amt w : Nat) : CompilerM Unit := do
+    unless amt < 2 ^ w do
+      CompilerM.liftMetaM $ throwError
+        s!"constant shift amount {amt} does not fit the {w}-bit operand's width (`{opName}` in a map)"
+  if opName == ``BitVec.signExtend then
+    -- `@signExtend w v x`
+    unless shapeOk 2 do return ← refuseShape
+    let targetWidth ← extractNat bodyArgs[1]!
     let srcWidth ← CompilerM.getWireWidth wireS
-    let extBits := targetWidth - srcWidth
     let resWire ← CompilerM.makeWire hint (.bitVector targetWidth) (named := isNamed)
-    if extBits == 0 then
-      CompilerM.emitAssign resWire (.ref wireS)
+    if targetWidth ≤ srcWidth then
+      -- no extension: the low `targetWidth` bits (`signExtend_eq_setWidth_of_le`)
+      if targetWidth == srcWidth then CompilerM.emitAssign resWire (.ref wireS)
+      else CompilerM.emitAssign resWire (.slice (.ref wireS) (targetWidth - 1) 0)
     else
-      -- MSB = signal[srcWidth-1 : srcWidth-1], replicated extBits times, then {ext, original}
+      -- MSB = signal[srcWidth-1 : srcWidth-1], replicated, then {ext, original}
+      let extBits := targetWidth - srcWidth
       let msbWire ← CompilerM.makeWire "sext_msb" (.bitVector 1)
       CompilerM.emitAssign msbWire (.slice (.ref wireS) (srcWidth - 1) (srcWidth - 1))
       let extWire ← CompilerM.makeWire "sext_ext" (.bitVector extBits)
       CompilerM.emitAssign extWire (.concat (List.replicate extBits (.ref msbWire)))
       CompilerM.emitAssign resWire (.concat [.ref extWire, .ref wireS])
     return some resWire
-  if opName == ``BitVec.sshiftRight && bodyArgs.size >= 2 then
-    let shiftAmt ← extractNat bodyArgs[bodyArgs.size - 1]!
-    let srcWidth ← CompilerM.getWireWidth wireS
-    let resWire ← CompilerM.makeWire hint (.bitVector srcWidth) (named := isNamed)
-    let shiftWire ← CompilerM.makeWire "ashr_amt" (.bitVector srcWidth)
-    CompilerM.emitAssign shiftWire (.const shiftAmt srcWidth)
-    CompilerM.emitAssign resWire (.op .asr [.ref wireS, .ref shiftWire])
-    return some resWire
-  if (opName == ``BitVec.shiftLeft || opName == ``BitVec.ushiftRight) && bodyArgs.size == 3
-      && bodyArgs[1]! == .bvar 0 && !bodyArgs[2]!.hasLooseBVars then
+  if opName == ``BitVec.sshiftRight || opName == ``BitVec.shiftLeft || opName == ``BitVec.ushiftRight then
+    -- `@op w x n`
+    unless shapeOk 1 do return ← refuseShape
     let shiftAmt ← extractNat bodyArgs[2]!
     let srcWidth ← CompilerM.getWireWidth wireS
-    -- the amount must fit the constant wire (a wider one would be truncated)
-    unless shiftAmt < 2 ^ srcWidth do
-      CompilerM.liftMetaM $ throwError
-        s!"constant shift amount {shiftAmt} does not fit the {srcWidth}-bit operand's width"
+    amountOk shiftAmt srcWidth
     let resWire ← CompilerM.makeWire hint (.bitVector srcWidth) (named := isNamed)
-    let shiftWire ← CompilerM.makeWire "shift_amt" (.bitVector srcWidth)
+    let shiftWire ← CompilerM.makeWire (if opName == ``BitVec.sshiftRight then "ashr_amt" else "shift_amt")
+      (.bitVector srcWidth)
     CompilerM.emitAssign shiftWire (.const shiftAmt srcWidth)
-    let op := if opName == ``BitVec.shiftLeft then Operator.shl else Operator.shr
+    let op := if opName == ``BitVec.sshiftRight then Operator.asr
+      else if opName == ``BitVec.shiftLeft then Operator.shl else Operator.shr
     CompilerM.emitAssign resWire (.op op [.ref wireS, .ref shiftWire])
     return some resWire
   return none
