@@ -33,8 +33,14 @@ private def isModAtom (e : Expr) : Option (Expr × Nat) :=
     | none => none
   else none
 
+/-- debugging only (`VED_SEXT_DEBUG` set): why the tactic stopped, on stderr (a failed `first`
+alternative rolls back logged messages) -/
+private def dbg (msg : MessageData) : MetaM Unit := do
+  if (← IO.getEnv "VED_SEXT_DEBUG").isSome then IO.eprintln s!"ved_sext_shared: {← msg.toString}"
+
 elab "ved_sext_shared" : tactic => withMainContext do
   let tgt ← instantiateMVars (← getMainTarget)
+  dbg m!"goal {tgt}"
   let ops ← IO.mkRef (#[] : Array Expr)
   let mods ← IO.mkRef (#[] : Array (Expr × Nat))
   let rec go (e : Expr) : MetaM Unit := do
@@ -52,6 +58,7 @@ elab "ved_sext_shared" : tactic => withMainContext do
     | .proj _ _ b => go b
     | _ => pure ()
   go tgt
+  dbg m!"operands {← ops.get}; mod atoms {(← mods.get).map (·.1)}"
   let #[b] ← ops.get | throwError "ved_sext_shared: not exactly one signExtend operand"
   let some w ← (evalNat ((← whnfR (← inferType b)).appArg!)).run | throwError "ved_sext_shared: width"
   unless w ≤ 16 do throwError "ved_sext_shared: operand wider than 16 bits"
@@ -78,6 +85,7 @@ elab "ved_sext_shared" : tactic => withMainContext do
   withMainContext do
     let sF ← getFVarId s
     let t ← instantiateMVars (← getMainTarget)
+    dbg m!"after the rewrite {t}"
     if ((Lean.collectFVars {} t).fvarIds).any (· != sF) then
       throwError "ved_sext_shared: the goal still mentions the inputs"
   evalTactic (← `(tactic| revert $hlt:ident $s:ident))
