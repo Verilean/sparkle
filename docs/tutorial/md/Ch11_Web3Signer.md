@@ -22,6 +22,9 @@ neither `d` nor `k`; and because `k` never leaves the die, it cannot back
 Everything below was run on real hardware: a Tang Nano 20K (Gowin
 GW2A-18) signing two live transfers on a local `anvil` node.
 
+For the **leanSPHINCS** post-quantum signer, jump to §11.10. You can
+check its reference vectors without a board or an Ethereum node.
+
 ## 11.1 What the device does
 
 `signZDemo` is a hardware security module in miniature:
@@ -303,7 +306,121 @@ Simulation never shows these; each cost real time on the bench.
   two-fd write/read, and retries in — full-entropy `z` may need a couple
   of tries.)
 
-## 11.10 Where to go next
+## 11.10 How do we check a leanSPHINCS signer?
+
+Suppose you have room for one hash engine on a small FPGA. Can seven
+clients take turns using it and still produce exactly the expected
+signature, even when they have to wait?
+
+Sparkle's **leanSPHINCS** experiment tests that question with a
+post-quantum signature scheme. In a cold run, the generated RTL built
+the expected public key from a seed, emitted **6,772 matching bytes**,
+and passed verification. This was an Icarus Verilog simulation. The
+board demonstration in §§11.1–11.9 uses a separate ECDSA circuit.
+
+### Follow one test vector
+
+The starting point is Ethereum's
+[Lean specification](https://github.com/ethereum/lean-sphincs/blob/8cc0d76056d9a102bb08fd245d96bb08e77b3e0a/formal/Scheme/Spec.lean)
+and its [official tests](https://github.com/ethereum/lean-sphincs/blob/8cc0d76056d9a102bb08fd245d96bb08e77b3e0a/formal/Tests/Spec.lean).
+Use the Standard test vector with 32 seed bytes `80 … 9f` and 40 message
+bytes `a0 … c7` (hex, inclusive). These are public test inputs. The
+profile fixes `b = bDig = 10`, `h = 5` and `nT = 17`.
+
+| Check | What must agree? | What would a failure tell us? |
+|---|---|---|
+| Upstream vector → Sparkle reference | The [pure Lean implementation](../../../IP/PQC/LeanSphincs.lean) regenerates the 40-byte public key and every signature byte in the [committed vector](../../../Tests/PQC/LeanSphincsRef.lean). | Check the reference port and profile before debugging hardware. |
+| Reference → generated RTL | The [testbench](../../../scripts/pqc/rtl_sim/tb_signer.sv) supplies the seed and message. It compares the public key and the accepted output stream against the expected bytes. | A missing, duplicated or reordered byte breaks the comparison. |
+| Captured RTL output → verifier | [SignerRef](../../../Tests/PQC/SignerRef.lean) calls `verify pk m got` with the reference public key, original message and bytes captured from RTL. | The reference verifier must accept what the circuit actually emitted. |
+
+Why check both equality and verification? Verification asks whether the
+signature is valid for this message and key. Equality also checks the
+exact choice of bytes for this reproducible example. As a negative
+control, the [Foundry vector test](../../../Tests/PQC/FoundryVectors.lean)
+requires the Lean verifier to accept ten upstream signatures and reject
+each one after its last bit is flipped.
+
+### Read the stream like a test engineer
+
+Count a byte only when `outValid` and `outReady` are both high. A stalled
+cycle must not consume a second copy of the byte. Use the first mismatch
+offset in the table to find which part of the signer to inspect.
+
+| Zero-based offsets | Bytes | Source |
+|---|---:|---|
+| 0–19 | 20 | Randomizer R |
+| 20–3759 | 3,740 | FORS signature |
+| 3760–4663 | 904 | Hypertree layer 0 |
+| 4664–5567 | 904 | Hypertree layer 1 |
+| 5568–6771 | 1,204 | Hypertree layer 2 |
+
+For example, a first mismatch at byte 3760 points to the handoff from
+FORS to layer 0. Check the layer's input and the copy address before
+assuming the hash computation is wrong.
+
+### Reproduce the checks
+
+From the repository root, run the two reference tests used in CI.
+The optional third command also recomputes the full key pair and
+signature in Lean and takes longer.
+
+```bash
+lake exe pqc-leansphincs-ref-test
+lake exe pqc-foundry-vectors-test
+lake exe pqc-leansphincs-ref-test full
+```
+
+For the full hardware run, install Icarus Verilog (`iverilog` and
+`vvp`). The following commands select the shared design explicitly.
+Allow several hours. The recorded run took about 11 hours of simulator
+time on the host.
+
+```bash
+lake build IP.PQC.SignerTopHWSharedAllKept3Tm Sparkle.Compiler.Elab
+lake env lean Tests/PQC/SignerTopHWSharedAllKept3TmVerilog.lean
+out=$(mktemp -d)
+scripts/pqc/rtl_sim/run_signer.sh "$out" --lake lake --profile \
+  --sv /tmp/pqc_signer_sharedallk3tm_profile.sv
+cat "$out/verify.log"
+cmp "$out/ref/exp.hex" "$out/got.hex"
+```
+
+The [runner](../../../scripts/pqc/rtl_sim/run_signer.sh) generates
+`ref/exp.hex` and captures `got.hex`. Look for a matching public key,
+`RESULT PASS` with zero mismatches in `sim.log`, and **both** equality
+and verification reported as `true` in `verify.log`. The recorded cold
+run used 124,941,045 key-generation cycles and 18,500,164 signing
+cycles through the last byte. The [recorded bench revision](https://github.com/Verilean/sparkle/commit/9ee549632fc6328c27fca50fb08320c3db961c81)
+used `KLIM=600000000 LIM=300000000`, now the profile defaults.
+For that run, `sha256sum` of each **hex text file** (one byte per line)
+gave the same digest, `853aa473e5b377784d5fb4df71a675d415468564c352096635f1389728d6f8a1`.
+An exact match makes `cmp` exit successfully without printing anything.
+
+### What would the next hardware milestone establish?
+
+The [shared signer](../../../IP/PQC/SignerTopHWSharedAllKept3Tm.lean)
+does key generation and signing in hardware. The host supplies inputs
+and checks results. Sharing one narrow Keccak engine lets us target a
+Tang Nano 20K. In [five placement and routing runs](../../../notes/pqc/shared-sponge.md)
+with different tool seeds, three routed successfully. These tool seeds
+control placement and are unrelated to the signer's key seed.
+
+The [Lean proof](../../../IP/PQC/Proof/SigOutAll.lean) asks a different
+question from the single-vector test. Under a common hash-service
+contract, compatible input histories and matching output readiness,
+it relates the shared top to a model with dedicated engines. For
+corresponding completed runs with the stated layer conditions and
+`nTIn = 17`, `hIn = 5`, it shows that the accepted bytes equal the
+dedicated model's buffer. It assumes completion and leaves the hash
+function abstract. The [proof inventory](../../../notes/pqc/proof-inventory.md)
+tracks the remaining links to the upstream specification and Verilog.
+
+The next step for a funded prototype is to replay this same vector
+on the board, publish the captured bytes and measure key-generation
+and signing latency at the actual clock rate. That would let anyone
+compare a physical device with the same public reference used here.
+
+## 11.11 Where to go next
 
 - [`docs/ip-catalog/EcdsaSignDemo.md`](../../ip-catalog/EcdsaSignDemo.md)
   — the on-chip-key signer's protocol and the RFC-6979 / signer internals.

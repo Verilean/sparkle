@@ -3,6 +3,10 @@
 A 23-file beginner course (chapters 0 to 15, with sub-chapters 1b, 3b, 7b, 7c, 8b, 8c and 9b) on writing, synthesising, and proving
 hardware in Sparkle.
 
+For a post-quantum hardware case study, see [Chapter 11, §11.10](md/Ch11_Web3Signer.md#1110-how-do-we-check-a-leansphincs-signer).
+It traces a 6,772-byte signature from an upstream test vector through
+Sparkle's Lean reference and a simulated FPGA design.
+
 ## Layout
 
 ```
