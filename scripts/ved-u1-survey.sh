@@ -22,4 +22,10 @@ if [[ $# -ge 1 ]]; then
 fi
 cd "$dir"
 $lake build Tools.VedU1Entry >&2
-VED_U1_SURVEY=1 $lake env lean "$cases" 2>&1 | sed -n '/VED U1 SURVEY/,$p' | sed '1d' | grep -E '^[a-z_0-9]+ [a-z:A-Z]+$'
+out=$(VED_U1_SURVEY=1 $lake env lean "$cases" 2>&1) || true
+if ! grep -q 'VED U1 SURVEY' <<<"$out"; then
+  echo "ved-u1-survey: no table; lean output:" >&2
+  printf '%s\n' "$out" >&2
+  exit 1
+fi
+sed -n '/VED U1 SURVEY/,$p' <<<"$out" | sed '1d' | grep -E '^[a-z_0-9]+ [a-z:A-Z]+$'

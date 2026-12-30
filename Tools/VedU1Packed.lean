@@ -300,7 +300,7 @@ theorem slices_of_outputs {pc : PContract} {m : Module} {f : pc.tbl.Ty}
   intro b hb hwo ins hok K
   obtain ⟨envs, hrun, hall⟩ := h b hb hwo ins hok K
   refine ⟨envs, hrun, fun t ht => ?_⟩
-  obtain ⟨env, he, hv⟩ := hall t ht ⟨pc.port, .bitVector pc.tbl.out.width⟩ (List.mem_cons_self ..)
+  obtain ⟨env, he, hv⟩ := hall t ht ⟨pc.port, (PTy.bv pc.tbl.out.width).hw⟩ (List.mem_cons_self ..)
   refine ⟨env, he, ?_⟩
   have hv' : env pc.port = (pc.tbl.out.pack ((applyIns pc.tbl.ins pc.inNames ins f).val t)).toNat := by
     rw [hv, srcOf_packed, OTy.toNat_pack]

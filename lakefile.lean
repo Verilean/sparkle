@@ -677,6 +677,13 @@ lean_lib «Tests.Ved.U1LeafCheck» where
 lean_lib «Tests.Ved.U1RegOpCheck» where
   roots := #[`Tests.Ved.U1RegOpCheck]
 
+-- `#ved_u1` by operation: cases, pinned table, compiler-coverage check (scripts/ved-u1-survey.sh)
+lean_lib «Tests.Ved.U1OpSurveyCases» where
+  roots := #[`Tests.Ved.U1OpSurveyCases]
+
+lean_lib «Tests.Ved.U1OpSurvey» where
+  roots := #[`Tests.Ved.U1OpSurvey]
+
 -- the real `rconHW` (imports the AES IP); not in the VED CI workflow
 lean_lib «Tests.Ved.U1RconCheck» where
   roots := #[`Tests.Ved.U1RconCheck]
