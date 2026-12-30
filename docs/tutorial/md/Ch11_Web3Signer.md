@@ -396,6 +396,33 @@ For that run, `sha256sum` of each **hex text file** (one byte per line)
 gave the same digest, `853aa473e5b377784d5fb4df71a675d415468564c352096635f1389728d6f8a1`.
 An exact match makes `cmp` exit successfully without printing anything.
 
+### How fast could the FPGA sign this message?
+
+Divide the RTL cycle count by the clock frequency. At the design
+target of 13.5 MHz, the estimate for signing is
+`18,500,164 / 13,500,000 = 1.370 seconds`. This covers the sign command
+through acceptance of byte 6,772 with no output stalls. It excludes
+key generation, host transfers and the subsequent memory sweep.
+Other messages may require a different number of signing attempts.
+
+| Clock assumption | Key generation | Signing |
+| --- | ---: | ---: |
+| 13.50 MHz design target | 9.255 s | 1,370.4 ms |
+| 68.64 MHz estimated maximum, seed 4 | 1.820 s | 269.5 ms |
+| 76.41 MHz estimated maximum, seed 1 | 1.635 s | 242.1 ms |
+| 80.17 MHz estimated maximum, seed 3 | 1.558 s | 230.8 ms |
+
+These are projections for one vector. The three higher frequencies
+come from [post-route timing estimates, §12.3](../../../notes/pqc/shared-sponge.md).
+Running at those clocks requires a new clock configuration, timing
+checks and board measurements. Even at 80.17 MHz, a **100 ms signing
+target** allows 8,017,000 cycles. This run takes 2.31 times that budget.
+
+For context, [Project Eleven](https://research.projecteleven.com/articles/leansphincs-overview)
+projects about 21 seconds for a pruned leanSPHINCS signature on a Ledger
+Nano S+ from measured Keccak permutation times. A speedup claim would
+require end-to-end measurements with matching parameters and inputs.
+
 ### What would the next hardware milestone establish?
 
 The [shared signer](../../../IP/PQC/SignerTopHWSharedAllKept3Tm.lean)
