@@ -152,8 +152,10 @@ root, `_0`/`_1` for product sides), checked against the module's output names.
 * Checks: `Tests/Ved/U1ContractCheck.lean`, `U1EntryCheck.lean`, `U1MultiOutCheck.lean`,
   `U1EqLutCheck.lean`, `U1RconCheck.lean`, `U1DomainCheck.lean`, `U1StageCheck.lean`,
   `U1RegOpCheck.lean`.
-* Limits: shifts and concatenation of more than two fields are not covered by the plain script;
-  large tables can stop at `maxRecDepth` in the checker.
+* Limits: concatenation of more than two fields is not covered by the plain script; shifts by a
+  signal (`<<<`, `>>>`, `Signal.ashr`) and `BitVec.sshiftRight` by a constant are, but a constant
+  `shiftLeft` / `ushiftRight` written through `Signal.map` is refused at synthesis (the table by
+  operation lists each case); large tables can stop at `maxRecDepth` in the checker.
 
 ### Single module: several registers
 
