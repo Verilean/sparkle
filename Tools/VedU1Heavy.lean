@@ -138,36 +138,6 @@ macro_rules
           Int.not_le.symm, ite_not]))
 
 open Lean Meta Elab Tactic in
-/-- A sign bit that a case split has fixed: every `X / c` (`X : Nat` not a numeral, `c` a numeral) that
-`omega` proves to be `0` or `1` from the hypotheses is replaced by that value.  The sign extension's
-replicated MSB (`X / 2^(w-1) * 2^k ||| …`) then becomes a numeral, which `vedOrAdd` turns into a sum.
-Used by the wide path's last closer (`Tools/VedU1Entry.lean`, an operation feeding a `signExtend`). -/
-elab "ved_msb_eval" : tactic => withMainContext do
-  let tgt ← instantiateMVars (← getMainTarget)
-  let st ← IO.mkRef (#[] : Array Expr)
-  let rec go (e : Expr) : MetaM Unit := do
-    if e.isAppOfArity ``HDiv.hDiv 6 && (e.getArg! 5).nat?.isSome && (e.getArg! 4).nat?.isNone &&
-        !e.hasLooseBVars && (e.getArg! 0).isConstOf ``Nat then
-      if !(← st.get).contains e then st.modify (·.push e)
-    match e with
-    | .app f a => go f; go a
-    | .lam _ t b _ => go t; go b
-    | .forallE _ t b _ => go t; go b
-    | .letE _ t v b _ => go t; go v; go b
-    | .mdata _ b => go b
-    | .proj _ _ b => go b
-    | _ => pure ()
-  go tgt
-  for x in ← st.get do
-    let stx ← Term.exprToSyntax x
-    evalTactic (← `(tactic| first
-      | (have hv : $stx = 0 := by omega
-         simp only [hv]; clear hv)
-      | (have hv : $stx = 1 := by omega
-         simp only [hv]; clear hv)
-      | skip))
-
-open Lean Meta Elab Tactic in
 /-- step 2: every maximal argument `X` of a `toSigned w X` that is a wrap-around `_ % m` and mentions a
 variable is replaced by a fresh variable with `X < m` (an argument without a nested `toSigned` only) -/
 elab "ved_gen_atoms" : tactic => withMainContext do
