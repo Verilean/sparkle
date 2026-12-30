@@ -141,14 +141,17 @@ checkers, generate closers without native steps and skip the replay. Details:
 ### Single module: plain bodies
 
 `#ved_u1` covers register-free bodies built from not/and/or/xor/add/sub/mux/slice, two-field
-concatenation, `==` (1-bit result), constants, `kLut!` constant tables, and one-register delays.
+concatenation, `==` (1-bit result), constants, `kLut!` constant tables, and one register,
+either a delay of an input or fed by such a body (GitHub #269; the table by operation is
+[known-issues/ved-u1-op-survey.md](known-issues/ved-u1-op-survey.md)).
 A body with `==` is closed over the finite input domain by `decide +kernel` (suits 4- to 8-bit
 table indices; cost grows with the product of the input ranges). The contract fixes ports from
 the declaration's type; a `×`-tree of `Signal d _` results gets one port per leaf (`out` at the
 root, `_0`/`_1` for product sides), checked against the module's output names.
 
 * Checks: `Tests/Ved/U1ContractCheck.lean`, `U1EntryCheck.lean`, `U1MultiOutCheck.lean`,
-  `U1EqLutCheck.lean`, `U1RconCheck.lean`, `U1DomainCheck.lean`, `U1StageCheck.lean`.
+  `U1EqLutCheck.lean`, `U1RconCheck.lean`, `U1DomainCheck.lean`, `U1StageCheck.lean`,
+  `U1RegOpCheck.lean`.
 * Limits: shifts and concatenation of more than two fields are not covered by the plain script;
   large tables can stop at `maxRecDepth` in the checker.
 

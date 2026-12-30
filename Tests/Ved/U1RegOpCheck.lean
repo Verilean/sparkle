@@ -9,11 +9,12 @@ specification's `Signal.map` / `BitVec` terms unreduced.  The script now falls b
 register-free path's lemmas and closing tactics (issue sparkle-ved-sext).
 
 What is fixed here (`#guard_msgs`):
-1. Positives: the reported `sextReg` (16 → 32 sign extension behind a register), 8 → 32, a
-   non-zero initial value, and one register behind add / sub / mul / xor / not / mux / slice /
+1. Positives: the reported `sextReg` (16 → 32 sign extension behind a register), 8 → 32,
+   8 → 8 (same width, no replicated sign bit), a non-zero initial value, and one register behind add / sub / mul / xor / not / mux / slice /
    concatenation / zero extension / arithmetic shift / `==` / signed `<` (a `Bool` register).
    Each is accepted with the standard three axioms and the registered theorem's type is rebuilt by
    hand (`checkPos`).  `delay` (a delay of an input) pins the original script's shape.
+   The operation-by-operation table and the open cases: docs/known-issues/ved-u1-op-survey.md.
 2. Controls: another declaration's module of the same port widths against the statement
    (zero extension for sign extension, add for sub) is refused at `[proof]` and leaves nothing.
 -/
@@ -29,6 +30,9 @@ def sextReg {dom : DomainConfig} (x : Signal dom (BitVec 16)) : Signal dom (BitV
   Signal.register 0#32 (Signal.map (BitVec.signExtend 32 ·) x)
 def sext8Reg {dom : DomainConfig} (x : Signal dom (BitVec 8)) : Signal dom (BitVec 32) :=
   Signal.register 0#32 (x.map (BitVec.signExtend 32 ·))
+-- same width: `signExtend 8` of an 8-bit value is the value itself (no MSB replication)
+def sext8to8Reg {dom : DomainConfig} (x : Signal dom (BitVec 8)) : Signal dom (BitVec 8) :=
+  Signal.register 0#8 (x.map (BitVec.signExtend 8 ·))
 def sextInitReg {dom : DomainConfig} (x : Signal dom (BitVec 16)) : Signal dom (BitVec 32) :=
   Signal.register 0xFFFF0000#32 (x.map (BitVec.signExtend 32 ·))
 def zextReg {dom : DomainConfig} (x : Signal dom (BitVec 16)) : Signal dom (BitVec 32) :=
@@ -66,6 +70,9 @@ run_cmd checkPos ``sextReg 1
 /-- info: OK Tests.Ved.U1RegOpCheck.sext8Reg.ved_u1 -/
 #guard_msgs in
 run_cmd checkPos ``sext8Reg 1
+/-- info: OK Tests.Ved.U1RegOpCheck.sext8to8Reg.ved_u1 -/
+#guard_msgs in
+run_cmd checkPos ``sext8to8Reg 1
 /-- info: OK Tests.Ved.U1RegOpCheck.sextInitReg.ved_u1 -/
 #guard_msgs in
 run_cmd checkPos ``sextInitReg 1
