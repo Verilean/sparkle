@@ -1,0 +1,94 @@
+import Lean
+import Tools.VedInvocationDom
+
+/-!
+# An operation feeding a `signExtend` over wide inputs: the shared value, decided (`ved_sext_shared`)
+
+`(a + b).map (signExtend 32 ·)` with 16-bit `a`, `b` takes the wide path of `Tools/VedU1Entry.lean`
+(2^32 input values, too many to decide).  There `omega` sees the specification's
+`(signExtend 32 (ofNat 16 x0 + ofNat 16 x1)).toNat` and the circuit's replicated MSB (a `|||` chain over
+`(x0 + x1) % 65536`) as opaque atoms.  Both sides depend on the inputs only through ONE 16-bit value,
+the operation's result.  `ved_sext_shared`:
+
+1. finds the operand `B : BitVec w` of the goal's `signExtend` (exactly one, `w ≤ 16`) and the circuit's
+   value `X % 2^w` (exactly one such atom with a compound `X`);
+2. names it: `generalize X % 2^w = s`, and proves `B = BitVec.ofNat w s` (`toNat` and `omega`, from the
+   input range facts), rewrites with it;
+3. if no input is left in the goal, decides `∀ s < 2^w` by the kernel (in chunks of 2^12 above 12 bits,
+   `Tools.VedInvocationDom.chunks`), as for one input of that width.
+
+Any step that does not apply fails the tactic (the caller's other closers run).  The script is
+UNTRUSTED: the kernel checks the proof term.
+-/
+
+namespace Tools.VedU1SextShared
+
+open Lean Meta Elab Tactic
+
+/-- `x % c` with a numeral `c` and a compound `x` mentioning a free variable -/
+private def isModAtom (e : Expr) : Option (Expr × Nat) :=
+  if e.isAppOfArity ``HMod.hMod 6 then
+    match (e.getArg! 5).nat? with
+    | some c => if (e.getArg! 4).isFVar || !(e.getArg! 4).hasFVar then none else some (e.getArg! 4, c)
+    | none => none
+  else none
+
+elab "ved_sext_shared" : tactic => withMainContext do
+  let tgt ← instantiateMVars (← getMainTarget)
+  let ops ← IO.mkRef (#[] : Array Expr)
+  let mods ← IO.mkRef (#[] : Array (Expr × Nat))
+  let rec go (e : Expr) : MetaM Unit := do
+    if e.isAppOfArity ``BitVec.signExtend 3 then
+      let b := e.getArg! 2
+      unless (← ops.get).contains b do ops.modify (·.push b)
+    if let some m := isModAtom e then
+      unless (← mods.get).any (·.1 == m.1) do mods.modify (·.push m)
+    match e with
+    | .app f a => go f; go a
+    | .lam _ t b _ => go t; go b
+    | .forallE _ t b _ => go t; go b
+    | .letE _ t v b _ => go t; go v; go b
+    | .mdata _ b => go b
+    | .proj _ _ b => go b
+    | _ => pure ()
+  go tgt
+  let #[b] ← ops.get | throwError "ved_sext_shared: not exactly one signExtend operand"
+  let some w ← evalNat ((← whnfR (← inferType b)).appArg!) | throwError "ved_sext_shared: width"
+  unless w ≤ 16 do throwError "ved_sext_shared: operand wider than 16 bits"
+  let cands := (← mods.get).filter (·.2 == 2 ^ w)
+  let #[(x, _)] := cands | throwError "ved_sext_shared: not exactly one shared value"
+  let xS ← Term.exprToSyntax x
+  let bS ← Term.exprToSyntax b
+  let wS := Syntax.mkNumLit (toString w)
+  let mS := Syntax.mkNumLit (toString (2 ^ w))
+  let s := mkIdent `ved_s
+  let hs := mkIdent `ved_hs
+  let hb := mkIdent `ved_hb
+  let hlt := mkIdent `ved_hlt
+  evalTactic (← `(tactic| generalize $hs:ident : $xS % $mS = $s:ident))
+  evalTactic (← `(tactic| have $hb:ident : $bS = BitVec.ofNat $wS $s := by
+      apply BitVec.eq_of_toNat_eq
+      simp only [BitVec.toNat_add, BitVec.toNat_sub, BitVec.toNat_mul, BitVec.toNat_ofNat,
+        BitVec.toNat_neg, Nat.reducePow]
+      omega))
+  evalTactic (← `(tactic| rw [$hb:ident]))
+  evalTactic (← `(tactic| have $hlt:ident : $s < 2 ^ $wS := by omega))
+  evalTactic (← `(tactic| clear $hb:ident $hs:ident))
+  -- no input may be left: the goal is a statement about `ved_s` alone
+  withMainContext do
+    let sF ← getFVarId s
+    let t ← instantiateMVars (← getMainTarget)
+    if ((Lean.collectFVars {} t).fvarIds).any (· != sF) then
+      throwError "ved_sext_shared: the goal still mentions the inputs"
+  evalTactic (← `(tactic| revert $hlt:ident $s:ident))
+  if w ≤ 12 then
+    evalTactic (← `(tactic| decide +kernel))
+  else
+    let k := 2 ^ (w - 12)
+    let mut t : Term ← `(Tools.VedInvocationDom.allLt_zero _)
+    for _ in [0:k] do
+      t ← `(Tools.VedInvocationDom.allLt_succ _ _ $t ?_)
+    evalTactic (← `(tactic| (apply Tools.VedInvocationDom.chunks 4096 $(Syntax.mkNumLit (toString k));
+      refine $t; all_goals decide +kernel)))
+
+end Tools.VedU1SextShared

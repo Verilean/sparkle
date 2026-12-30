@@ -487,6 +487,9 @@ lean_lib «Tools.VedU1ScriptSeqGen» where
 lean_lib «Tools.VedU1Heavy» where
   roots := #[`Tools.VedU1Heavy]
 
+lean_lib «Tools.VedU1SextShared» where
+  roots := #[`Tools.VedU1SextShared]
+
 lean_lib «Tools.VedU1Loop» where
   roots := #[`Tools.VedU1Loop]
 
