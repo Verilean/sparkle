@@ -15,7 +15,10 @@ nothing (`ctl`).
 * `Signal.sle` (`sle_eq`, `evalOp_le_s_lit`), register-free and behind a register; controls: the
   `slt` module for the `sle` statement (both forms);
 * `Signal.lt` / `Signal.le` (`decide (x < y)` lowered to `lt_u` / `le_u`); control: `le` for `lt`;
-* a constant shift through `Signal.map` (`shl` / `shr` with a constant wire); control: `shr` for `shl`.
+* a constant shift through `Signal.map` (`shl` / `shr` with a constant wire); control: `shr` for `shl`;
+* an operation feeding a `signExtend` over two 16-bit inputs (`ved_sext_shared`: the shared value
+  decided over 16 bits, the circuit unchanged), register-free and behind a register; controls: the
+  `sub` chain's module and the zero-extension chain's module for the `add` chain's statement.
 -/
 
 namespace Tests.Ved.U1OpFixCheck
@@ -62,6 +65,22 @@ run_cmd checkPos ``c_shl 1
 #guard_msgs in
 run_cmd checkPos ``c_shr 1
 
+/-- info: OK Tests.Ved.U1OpSurveyCases.c_add_sext.ved_u1 -/
+#guard_msgs in
+run_cmd checkPos ``c_add_sext 1
+/-- info: OK Tests.Ved.U1OpSurveyCases.c_sub_sext.ved_u1 -/
+#guard_msgs in
+run_cmd checkPos ``c_sub_sext 1
+/-- info: OK Tests.Ved.U1OpSurveyCases.c_add_zext.ved_u1 -/
+#guard_msgs in
+run_cmd checkPos ``c_add_zext 1
+/-- info: OK Tests.Ved.U1OpSurveyCases.r_add_sext.ved_u1 -/
+#guard_msgs in
+run_cmd checkPos ``r_add_sext 1
+/-- info: OK Tests.Ved.U1OpSurveyCases.r_sub_sext.ved_u1 -/
+#guard_msgs in
+run_cmd checkPos ``r_sub_sext 1
+
 /-! ## Controls: refused at `[proof]`, no `ved_*` constant left -/
 
 /-- info: refused [proof], clean -/
@@ -79,5 +98,15 @@ run_cmd do ctl `ctlLtLe ``c_lt (← liftTermElabM (modOf ``c_le))
 /-- info: refused [proof], clean -/
 #guard_msgs in
 run_cmd do ctl `ctlShlShr ``c_shl (← liftTermElabM (modOf ``c_shr))
+
+/-- info: refused [proof], clean -/
+#guard_msgs in
+run_cmd do ctl `ctlAddSextSub ``c_add_sext (← liftTermElabM (modOf ``c_sub_sext))
+/-- info: refused [proof], clean -/
+#guard_msgs in
+run_cmd do ctl `ctlAddSextZext ``c_add_sext (← liftTermElabM (modOf ``c_add_zext))
+/-- info: refused [proof], clean -/
+#guard_msgs in
+run_cmd do ctl `ctlRAddSextSub ``r_add_sext (← liftTermElabM (modOf ``r_sub_sext))
 
 end Tests.Ved.U1OpFixCheck
