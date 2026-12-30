@@ -684,6 +684,10 @@ lean_lib «Tests.Ved.U1OpSurveyCases» where
 lean_lib «Tests.Ved.U1OpSurvey» where
   roots := #[`Tests.Ved.U1OpSurvey]
 
+-- a real child instance between two parent registers, with inline twins (hierarchical #269 form)
+lean_lib «Tests.Ved.U2HierRegOpCheck» where
+  roots := #[`Tests.Ved.U2HierRegOpCheck]
+
 -- the real `rconHW` (imports the AES IP); not in the VED CI workflow
 lean_lib «Tests.Ved.U1RconCheck» where
   roots := #[`Tests.Ved.U1RconCheck]
