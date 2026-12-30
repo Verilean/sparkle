@@ -88,7 +88,9 @@ elab "ved_sext_shared" : tactic => withMainContext do
     let mut t : Term ← `(Tools.VedInvocationDom.allLt_zero _)
     for _ in [0:k] do
       t ← `(Tools.VedInvocationDom.allLt_succ _ _ $t ?_)
-    evalTactic (← `(tactic| (apply Tools.VedInvocationDom.chunks 4096 $(Syntax.mkNumLit (toString k));
-      refine $t; all_goals decide +kernel)))
+    let kS := Syntax.mkNumLit (toString k)
+    evalTactic (← `(tactic| apply Tools.VedInvocationDom.chunks 4096 $kS))
+    evalTactic (← `(tactic| refine $t))
+    evalTactic (← `(tactic| all_goals decide +kernel))
 
 end Tools.VedU1SextShared
