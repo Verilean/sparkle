@@ -685,6 +685,10 @@ lean_lib «Tests.Ved.U1OpSurvey» where
   roots := #[`Tests.Ved.U1OpSurvey, `Tests.Ved.U1OpSurveyT0, `Tests.Ved.U1OpSurveyT1, `Tests.Ved.U1OpSurveyT2,
     `Tests.Ved.U1OpSurveyT3]
 
+-- the survey's fixes: positives and wrong-circuit refusals
+lean_lib «Tests.Ved.U1OpFixCheck» where
+  roots := #[`Tests.Ved.U1OpFixCheck]
+
 -- a real child instance between two parent registers, with inline twins (hierarchical #269 form)
 lean_lib «Tests.Ved.U2HierRegOpCheck» where
   roots := #[`Tests.Ved.U2HierRegOpCheck]
