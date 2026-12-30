@@ -13,7 +13,8 @@ It returns `OK` or the stage of the refusal, the proof stage split by its cause:
 * `synthesis`: the compiler refused the declaration (before any statement);
 * `proof:shape`: `ShapeStmt` (port list, wires, registers of the module vs the contract) is false;
 * `proof:omega`: the generated script left an arithmetic goal `omega` could not close;
-* `proof`: any other proof failure; any other stage by its name (`table`, `kernel`, …).
+* `proof`: any other proof failure; any other stage by its name (`table`, `kernel`, …);
+* `limit`: a runtime limit (heartbeats, recursion) that the entry did not turn into a refusal.
 
 `Tests/Ved/U1OpSurvey.lean` pins the table; `scripts/ved-u1-survey.sh` runs this file at another
 commit (the base) to compare.  This file uses only `vedU1EntryS`, which is the same on main.
@@ -266,10 +267,13 @@ def cases : List Case := [
 /-- `OK`, or the refusal stage (the proof stage split by cause); the state is rolled back. -/
 def outcome (decl : Name) : TermElabM String := do
   let s ← saveState
-  let r ← try
+  -- each case gets the heartbeat budget of its own command (`#ved_u1 decl`); a runtime limit that
+  -- escapes the entry is a row `limit`, not the end of the table
+  let r ← withCurrHeartbeats <| tryCatchRuntimeEx (do
       discard <| Tools.VedU1Entry.vedU1EntryS decl
-      pure "OK"
-    catch e => do
+      pure "OK")
+    fun e => do
+      if e.isRuntime then return "limit"
       let msg ← e.toMessageData.toString
       let stage := match (msg.splitOn "] ").head?.bind (fun h => (h.splitOn " [").getLast?) with
         | some st => st
