@@ -53,7 +53,7 @@ run_cmd do
     unless (msg.splitOn "signed division").length > 1 do throwError "c_sdiv: the refusal does not name the reason: {msg}"
   expectRefused "synthesis" ``c_sdiv (discard <| Tools.VedU1Entry.vedU1EntryS ``c_sdiv)
 
-/-- info: 8-bit divider: 39 statements, 39 wires -/
+/-- info: 8-bit divider: 37 statements, 38 wires -/
 #guard_msgs in
 run_cmd liftTermElabM do
   let m ← modOf ``c_div

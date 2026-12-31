@@ -8,6 +8,8 @@ open Lean Elab Command Term Tests.Ved.U1OpSurveyCases
 
 /--
 info: VED U1 SURVEY 3
+c_ule OK
+r_ule OK
 c_slt OK
 r_slt OK
 c_sle OK
