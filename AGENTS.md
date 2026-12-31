@@ -32,6 +32,45 @@ without the assistant's chat history.
   does not demonstrate rejection of an incorrect circuit. Report any
   extra hypotheses, unsupported shapes or local increases to proof limits.
 
+## Keep the whole project fast to build
+
+Minimize the time from a clean checkout to a usable Sparkle and from an
+edit to a checked result. A linear algorithm can still take hours. A
+ten-hour compile is unacceptable for ordinary development, even if each
+individual module meets its budget.
+
+Use the [build and CI review rules](docs/research/BuildAndCI.md) as a
+starting point. On a comparable 4-vCPU runner the historical cold default
+build took 83–84 seconds. Re-measure the current base before comparing a
+change. These figures are historical samples, not a promise for every host.
+
+| What the developer waits for | What to measure and review |
+| --- | --- |
+| First usable build | Time toolchain and dependency setup separately, then a cold `lake build` in a fresh checkout. Report their combined wall time too. |
+| Edit and rebuild | Change a representative circuit and rebuild its consumer. Check how many unrelated modules are rebuilt. |
+| Whole system | List the full set of targets for the feature or release, including proof tools and required proofs. Time the complete build from start to finish. The default target alone is the `sparkle` executable. |
+| Required PR checks | Aim for about 20 minutes to a result. Record queue delay separately. Investigate individual steps over 10 minutes for splitting or reuse. |
+
+Rerun an apparent slowdown of about 20% or more on comparable hardware
+and record the reason if it persists. Compare against the last release
+as well as the PR base to catch cumulative drift. Keep simulation, FPGA
+place and route, and board tests separate from compile time.
+
+### When is a longer proof worth it?
+
+State what the extra time buys. For example, proving all input pairs
+including division by zero covers a gap left by a handful of vectors.
+Report the extra minutes, how often contributors pay them, the precise
+guarantee and remaining assumptions. Try sharing intermediate proofs,
+narrowing imports and reusing unchanged build artifacts first.
+
+Keep routine builds independent of optional proof suites. If an expensive
+proof is needed for a release claim, document its command, expected runtime,
+owner and the milestone that requires it. Keep a small PR regression and
+verify the full proof at that milestone. Moving a required check off the
+PR path needs explicit review. Record the full result before claiming
+coverage.
+
 ## Design for predictable compile and proof time
 
 **Target near-linear growth in circuit size for both generation and
@@ -102,6 +141,8 @@ you could not run and distinguish local results from CI on the candidate.
 Base and candidate SHAs, Lean version, machine, threads, cache state
 Behavior and proof contract preserved, changed or still assumed
 Commands, positive cases, negative controls, RTL comparison and results
+Setup | cold default build | warm edit | full target list and wall time
+Additional proof cost | guarantee gained | frequency | required milestone
 Sizes | blocks | IR statements | generation time | proof time | peak RSS
 CI before/after | critical path | runner minutes | slowest new test
 Remaining limits, decisions and follow-up owner
