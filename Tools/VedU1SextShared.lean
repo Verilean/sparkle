@@ -42,6 +42,9 @@ private def dbg (msg : MessageData) : MetaM Unit := do
 
 elab "ved_sext_shared" : tactic => withMainContext do
   let tgt ← instantiateMVars (← getMainTarget)
+  -- fail at once without a `signExtend` (`find?` is cached on shared subterms; the walk below is not)
+  unless (tgt.find? (·.isAppOfArity ``BitVec.signExtend 3)).isSome do
+    throwError "ved_sext_shared: no signExtend"
   dbg m!"goal {← ppExpr tgt}"
   let ops ← IO.mkRef (#[] : Array Expr)
   let mods ← IO.mkRef (#[] : Array (Expr × Nat))
