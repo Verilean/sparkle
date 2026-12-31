@@ -160,6 +160,11 @@ elab "ved_msb_eval" : tactic => withMainContext do
 elab "dbg_goal_sext" : tactic => withMainContext do
   dbg m!"split: before omega {← ppExpr (← getMainTarget)}"
 
+/-- debugging only: the whole goal (hypotheses too) where `omega` failed (stderr) -/
+elab "dbg_goal_full" : tactic => withMainContext do
+  if (← IO.getEnv "VED_SEXT_DEBUG").isSome then
+    IO.eprintln s!"ved_sext_split: omega failed on\n{← (← ppGoal (← getMainGoal)).pretty}"
+
 /-- Two (or more) sign extensions combined (`signExtend 32 a + signExtend 32 b`): no single shared
 value, but each operand's sign bit fixes its replicated MSB.  Both sides as `Nat` arithmetic
 (`toNat_signExtend`, `msb_eq_decide`), one case per sign bit (`split`), the circuit's MSB fixed in each
@@ -185,6 +190,6 @@ elab "ved_sext_split" : tactic => withMainContext do
       -- the input range facts are stated as `x < 2 ^ w`: numerals for `omega`
       (try simp only [Nat.reducePow] at *)
       (try (dbg_goal_sext))
-      omega)))
+      first | omega | (dbg_goal_full; fail "ved_sext_split: omega"))))
 
 end Tools.VedU1SextShared
