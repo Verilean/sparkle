@@ -63,4 +63,8 @@ theorem bit_obs (b : Bool) : (bif b then (1 : BitVec 1) else 0).toNat = Bool.toN
 theorem bit_obs_ite (b : Bool) : (if b = true then (1#1 : BitVec 1) else 0#1).toNat = Bool.toNat b := by
   cases b <;> rfl
 
+/-- the `bif` form with `#` literals (the input view's `Bool` slot as Lean 4.32.1 elaborates it) -/
+theorem bit_obs_cond (b : Bool) : (bif b then (1#1 : BitVec 1) else 0#1).toNat = Bool.toNat b := by
+  cases b <;> rfl
+
 end Tools.VedComposePrelude
