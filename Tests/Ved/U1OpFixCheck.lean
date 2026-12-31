@@ -18,7 +18,9 @@ nothing (`ctl`).
 * a constant shift through `Signal.map` (`shl` / `shr` with a constant wire); control: `shr` for `shl`;
 * an operation feeding a `signExtend` over two 16-bit inputs (`ved_sext_shared`: the shared value
   decided over 16 bits, the circuit unchanged), register-free and behind a register; controls: the
-  `sub` chain's module and the zero-extension chain's module for the `add` chain's statement.
+  `sub` chain's module and the zero-extension chain's module for the `add` chain's statement;
+* two sign extensions added (`ved_sext_split`: one case per sign bit), register-free and behind a
+  register; control: the module of `signExtend (a + b)` for `signExtend a + signExtend b`.
 -/
 
 namespace Tests.Ved.U1OpFixCheck
@@ -81,6 +83,13 @@ run_cmd checkPos ``r_add_sext 1
 #guard_msgs in
 run_cmd checkPos ``r_sub_sext 1
 
+/-- info: OK Tests.Ved.U1OpSurveyCases.c_sext_add.ved_u1 -/
+#guard_msgs in
+run_cmd checkPos ``c_sext_add 1
+/-- info: OK Tests.Ved.U1OpSurveyCases.r_sext_add.ved_u1 -/
+#guard_msgs in
+run_cmd checkPos ``r_sext_add 1
+
 /-! ## Controls: refused at `[proof]`, no `ved_*` constant left -/
 
 /-- info: refused [proof], clean -/
@@ -108,5 +117,10 @@ run_cmd do ctl `ctlAddSextZext ``c_add_sext (← liftTermElabM (modOf ``c_add_ze
 /-- info: refused [proof], clean -/
 #guard_msgs in
 run_cmd do ctl `ctlRAddSextSub ``r_add_sext (← liftTermElabM (modOf ``r_sub_sext))
+
+-- `signExtend a + signExtend b` against `signExtend (a + b)` (same ports, different function)
+/-- info: refused [proof], clean -/
+#guard_msgs in
+run_cmd do ctl `ctlSextAddAddSext ``c_sext_add (← liftTermElabM (modOf ``c_add_sext))
 
 end Tests.Ved.U1OpFixCheck
