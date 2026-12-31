@@ -179,6 +179,8 @@ elab "ved_sext_split" : tactic => withMainContext do
       (try simp (disch := omega) only [Nat.zero_mul, Nat.one_mul, Nat.zero_or, Nat.or_zero, Nat.zero_mod,
         Nat.one_mod, Nat.mod_self, Nat.reducePow, Nat.reduceOr, Nat.reduceMul, Nat.reduceAdd, Nat.reduceMod,
         Tools.VedU1Heavy.vedOrAdd])
+      -- the input range facts are stated as `x < 2 ^ w`: numerals for `omega`
+      (try simp only [Nat.reducePow] at *)
       (try (dbg_goal_sext))
       omega)))
 

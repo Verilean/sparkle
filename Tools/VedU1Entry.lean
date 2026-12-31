@@ -553,7 +553,11 @@ def scriptFor (nm : Names) (F : Name) (nDom : Nat) (reg? : Option (String × Nat
       `(tactic| open Tools.VedInvocationDom in
         (apply Tools.VedInvocationDom.chunks 4096 $K; refine $t; all_goals decide +kernel))
     else
-      `(tactic| open Tools.VedInvocationDom in decide +kernel)
+      -- a large body (a restoring divider over two 8-bit inputs) exceeds the default instance-search
+      -- size of `decide`'s `Decidable` instance; the kernel still checks the result in full
+      `(tactic| open Tools.VedInvocationDom in
+        (set_option synthInstance.maxSize 100000 in set_option synthInstance.maxHeartbeats 400000 in
+          decide +kernel))
   let domSmall ← `(tactic| all_goals
     $dom*
     $domClose:tactic)
