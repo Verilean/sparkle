@@ -77,7 +77,7 @@ branch (kjob runs `run-977e`, `run-5463`, `run2-9da3`; the four rows of an opera
 | main | 33 | 34 | 4 | 8 | 10 |
 | PR #270 | 62 | 2 | 7 | 8 | 10 |
 | PR #271 (`6ce30b58e`) | 85 | 0 | 2 | 0 | 2 |
-| `fix/ved-u1-rest` (94 cases) | 92 | 1 | 0 | 0 | 1 |
+| `fix/ved-u1-rest` (94 cases) | 88 | 5 | 0 | 0 | 1 |
 
 No case is worse on a later commit than on an earlier one.  `fix/ved-u1-rest` adds five cases
 (`r_div`, `r_mod`, `c_div4`, `c_div16`, `c_sdiv`); the per-case table below is the 89 cases of PR #271,
@@ -174,8 +174,8 @@ with the `fix/ved-u1-rest` result in the last column (kjob `run-2757`).
 | `r_delay` | OK | OK | OK  OK |
 | `r_delay1` | proof:shape | proof:shape | OK  OK |
 | `r_delayb` | proof | OK | OK  OK |
-| `r_div` | — | — | — | OK |
-| `r_mod` | — | — | — | OK |
+| `r_div` | — | — | — | proof (OK with larger instance-search limits) |
+| `r_mod` | — | — | — | proof (OK with larger instance-search limits) |
 | `c_div4` | — | — | — | OK |
 | `c_div16` | — | — | — | proof |
 | `c_sdiv` | — | — | — | synthesis |
@@ -193,7 +193,7 @@ Where a fix could be made once for a class of cases, it was:
 | a constant shift through `Signal.map` was not lowered | 4 | `shl` / `shr` with a constant wire (`lowerMapUnaryOnWire`, shared with `signExtend` / `sshiftRight`) | common lowering |
 | an operation feeding a `signExtend` over inputs wider than 16 bits in total: 2^32 values, and `omega` reads neither the specification's `signExtend` nor the circuit's replicated MSB | 4 | `ved_sext_shared` (`Tools/VedU1SextShared.lean`): the one value both sides depend on (`(x0 + x1) % 2^16`) is generalized, the specification's operand proved equal to `ofNat 16 s`, both sides brought to `Nat` arithmetic and decided over 2^16 in chunks; the circuit is unchanged | common (wide path) |
 | `signExtend` / a shift by a constant in a map whose operand is not the lambda parameter: the inner operation was dropped (`signExtend 16 (~~~x)` lowered as `signExtend 16 x`) | — | lowered only on the parameter, any other body refused; shift amounts (`sshiftRight` too) must fit the operand; a narrowing `signExtend` is the low bits (`Tests/Ved/MapUnaryLowerCheck.lean`, both syntaxes) | common (compiler) |
-| unsigned division / modulo: no IR operator | 6 (`fix/ved-u1-rest`) | a combinational restoring divider of existing operators (`lowerUDivRem`): one stage per dividend bit, `x / 0 = 0` by a select on the divisor, `x % 0 = x` by construction; the standard instance only; signed division stays refused with the reason | compiler |
+| unsigned division / modulo: no IR operator | 1 at the default limits (`c_div4`), 4 more at 8 bits with larger instance-search limits (`fix/ved-u1-rest`) | a combinational restoring divider of existing operators (`lowerUDivRem`): one stage per dividend bit, `x / 0 = 0` by a select on the divisor, `x % 0 = x` by construction; the standard instance only; signed division stays refused with the reason | compiler |
 | two sign extensions combined (`signExtend a + signExtend b`): two independent values | 2 (`fix/ved-u1-rest`) | `ved_sext_split`: both sides as arithmetic, one case per sign bit, the replicated MSB fixed by the case (`ved_msb_eval`), `omega`; under a budget of 40000 | common (wide path) |
 
 ## Child instances (hierarchical form)
@@ -227,6 +227,7 @@ Where a fix could be made once for a class of cases, it was:
 
 | Item | Cases | Why | Options |
 |---|---|---|---|
+| unsigned division over two 8-bit inputs at the default limits | `c_div`, `c_mod`, `r_div`, `r_mod` | synthesized; the domain decide's `Decidable` instance search exceeds the default `synthInstance.maxHeartbeats` / `maxSize`; with larger limits it is proved (`Tests/Ved/U1DivCheck.lean`), the same cause and remedy as `sq12` in docs/research/examples/tutorial/Ex9_CryptoRefusals.lean.  Raising the limits inside the entry was tried and changed that tutorial's documented refusal, so the defaults are kept | raise the limits per declaration (as the test does); or a proof by induction over the stages (below) |
 | unsigned division over two 16-bit inputs | `c_div16` | synthesized (16 stages), refused at `[proof]`: 2^32 input pairs cannot be decided, and no lemma relates the restoring stages to `/` for `omega` | a proof of the restoring divider by induction over the stages (a lemma, then reused for every width); or keep refused above 8 bits |
 | signed division / remainder | `c_sdiv` | refused at synthesis with the reason; not lowered | the unsigned divider on the magnitudes with sign fix-up (Lean's `sdiv` rounds toward zero; `smod` / `srem` differ in sign), then the same proof route |
 
@@ -246,8 +247,8 @@ None of the fixes widens what the statement allows:
 * the map lowering refuses a body it does not lower exactly, in `Signal.map`, `<$>` and `circuit do`
   (`Tests/Ved/MapUnaryLowerCheck.lean`);
 * the divider is proved equal to Lean's `/` and `%` for every input pair, the zero divisor included
-  (`Tests/Ved/U1DivCheck.lean`, controls `div` vs `mod`); the small-domain decide got a larger
-  instance-search size only (the kernel checks every case);
+  (`Tests/Ved/U1DivCheck.lean`, controls `div` vs `mod`); the entry's limits are unchanged (the 8-bit
+  test raises Lean's instance-search limits for that command; the kernel checks every case);
 * each fix has a control (`Tests/Ved/U1OpFixCheck.lean`): another declaration's module of the same port
   widths against the statement is refused at `[proof]` and leaves nothing (`sext1` vs `zext1`,
   `sle` vs `slt` in both forms, `lt` vs `le`, `shl` vs `shr`, the `add` chain against the `sub` chain

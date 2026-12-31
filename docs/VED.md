@@ -154,8 +154,8 @@ root, `_0`/`_1` for product sides), checked against the module's output names.
   `U1RegOpCheck.lean`, `U1OpFixCheck.lean`, `MapUnaryLowerCheck.lean`, `U1DivCheck.lean`; the table by operation `U1OpSurvey.lean` (pinned, with a
   check that every operator of the compiler has a case), `U2HierRegOpCheck.lean` (child instances).
 * Limits: concatenation of more than two fields is not covered by the plain script; unsigned
-  division / modulo is lowered to a restoring divider and proved up to 8-bit operands (16-bit is
-  refused at `[proof]`); signed division is refused
+  division / modulo is lowered to a restoring divider, proved at 4 bits by default and at 8 bits with
+  larger `synthInstance` limits (16-bit is refused at `[proof]`); signed division is refused
   at synthesis; large tables can stop at `maxRecDepth` in the checker.  A one-bit
   `BitVec` port is a `bit` port, as the synthesizer emits it.
 

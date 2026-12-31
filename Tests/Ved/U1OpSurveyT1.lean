@@ -23,10 +23,10 @@ r_mul OK
 c_mul16 OK
 c_neg OK
 r_neg OK
-c_div OK
-c_mod OK
-r_div OK
-r_mod OK
+c_div proof
+c_mod proof
+r_div proof
+r_mod proof
 c_div4 OK
 c_div16 proof
 c_sdiv synthesis

@@ -9,7 +9,10 @@ import Tests.Ved.U1OpSurveyCases
 
 * Positives: `#ved_u1` proves the module equal to Lean's `x / y` / `x % y` for EVERY input pair,
   the zero divisor included (Lean: `x / 0 = 0`, `x % 0 = x`), at 4 and 8 bits and behind a register;
-  exact statement type, standard three axioms (`checkPos`).
+  exact statement type, standard three axioms (`checkPos`).  At 8 bits the domain decide's
+  `Decidable` instance search needs larger limits than the default (`synthInstance.maxHeartbeats`,
+  `synthInstance.maxSize`), set here as in docs/research/examples/tutorial/Ex9_CryptoRefusals.lean
+  (`sq12`); at the default limits it is refused at `[proof]` (the survey table).
 * Controls: the remainder's module against the quotient's statement and the reverse are refused at
   `[proof]`, nothing left (`ctl`).
 * Signed division is refused at synthesis with the reason.
@@ -26,19 +29,29 @@ open Tests.Ved.U1EqLutCheck Tests.Ved.U1OpSurveyCases
 run_cmd checkPos ``c_div4 1
 /-- info: OK Tests.Ved.U1OpSurveyCases.c_div.ved_u1 -/
 #guard_msgs in
+set_option synthInstance.maxHeartbeats 400000 in
+set_option synthInstance.maxSize 100000 in
 run_cmd checkPos ``c_div 1
 /-- info: OK Tests.Ved.U1OpSurveyCases.c_mod.ved_u1 -/
 #guard_msgs in
+set_option synthInstance.maxHeartbeats 400000 in
+set_option synthInstance.maxSize 100000 in
 run_cmd checkPos ``c_mod 1
 /-- info: OK Tests.Ved.U1OpSurveyCases.r_div.ved_u1 -/
 #guard_msgs in
+set_option synthInstance.maxHeartbeats 400000 in
+set_option synthInstance.maxSize 100000 in
 run_cmd checkPos ``r_div 1
 
 /-- info: refused [proof], clean -/
 #guard_msgs in
+set_option synthInstance.maxHeartbeats 400000 in
+set_option synthInstance.maxSize 100000 in
 run_cmd do ctl `ctlDivMod ``c_div (← liftTermElabM (modOf ``c_mod))
 /-- info: refused [proof], clean -/
 #guard_msgs in
+set_option synthInstance.maxHeartbeats 400000 in
+set_option synthInstance.maxSize 100000 in
 run_cmd do ctl `ctlModDiv ``c_mod (← liftTermElabM (modOf ``c_div))
 
 /-- info: refused [synthesis], clean -/
