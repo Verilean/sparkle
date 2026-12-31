@@ -1,5 +1,6 @@
 import Lean
 import Tools.VedInvocationDom
+import Tools.VedU1Heavy
 
 /-!
 # An operation feeding a `signExtend` over wide inputs: the shared value, decided (`ved_sext_shared`)
@@ -123,5 +124,53 @@ elab "ved_sext_shared" : tactic => withMainContext do
   catch e =>
     dbg m!"decide: {e.toMessageData}"
     throw e
+
+/-- A sign bit that a case split has fixed: every `X / c` (`X : Nat` not a numeral, `c` a numeral) that
+`omega` proves to be `0` or `1` from the hypotheses is replaced by that value.  The sign extension's
+replicated MSB (`X / 2^(w-1) % 2 * 2^k ||| …`) then becomes a numeral. -/
+elab "ved_msb_eval" : tactic => withMainContext do
+  let tgt ← instantiateMVars (← getMainTarget)
+  let st ← IO.mkRef (#[] : Array Expr)
+  let rec go (e : Expr) : MetaM Unit := do
+    if e.isAppOfArity ``HDiv.hDiv 6 && (e.getArg! 5).nat?.isSome && (e.getArg! 4).nat?.isNone &&
+        !e.hasLooseBVars && (e.getArg! 0).isConstOf ``Nat then
+      unless (← st.get).contains e do st.modify (·.push e)
+    match e with
+    | .app f a => go f; go a
+    | .lam _ t b _ => go t; go b
+    | .forallE _ t b _ => go t; go b
+    | .letE _ t v b _ => go t; go v; go b
+    | .mdata _ b => go b
+    | .proj _ _ b => go b
+    | _ => pure ()
+  go tgt
+  for x in ← st.get do
+    let stx ← Term.exprToSyntax x
+    evalTactic (← `(tactic| first
+      | (have hv : $stx = 0 := by omega
+         simp only [hv]; clear hv)
+      | (have hv : $stx = 1 := by omega
+         simp only [hv]; clear hv)
+      | skip))
+
+/-- Two (or more) sign extensions combined (`signExtend 32 a + signExtend 32 b`): no single shared
+value, but each operand's sign bit fixes its replicated MSB.  Both sides as `Nat` arithmetic
+(`toNat_signExtend`, `msb_eq_decide`), one case per sign bit (`split`), the circuit's MSB fixed in each
+case (`ved_msb_eval`), the numeral `|||` operand folded into a sum (`vedOrAdd`), then `omega`.  The
+caller bounds it (`ved_budget`); it fails at once on a goal without a `signExtend`. -/
+elab "ved_sext_split" : tactic => withMainContext do
+  let tgt ← instantiateMVars (← getMainTarget)
+  unless (tgt.find? (·.isAppOfArity ``BitVec.signExtend 3)).isSome do
+    throwError "ved_sext_split: no signExtend"
+  evalTactic (← `(tactic| simp only [BitVec.toNat_add, BitVec.toNat_sub, BitVec.toNat_signExtend,
+      BitVec.msb_eq_decide, BitVec.toNat_setWidth, BitVec.toNat_ofNat, decide_eq_true_eq, Nat.reducePow,
+      Nat.reduceSub, Nat.reduceAdd, Nat.reduceMul]))
+  evalTactic (← `(tactic| repeat' split))
+  evalTactic (← `(tactic| all_goals (
+      ved_msb_eval
+      (try simp (disch := omega) only [Nat.zero_mul, Nat.one_mul, Nat.zero_or, Nat.or_zero, Nat.zero_mod,
+        Nat.one_mod, Nat.mod_self, Nat.reducePow, Nat.reduceOr, Nat.reduceMul, Nat.reduceAdd, Nat.reduceMod,
+        Tools.VedU1Heavy.vedOrAdd])
+      omega)))
 
 end Tools.VedU1SextShared
