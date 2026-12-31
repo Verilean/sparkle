@@ -85,95 +85,95 @@ with the `fix/ved-u1-rest` result in the last column (kjob `run-2757`).
 
 | Case | main | PR #270 | PR #271 | `fix/ved-u1-rest` |
 |---|---|---|---|---|
-| `c_sext1_8` | proof:shape | proof:shape | OK  OK |
-| `r_sext1_8` | proof:shape | proof:shape | OK  OK |
-| `c_sext4_8` | OK | OK | OK  OK |
-| `c_sext8_8` | OK | OK | OK  OK |
-| `r_sext8_8` | proof | OK | OK  OK |
-| `c_sext8_32` | OK | OK | OK  OK |
-| `r_sext8_32` | proof | OK | OK  OK |
-| `c_sext16_32` | OK | OK | OK  OK |
-| `r_sext16_32` | proof | OK | OK  OK |
-| `c_zext1_8` | proof:shape | proof:shape | OK  OK |
-| `c_zext16_32` | OK | OK | OK  OK |
-| `r_zext16_32` | proof | OK | OK  OK |
-| `c_setw32_16` | OK | OK | OK  OK |
-| `r_setw32_16` | proof | OK | OK  OK |
-| `c_extract` | OK | OK | OK  OK |
-| `r_extract` | proof | OK | OK  OK |
-| `c_extract1` | proof:shape | proof:shape | OK  OK |
-| `c_append` | OK | OK | OK  OK |
-| `r_append` | proof | OK | OK  OK |
-| `c_add_sext` | proof:omega | proof:omega | OK  OK |
-| `r_add_sext` | proof | proof:omega | OK  OK |
-| `r_add_sext8` | proof | OK | OK  OK |
-| `c_sub_sext` | proof:omega | proof:omega | OK  OK |
-| `r_sub_sext` | proof | proof:omega | OK  OK |
-| `c_add_zext` | OK | OK | OK  OK |
-| `r_add_zext` | proof | OK | OK  OK |
-| `c_sext_add` | proof:omega | proof:omega | proof:omega  OK |
-| `r_sext_add` | proof | proof:omega | proof:omega  OK |
-| `c_add` | OK | OK | OK  OK |
-| `r_add` | proof | OK | OK  OK |
-| `c_add1` | proof:shape | proof:shape | OK  OK |
-| `r_add1` | proof:shape | proof:shape | OK  OK |
-| `c_sub` | OK | OK | OK  OK |
-| `r_sub` | proof | OK | OK  OK |
-| `c_mul` | OK | OK | OK  OK |
-| `r_mul` | proof | OK | OK  OK |
-| `c_mul16` | OK | OK | OK  OK |
-| `c_neg` | OK | OK | OK  OK |
-| `r_neg` | proof | OK | OK  OK |
-| `c_div` | synthesis | synthesis | synthesis  OK |
-| `c_mod` | synthesis | synthesis | synthesis  OK |
-| `c_not` | OK | OK | OK  OK |
-| `r_not` | proof | OK | OK  OK |
-| `c_and` | OK | OK | OK  OK |
-| `r_and` | proof | OK | OK  OK |
-| `c_or` | OK | OK | OK  OK |
-| `r_or` | proof | OK | OK  OK |
-| `c_xor` | OK | OK | OK  OK |
-| `r_xor` | proof | OK | OK  OK |
-| `c_xor1` | proof:shape | proof:shape | OK  OK |
-| `c_shl` | synthesis | synthesis | OK  OK |
-| `r_shl` | synthesis | synthesis | OK  OK |
-| `c_shr` | synthesis | synthesis | OK  OK |
-| `r_shr` | synthesis | synthesis | OK  OK |
-| `c_sshr` | OK | OK | OK  OK |
-| `r_sshr` | proof | OK | OK  OK |
-| `c_shlv` | OK | OK | OK  OK |
-| `r_shlv` | proof | OK | OK  OK |
-| `c_shrv` | OK | OK | OK  OK |
-| `r_shrv` | proof | OK | OK  OK |
-| `c_ashr` | OK | OK | OK  OK |
-| `r_ashr` | proof | OK | OK  OK |
-| `c_eq` | OK | OK | OK  OK |
-| `r_eq` | proof | OK | OK  OK |
-| `c_beq` | OK | OK | OK  OK |
-| `c_ult` | OK | OK | OK  OK |
-| `r_ult` | proof | OK | OK  OK |
-| `c_ule` | OK | OK | OK  OK |
-| `r_ule` | proof | OK | OK  OK |
-| `c_slt` | OK | OK | OK  OK |
-| `r_slt` | proof | OK | OK  OK |
-| `c_sle` | proof:omega | proof:omega | OK  OK |
-| `r_sle` | proof | proof | OK  OK |
-| `c_sle8` | proof | proof | OK  OK |
-| `c_lt` | synthesis | synthesis | OK  OK |
-| `r_lt` | synthesis | synthesis | OK  OK |
-| `c_le` | synthesis | synthesis | OK  OK |
-| `r_le` | synthesis | synthesis | OK  OK |
-| `c_band` | OK | OK | OK  OK |
-| `r_band` | proof | OK | OK  OK |
-| `c_bor` | OK | OK | OK  OK |
-| `c_bxor` | OK | OK | OK  OK |
-| `c_bnot` | OK | OK | OK  OK |
-| `r_bnot` | proof | OK | OK  OK |
-| `c_mux` | OK | OK | OK  OK |
-| `r_mux` | proof | OK | OK  OK |
-| `r_delay` | OK | OK | OK  OK |
-| `r_delay1` | proof:shape | proof:shape | OK  OK |
-| `r_delayb` | proof | OK | OK  OK |
+| `c_sext1_8` | proof:shape | proof:shape | OK | OK |
+| `r_sext1_8` | proof:shape | proof:shape | OK | OK |
+| `c_sext4_8` | OK | OK | OK | OK |
+| `c_sext8_8` | OK | OK | OK | OK |
+| `r_sext8_8` | proof | OK | OK | OK |
+| `c_sext8_32` | OK | OK | OK | OK |
+| `r_sext8_32` | proof | OK | OK | OK |
+| `c_sext16_32` | OK | OK | OK | OK |
+| `r_sext16_32` | proof | OK | OK | OK |
+| `c_zext1_8` | proof:shape | proof:shape | OK | OK |
+| `c_zext16_32` | OK | OK | OK | OK |
+| `r_zext16_32` | proof | OK | OK | OK |
+| `c_setw32_16` | OK | OK | OK | OK |
+| `r_setw32_16` | proof | OK | OK | OK |
+| `c_extract` | OK | OK | OK | OK |
+| `r_extract` | proof | OK | OK | OK |
+| `c_extract1` | proof:shape | proof:shape | OK | OK |
+| `c_append` | OK | OK | OK | OK |
+| `r_append` | proof | OK | OK | OK |
+| `c_add_sext` | proof:omega | proof:omega | OK | OK |
+| `r_add_sext` | proof | proof:omega | OK | OK |
+| `r_add_sext8` | proof | OK | OK | OK |
+| `c_sub_sext` | proof:omega | proof:omega | OK | OK |
+| `r_sub_sext` | proof | proof:omega | OK | OK |
+| `c_add_zext` | OK | OK | OK | OK |
+| `r_add_zext` | proof | OK | OK | OK |
+| `c_sext_add` | proof:omega | proof:omega | proof:omega | OK |
+| `r_sext_add` | proof | proof:omega | proof:omega | OK |
+| `c_add` | OK | OK | OK | OK |
+| `r_add` | proof | OK | OK | OK |
+| `c_add1` | proof:shape | proof:shape | OK | OK |
+| `r_add1` | proof:shape | proof:shape | OK | OK |
+| `c_sub` | OK | OK | OK | OK |
+| `r_sub` | proof | OK | OK | OK |
+| `c_mul` | OK | OK | OK | OK |
+| `r_mul` | proof | OK | OK | OK |
+| `c_mul16` | OK | OK | OK | OK |
+| `c_neg` | OK | OK | OK | OK |
+| `r_neg` | proof | OK | OK | OK |
+| `c_div` | synthesis | synthesis | synthesis | proof (OK with larger instance-search limits) |
+| `c_mod` | synthesis | synthesis | synthesis | proof (OK with larger instance-search limits) |
+| `c_not` | OK | OK | OK | OK |
+| `r_not` | proof | OK | OK | OK |
+| `c_and` | OK | OK | OK | OK |
+| `r_and` | proof | OK | OK | OK |
+| `c_or` | OK | OK | OK | OK |
+| `r_or` | proof | OK | OK | OK |
+| `c_xor` | OK | OK | OK | OK |
+| `r_xor` | proof | OK | OK | OK |
+| `c_xor1` | proof:shape | proof:shape | OK | OK |
+| `c_shl` | synthesis | synthesis | OK | OK |
+| `r_shl` | synthesis | synthesis | OK | OK |
+| `c_shr` | synthesis | synthesis | OK | OK |
+| `r_shr` | synthesis | synthesis | OK | OK |
+| `c_sshr` | OK | OK | OK | OK |
+| `r_sshr` | proof | OK | OK | OK |
+| `c_shlv` | OK | OK | OK | OK |
+| `r_shlv` | proof | OK | OK | OK |
+| `c_shrv` | OK | OK | OK | OK |
+| `r_shrv` | proof | OK | OK | OK |
+| `c_ashr` | OK | OK | OK | OK |
+| `r_ashr` | proof | OK | OK | OK |
+| `c_eq` | OK | OK | OK | OK |
+| `r_eq` | proof | OK | OK | OK |
+| `c_beq` | OK | OK | OK | OK |
+| `c_ult` | OK | OK | OK | OK |
+| `r_ult` | proof | OK | OK | OK |
+| `c_ule` | OK | OK | OK | OK |
+| `r_ule` | proof | OK | OK | OK |
+| `c_slt` | OK | OK | OK | OK |
+| `r_slt` | proof | OK | OK | OK |
+| `c_sle` | proof:omega | proof:omega | OK | OK |
+| `r_sle` | proof | proof | OK | OK |
+| `c_sle8` | proof | proof | OK | OK |
+| `c_lt` | synthesis | synthesis | OK | OK |
+| `r_lt` | synthesis | synthesis | OK | OK |
+| `c_le` | synthesis | synthesis | OK | OK |
+| `r_le` | synthesis | synthesis | OK | OK |
+| `c_band` | OK | OK | OK | OK |
+| `r_band` | proof | OK | OK | OK |
+| `c_bor` | OK | OK | OK | OK |
+| `c_bxor` | OK | OK | OK | OK |
+| `c_bnot` | OK | OK | OK | OK |
+| `r_bnot` | proof | OK | OK | OK |
+| `c_mux` | OK | OK | OK | OK |
+| `r_mux` | proof | OK | OK | OK |
+| `r_delay` | OK | OK | OK | OK |
+| `r_delay1` | proof:shape | proof:shape | OK | OK |
+| `r_delayb` | proof | OK | OK | OK |
 | `r_div` | — | — | — | proof (OK with larger instance-search limits) |
 | `r_mod` | — | — | — | proof (OK with larger instance-search limits) |
 | `c_div4` | — | — | — | OK |
