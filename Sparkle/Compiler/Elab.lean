@@ -4011,6 +4011,25 @@ mutual
 
       profHandler 0 (handleErrorPatterns e name args hint isNamed)  -- throws or returns ()
 
+      -- `Signal.map f s` reaching here without the early recognition of `translateExprToWireImpl`
+      -- (in a `circuit do` body the map only takes this form after a reduction step): `signExtend` /
+      -- shifts by a constant get the same lowering, with the same operand and amount checks
+      -- (`lowerMapUnaryOnWire`); anything else goes on as before
+      if name == ``Sparkle.Core.Signal.Signal.map && args.size >= 2 then
+        let f ← do
+          let f := args[args.size-2]!
+          if f.isLambda then pure f else
+            match f.getAppFn with
+            | .const n _ => if isMapUnaryOnWire n then CompilerM.liftMetaM (try Meta.etaExpand f catch _ => pure f)
+                            else pure f
+            | _ => pure f
+        if let .lam _ _ body _ := f then
+          if let .const opName _ := body.getAppFn then
+            if isMapUnaryOnWire opName then
+              let wireS ← translateExprToWire args[args.size-1]! "s" (isTopLevel := false)
+              if let some w ← lowerMapUnaryOnWire opName body.getAppArgs wireS hint isNamed then
+                return w
+
       -- `Signal.synthAttr a s` / `Signal.synthAttrs as s`: `s`, with the
       -- synthesis attributes recorded on the wire that carries it.
       if (name == ``Sparkle.Core.Signal.Signal.synthAttr ||

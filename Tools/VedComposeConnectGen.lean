@@ -142,7 +142,8 @@ def hlocLines (a : ConnArgs) : List String := Id.run do
     L := L.push s!"      · dsimp only"
     L := L.push s!"        rw [Tools.VedComposeConnect.leafEnv_orc (m := {a.mod}) (b0 := {a.body}) (x := {sq y}) (by decide +kernel) (by decide +kernel)]"
     L := L.push s!"        show {owT} ins {sq y} t = (({a.inpU} ins) t ⟨{jj}, by decide⟩).toNat"
-    L := L.push s!"        first | rfl | simp [{a.inpU}, {a.inpC}_at_{jj}, {a.inpC}_at_mk_{jj}, Tools.VedU1Contract.PTy.obs]"
+    -- a `Bool` slot: the input view gives `if v = true then 1#1 else 0#1` (`bit_obs_ite`)
+    L := L.push s!"        first | rfl | simp [{a.inpU}, {a.inpC}_at_{jj}, {a.inpC}_at_mk_{jj}, Tools.VedU1Contract.PTy.obs, Tools.VedComposePrelude.bit_obs_ite]"
   -- the next-value list (the register-update shape; no cone is evaluated)
   let lits := ", ".intercalate (a.regNext.map fun (o, inp) => s!"({sq o}, Sparkle.IR.Semantics.mask ({dw} {sq o}) (E {sq inp}))")
   L := L.push s!"    have hn : Sparkle.IR.Semantics.regNexts ({dw}) (fun _ _ => 0) {a.body} E = some [{lits}] := by"
