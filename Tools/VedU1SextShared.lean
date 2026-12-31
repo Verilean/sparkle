@@ -163,7 +163,8 @@ elab "dbg_goal_sext" : tactic => withMainContext do
 /-- debugging only: the whole goal (hypotheses too) where `omega` failed (stderr) -/
 elab "dbg_goal_full" : tactic => withMainContext do
   if (← IO.getEnv "VED_SEXT_DEBUG").isSome then
-    IO.eprintln s!"ved_sext_split: omega failed on\n{← (← ppGoal (← getMainGoal)).pretty}"
+    let g ← ppGoal (← getMainGoal)
+    IO.eprintln s!"ved_sext_split: omega failed on\n{g.pretty}"
 
 /-- Two (or more) sign extensions combined (`signExtend 32 a + signExtend 32 b`): no single shared
 value, but each operand's sign bit fixes its replicated MSB.  Both sides as `Nat` arithmetic

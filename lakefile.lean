@@ -696,6 +696,10 @@ lean_lib «Tests.Ved.U1OpFixCheck» where
 lean_lib «Tests.Ved.MapUnaryLowerCheck» where
   roots := #[`Tests.Ved.MapUnaryLowerCheck]
 
+-- unsigned division / remainder: the restoring divider against Lean (zero divisor included)
+lean_lib «Tests.Ved.U1DivCheck» where
+  roots := #[`Tests.Ved.U1DivCheck]
+
 -- a real child instance between two parent registers, with inline twins (hierarchical #269 form)
 lean_lib «Tests.Ved.U2HierRegOpCheck» where
   roots := #[`Tests.Ved.U2HierRegOpCheck]
