@@ -153,6 +153,10 @@ elab "ved_msb_eval" : tactic => withMainContext do
          simp only [hv]; clear hv)
       | skip))
 
+/-- debugging only: the goal before the closing `omega` of `ved_sext_split` (stderr) -/
+elab "dbg_goal_sext" : tactic => withMainContext do
+  dbg m!"split: before omega {← ppExpr (← getMainTarget)}"
+
 /-- Two (or more) sign extensions combined (`signExtend 32 a + signExtend 32 b`): no single shared
 value, but each operand's sign bit fixes its replicated MSB.  Both sides as `Nat` arithmetic
 (`toNat_signExtend`, `msb_eq_decide`), one case per sign bit (`split`), the circuit's MSB fixed in each
@@ -162,15 +166,20 @@ elab "ved_sext_split" : tactic => withMainContext do
   let tgt ← instantiateMVars (← getMainTarget)
   unless (tgt.find? (·.isAppOfArity ``BitVec.signExtend 3)).isSome do
     throwError "ved_sext_split: no signExtend"
+  dbg m!"split: goal {← ppExpr tgt}"
   evalTactic (← `(tactic| simp only [BitVec.toNat_add, BitVec.toNat_sub, BitVec.toNat_signExtend,
       BitVec.msb_eq_decide, BitVec.toNat_setWidth, BitVec.toNat_ofNat, decide_eq_true_eq, Nat.reducePow,
       Nat.reduceSub, Nat.reduceAdd, Nat.reduceMul]))
+  dbg m!"split: after simp {← ppExpr (← getMainTarget)}"
   evalTactic (← `(tactic| repeat' split))
+  for g in ← getGoals do
+    dbg m!"split: case {← ppExpr (← instantiateMVars (← g.getType))}"
   evalTactic (← `(tactic| all_goals (
       ved_msb_eval
       (try simp (disch := omega) only [Nat.zero_mul, Nat.one_mul, Nat.zero_or, Nat.or_zero, Nat.zero_mod,
         Nat.one_mod, Nat.mod_self, Nat.reducePow, Nat.reduceOr, Nat.reduceMul, Nat.reduceAdd, Nat.reduceMod,
         Tools.VedU1Heavy.vedOrAdd])
+      (try (dbg_goal_sext))
       omega)))
 
 end Tools.VedU1SextShared
