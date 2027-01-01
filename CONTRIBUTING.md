@@ -4,6 +4,9 @@ Thanks for contributing!  This page is the entrance for every kind of change.  P
 minimal local check, and know which CI gate must be green before a release.  Nothing here needs
 private notes or the author's machine.
 
+**Working with an AI assistant?** Read [the contributor and agent guide](AGENTS.md)
+for correctness checks, scaling measurements and CI costs before changing the compiler or proofs.
+
 ## Where do I start?
 
 | I want to … | Start here | You bring |

@@ -3,6 +3,7 @@ import Notebooks.Gen.Ch01_LeanForHdl
 import Notebooks.Gen.Ch01b_YourFirstProject
 import Notebooks.Gen.Ch02_Combinational
 import Notebooks.Gen.Ch03_Sequential
+import Notebooks.Gen.Ch03b_CLike
 import Notebooks.Gen.Ch04_Modules
 import Notebooks.Gen.Ch05_Verilog
 import Notebooks.Gen.Ch06_LTL
@@ -19,6 +20,7 @@ import Notebooks.Gen.Ch11_Web3Signer
 import Notebooks.Gen.Ch12_ControlPrecision
 import Notebooks.Gen.Ch13_GpuSimulation
 import Notebooks.Gen.Ch14_HftMarketMaking
+import Notebooks.Gen.Ch15_Gaa
 import Display
 import Notebooks.Solutions.Ch02
 import Notebooks.Solutions.Ch03
