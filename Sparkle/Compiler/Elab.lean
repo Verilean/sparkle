@@ -1190,7 +1190,7 @@ def overloadedOpArity? (nm : Name) : Option Nat :=
       || nm == ``HAppend.hAppend || nm == ``HShiftLeft.hShiftLeft
       || nm == ``HShiftRight.hShiftRight || nm == ``ShiftLeft.shiftLeft
       || nm == ``ShiftRight.shiftRight || nm == ``BEq.beq
-      || nm == ``LT.lt || nm == ``LE.le then some 2
+      || nm == ``LT.lt || nm == ``LE.le || nm == ``HDiv.hDiv || nm == ``HMod.hMod then some 2
   else if nm == ``Neg.neg || nm == ``Complement.complement then some 1
   else none
 
@@ -1211,6 +1211,8 @@ def canonicalStdOp (nm : Name) (xs : Array Lean.Expr) : MetaM (Option Lean.Expr)
   else if nm == ``HSub.hSub then (if isBV then mk ``BitVec.sub else pure none)
   else if nm == ``HMul.hMul then (if isBV then mk ``BitVec.mul else pure none)
   else if nm == ``HAppend.hAppend then (if isBV then mk ``BitVec.append else pure none)
+  else if nm == ``HDiv.hDiv then (if isBV then mk ``BitVec.udiv else pure none)
+  else if nm == ``HMod.hMod then (if isBV then mk ``BitVec.umod else pure none)
   else if nm == ``Neg.neg then (if isBV then mk ``BitVec.neg else pure none)
   else if nm == ``Complement.complement then
     (if isBV then mk ``BitVec.not else if isBool then mk ``not else pure none)
@@ -1452,6 +1454,39 @@ def lowerMapUnaryOnWire (opName : Name) (bodyArgs : Array Lean.Expr) (wireS hint
     CompilerM.emitAssign resWire (.op op [.ref wireS, .ref shiftWire])
     return some resWire
   return none
+
+/-- Unsigned division / remainder of two `w`-bit wires as a combinational restoring divider (the IR
+    has no divider operator): one stage per dividend bit, MSB first, each a shift-in of the bit, a
+    comparison with the divisor, a subtraction and a select, on `w + 1` bits.  The quotient is the stage
+    comparisons; a zero divisor gives Lean's values (`x / 0 = 0` by a select on `divisor = 0`; the
+    remainder is `x` without one: every stage subtracts 0).  Size: `w` stages of a `(w+1)`-bit
+    subtractor, comparator and `w`-bit mux. -/
+def lowerUDivRem (wa wb hint : String) (w : Nat) (rem isNamed : Bool) : CompilerM String := do
+  let zb ← CompilerM.makeWire "div_zb" (.bitVector (w + 1))
+  CompilerM.emitAssign zb (.concat [.const 0 1, .ref wb])
+  let mut r : Sparkle.IR.AST.Expr := .const 0 w
+  let mut qbits : List Sparkle.IR.AST.Expr := []
+  for i in (List.range w).reverse do
+    let rs ← CompilerM.makeWire "div_rs" (.bitVector (w + 1))
+    CompilerM.emitAssign rs (.concat [r, .slice (.ref wa) i i])
+    let ge ← CompilerM.makeWire "div_ge" (.bitVector 1)
+    CompilerM.emitAssign ge (.op .le_u [.ref zb, .ref rs])
+    let df ← CompilerM.makeWire "div_df" (.bitVector (w + 1))
+    CompilerM.emitAssign df (.op .sub [.ref rs, .ref zb])
+    let rn ← CompilerM.makeWire "div_r" (.bitVector w)
+    CompilerM.emitAssign rn (.op .mux [.ref ge, .slice (.ref df) (w - 1) 0, .slice (.ref rs) (w - 1) 0])
+    r := .ref rn
+    qbits := qbits ++ [.ref ge]
+  let resWire ← CompilerM.makeWire hint (.bitVector w) (named := isNamed)
+  if rem then
+    CompilerM.emitAssign resWire r
+  else
+    let q ← CompilerM.makeWire "div_q" (.bitVector w)
+    CompilerM.emitAssign q (.concat qbits)
+    let bz ← CompilerM.makeWire "div_bz" (.bitVector 1)
+    CompilerM.emitAssign bz (.op .eq [.ref wb, .const 0 w])
+    CompilerM.emitAssign resWire (.op .mux [.ref bz, .const 0 w, .ref q])
+  return resWire
 
 /-- Handle a 2-parameter lambda whose body is NOT the exact `op … x y` shape
     by lowering the whole body over the two wires; refuse (compile error)
@@ -3048,13 +3083,23 @@ mutual
             let resWire ← CompilerM.makeWire hint hwType (named := isNamed)
             CompilerM.emitAssign resWire (.op .asr [.ref wireA, .ref wireB])
             return some resWire
-          -- division / modulo: the IR has no divider operator (`Sparkle.IR.AST.Operator`)
+          -- unsigned division / remainder on `BitVec` (the standard instance, checked by
+          -- `checkLamBodyStd`): a combinational restoring divider (`lowerUDivRem`)
+          if opName == ``HDiv.hDiv || opName == ``HMod.hMod || opName == ``BitVec.udiv
+              || opName == ``BitVec.umod then
+            let wa ← CompilerM.getWireWidth wireA
+            let wbW ← CompilerM.getWireWidth wireB
+            if wa == wbW && 0 < wa then
+              let isRem := opName == ``HMod.hMod || opName == ``BitVec.umod
+              return some (← lowerUDivRem wireA wireB hint wa isRem isNamed)
+          -- signed division / remainder: no lowering (the IR has no divider operator)
           if opName == ``HDiv.hDiv || opName == ``HMod.hMod || opName == ``BitVec.udiv
               || opName == ``BitVec.umod || opName == ``BitVec.sdiv || opName == ``BitVec.smod
               || opName == ``BitVec.srem then
             CompilerM.liftMetaM $ throwError
-              s!"Division / modulo ({opName}) is not supported: the IR has no divider operator; \
-                write the divider as a circuit (for example a restoring divider over registers)"
+              s!"Division / modulo ({opName}) is not supported here: unsigned `/` and `%` of two `BitVec`s of \
+                one width are lowered to a restoring divider; signed division / remainder and other shapes \
+                are not (the IR has no divider operator)"
           CompilerM.liftMetaM $ throwError s!"Complex lift of {opName} not yet supported: operator not found"
     return none
 
@@ -3965,6 +4010,25 @@ mutual
       -- 3. We'd only catch non-problematic uses, creating false positives
 
       profHandler 0 (handleErrorPatterns e name args hint isNamed)  -- throws or returns ()
+
+      -- `Signal.map f s` reaching here without the early recognition of `translateExprToWireImpl`
+      -- (in a `circuit do` body the map only takes this form after a reduction step): `signExtend` /
+      -- shifts by a constant get the same lowering, with the same operand and amount checks
+      -- (`lowerMapUnaryOnWire`); anything else goes on as before
+      if name == ``Sparkle.Core.Signal.Signal.map && args.size >= 2 then
+        let f ← do
+          let f := args[args.size-2]!
+          if f.isLambda then pure f else
+            match f.getAppFn with
+            | .const n _ => if isMapUnaryOnWire n then CompilerM.liftMetaM (try Meta.etaExpand f catch _ => pure f)
+                            else pure f
+            | _ => pure f
+        if let .lam _ _ body _ := f then
+          if let .const opName _ := body.getAppFn then
+            if isMapUnaryOnWire opName then
+              let wireS ← translateExprToWire args[args.size-1]! "s" (isTopLevel := false)
+              if let some w ← lowerMapUnaryOnWire opName body.getAppArgs wireS hint isNamed then
+                return w
 
       -- `Signal.synthAttr a s` / `Signal.synthAttrs as s`: `s`, with the
       -- synthesis attributes recorded on the wire that carries it.

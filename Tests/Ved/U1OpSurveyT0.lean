@@ -31,6 +31,7 @@ c_add_sext OK
 r_add_sext OK
 r_add_sext8 OK
 c_sub_sext OK
+r_sub_sext OK
 -/
 #guard_msgs in
 run_cmd liftTermElabM do logInfo m!"VED U1 SURVEY 0\n{← tableOf (part 0)}"

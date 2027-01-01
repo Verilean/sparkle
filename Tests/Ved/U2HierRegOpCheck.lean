@@ -26,14 +26,11 @@ fallback.  A child with its own register reading a parent register is refused at
 (`Tools/VedU2HierRegEntry.lean`, kept; not surveyed here).
 
 The table is `OK` or the refusal stage per row (state rolled back), pinned with `#guard_msgs`.
-Measured (docs/known-issues/ved-u1-op-survey.md, "Child instances"):
-* every child instance row is accepted except `pSle`: a `Bool` child output into a parent register
-  leaves `Bool.toNat v = (if v = true then 1#1 else 0#1).toNat` in the port step of the connection
-  script (`Tools/VedComposeConnectGen.lean`, the one-bit port line rewrites with `bit_obs`, a `bif`);
-* the inline twins of `signExtend` / a constant shift written in `circuit do` are refused at
-  `[synthesis]`: there the `Signal.map` is inlined through `runCircuitH` and reaches neither lowering of
-  `Sparkle/Compiler/Elab.lean` (`lowerMapUnaryOnWire`); the same operation outside `circuit do` and
-  through the child are accepted.
+Measured (docs/known-issues/ved-u1-op-survey.md, "Child instances"): every row is accepted on both
+routes.  `pSle` needed `bit_obs_ite` (a `Bool` slot of the parent's input view, `if v = true then 1#1
+else 0#1`, in the connection script's input step); the inline twins in `circuit do` needed the shared
+map lowering in `translateExprToWireApp` (the map reaches it only after a reduction step) and the
+`signExtend` closers in `ved_loop_close`.
 -/
 
 namespace Tests.Ved.U2HierRegOpCheck
@@ -185,11 +182,11 @@ def rows : List (Name × Name) :=
 
 /--
 info: VED U2 HIER SURVEY
-pSext hier=OK | iSext inline=synthesis
-pAddSext hier=OK | iAddSext inline=synthesis
+pSext hier=OK | iSext inline=OK
+pAddSext hier=OK | iAddSext inline=OK
 pAdd hier=OK | iAdd inline=OK
-pSle hier=proof | iSle inline=OK
-pShl hier=OK | iShl inline=synthesis
+pSle hier=OK | iSle inline=OK
+pShl hier=OK | iShl inline=OK
 pNot1 hier=OK | iNot1 inline=OK
 
 -/

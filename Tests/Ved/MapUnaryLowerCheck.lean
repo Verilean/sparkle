@@ -1,4 +1,6 @@
 import Tests.Ved.U1EqLutCheck
+import Sparkle.Core.CircuitMonad
+import Sparkle.Core.CircuitDo
 
 /-!
 # `signExtend` / shifts by a constant in a map: lowered on the parameter only, or refused
@@ -87,6 +89,19 @@ run_cmd refusedSynth ``mShl256 "does not fit the 8-bit operand"
 /-- info: refused [synthesis], clean -/
 #guard_msgs in
 run_cmd refusedSynth ``fShl256 "does not fit the 8-bit operand"
+
+-- the same inside `circuit do` (the map reaches `translateExprToWireApp`)
+def cSextNot (inp : Signal defaultDomain (BitVec 4)) : Signal defaultDomain (BitVec 8) :=
+  circuit do
+    let a ← Signal.reg 0#4
+    let o ← Signal.reg 0#8
+    a <~ inp
+    o <~ (a : Signal defaultDomain (BitVec 4)).map (fun x => BitVec.signExtend 8 (~~~x))
+    return (o : Signal defaultDomain (BitVec 8))
+
+/-- info: refused [synthesis], clean -/
+#guard_msgs in
+run_cmd refusedSynth ``cSextNot "applied to the lambda parameter itself"
 
 /-! ## Accepted -/
 

@@ -112,6 +112,16 @@ def c_div {dom : DomainConfig} (a b : Signal dom (BitVec 8)) : Signal dom (BitVe
   (fun x y => x / y) <$> a <*> b
 def c_mod {dom : DomainConfig} (a b : Signal dom (BitVec 8)) : Signal dom (BitVec 8) :=
   (fun x y => x % y) <$> a <*> b
+def r_div {dom : DomainConfig} (a b : Signal dom (BitVec 8)) : Signal dom (BitVec 8) :=
+  Signal.register 0#8 ((fun x y => x / y) <$> a <*> b)
+def r_mod {dom : DomainConfig} (a b : Signal dom (BitVec 8)) : Signal dom (BitVec 8) :=
+  Signal.register 0#8 ((fun x y => x % y) <$> a <*> b)
+def c_div4 {dom : DomainConfig} (a b : Signal dom (BitVec 4)) : Signal dom (BitVec 4) :=
+  (fun x y => x / y) <$> a <*> b
+def c_div16 {dom : DomainConfig} (a b : Signal dom (BitVec 16)) : Signal dom (BitVec 16) :=
+  (fun x y => x / y) <$> a <*> b
+def c_sdiv {dom : DomainConfig} (a b : Signal dom (BitVec 8)) : Signal dom (BitVec 8) :=
+  (fun x y => BitVec.sdiv x y) <$> a <*> b
 
 /-! ## Bitwise -/
 
@@ -237,7 +247,8 @@ def cases : List Case := [
   ⟨``c_sub, [``HSub.hSub, ``BitVec.sub]⟩, ⟨``r_sub, [``HSub.hSub]⟩,
   ⟨``c_mul, [``HMul.hMul, ``BitVec.mul]⟩, ⟨``r_mul, [``HMul.hMul]⟩, ⟨``c_mul16, [``HMul.hMul]⟩,
   ⟨``c_neg, [``Neg.neg, ``BitVec.neg]⟩, ⟨``r_neg, [``Neg.neg]⟩,
-  ⟨``c_div, [``HDiv.hDiv]⟩, ⟨``c_mod, [``HMod.hMod]⟩,
+  ⟨``c_div, [``HDiv.hDiv]⟩, ⟨``c_mod, [``HMod.hMod]⟩, ⟨``r_div, [``HDiv.hDiv]⟩, ⟨``r_mod, [``HMod.hMod]⟩,
+  ⟨``c_div4, [``HDiv.hDiv]⟩, ⟨``c_div16, [``HDiv.hDiv]⟩, ⟨``c_sdiv, [``BitVec.sdiv]⟩,
   ⟨``c_not, [``Complement.complement, ``BitVec.not]⟩, ⟨``r_not, [``Complement.complement]⟩,
   ⟨``c_and, [``HAnd.hAnd, ``BitVec.and]⟩, ⟨``r_and, [``HAnd.hAnd]⟩,
   ⟨``c_or, [``HOr.hOr, ``BitVec.or]⟩, ⟨``r_or, [``HOr.hOr]⟩,
