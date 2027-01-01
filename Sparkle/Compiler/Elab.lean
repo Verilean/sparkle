@@ -390,12 +390,17 @@ def isPrimitive (name : Name) : Bool :=
 def getOperator (name : Name) : Option Operator :=
   primitiveRegistry.lookup name
 
-/-- A lambda body `op p` whose operand is the lambda parameter itself
-    (`.bvar 0`).  The unary-primitive shortcuts may only lower such a body
-    as `op wire`; `!(c == 0#7)` also has head `not`, but its operand is a
-    compound term the shortcut would otherwise drop. -/
+/-- A lambda body `op … p` whose LAST argument is the lambda parameter itself
+    (`.bvar 0`) and whose other arguments do not mention it.  A map shortcut
+    that applies `op` to the operand's wire (`~~~x`, `-x`, `extractLsb' s l x`,
+    `zeroExtend w x`, `setWidth w x`) may only take such a body:
+    `!(c == 0#7)`, `extractLsb' 0 4 (~~~x)` or `zeroExtend 16 (~~~x)` have the
+    same head but a compound operand, and a constant body has none; lowering
+    them on the wire would drop the inner term (GitHub #269 follow-up, the
+    nested-map counterexample). -/
 def isUnaryOfParam (body : Lean.Expr) : Bool :=
-  body.getAppArgs.back? == some (.bvar 0)
+  let args := body.getAppArgs
+  args.back? == some (.bvar 0) && args.pop.all (!·.hasLooseBVars)
 
 partial def inferHWType (type : Lean.Expr) : MetaM (Option HWType) := do
   -- Use `.all` transparency so reducible defs like `HList`
@@ -1328,6 +1333,33 @@ def bvarPair? (iargs : Array Lean.Expr) : Option Bool :=
     else if p == .bvar 0 && q == .bvar 1 then some true
     else none
 
+/-- The operator levels of `f = fun x₁ … xₙ => op (… (op x₁ x₂) …) xₙ`: exactly `n` binders, one
+    operator constant `op` at every level, each level's right operand the next parameter in order,
+    the innermost left operand `x₁`, nothing else mentioning a parameter.  Only for such a body is
+    the left fold of the `n` wires by `op` the same function (GitHub #269 follow-up, the n-ary
+    `Signal.ap` counterexample: `x - (y - z)`, `(y - x) - z`, `(x - y) - y`, `(x + y) - z` were all
+    lowered as `(a - b) - c`).  `none` for any other body. -/
+def leftFoldLevels? (f : Lean.Expr) (n : Nat) : Option (Name × List Lean.Expr) := do
+  let rec strip : Nat → Lean.Expr → Option Lean.Expr
+    | 0, b => some b
+    | k + 1, .lam _ _ b _ => strip k b
+    | _, _ => none
+  let body ← strip n f
+  let .const op _ := body.getAppFn | none
+  -- `go k e`: `e` is the fold of `x₁ … x_k` (`x_i` is `.bvar (n - i)`); its operator levels
+  let rec go : Nat → Lean.Expr → Option (List Lean.Expr)
+    | 0, _ => none
+    | 1, e => if e == .bvar (n - 1) then some [] else none
+    | k + 1, e => do
+      guard (e.getAppFn.isConstOf op)
+      let args := e.getAppArgs
+      guard (args.size ≥ 2 && args[args.size - 1]! == .bvar (n - (k + 1)))
+      guard ((args.extract 0 (args.size - 2)).all (!·.hasLooseBVars))
+      let inner ← go k args[args.size - 2]!
+      some (e :: inner)
+  let levels ← go n body
+  some (op, levels)
+
 /-- Lower a non-`exact` 2-parameter lambda body over the two input wires
     (`bvar 1` = first parameter → `wa`, `bvar 0` → `wb`).  Supports
     parameters, BitVec literals, `++`, `& | ^ + - *`, `==`, `~~~`, `-x`.
@@ -1998,7 +2030,7 @@ mutual
              let bodyFn := body.getAppFn
              if let .const opName _ := bodyFn then
                -- BitVec.extractLsb' → slice
-               if opName == ``BitVec.extractLsb' then
+               if opName == ``BitVec.extractLsb' && isUnaryOfParam body then
                  let bodyArgs := body.getAppArgs
                  if bodyArgs.size >= 4 then
                    let start ← extractDimExpr bodyArgs[bodyArgs.size - 3]!
@@ -2009,7 +2041,7 @@ mutual
                      (makeSliceFromStartLength (.ref wireS) start len)
                    return resWire
                -- Unsigned extension/truncation with a retained target width.
-               if (opName == ``BitVec.zeroExtend || opName == ``BitVec.setWidth) then
+               if (opName == ``BitVec.zeroExtend || opName == ``BitVec.setWidth) && isUnaryOfParam body then
                  let bodyArgs := body.getAppArgs
                  if bodyArgs.size >= 2 then
                    let targetWidth ← extractDimExpr bodyArgs[bodyArgs.size - 2]!
@@ -2114,6 +2146,34 @@ mutual
                        match (← toIR args[args.size - 2]!), (← toIR args[args.size - 1]!) with
                        | some ea, some eb => return some (.op .not [.op .eq [ea, eb]])
                        | _, _ => return none
+                     -- `extractLsb' s l t`, `zeroExtend w t`, `setWidth w t` over a compound (or
+                     -- constant) `t`, the bodies the shortcuts above no longer take: `t` goes to
+                     -- its own wire (width: the implicit argument), then the slice / the zero
+                     -- padding of that wire.  A slice reaching past `t`'s width (Lean pads it with
+                     -- zeros) is not lowered here.
+                     if opNm == ``BitVec.extractLsb' ∧ args.size == 4 then
+                       match (← toIR args[3]!) with
+                       | some ea =>
+                         let w ← extractNat args[0]!
+                         let st ← extractNat args[1]!
+                         let len ← extractNat args[2]!
+                         if len == 0 ∨ st + len > w then return none
+                         let inner ← CompilerM.makeWire "map_inner" (.bitVector w)
+                         CompilerM.emitAssign inner ea
+                         return some (.slice (.ref inner) (st + len - 1) st)
+                       | none => return none
+                     if (opNm == ``BitVec.zeroExtend ∨ opNm == ``BitVec.setWidth) ∧ args.size == 3 then
+                       match (← toIR args[2]!) with
+                       | some ea =>
+                         let w ← extractNat args[0]!
+                         let w' ← extractNat args[1]!
+                         if w == 0 ∨ w' == 0 then return none
+                         let inner ← CompilerM.makeWire "map_inner" (.bitVector w)
+                         CompilerM.emitAssign inner ea
+                         if w' > w then return some (.concat [.const 0 (w' - w), .ref inner])
+                         if w' == w then return some (.ref inner)
+                         return some (.slice (.ref inner) (w' - 1) 0)
+                       | none => return none
                      -- Unary primitive (`!x`, `~~~x`, `-x`) over a compound term.
                      if let some op := getOperator opNm then
                        if (op == .not || op == .neg) && args.size ≥ 1 then
@@ -2351,7 +2411,7 @@ mutual
                -- Check if it's a primitive operation
                if let .const opName _ := bodyFn then
                  -- Special: BitVec.extractLsb' → slice (unary on signal, start/len are constants)
-                 if opName == ``BitVec.extractLsb' then
+                 if opName == ``BitVec.extractLsb' && isUnaryOfParam bodyApp then
                    let bodyArgs := bodyApp.getAppArgs
                    if bodyArgs.size >= 4 then
                      let start ← extractDimExpr bodyArgs[bodyArgs.size - 3]!
@@ -2370,7 +2430,7 @@ mutual
 
                  -- Simple unary map: NOT, NEG (may have extra typeclass/type args)
                  -- Unsigned extension/truncation with a retained target width.
-                 if (opName == ``BitVec.zeroExtend || opName == ``BitVec.setWidth) then
+                 if (opName == ``BitVec.zeroExtend || opName == ``BitVec.setWidth) && isUnaryOfParam bodyApp then
                    let bodyArgs := bodyApp.getAppArgs
                    if bodyArgs.size >= 2 then
                      let targetWidth ← extractDimExpr bodyArgs[bodyArgs.size - 2]!
@@ -2394,8 +2454,11 @@ mutual
                    let arg2 := bodyArgs[bodyArgs.size - 1]!
                    let arg1HasBVar := arg1.hasLooseBVars
                    let arg2HasBVar := arg2.hasLooseBVars
-                   -- Exactly one argument should reference the lambda parameter
-                   if arg1HasBVar != arg2HasBVar then
+                   -- Exactly one argument is the lambda parameter ITSELF (`x + 1#8`, not
+                   -- `(~~~x) + 1#8`: its operand would be dropped), nothing else mentions it
+                   let paramArg := if arg1HasBVar then arg1 else arg2
+                   let restClosed := (bodyArgs.extract 0 (bodyArgs.size - 2)).all (!·.hasLooseBVars)
+                   if arg1HasBVar != arg2HasBVar && paramArg == .bvar 0 && restClosed then
                      let wireA ← translateExprToWire a "a" (isTopLevel := false)
                      -- Check for concat (HAppend.hAppend / BitVec.append)
                      if opName == ``HAppend.hAppend || opName == ``BitVec.append then
@@ -2439,15 +2502,13 @@ mutual
                          CompilerM.emitAssign resWire (.op op [.ref constWire, .ref wireA])
                          return resWire
 
-                 -- Remaining unary primitives (non-NOT/NEG) handled here
+                 -- Remaining unary primitives (NOT/NEG in another argument layout)
                  if let some op := getOperator opName then
-                   let bodyArgs := bodyApp.getAppArgs
-                   -- Only if the body has exactly 1 loose-bvar arg (the lambda param)
-                   let numBVarArgs := bodyArgs.toList.filter (·.hasLooseBVars) |>.length
-                   -- NOT/NEG over a compound operand (`!(c == 0#7)`) is not
-                   -- `op wire`: leave it to the Signal.map body lowering.
-                   let compoundUnary := (op == .not || op == .neg) && !isUnaryOfParam bodyApp
-                   if numBVarArgs ≤ 1 && !compoundUnary then
+                   -- Only a unary operator, and only `op x` with the lambda parameter itself as
+                   -- the operand: a compound operand (`!(c == 0#7)`), a constant body, or a
+                   -- binary operator whose other operand is not a literal is not `op wire`;
+                   -- leave it to the Signal.map body lowering.
+                   if (op == .not || op == .neg) && isUnaryOfParam bodyApp then
                      let wireA ← translateExprToWire a "a" (isTopLevel := false)
                      let exprType ← cachedInferType e
                      let hwType ← inferHWTypeFromSignal exprType
@@ -2976,8 +3037,17 @@ mutual
           let mapArgs := mapExpr.getAppArgs
           let f := mapArgs[mapArgs.size-2]!
           let a₁ := mapArgs[mapArgs.size-1]!
-          let opName ← getPrimitiveNameFromLambda f
-          match getOperator opName with
+          -- only a body that IS the left fold of the parameters by one operator (standard
+          -- instance at every level); any other body is not this shortcut
+          let fold? ← match leftFoldLevels? f (trailingArgs.size + 1) with
+            | some (opName, levels) => do
+              for lv in levels do
+                if let some m ← CompilerM.liftMetaM (nonStandardOpMsg? lv.getAppFn lv.getAppArgs) then
+                  CompilerM.liftMetaM <| throwError
+                    "Unsupported lambda in an n-ary `Signal.ap`: {m} (lambda: {f})"
+              pure (getOperator opName)
+            | none => pure none
+          match fold? with
           | some op =>
             -- f is binop-shaped: apply pairwise left-fold.
             -- This handles `(fun x y => x | y) <$> a <*> b <*> c <*> d`
