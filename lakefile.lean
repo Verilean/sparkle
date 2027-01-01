@@ -1746,6 +1746,10 @@ lean_exe «reset-kind-check» where
 
 -- C backend wide (>64-bit) multiply through the JIT (cc -O2): exact products of
 -- 80-bit and 416-bit operands, raw and optimized design.
+lean_exe «jit-asr-probe» where
+  root := `Tests.Compiler.JitAsrProbe
+  supportInterpreter := true
+
 lean_exe «wide-mul-jit-test» where
   root := `Tests.Compiler.WideMulJITTest
   supportInterpreter := true
