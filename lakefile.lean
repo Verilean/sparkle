@@ -699,6 +699,9 @@ lean_lib «Tests.Ved.MapUnaryLowerCheck» where
 lean_lib «Tests.Ved.NestedMapLowerCheck» where
   roots := #[`Tests.Ved.NestedMapLowerCheck]
 
+lean_lib «Tests.Ved.NestedMapRegCheck» where
+  roots := #[`Tests.Ved.NestedMapRegCheck]
+
 -- unsigned division / remainder: the restoring divider against Lean (zero divisor included)
 lean_lib «Tests.Ved.U1DivCheck» where
   roots := #[`Tests.Ved.U1DivCheck]
