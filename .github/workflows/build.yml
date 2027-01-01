@@ -167,6 +167,9 @@ jobs:
     - name: "Run C backend wide-multiply JIT test (80/416-bit products at -O2)"
       run: lake exe wide-mul-jit-test
 
+    - name: "JIT arithmetic shift right against Lean and the IR (widths 4..64, eval and fused, direct and nested)"
+      run: lake exe jit-asr-probe
+
     - name: "Run C backend decision-tree condition JIT test (condition width, exclusive tests)"
       run: lake exe csim-cond-jit-test
 
