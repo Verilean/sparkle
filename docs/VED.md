@@ -141,16 +141,24 @@ checkers, generate closers without native steps and skip the replay. Details:
 ### Single module: plain bodies
 
 `#ved_u1` covers register-free bodies built from not/and/or/xor/add/sub/mux/slice, two-field
-concatenation, `==` (1-bit result), constants, `kLut!` constant tables, and one-register delays.
+concatenation, `==` (1-bit result), constants, `kLut!` constant tables, and one register,
+either a delay of an input or fed by such a body (GitHub #269; the table by operation is
+[known-issues/ved-u1-op-survey.md](known-issues/ved-u1-op-survey.md)).
 A body with `==` is closed over the finite input domain by `decide +kernel` (suits 4- to 8-bit
 table indices; cost grows with the product of the input ranges). The contract fixes ports from
 the declaration's type; a `×`-tree of `Signal d _` results gets one port per leaf (`out` at the
 root, `_0`/`_1` for product sides), checked against the module's output names.
 
 * Checks: `Tests/Ved/U1ContractCheck.lean`, `U1EntryCheck.lean`, `U1MultiOutCheck.lean`,
-  `U1EqLutCheck.lean`, `U1RconCheck.lean`, `U1DomainCheck.lean`, `U1StageCheck.lean`.
-* Limits: shifts and concatenation of more than two fields are not covered by the plain script;
-  large tables can stop at `maxRecDepth` in the checker.
+  `U1EqLutCheck.lean`, `U1RconCheck.lean`, `U1DomainCheck.lean`, `U1StageCheck.lean`,
+  `U1RegOpCheck.lean`, `U1OpFixCheck.lean`, `MapUnaryLowerCheck.lean`; the table by operation `U1OpSurvey.lean` (pinned, with a
+  check that every operator of the compiler has a case), `U2HierRegOpCheck.lean` (child instances).
+* Limits: concatenation of more than two fields is not covered by the plain script; two sign
+  extensions combined over inputs wider than 16 bits in total (`signExtend 32 a + signExtend 32 b`,
+  16-bit `a`, `b`) are refused at `[proof]` (one operation feeding a `signExtend` is decided over the
+  shared value, `Tools/VedU1SextShared.lean`); division and modulo are refused
+  at synthesis (no IR operator); large tables can stop at `maxRecDepth` in the checker.  A one-bit
+  `BitVec` port is a `bit` port, as the synthesizer emits it.
 
 ### Single module: several registers
 

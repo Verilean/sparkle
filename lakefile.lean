@@ -491,6 +491,9 @@ lean_lib «Tools.VedU1ScriptSeqGen» where
 lean_lib «Tools.VedU1Heavy» where
   roots := #[`Tools.VedU1Heavy]
 
+lean_lib «Tools.VedU1SextShared» where
+  roots := #[`Tools.VedU1SextShared]
+
 lean_lib «Tools.VedU1Loop» where
   roots := #[`Tools.VedU1Loop]
 
@@ -676,6 +679,30 @@ lean_lib «Tests.Ved.U1EqLutCheck» where
 
 lean_lib «Tests.Ved.U1LeafCheck» where
   roots := #[`Tests.Ved.U1LeafCheck]
+
+-- one register fed by combinational logic (GitHub #269)
+lean_lib «Tests.Ved.U1RegOpCheck» where
+  roots := #[`Tests.Ved.U1RegOpCheck]
+
+-- `#ved_u1` by operation: cases, pinned table, compiler-coverage check (scripts/ved-u1-survey.sh)
+lean_lib «Tests.Ved.U1OpSurveyCases» where
+  roots := #[`Tests.Ved.U1OpSurveyCases]
+
+lean_lib «Tests.Ved.U1OpSurvey» where
+  roots := #[`Tests.Ved.U1OpSurvey, `Tests.Ved.U1OpSurveyT0, `Tests.Ved.U1OpSurveyT1, `Tests.Ved.U1OpSurveyT2,
+    `Tests.Ved.U1OpSurveyT3]
+
+-- the survey's fixes: positives and wrong-circuit refusals
+lean_lib «Tests.Ved.U1OpFixCheck» where
+  roots := #[`Tests.Ved.U1OpFixCheck]
+
+-- `signExtend` / constant shifts in a map: lowered on the parameter only, or refused
+lean_lib «Tests.Ved.MapUnaryLowerCheck» where
+  roots := #[`Tests.Ved.MapUnaryLowerCheck]
+
+-- a real child instance between two parent registers, with inline twins (hierarchical #269 form)
+lean_lib «Tests.Ved.U2HierRegOpCheck» where
+  roots := #[`Tests.Ved.U2HierRegOpCheck]
 
 -- the real `rconHW` (imports the AES IP); not in the VED CI workflow
 lean_lib «Tests.Ved.U1RconCheck» where

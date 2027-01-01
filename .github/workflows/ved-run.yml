@@ -207,9 +207,12 @@ jobs:
             http: true
           - part: entry-b-h2
             builds: |
-              Tests.Ved.U1PackedCheck Tests.Ved.U1EqLutCheck Tests.Ved.U1StageCheck Tests.Ved.U1HierCheck Tests.Ved.U1MultiRegCheck Tests.Ved.DeepNameCheck Tests.Ved.DeepInitCheck Tests.Ved.DeepHygieneCheck Tests.Ved.U1LeafCheck
+              Tests.Ved.U1PackedCheck Tests.Ved.U1EqLutCheck Tests.Ved.U1StageCheck Tests.Ved.U1HierCheck Tests.Ved.U1MultiRegCheck Tests.Ved.DeepNameCheck Tests.Ved.DeepInitCheck Tests.Ved.DeepHygieneCheck Tests.Ved.U1LeafCheck Tests.Ved.U1RegOpCheck
               Tests.Ved.U2HierSemCheck Tests.Ved.H2OpenParentProbe Tests.Ved.U2HierCheck Tests.Ved.U2HierRegCheck Tests.Ved.U2HierWireCheck Tests.Ved.U2HierPin
               Tests.Ved.U2HierMultiCheck
+          - part: u1-op-survey
+            builds: |
+              Tests.Ved.U1OpSurvey Tests.Ved.U1OpSurveyT0 Tests.Ved.U1OpSurveyT1 Tests.Ved.U1OpSurveyT2 Tests.Ved.U1OpSurveyT3 Tests.Ved.U1OpFixCheck Tests.Ved.MapUnaryLowerCheck Tests.Ved.U2HierRegOpCheck
           - part: real-ip-deep
             builds: |
               Tests.Ved.U1KeccakRcCheck
@@ -374,7 +377,10 @@ jobs:
               Tests.Ved.U2HierMultiCheck
           - part: entry-b
             builds: |
-              Tests.Ved.U1PackedCheck Tests.Ved.U1EqLutCheck Tests.Ved.U1StageCheck Tests.Ved.U1HierCheck Tests.Ved.U1MultiRegCheck Tests.Ved.DeepNameCheck Tests.Ved.DeepInitCheck Tests.Ved.DeepHygieneCheck Tests.Ved.U1LeafCheck
+              Tests.Ved.U1PackedCheck Tests.Ved.U1EqLutCheck Tests.Ved.U1StageCheck Tests.Ved.U1HierCheck Tests.Ved.U1MultiRegCheck Tests.Ved.DeepNameCheck Tests.Ved.DeepInitCheck Tests.Ved.DeepHygieneCheck Tests.Ved.U1LeafCheck Tests.Ved.U1RegOpCheck
+          - part: u1-op-survey
+            builds: |
+              Tests.Ved.U1OpSurvey Tests.Ved.U1OpSurveyT0 Tests.Ved.U1OpSurveyT1 Tests.Ved.U1OpSurveyT2 Tests.Ved.U1OpSurveyT3 Tests.Ved.U1OpFixCheck Tests.Ved.MapUnaryLowerCheck Tests.Ved.U2HierRegOpCheck
           - part: entry-mem-small
             builds: |
               Tests.Ved.VedMemCheck Tests.Ved.VedMemWriteCheck Tests.Ved.VedMemShapeCheck Tests.Ved.VedMemOrderCheck Tests.Ved.VedMemWidthCheck

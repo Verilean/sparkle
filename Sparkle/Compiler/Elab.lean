@@ -1357,6 +1357,21 @@ def lowerLam2General (f : Lean.Expr) (wa wb : String) :
         match (← go fuel args[args.size-2]!), (← go fuel args[args.size-1]!) with
         | some x, some y => return some (.concat [x, y])
         | _, _ => return none
+      else if nm == ``Decidable.decide && args.size == 2 then
+        -- `decide (x < y)` / `decide (x ≤ y)` (the bodies of `Signal.lt` / `Signal.le`): the value
+        -- of `decide` does not depend on the `Decidable` instance; the order's instance must be
+        -- the standard one on `BitVec` (anything else is refused, as for the other operators)
+        let p := args[0]!
+        let .const pn _ := p.getAppFn | return none
+        unless pn == ``LT.lt || pn == ``LE.le do return none
+        let pargs := p.getAppArgs
+        if let some m ← CompilerM.liftMetaM (nonStandardOpMsg? p.getAppFn pargs) then
+          CompilerM.liftMetaM (throwNonStandard m f)
+        let some op := getOperator pn | return none
+        if pargs.size < 2 then return none
+        match (← go fuel pargs[pargs.size-2]!), (← go fuel pargs[pargs.size-1]!) with
+        | some x, some y => return some (.op op [x, y])
+        | _, _ => return none
       else match getOperator nm with
         | some op =>
           if op == .not || op == .neg then
@@ -1374,6 +1389,69 @@ def lowerLam2General (f : Lean.Expr) (wa wb : String) :
         | none => return none
     | _ => return none
   go 64 body
+
+/-- The unary `Signal.map` / `<$>` bodies lowered on the operand's wire: `BitVec.signExtend w`
+    (the MSB replicated by a concatenation), `BitVec.sshiftRight · n` (`asr`), `BitVec.shiftLeft · n` /
+    `BitVec.ushiftRight · n` (`shl` / `shr`), the amount `n` a constant wire of the operand's width. -/
+def isMapUnaryOnWire (opName : Name) : Bool :=
+  opName == ``BitVec.signExtend || opName == ``BitVec.sshiftRight
+    || opName == ``BitVec.shiftLeft || opName == ``BitVec.ushiftRight
+
+/-- `isMapUnaryOnWire`'s lowering (`bodyArgs`: the lambda body's arguments, `wireS`: the operand's
+    wire).  The body must be the operation applied to the lambda PARAMETER itself (`.bvar 0`), every other
+    argument closed: `signExtend w x`, `sshiftRight x n`, `shiftLeft x n`, `ushiftRight x n`.  Any other
+    body (`signExtend 16 (~~~x)`, a constant body) is refused, never lowered on `wireS` (that would drop
+    the inner operation); so is a shift amount that does not fit the operand's width (the amount is a
+    constant wire of that width). -/
+def lowerMapUnaryOnWire (opName : Name) (bodyArgs : Array Lean.Expr) (wireS hint : String)
+    (isNamed : Bool) : CompilerM (Option String) := do
+  -- `[implicit width, a, b]`: the operand position `iArg` must be the parameter, the others closed
+  let shapeOk (iArg : Nat) : Bool :=
+    bodyArgs.size == 3 && bodyArgs[iArg]! == .bvar 0 &&
+      (List.range 3).all fun k => k == iArg || !bodyArgs[k]!.hasLooseBVars
+  let refuseShape : CompilerM (Option String) :=
+    CompilerM.liftMetaM $ throwError
+      s!"`{opName}` in a map: the body must be `{opName}` applied to the lambda parameter itself, the \
+        other arguments constant (got the arguments {bodyArgs}); write the inner operation as its own \
+        `Signal` step"
+  let amountOk (amt w : Nat) : CompilerM Unit := do
+    unless amt < 2 ^ w do
+      CompilerM.liftMetaM $ throwError
+        s!"constant shift amount {amt} does not fit the {w}-bit operand's width (`{opName}` in a map)"
+  if opName == ``BitVec.signExtend then
+    -- `@signExtend w v x`
+    unless shapeOk 2 do return ← refuseShape
+    let targetWidth ← extractNat bodyArgs[1]!
+    let srcWidth ← CompilerM.getWireWidth wireS
+    let resWire ← CompilerM.makeWire hint (.bitVector targetWidth) (named := isNamed)
+    if targetWidth ≤ srcWidth then
+      -- no extension: the low `targetWidth` bits (`signExtend_eq_setWidth_of_le`)
+      if targetWidth == srcWidth then CompilerM.emitAssign resWire (.ref wireS)
+      else CompilerM.emitAssign resWire (.slice (.ref wireS) (targetWidth - 1) 0)
+    else
+      -- MSB = signal[srcWidth-1 : srcWidth-1], replicated, then {ext, original}
+      let extBits := targetWidth - srcWidth
+      let msbWire ← CompilerM.makeWire "sext_msb" (.bitVector 1)
+      CompilerM.emitAssign msbWire (.slice (.ref wireS) (srcWidth - 1) (srcWidth - 1))
+      let extWire ← CompilerM.makeWire "sext_ext" (.bitVector extBits)
+      CompilerM.emitAssign extWire (.concat (List.replicate extBits (.ref msbWire)))
+      CompilerM.emitAssign resWire (.concat [.ref extWire, .ref wireS])
+    return some resWire
+  if opName == ``BitVec.sshiftRight || opName == ``BitVec.shiftLeft || opName == ``BitVec.ushiftRight then
+    -- `@op w x n`
+    unless shapeOk 1 do return ← refuseShape
+    let shiftAmt ← extractNat bodyArgs[2]!
+    let srcWidth ← CompilerM.getWireWidth wireS
+    amountOk shiftAmt srcWidth
+    let resWire ← CompilerM.makeWire hint (.bitVector srcWidth) (named := isNamed)
+    let shiftWire ← CompilerM.makeWire (if opName == ``BitVec.sshiftRight then "ashr_amt" else "shift_amt")
+      (.bitVector srcWidth)
+    CompilerM.emitAssign shiftWire (.const shiftAmt srcWidth)
+    let op := if opName == ``BitVec.sshiftRight then Operator.asr
+      else if opName == ``BitVec.shiftLeft then Operator.shl else Operator.shr
+    CompilerM.emitAssign resWire (.op op [.ref wireS, .ref shiftWire])
+    return some resWire
+  return none
 
 /-- Handle a 2-parameter lambda whose body is NOT the exact `op … x y` shape
     by lowering the whole body over the two wires; refuse (compile error)
@@ -1399,7 +1477,7 @@ def lowerNonExactLam2 (e f : Lean.Expr) (wa wb hint : String) (isNamed : Bool) :
         "Unsupported 2-argument lambda in `<$> … <*> …`: the body is not a single \
          binary operator applied to the two parameters, and it uses constructs the \
          wire lowering cannot translate (supported: parameters, BitVec literals, \
-         ++, &&&, |||, ^^^, +, -, *, ==, ~~~, unary -). Lambda: {f}"
+         ++, &&&, |||, ^^^, +, -, *, ==, ~~~, unary -, decide (x < y), decide (x ≤ y)). Lambda: {f}"
 
 def canonHardwareKey (value : Lean.Expr) : CompilerM CanonKey := do
   return ⟨← canonHardwareExpr value⟩
@@ -1903,41 +1981,11 @@ mutual
                    let wireS ← translateExprToWire s "s" (isTopLevel := false)
                    return ← lowerZeroExtendWire hint wireS targetWidth (isNamed := isNamed)
 
-               -- BitVec.signExtend → sign extension via concat of replicated MSB
-               if opName == ``BitVec.signExtend then
-                 let bodyArgs := body.getAppArgs
-                 -- signExtend w val : args are [w, val] (w is target width)
-                 if bodyArgs.size >= 2 then
-                   let targetWidth ← extractNat bodyArgs[bodyArgs.size - 2]!
-                   let wireS ← translateExprToWire s "s" (isTopLevel := false)
-                   let srcWidth ← CompilerM.getWireWidth wireS
-                   let extBits := targetWidth - srcWidth
-                   let resWire ← CompilerM.makeWire hint (.bitVector targetWidth) (named := isNamed)
-                   if extBits == 0 then
-                     CompilerM.emitAssign resWire (.ref wireS)
-                   else
-                     -- MSB = signal[srcWidth-1 : srcWidth-1]
-                     let msbWire ← CompilerM.makeWire "sext_msb" (.bitVector 1)
-                     CompilerM.emitAssign msbWire (.slice (.ref wireS) (srcWidth - 1) (srcWidth - 1))
-                     -- Replicate MSB extBits times via concat
-                     let msbRefs := List.replicate extBits (.ref msbWire)
-                     let extWire ← CompilerM.makeWire "sext_ext" (.bitVector extBits)
-                     CompilerM.emitAssign extWire (.concat msbRefs)
-                     -- Concat: {ext, original}
-                     CompilerM.emitAssign resWire (.concat [.ref extWire, .ref wireS])
-                   return resWire
-               -- BitVec.sshiftRight → arithmetic shift right by constant
-               if opName == ``BitVec.sshiftRight then
-                 let bodyArgs := body.getAppArgs
-                 if bodyArgs.size >= 2 then
-                   let shiftAmt ← extractNat bodyArgs[bodyArgs.size - 1]!
-                   let wireS ← translateExprToWire s "s" (isTopLevel := false)
-                   let srcWidth ← CompilerM.getWireWidth wireS
-                   let resWire ← CompilerM.makeWire hint (.bitVector srcWidth) (named := isNamed)
-                   let shiftWire ← CompilerM.makeWire "ashr_amt" (.bitVector srcWidth)
-                   CompilerM.emitAssign shiftWire (.const shiftAmt srcWidth)
-                   CompilerM.emitAssign resWire (.op .asr [.ref wireS, .ref shiftWire])
-                   return resWire
+               -- sign extension, shifts by a constant (`lowerMapUnaryOnWire`, shared with `<$>`)
+               if isMapUnaryOnWire opName then
+                 let wireS ← translateExprToWire s "s" (isTopLevel := false)
+                 if let some w ← lowerMapUnaryOnWire opName body.getAppArgs wireS hint isNamed then
+                   return w
                -- Unary primitives (neg, not, etc.).  ONLY take
                -- this shortcut when the body is genuinely
                -- `op p` — single primitive applied to the
@@ -2278,6 +2326,12 @@ mutual
                      CompilerM.emitAssign resWire
                        (makeSliceFromStartLength (.ref wireA) start len)
                      return resWire
+
+                 -- sign extension, shifts by a constant (`lowerMapUnaryOnWire`, as for `Signal.map`)
+                 if isMapUnaryOnWire opName then
+                   let wireA ← translateExprToWire a "a" (isTopLevel := false)
+                   if let some w ← lowerMapUnaryOnWire opName bodyApp.getAppArgs wireA hint isNamed then
+                     return w
 
                  -- Simple unary map: NOT, NEG (may have extra typeclass/type args)
                  -- Unsigned extension/truncation with a retained target width.
@@ -2994,6 +3048,13 @@ mutual
             let resWire ← CompilerM.makeWire hint hwType (named := isNamed)
             CompilerM.emitAssign resWire (.op .asr [.ref wireA, .ref wireB])
             return some resWire
+          -- division / modulo: the IR has no divider operator (`Sparkle.IR.AST.Operator`)
+          if opName == ``HDiv.hDiv || opName == ``HMod.hMod || opName == ``BitVec.udiv
+              || opName == ``BitVec.umod || opName == ``BitVec.sdiv || opName == ``BitVec.smod
+              || opName == ``BitVec.srem then
+            CompilerM.liftMetaM $ throwError
+              s!"Division / modulo ({opName}) is not supported: the IR has no divider operator; \
+                write the divider as a circuit (for example a restoring divider over registers)"
           CompilerM.liftMetaM $ throwError s!"Complex lift of {opName} not yet supported: operator not found"
     return none
 

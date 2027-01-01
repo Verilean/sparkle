@@ -474,7 +474,7 @@ theorem child_rel (cc : Contract) (cm : Module) (g : cc.table.Ty) (b : List Stmt
     rw [hw.2]
     have := streamOf_lt cc.table.ins cc.inNames args t' hndin hl2 n q hm
     rw [← hins] at this
-    have hbw : q.hw.bitWidth = q.width := by cases q <;> rfl
+    have hbw : q.hw.bitWidth = q.width := PTy.hw_bitWidth q
     rw [hbw]; exact this
   obtain ⟨envs, hrunM, hall⟩ := hout b hpa hwo ins hok (t + 1)
   obtain ⟨X, hX, hX2⟩ := runModule_assign (declWidth cm) b (seedFwd cm (t + 1) ins)

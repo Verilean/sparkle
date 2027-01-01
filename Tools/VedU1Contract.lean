@@ -110,13 +110,21 @@ inductive PTy
   | .bit => Bool
   | .bv w => BitVec w
 
+/-- The port's hardware type, by the synthesizer's rule (`Sparkle.IR.Type.hwTypeFromWidth`): a
+one-bit `BitVec` is a `bit` port, as a `Bool` is.  The value type stays `BitVec 1` (`PTy.val`,
+`PTy.sig`); only the port type the shape compares follows the synthesizer. -/
 def PTy.hw : PTy → HWType
   | .bit => .bit
-  | .bv w => .bitVector w
+  | .bv w => if w = 1 then .bit else .bitVector w
 
 def PTy.width : PTy → Nat
   | .bit => 1
   | .bv w => w
+
+theorem PTy.hw_bitWidth (p : PTy) : p.hw.bitWidth = p.width := by
+  cases p with
+  | bit => rfl
+  | bv w => by_cases h : w = 1 <;> simp [PTy.hw, PTy.width, HWType.bitWidth, h]
 
 /-- Observation of a port value as a natural number. -/
 def PTy.obs : (p : PTy) → p.val → Nat

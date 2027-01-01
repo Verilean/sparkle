@@ -142,6 +142,10 @@ theorem evalOp_lt_s_lit (we : WEnv) (x y : Sparkle.IR.AST.Expr) (a b w : Nat) :
     evalOp we .lt_s [x, y] [a, b] w =
       some (if toSigned (max (widthOf we x) (widthOf we y)) a < toSigned (max (widthOf we x) (widthOf we y)) b then 1 else 0) := rfl
 
+theorem evalOp_le_s_lit (we : WEnv) (x y : Sparkle.IR.AST.Expr) (a b w : Nat) :
+    evalOp we .le_s [x, y] [a, b] w =
+      some (if toSigned (max (widthOf we x) (widthOf we y)) a ≤ toSigned (max (widthOf we x) (widthOf we y)) b then 1 else 0) := rfl
+
 open Sparkle.Core.Signal in
 theorem mul_val {dom : Sparkle.Core.Domain.DomainConfig} {n : Nat}
     (a b : Signal dom (BitVec n)) (s : Nat) : (a * b).val s = a.val s * b.val s := rfl
@@ -222,8 +226,16 @@ theorem mask_emod (s : Int) (w : Nat) : (s % ((2 ^ w : Nat) : Int)).toNat % 2 ^ 
 theorem slt_eq {w : Nat} (x y : BitVec w) : BitVec.slt x y = decide (x.toInt < y.toInt) := by
   rw [Bool.eq_iff_iff]; simp [BitVec.slt_iff_toInt_lt]
 
+theorem sle_eq {w : Nat} (x y : BitVec w) : BitVec.sle x y = decide (x.toInt ≤ y.toInt) := by
+  rw [Bool.eq_iff_iff]; simp [BitVec.sle_iff_toInt_le]
+
 theorem ult_eq {w : Nat} (x y : BitVec w) : BitVec.ult x y = decide (x.toNat < y.toNat) := by
   simp [BitVec.ult]
+
+/-- `Signal.lt` / `Signal.le` on `BitVec` (`decide (x < y)`, `decide (x ≤ y)`): unsigned, on `toNat`. -/
+theorem decide_lt_eq {w : Nat} (x y : BitVec w) : decide (x < y) = decide (x.toNat < y.toNat) := rfl
+
+theorem decide_le_eq {w : Nat} (x y : BitVec w) : decide (x ≤ y) = decide (x.toNat ≤ y.toNat) := rfl
 
 theorem and_mod_r (x y m : Nat) (h : y < m) : (x &&& y) % m = x &&& y :=
   Nat.mod_eq_of_lt (Nat.lt_of_le_of_lt Nat.and_le_right h)
