@@ -15,7 +15,8 @@ body lowering or is refused.
 Each circuit here (one 8-bit input) is synthesized, and its module is evaluated, before and after
 `optimizeModule` (the optimized module is what the Verilog backend emits), for all 256 input
 values against Lean's own value of the same declaration.  The table says `OK` (both equal Lean's
-value everywhere), `refused` (synthesis failed: no circuit, nothing wrong emitted), or the first
+value everywhere), `refused: <diagnostic>` (synthesis failed with that reason, first 100 characters;
+only the synthesis call is caught, an exception after it fails the table), or the first
 input where a module differs.  A `differs` row is a miscompilation; both tables are pinned with
 `#guard_msgs`, so a miscompilation, a newly refused circuit or a newly accepted one fails the build.
 The emitted Verilog of the same circuits is compared with Verilator by `scripts/ved-map-rtl.sh`
@@ -113,15 +114,28 @@ def irAtIns (m : Sparkle.IR.AST.Module) (ins : List (String × Nat)) : Option Na
 
 def irAt (m : Sparkle.IR.AST.Module) (x : Nat) : Option Nat := irAtIns m [("_gen_a", x)]
 
-/-- `OK`, `refused`, or the first input where the module (before / after optimization) differs.
+/-- The synthesized design, or the synthesis diagnostic (its first line, at most 100 characters).
+Only the synthesis call is caught: an exception in the evaluation after it is not a refusal and
+fails the table. -/
+def synth? (decl : Name) : TermElabM (Except String Sparkle.IR.AST.Design) := do
+  let st ← saveState
+  let r ← try
+      pure (.ok (← Sparkle.Compiler.Elab.synthesizeHierarchical decl))
+    catch e => do
+      let msg ← e.toMessageData.toString
+      pure (.error s!"{((msg.splitOn "\n").headD "").take 100}")
+  st.restore
+  return r
+
+/-- `OK`, `refused: <diagnostic>`, or the first input where the module (before / after optimization) differs.
 With `VED_MAP_RTL_DIR` set, an `OK` circuit's Verilog (`Sparkle.Backend.Verilog.toVerilogDesign`,
 after the design checks, as `#writeVerilogDesign`) and Lean's value for every input go to
 `DIR/<name>.v` / `DIR/<name>.txt` for `scripts/ved-map-rtl.sh`. -/
 def outcome (decl : Name) (lean : Nat → Nat) : TermElabM String := do
-  let st ← saveState
-  let r ← try
-      let d ← Sparkle.Compiler.Elab.synthesizeHierarchical decl
-      let some m := d.modules.find? (·.name == d.topModule) | pure "no top module"
+  match ← synth? decl with
+  | .error msg => return s!"refused: {msg}"
+  | .ok d =>
+      let some m := d.modules.find? (·.name == d.topModule) | return "no top module"
       if let some dir ← IO.getEnv "VED_MAP_RTL_DIR" then
         Sparkle.Compiler.Elab.runDesignDRC d
         let nm := decl.componentsRev.head!.toString
@@ -138,10 +152,7 @@ def outcome (decl : Name) (lean : Nat → Nat) : TermElabM String := do
           res := s!"differs at {x}: Lean {e}, IR {irAt m x}"; break
         if irAt o x != some e then
           res := s!"differs at {x}: Lean {e}, optimized IR {irAt o x}"; break
-      pure res
-    catch _ => pure "refused"
-  st.restore
-  return r
+      return res
 
 def cases : List (Name × (Nat → Nat)) :=
   [(``sliceNotMap, leanAt sliceNotMap), (``sliceNotFun, leanAt sliceNotFun),
@@ -183,7 +194,7 @@ constSliceFun OK
 constExtendFun OK
 constNotFun OK
 constAddFun OK
-sliceOverNotMap refused
+sliceOverNotMap refused: `extractLsb' 6 4` of a 8-bit term in a map body reaches past the term's width (Lean pads with zeros)
 sliceOverMap OK
 sliceMap OK
 sliceFun OK
@@ -231,10 +242,10 @@ def leanAt3 (f : S4 → S4 → S4 → S4) (x y z : Nat) : Nat :=
       (Signal.pure (BitVec.ofNat 4 z))).val 0).toNat
 
 def outcome3 (decl : Name) (lean : Nat → Nat → Nat → Nat) : TermElabM String := do
-  let st ← saveState
-  let r ← try
-      let d ← Sparkle.Compiler.Elab.synthesizeHierarchical decl
-      let some m := d.modules.find? (·.name == d.topModule) | pure "no top module"
+  match ← synth? decl with
+  | .error msg => return s!"refused: {msg}"
+  | .ok d =>
+      let some m := d.modules.find? (·.name == d.topModule) | return "no top module"
       if m.body.any (fun | .inst .. | .register .. | .memory .. => true | _ => false) then
         return "not combinational"
       let o := Sparkle.IR.Optimize.optimizeModule m
@@ -249,10 +260,7 @@ def outcome3 (decl : Name) (lean : Nat → Nat → Nat → Nat) : TermElabM Stri
               res := s!"differs at {x},{y},{z}: Lean {e}, IR {irAtIns m ins}"
             else if irAtIns o ins != some e then
               res := s!"differs at {x},{y},{z}: Lean {e}, optimized IR {irAtIns o ins}"
-      pure res
-    catch _ => pure "refused"
-  st.restore
-  return r
+      return res
 
 def cases3 : List (Name × (Nat → Nat → Nat → Nat)) :=
   [(``leftSub, leanAt3 leftSub), (``rightSub, leanAt3 rightSub), (``swapSub, leanAt3 swapSub),
@@ -263,15 +271,15 @@ def cases3 : List (Name × (Nat → Nat → Nat → Nat)) :=
 /--
 info: NARY AP TABLE
 leftSub OK
-rightSub refused
-swapSub refused
-repeatSub refused
-mixedSub refused
-dropArg refused
-constArg refused
+rightSub refused: n-ary `Signal.ap` (3 signals): only a body `fun x₁ … xₙ => op (… (op x₁ x₂) …) xₙ` (one operator, ea
+swapSub refused: n-ary `Signal.ap` (3 signals): only a body `fun x₁ … xₙ => op (… (op x₁ x₂) …) xₙ` (one operator, ea
+repeatSub refused: n-ary `Signal.ap` (3 signals): only a body `fun x₁ … xₙ => op (… (op x₁ x₂) …) xₙ` (one operator, ea
+mixedSub refused: n-ary `Signal.ap` (3 signals): only a body `fun x₁ … xₙ => op (… (op x₁ x₂) …) xₙ` (one operator, ea
+dropArg refused: n-ary `Signal.ap` (3 signals): only a body `fun x₁ … xₙ => op (… (op x₁ x₂) …) xₙ` (one operator, ea
+constArg refused: n-ary `Signal.ap` (3 signals): only a body `fun x₁ … xₙ => op (… (op x₁ x₂) …) xₙ` (one operator, ea
 leftOr OK
-rightSubSeq refused
-mixedSeq refused
+rightSubSeq refused: n-ary `Signal.ap` (3 signals): only a body `fun x₁ … xₙ => op (… (op x₁ x₂) …) xₙ` (one operator, ea
+mixedSeq refused: n-ary `Signal.ap` (3 signals): only a body `fun x₁ … xₙ => op (… (op x₁ x₂) …) xₙ` (one operator, ea
 leftSubSeq OK
 
 -/

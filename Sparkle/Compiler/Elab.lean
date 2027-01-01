@@ -2150,14 +2150,18 @@ mutual
                      -- constant) `t`, the bodies the shortcuts above no longer take: `t` goes to
                      -- its own wire (width: the implicit argument), then the slice / the zero
                      -- padding of that wire.  A slice reaching past `t`'s width (Lean pads it with
-                     -- zeros) is not lowered here.
+                     -- zeros) is refused with that reason.
                      if opNm == ``BitVec.extractLsb' ∧ args.size == 4 then
                        match (← toIR args[3]!) with
                        | some ea =>
                          let w ← extractNat args[0]!
                          let st ← extractNat args[1]!
                          let len ← extractNat args[2]!
-                         if len == 0 ∨ st + len > w then return none
+                         if st + len > w then
+                           CompilerM.liftMetaM <| throwError
+                             "`extractLsb' {st} {len}` of a {w}-bit term in a map body reaches past the \
+                              term's width (Lean pads with zeros); not lowered (lambda: {f})"
+                         if len == 0 then return none
                          let inner ← CompilerM.makeWire "map_inner" (.bitVector w)
                          CompilerM.emitAssign inner ea
                          return some (.slice (.ref inner) (st + len - 1) st)
@@ -3047,6 +3051,16 @@ mutual
                     "Unsupported lambda in an n-ary `Signal.ap`: {m} (lambda: {f})"
               pure (getOperator opName)
             | none => pure none
+          -- the body is headed by an operator (the shape the shortcut used to fold whatever the
+          -- tree was) but is not the left fold: refused here with the reason, not lowered
+          if fold?.isNone then
+            let head? ← try pure (getOperator (← getPrimitiveNameFromLambda f)) catch _ => pure none
+            if head?.isSome then
+              CompilerM.liftMetaM <| throwError
+                "n-ary `Signal.ap` ({trailingArgs.size + 1} signals): only a body \
+                 `fun x₁ … xₙ => op (… (op x₁ x₂) …) xₙ` (one operator, each parameter once, in \
+                 order) is lowered; this body is not (lambda: {f}).  Compute the inner terms as \
+                 their own `Signal` steps, or combine two signals at a time"
           match fold? with
           | some op =>
             -- f is binop-shaped: apply pairwise left-fold.
