@@ -37,6 +37,8 @@ on:
       - '.github/workflows/ved.yml'
       - '.github/workflows/ved-run.yml'
       - 'scripts/ci/ved_paths.py'
+      - 'scripts/ved_matrix.py'
+      - 'scripts/ved_matrix_run.py'
       - 'IP/BitNet/SignalHelpers.lean'
       - 'IP/Bus/CAN.lean'
       - 'IP/Bus/CANHW.lean'

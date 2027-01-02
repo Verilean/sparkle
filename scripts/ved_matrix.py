@@ -34,28 +34,39 @@ def constant_output(row):
     return op == "shiftLeft" and shape == "shared" and w == 2
 
 
-def pairs(row):
-    return set(itertools.combinations(zip(AXES, row), 2))
+# Every combination of these three factors is covered (on top of every pair of all factors): the
+# operation, the register and the shape decide the structure the compiler and the proof see.
+IMPORTANT = ("op", "register", "shape")
+
+
+def cover(row):
+    items = list(zip(AXES, row))
+    imp = [x for x in items if x[0] in IMPORTANT]
+    return set(itertools.combinations(items, 2)) | {tuple(imp)}
 
 
 def select(seed, full):
     rows = list(itertools.product(*AXES.values()))
     rows.sort(key=lambda row: hashlib.sha256(f"{seed}:{row}".encode()).digest())
-    target = set().union(*map(pairs, rows))
+    target = set().union(*map(cover, rows))
     missing = target.copy()
     chosen = []
     while missing:
-        row = max(rows, key=lambda r: len(pairs(r) & missing))
+        row = max(rows, key=lambda r: len(cover(r) & missing))
         chosen.append(row)
-        missing -= pairs(row)
+        missing -= cover(row)
     if full:
         chosen = rows
     # Check each projection against the full Cartesian product independently.
+    values = list(AXES.values())
     for i, j in itertools.combinations(range(len(AXES)), 2):
-        values = list(AXES.values())
         if {(r[i], r[j]) for r in chosen} != set(itertools.product(values[i], values[j])):
             raise ValueError(f"missing pair: {i}, {j}")
-    return chosen, len(target)
+    idx = [list(AXES).index(a) for a in IMPORTANT]
+    if {tuple(r[i] for i in idx) for r in chosen} != set(itertools.product(*(values[i] for i in idx))):
+        raise ValueError(f"missing combination of {IMPORTANT}")
+    npairs = sum(1 for t in target if len(t) == 2)
+    return chosen, npairs, len(target) - npairs
 
 
 def tuple_name(row):
@@ -129,13 +140,14 @@ def main():
     parser.add_argument("--full", action="store_true", help="exercise every tuple")
     parser.add_argument("--case", help="replay one named tuple from the full set")
     opts = parser.parse_args()
-    rows, count = select(opts.seed, opts.full or opts.case)
+    rows, npairs, ntriples = select(opts.seed, opts.full or opts.case)
     if opts.case:
         rows = [r for r in rows if tuple_name(r) == opts.case]
         if not rows:
             parser.error("unknown case")
     else:
-        print(f"-- {len(rows)} tuples, {count} factor pairs, both syntaxes, seed {opts.seed}")
+        print(f"-- {len(rows)} tuples, {npairs} factor pairs, {ntriples} combinations of "
+              f"{'/'.join(IMPORTANT)}, both syntaxes, seed {opts.seed}")
     print("""import Tests.Ved.GenTrace
 namespace Tests.Ved.GeneratedMatrix
 open Lean Elab Command Term Meta Sparkle.Core.Domain Sparkle.Core.Signal

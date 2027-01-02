@@ -10,9 +10,11 @@ bash scripts/ved-matrix.sh --case signExtend_4_add_1_inst
 bash scripts/ved-gen-rtl.sh            # also needs verilator: the generated Verilog against Lean
 ```
 
-The default seed (269) picks 14 of 144 tuples. Each covers one value
-from each of five factors. The generator checks all 77 pairs of values
-across distinct factors before printing the Lean source.
+The default seed (269) picks 24 of 144 tuples. Each covers one value
+from each of five factors. The generator checks, before printing the Lean
+source, that the tuples cover all 77 pairs of values across distinct
+factors and all 24 combinations of the three factors that decide the
+structure the compiler and the proof see: operation, register and shape.
 
 | Factor | Values |
 | --- | --- |
@@ -70,6 +72,26 @@ that order is not part of the check: a control passing does not depend on
 a positive passing first, or the reverse, and each failure is reported on
 its own.
 
+## In CI
+
+The `ved-matrix` job of `.github/workflows/ved-run.yml` (every supported
+Lean version) runs `scripts/ved_matrix_run.py`, which generates the file,
+runs Lean with a time limit and counts each outcome separately: positive
+proofs, traces equal to Lean, expected refusals, controls refused by the
+proof, controls differing on the trace, declarations not synthesized
+(unsupported), other errors and timeouts. Each count must equal the
+number of such commands in the generated file, so a check that never
+reports fails as well. The summary table and the logs are uploaded.
+
+| Set | Seeds | Unsupported | Gate |
+| --- | --- | --- | --- |
+| PR (`ved-pr`) | 269 (fixed) | fails the run | `ved-pr` |
+| full (`ved-full`, weekly and on demand) | 269, and the date (`YYYYMMDD`) | reported, allowed | `ved-full` |
+
+A timeout is inconclusive and never a pass. An exploration seed that
+fails is replayed with `bash scripts/ved-matrix.sh --seed <seed>` (the
+seed is in the summary).
+
 ## Reproducing and filing
 
 Use `python3 scripts/ved_matrix.py --seed 269` to inspect the source.
@@ -84,5 +106,5 @@ differences and RTL mismatches when filing a bug.
 Pair coverage describes the **generated inputs** within this table. It
 does not imply that every operator of the compiler is covered. See the
 [operation survey](ved-u1-op-survey.md) for individual operators. The RTL
-comparison is manual (it needs Verilator); the trace comparison runs with
-the matrix.
+comparison is manual (it needs Verilator); the trace comparison runs in
+CI with the matrix.

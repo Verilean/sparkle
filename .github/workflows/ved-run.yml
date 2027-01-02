@@ -346,16 +346,80 @@ jobs:
         path: ${{ runner.temp }}/proof-corpus
         if-no-files-found: ignore
 
+  # The generated matrix (scripts/ved_matrix.py, docs/known-issues/ved-generated-matrix.md):
+  # seed 269, the fixed PR set (every pair of factors, every combination of operation /
+  # register / shape; proofs, 64-cycle traces against Lean, IR mutation controls).  The full
+  # set also explores one more seed, the date (in the summary, with the replay command);
+  # there a declaration that is not synthesized is reported but allowed.  Outcomes are
+  # counted separately by scripts/ved_matrix_run.py (a timeout is never a pass).
+  ved-matrix:
+    needs: ved-deps
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Install Elan
+      run: |
+        curl https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh -sSf | sh -s -- -y
+        echo "$HOME/.elan/bin" >> $GITHUB_PATH
+
+    - name: Install Lean toolchain
+      env:
+        TOOLCHAIN: ${{ inputs.toolchain }}
+      run: |
+        if [ -n "$TOOLCHAIN" ]; then echo "$TOOLCHAIN" > lean-toolchain; fi
+        elan default "$(cat lean-toolchain)"
+        lean --version
+
+    - name: Download shared .lake
+      uses: actions/download-artifact@v4
+      with:
+        name: ved-deps-lake${{ inputs.label && format('-{0}', inputs.label) || '' }}
+        path: ${{ runner.temp }}
+
+    - name: Restore shared .lake
+      run: zstd -dc "$RUNNER_TEMP/lake.tar.zst" | tar -xf -
+
+    - name: Trace library
+      run: lake build Tests.Ved.GenTrace
+
+    - name: Classifier self-test
+      run: python3 -I scripts/ved_matrix_run.py --selftest
+
+    - name: Fixed set (seed 269)
+      run: python3 -I scripts/ved_matrix_run.py --seed 269 --timeout 1800 --out "$RUNNER_TEMP/ved-matrix/269"
+
+    - name: Seed exploration (full set only)
+      if: github.event_name != 'pull_request' && inputs.set != 'pr'
+      run: |
+        seed=$(date -u +%Y%m%d)
+        python3 -I scripts/ved_matrix_run.py --seed "$seed" --timeout 1800 --allow-unsupported --out "$RUNNER_TEMP/ved-matrix/$seed"
+
+    - name: Summary
+      if: always()
+      run: cat "$RUNNER_TEMP"/ved-matrix/*/summary.md >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+
+    - name: Upload matrix logs
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: ved-matrix${{ inputs.label && format('-{0}', inputs.label) || '' }}
+        path: ${{ runner.temp }}/ved-matrix
+        if-no-files-found: ignore
+
   ved-pr:
     if: always() && (github.event_name == 'pull_request' || inputs.set == 'pr')
-    needs: [ved-pr-part, docs-examples, ved-corpus]
+    needs: [ved-pr-part, docs-examples, ved-corpus, ved-matrix]
     runs-on: ubuntu-latest
     steps:
-    - name: Every ved-pr part, the docs examples and the corpus succeeded
+    - name: Every ved-pr part, the docs examples, the corpus and the generated matrix succeeded
       run: |
         test "${{ needs.ved-pr-part.result }}" = success
         test "${{ needs.docs-examples.result }}" = success
         test "${{ needs.ved-corpus.result }}" = success
+        test "${{ needs.ved-matrix.result }}" = success
 
   # `ved-full` runs as a matrix of independent parts, like `ved-pr`; every
   # original check target is in exactly one part.  `ved-full` (below) fails
@@ -521,11 +585,12 @@ jobs:
 
   ved-full:
     if: always() && github.event_name != 'pull_request' && inputs.set != 'pr'
-    needs: [ved-full-part, docs-examples, ved-corpus]
+    needs: [ved-full-part, docs-examples, ved-corpus, ved-matrix]
     runs-on: ubuntu-latest
     steps:
-    - name: Every ved-full part, the docs examples and the corpus succeeded
+    - name: Every ved-full part, the docs examples, the corpus and the generated matrix succeeded
       run: |
         test "${{ needs.ved-full-part.result }}" = success
         test "${{ needs.docs-examples.result }}" = success
         test "${{ needs.ved-corpus.result }}" = success
+        test "${{ needs.ved-matrix.result }}" = success

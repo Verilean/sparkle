@@ -45,6 +45,8 @@ FIXED_PATHS = [
     ".github/workflows/ved.yml",
     ".github/workflows/ved-run.yml",
     "scripts/ci/ved_paths.py",
+    "scripts/ved_matrix.py",
+    "scripts/ved_matrix_run.py",
 ]
 
 MODULE_RE = re.compile(r"\b((?:Tests|Tools|IP|Sparkle|Examples)(?:\.[A-Za-z0-9_]+)+)\b")
