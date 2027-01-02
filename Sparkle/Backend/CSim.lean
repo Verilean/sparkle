@@ -698,10 +698,23 @@ partial def emitExpr (typeMap : TypeMap) (e : Expr) : String :=
             let bS := maskOperandExact typeMap (inferExprWidth typeMap arg2) arg2 (emitExpr typeMap arg2)
             s!"((uint64_t)({bS}) >= 64 ? 0ULL : ((uint64_t){aS} {cop} ({bS})))"
       | .asr =>
-        let w := max (inferExprWidth typeMap arg1) 32
+        -- The operand's sign is bit `w0 - 1` of its OWN width: the exact value is moved up
+        -- so that bit is the container's sign bit, shifted back down arithmetically (the
+        -- sign fill), then shifted by the amount.  An amount ≥ `w0` is clamped to `w0 - 1`
+        -- (every bit is the sign, as `BitVec.sshiftRight`; a C shift by ≥ the container
+        -- width is undefined).  The result is masked to `w0` bits.  Before, the operand
+        -- was cast straight to a signed container of ≥ 32 bits (the sign bit of a 4-bit
+        -- value was never seen) and the amount was not range checked.
+        let w0 := inferExprWidth typeMap arg1
+        let w := if w0 ≤ 32 then 32 else 64
         let stype := signedCastType w
         let utype := emitScalarBase (.bitVector w)
-        s!"(({utype})(({stype}){emitExpr typeMap arg1} >> {emitExpr typeMap arg2}))"
+        let aS := maskOperandExact typeMap w0 arg1 (emitExpr typeMap arg1)
+        let bS := maskOperandExact typeMap (inferExprWidth typeMap arg2) arg2 (emitExpr typeMap arg2)
+        let up := w - w0
+        let sx := s!"(({stype})(({utype})({aS}) << {up}) >> {up})"
+        let amt := s!"((uint64_t)({bS}) >= {w0}u ? {w0 - 1}u : (unsigned)({bS}))"
+        maskOperandExact typeMap w0 (.op .asr [arg1, arg2]) s!"(({utype})({sx} >> {amt}))"
       | .eq =>
         let w := max (inferExprWidth typeMap arg1) (inferExprWidth typeMap arg2)
         if w > 64 then

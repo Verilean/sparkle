@@ -700,6 +700,16 @@ lean_lib «Tests.Ved.U1OpFixCheck» where
 lean_lib «Tests.Ved.MapUnaryLowerCheck» where
   roots := #[`Tests.Ved.MapUnaryLowerCheck]
 
+lean_lib «Tests.Ved.NestedMapLowerCheck» where
+  roots := #[`Tests.Ved.NestedMapLowerCheck]
+
+lean_lib «Tests.Ved.NestedMapRegCheck» where
+  roots := #[`Tests.Ved.NestedMapRegCheck]
+
+-- unsigned division / remainder: the restoring divider against Lean (zero divisor included)
+lean_lib «Tests.Ved.U1DivCheck» where
+  roots := #[`Tests.Ved.U1DivCheck]
+
 -- a real child instance between two parent registers, with inline twins (hierarchical #269 form)
 lean_lib «Tests.Ved.U2HierRegOpCheck» where
   roots := #[`Tests.Ved.U2HierRegOpCheck]
@@ -1767,6 +1777,10 @@ lean_exe «reset-kind-check» where
 
 -- C backend wide (>64-bit) multiply through the JIT (cc -O2): exact products of
 -- 80-bit and 416-bit operands, raw and optimized design.
+lean_exe «jit-asr-probe» where
+  root := `Tests.Compiler.JitAsrProbe
+  supportInterpreter := true
+
 lean_exe «wide-mul-jit-test» where
   root := `Tests.Compiler.WideMulJITTest
   supportInterpreter := true

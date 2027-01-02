@@ -43,9 +43,9 @@ def notSurveyed : List (Name × String) :=
    (``Sparkle.Core.Signal.bundle2, structural),
    (``Sparkle.Core.Signal.Signal.synthAttr, structural), (``Sparkle.Core.Signal.Signal.synthAttrs, structural),
    (``ite, value), (``dite, value), (``bne, value), (``HPow.hPow, value),
-   (``BitVec.udiv, "division: no IR operator (refused with an explicit message; c_div)"),
-   (``BitVec.umod, "modulo: no IR operator (refused with an explicit message; c_mod)"),
-   (``BitVec.sdiv, "signed division: no IR operator (refused with an explicit message)"),
+   (``BitVec.udiv, "the same lowering as `/` on `BitVec` (`lowerUDivRem`; the `/` cases)"),
+   (``BitVec.umod, "the same lowering as `%` on `BitVec` (`lowerUDivRem`; the `%` cases)"),
+
    (``BitVec.smod, "signed modulo: no IR operator (refused with an explicit message)"),
    (``BitVec.srem, "signed remainder: no IR operator (refused with an explicit message)")]
 

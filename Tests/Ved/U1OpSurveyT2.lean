@@ -8,6 +8,9 @@ open Lean Elab Command Term Tests.Ved.U1OpSurveyCases
 
 /--
 info: VED U1 SURVEY 2
+c_and OK
+r_and OK
+c_or OK
 r_or OK
 c_xor OK
 r_xor OK
@@ -29,8 +32,6 @@ r_eq OK
 c_beq OK
 c_ult OK
 r_ult OK
-c_ule OK
-r_ule OK
 -/
 #guard_msgs in
 run_cmd liftTermElabM do logInfo m!"VED U1 SURVEY 2\n{← tableOf (part 2)}"
