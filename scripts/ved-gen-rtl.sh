@@ -12,9 +12,10 @@
 #
 # Each `.txt` starts with `# clocked|comb <cycles> <input ports>`, then `cycle <inputs> <Lean out>`
 # per line.  A clocked module gets one reset pulse (`rst` high, then low: registers at their reset
-# value), then per cycle: inputs set, evaluated, `out` compared, one rising clock edge.  A module
-# passes only if every line has every column, the cycle numbers run 0, 1, … without a gap, their
-# count is the header's, and `out` matches on every cycle.  The run passes only if every `.txt` has
+# value), then per cycle: inputs set, evaluated, `out` compared, one rising clock edge.  The values
+# after the header are read as one stream of numbers (line breaks are not checked): a module passes
+# only if each cycle's number, inputs and output can all be read, the cycle numbers run 0, 1, …
+# without a gap, their count is the header's, and `out` matches on every cycle.  The run passes only if every `.txt` has
 # its `.v` and the reverse, and (when the directory has Generated.lean) there is one pair per
 # `traceCheck` of that file.  Manual; not in CI.
 set -euo pipefail

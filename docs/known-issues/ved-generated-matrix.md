@@ -45,9 +45,11 @@ source forms.
   written with the Verilog (`VED_GEN_RTL_DIR`) into a new or empty
   directory (nothing is deleted). Verilator simulates each top module (one
   reset pulse, then per cycle: inputs, evaluate, compare `out`, one rising
-  clock edge). A module passes only if every line of its trace has every
-  column, the cycle numbers run 0, 1, … without a gap, their count is the
-  planned one (in the trace's header) and `out` matches on every cycle;
+  clock edge). The trace's values are read as one stream of numbers (line
+  breaks are not checked). A module passes only if each cycle's number,
+  inputs and output can all be read, the cycle numbers run 0, 1, … without
+  a gap, their count is the planned one (in the trace's header) and `out`
+  matches on every cycle;
   the run also needs one Verilog file per trace and one module per traced
   declaration. `scripts/ved-gen-rtl.sh --selftest` damages copies of a
   passing module (truncated trace, missing cycle, missing column, wrong
