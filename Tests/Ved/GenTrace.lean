@@ -12,8 +12,8 @@ sequence) and compares, cycle by cycle, Lean's value of the declaration with
 
 `traceIR` starts every register at its reset value (Lean's `Signal.register` at cycle 0) and
 holds `rst` low afterwards.  With `VED_GEN_RTL_DIR` set, each accepted declaration's Verilog and
-its trace (`cycle in… out` per line) are written for `scripts/ved-gen-rtl.sh`, which simulates
-the Verilog with Verilator.
+its trace (a header `# clocked|comb <cycles> <inputs>`, then `cycle in… out` per line) are written
+for `scripts/ved-gen-rtl.sh`, which simulates the Verilog with Verilator.
 
 `traceKill` is the control: an IR mutant of a declaration's VED module must differ from Lean at
 some cycle (the mutation is observable), reported with the first such cycle.
@@ -169,7 +169,7 @@ def traceCheck (decl : Name) (w n seed k : Nat) (lean : List (Array Nat) → Arr
         let nm := decl.componentsRev.head!.toString
         IO.FS.writeFile s!"{dir}/{nm}.v" (Sparkle.Backend.Verilog.toVerilogDesign d)
         let clocked := top.inputs.any (·.name == "clk")
-        let header := s!"# {if clocked then "clocked" else "comb"} {String.intercalate " " (ins.map (·.1))}\n"
+        let header := s!"# {if clocked then "clocked" else "comb"} {k} {String.intercalate " " (ins.map (·.1))}\n"
         IO.FS.writeFile s!"{dir}/{nm}.txt" <| header ++ String.join ((List.range k).map fun t =>
           s!"{t} {String.intercalate " " (ins.map fun (_, xs) => toString (xs[t]?.getD 0))} {want[t]?.getD 0}\n")
       logInfo m!"{decl.componentsRev.head!} OK {k} cycles"

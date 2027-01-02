@@ -15,8 +15,10 @@ observed ones, counted separately:
   timeout     Lean did not finish within --timeout (inconclusive, never a pass)
   errors      every other error message (a failed check)
 
-The run passes only if every expected count is met, there are no errors and no timeout, and (unless
---allow-unsupported, for seed exploration) nothing is unsupported.  DIR gets Generated.lean, lean.log,
+The run passes only if Lean exits 0, every expected count is met, there are no errors and no
+timeout, and (unless --allow-unsupported, for seed exploration) nothing is unsupported.  The control
+counts are fixed: every mutation kind of ved_matrix.py (MUTANTS) plus `badExtension`, whatever the
+seed selects, so a kind that no selected tuple fits fails the run instead of lowering the count.  DIR gets Generated.lean, lean.log,
 result.json and summary.md (the seed and a replay command included).  Exit 0 pass, 1 fail, 2 timeout.
 """
 import argparse
@@ -29,16 +31,30 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
+sys.path.insert(0, HERE)
+import ved_matrix  # noqa: E402  (MUTANTS: the fixed number of controls)
+
+CONTROLS_TRACE = len(ved_matrix.MUTANTS)
+CONTROLS_PROOF = len(ved_matrix.MUTANTS) + 1  # and badExtension
 
 
-def expected_counts(src):
-    return {
+def expected_counts(src, controls=(CONTROLS_PROOF, CONTROLS_TRACE)):
+    """the counts the run must report, and the problems of the generated file itself (a control
+    count other than the fixed one: a mutation kind skipped, or an unexpected extra)"""
+    want = {
         "proof": len(re.findall(r"^run_cmd checkPos ", src, re.M)),
         "trace": len(re.findall(r"^run_cmd traceCheck ", src, re.M)),
         "expected": len(re.findall(r'^run_cmd expectRefused "order" ', src, re.M)),
-        "controls_proof": len(re.findall(r"^run_cmd do ctl ", src, re.M)),
-        "controls_trace": len(re.findall(r"^run_cmd traceKill ", src, re.M)),
+        "controls_proof": controls[0],
+        "controls_trace": controls[1],
     }
+    problems = [f"generated file: {line.lstrip('- ')}" for line in src.splitlines()
+                if line.endswith(": no selected tuple fits")]
+    for k, pat in (("controls_proof", r"^run_cmd do ctl "), ("controls_trace", r"^run_cmd traceKill ")):
+        n = len(re.findall(pat, src, re.M))
+        if n != want[k]:
+            problems.append(f"generated file: {n} {k} commands, {want[k]} fixed")
+    return want, problems
 
 
 ERROR = re.compile(r":\d+:\d+: error: (.*)")
@@ -67,8 +83,10 @@ def classify(log):
     return got, errors, unsupported
 
 
-def verdict(want, got, errors, allow_unsupported):
+def verdict(want, got, errors, allow_unsupported, returncode=0):
     problems = list(errors)
+    if returncode != 0:
+        problems.append(f"lean exited {returncode}")
     for k, n in want.items():
         have = got[k] + (got["unsupported"] if k == "trace" else 0)
         if have != n:
@@ -83,7 +101,8 @@ def selftest():
            'run_cmd expectRefused "order" ``b_map (x)\nrun_cmd traceCheck ``b_map 4 1 1 64 f\n'
            "run_cmd traceKill \"dropReg a_map\" ``a_map 4 1 1 64 f (dropReg)\n"
            "run_cmd do ctl `mut_dropReg ``a_map (m)\n")
-    want = expected_counts(src)
+    want, gp = expected_counts(src, controls=(1, 1))
+    assert gp == [], gp
     ok_log = ("OK Tests.X.a_map.ved_u1\na_map OK 64 cycles\nrefused [order], clean\nb_map OK 64 cycles\n"
               "dropReg a_map: differs from Lean at cycle 1\nrefused [proof], clean\n")
     got, errors, _ = classify(ok_log)
@@ -102,6 +121,19 @@ def selftest():
     # a missing positive (the message never printed) fails by count even without an error line
     got, errors, _ = classify(ok_log.replace("OK Tests.X.a_map.ved_u1\n", ""))
     assert verdict(want, got, errors, False) == ["proof: 0 reported, 1 expected"]
+    # every outcome printed, but Lean exited non-zero: a failure
+    got, errors, _ = classify(ok_log)
+    assert verdict(want, got, errors, False, returncode=1) == ["lean exited 1"]
+    # a mutation kind no selected tuple fits: the generated file is short of the fixed control count
+    short = src.replace("run_cmd traceKill \"dropReg a_map\" ``a_map 4 1 1 64 f (dropReg)\n",
+                        "-- dropReg: no selected tuple fits\n")
+    _, gp = expected_counts(short, controls=(1, 1))
+    assert any("no selected tuple fits" in p for p in gp) and any("controls_trace" in p for p in gp), gp
+    # the real generator at the default seed emits exactly the fixed number of controls
+    real = subprocess.run([sys.executable, "-I", os.path.join(HERE, "ved_matrix.py")],
+                          check=True, capture_output=True, text=True).stdout
+    _, gp = expected_counts(real)
+    assert gp == [], gp
     print("selftest ok")
 
 
@@ -125,13 +157,15 @@ def main():
     gen = os.path.join(opts.out, "Generated.lean")
     with open(gen, "w") as f:
         f.write(src)
-    want = expected_counts(src)
+    want, gen_problems = expected_counts(src)
     start = time.monotonic()
     timed_out = False
+    returncode = None
     try:
         p = subprocess.run(opts.lake.split() + ["env", "lean", os.path.abspath(gen)], cwd=ROOT,
                            capture_output=True, text=True, timeout=opts.timeout)
         log = p.stdout + p.stderr
+        returncode = p.returncode
     except subprocess.TimeoutExpired as e:
         timed_out = True
         log = ((e.stdout or b"").decode() if isinstance(e.stdout, bytes) else (e.stdout or "")) + \
@@ -140,7 +174,8 @@ def main():
     with open(os.path.join(opts.out, "lean.log"), "w") as f:
         f.write(log)
     got, errors, unsupported = classify(log)
-    problems = ["timeout"] if timed_out else verdict(want, got, errors, opts.allow_unsupported)
+    problems = ["timeout"] if timed_out else \
+        gen_problems + verdict(want, got, errors, opts.allow_unsupported, returncode)
     status = "timeout" if timed_out else ("pass" if not problems else "fail")
     header = src.splitlines()[0].lstrip("- ")
     result = {"seed": opts.seed, "status": status, "seconds": seconds, "selection": header,

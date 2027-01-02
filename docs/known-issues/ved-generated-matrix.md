@@ -42,9 +42,16 @@ source forms.
   (`flatten`), before and after `optimizeModule`. Registers start at
   their reset value, as `Signal.register` does at cycle 0.
 * **RTL** (`scripts/ved-gen-rtl.sh`, manual). The same traces are
-  written with the Verilog (`VED_GEN_RTL_DIR`). Verilator simulates each
-  top module (one reset pulse, then per cycle: inputs, evaluate, compare
-  `out`, one rising clock edge) and must match every cycle.
+  written with the Verilog (`VED_GEN_RTL_DIR`) into a new or empty
+  directory (nothing is deleted). Verilator simulates each top module (one
+  reset pulse, then per cycle: inputs, evaluate, compare `out`, one rising
+  clock edge). A module passes only if every line of its trace has every
+  column, the cycle numbers run 0, 1, … without a gap, their count is the
+  planned one (in the trace's header) and `out` matches on every cycle;
+  the run also needs one Verilog file per trace and one module per traced
+  declaration. `scripts/ved-gen-rtl.sh --selftest` damages copies of a
+  passing module (truncated trace, missing cycle, missing column, wrong
+  value, missing Verilog, missing module) and each must be refused.
 
 ## Controls
 
@@ -81,7 +88,9 @@ proofs, traces equal to Lean, expected refusals, controls refused by the
 proof, controls differing on the trace, declarations not synthesized
 (unsupported), other errors and timeouts. Each count must equal the
 number of such commands in the generated file, so a check that never
-reports fails as well. The summary table and the logs are uploaded.
+reports fails as well; the control counts are fixed (every mutation kind
+and `badExtension`), so a kind that no selected tuple fits fails the run.
+A non-zero exit of Lean fails the run even if every outcome was reported. The summary table and the logs are uploaded.
 
 | Set | Seeds | Unsupported | Gate |
 | --- | --- | --- | --- |
