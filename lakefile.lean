@@ -677,6 +677,10 @@ lean_lib «Tests.Ved.U1MerkleWhnfCheck» where
 lean_lib «Tests.Ved.U1EqLutCheck» where
   roots := #[`Tests.Ved.U1EqLutCheck]
 
+-- cycle traces of synthesized circuits against Lean, for scripts/ved_matrix.py
+lean_lib «Tests.Ved.GenTrace» where
+  roots := #[`Tests.Ved.GenTrace]
+
 lean_lib «Tests.Ved.U1LeafCheck» where
   roots := #[`Tests.Ved.U1LeafCheck]
 

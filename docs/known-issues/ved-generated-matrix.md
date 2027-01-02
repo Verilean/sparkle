@@ -6,11 +6,12 @@ Run from the repository root with Python 3, Bash and the project Lean toolchain.
 bash scripts/ved-matrix.sh
 bash scripts/ved-matrix.sh --seed 270
 bash scripts/ved-matrix.sh --full
-bash scripts/ved-matrix.sh --case signExtend_4_add_1
+bash scripts/ved-matrix.sh --case signExtend_4_add_1_inst
+bash scripts/ved-gen-rtl.sh            # also needs verilator: the generated Verilog against Lean
 ```
 
-The default seed (269) picks nine of 36 tuples. Each covers one value
-from each of four factors. The generator checks all 37 pairs of values
+The default seed (269) picks 14 of 144 tuples. Each covers one value
+from each of five factors. The generator checks all 77 pairs of values
 across distinct factors before printing the Lean source.
 
 | Factor | Values |
@@ -19,22 +20,69 @@ across distinct factors before printing the Lean source.
 | Operand width | 2, 4, 8 bits |
 | Operand | input, sum of two inputs at that width |
 | Output register | absent (0), present with zero initial state (1) |
+| Shape | `flat`; `shared` (the operand feeds two copies of the operation, summed); `inline` (the operand computed by a plain helper declaration, inlined by synthesis); `inst` (the operand computed by a `@[hardware_module]` child: a real instance in the design) |
 
 The seed breaks ties during greedy pair selection. Every tuple runs both
-`Signal.map` and `<$>`. Lean checks definitional equality of the source
-circuits and the U1 theorem type and axioms separately for each form.
-The same run also checks a wrong extension against a registered circuit.
-Input 8 at width 4 distinguishes the two extensions. Both correct
-circuits must pass before the swapped module is tested.
+`Signal.map` and `<$>`, and Lean checks definitional equality of the two
+source forms.
+
+## What each declaration must pass
+
+* **Proof.** `flat`, `shared` and `inline` declarations: the U1 theorem
+  (`#ved_u1`'s entry), its type and axioms (`checkPos`). `inst`
+  declarations: `#ved_u1` covers one module, so the entry must refuse them
+  at `[order]` leaving no `ved_*` constant (`expectRefused`); they are
+  checked by the trace and the RTL below.
+* **Trace** (`traceCheck`, `Tests/Ved/GenTrace.lean`). The inputs get a
+  seeded sequence of 64 values per cycle (0, all ones, the sign bit, 1,
+  then a linear congruential sequence). Lean's output at each cycle is
+  compared with the synthesized top module, instances inlined
+  (`flatten`), before and after `optimizeModule`. Registers start at
+  their reset value, as `Signal.register` does at cycle 0.
+* **RTL** (`scripts/ved-gen-rtl.sh`, manual). The same traces are
+  written with the Verilog (`VED_GEN_RTL_DIR`). Verilator simulates each
+  top module (one reset pulse, then per cycle: inputs, evaluate, compare
+  `out`, one rising clock edge) and must match every cycle.
+
+## Controls
+
+Each control is an IR mutation of a selected tuple's VED module. It
+must be **refused by the proof** (`ctl`, at `[proof]`) **and** differ
+from Lean on the trace (`traceKill` names the first differing cycle).
+A mutator that finds nothing to change is an error, not a pass.
+
+| Control | Mutation |
+| --- | --- |
+| `dropReg` | the output register replaced by a wire (one cycle early) |
+| `bumpInit` | the register's reset value plus one |
+| `addToSub`, `addToXor` | the operand's `+` replaced by `-` or `^^^` |
+| `shrToAsr` | logical right shift replaced by arithmetic right shift |
+| `shlToShr` | left shift replaced by logical right shift |
+| `shiftAmount` | the constant shift amount plus one |
+| `badExtension` | the zero-extension module checked against the sign-extension declaration |
+
+Controls pick the first selected tuple they fit, skipping `inst` rows
+and rows whose output is constant (`(x << 1) + (x << 1)` at width 2).
+
+**Pass condition.** The run passes only if every positive check AND every
+control passes. Lean elaborates the generated file top to bottom, but
+that order is not part of the check: a control passing does not depend on
+a positive passing first, or the reverse, and each failure is reported on
+its own.
+
+## Reproducing and filing
 
 Use `python3 scripts/ved_matrix.py --seed 269` to inspect the source.
 On failure record the commit, Lean version, seed, declaration name and
-diagnostic. Remove the final `_map` or `_functor` from a tuple's declaration
-name to replay it with `--case`. The mutation control also runs on replay.
-Treat a timeout or tool failure as inconclusive. Separate synthesis
-refusals, proof failures and failed equality checks when filing a bug.
+diagnostic; `traceCheck` prints the first differing cycle and the inputs
+up to it, which is the minimal trace to file. Remove the final `_map` or
+`_functor` from a declaration name to replay the tuple with `--case`; the
+controls that fit the replayed tuple run with it, and `badExtension` always. Treat a timeout or tool failure as
+inconclusive. Separate synthesis refusals, proof failures, trace
+differences and RTL mismatches when filing a bug.
 
-Pair coverage describes the **generated inputs** within this table.
-It does not imply that every proof succeeded or that all compiler operators
-are covered. See the [operation survey](ved-u1-op-survey.md) for individual
-operators. This small manual suite does not run the Verilog backend.
+Pair coverage describes the **generated inputs** within this table. It
+does not imply that every operator of the compiler is covered. See the
+[operation survey](ved-u1-op-survey.md) for individual operators. The RTL
+comparison is manual (it needs Verilator); the trace comparison runs with
+the matrix.

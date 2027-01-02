@@ -7,5 +7,5 @@ tmp=$(mktemp -d ./vedmatrixXXXXXXXX)
 trap 'rm -f "$tmp/Generated.lean"; rmdir "$tmp"' EXIT
 python3 scripts/ved_matrix.py "$@" > "$tmp/Generated.lean"
 head -n 1 "$tmp/Generated.lean"
-"${lake_cmd[@]}" build Tests.Ved.U1EqLutCheck
+"${lake_cmd[@]}" build Tests.Ved.GenTrace
 "${lake_cmd[@]}" env lean "$tmp/Generated.lean"

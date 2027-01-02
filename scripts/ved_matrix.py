@@ -9,7 +9,29 @@ AXES = {
     "width": (2, 4, 8),
     "input": ("direct", "add"),
     "register": (False, True),
+    "shape": ("flat", "shared", "inline", "inst"),
 }
+
+CYCLES = 64
+
+# IR mutations, each applied to the first selected tuple it fits.  A mutant must be refused by the
+# proof AND differ from Lean on the trace; both are pass conditions of the run (neither is
+# conditional on the other).
+MUTANTS = [
+    ("dropReg", lambda r: r[3], "(dropReg)"),
+    ("bumpInit", lambda r: r[3], "(bumpInit)"),
+    ("addToSub", lambda r: r[2] == "add", "(swapOp .add .sub)"),
+    ("addToXor", lambda r: r[2] == "add", "(swapOp .add .xor)"),
+    ("shrToAsr", lambda r: r[0] == "ushiftRight", "(swapOp .shr .asr)"),
+    ("shlToShr", lambda r: r[0] == "shiftLeft", "(swapOp .shl .shr)"),
+    ("shiftAmount", lambda r: r[0] != "signExtend", "(bumpAnyConst)"),
+]
+
+
+def constant_output(row):
+    """(x << 1) + (x << 1) = x << 2 is 0 at width 2: nothing a mutation changes is visible"""
+    op, w, _, _, shape = row
+    return op == "shiftLeft" and shape == "shared" and w == 2
 
 
 def pairs(row):
@@ -36,24 +58,69 @@ def select(seed, full):
     return chosen, len(target)
 
 
-def emit(row):
-    op, w, source, reg = row
-    name = f"{op}_{w}_{source}_{int(reg)}"
+def tuple_name(row):
+    op, w, source, reg, shape = row
+    return f"{op}_{w}_{source}_{int(reg)}_{shape}"
+
+
+def lean_of(decl, row):
+    n = 2 if row[2] == "add" else 1
+    xs = " ".join(f"xs[{i}]!" for i in range(n))
+    f = decl if row[4] == "inst" else f"(@{decl} defaultDomain)"
+    return f"(fun xs => leanTrace{n} {f} {xs})"
+
+
+def emit(row, seed):
+    op, w, source, reg, shape = row
+    name = tuple_name(row)
     out = 2 * w if op == "signExtend" else w
     args = "a b" if source == "add" else "a"
+    n = 2 if source == "add" else 1
     operand = "(a + b)" if source == "add" else "a"
     fn = f"(BitVec.signExtend {out} ·)" if op == "signExtend" else f"(BitVec.{op} · 1)"
     print(f"\n-- {name}")
-    for form, body in [("map", f"Signal.map {fn} {operand}"),
-                       ("functor", f"{fn} <$> {operand}")]:
-        decl = f"{name}_{form}"
+    # inst: a `@[hardware_module]` child (a real instance), in the fixed domain it requires
+    dom = "defaultDomain" if shape == "inst" else "dom"
+    binder = "" if shape == "inst" else "{dom : DomainConfig} "
+    if shape in ("inline", "inst"):
+        # the operand computed by a separate declaration: inlined, or a child module
+        attr = "@[hardware_module]\n" if shape == "inst" else ""
+        print(f"{attr}def {name}_pre {binder}({args} : Signal {dom} (BitVec {w})) : "
+              f"Signal {dom} (BitVec {w}) :=\n  {operand}")
+        operand = f"({name}_pre {args})"
+    for form in ("map", "functor"):
+        one = f"Signal.map {fn} s" if form == "map" else f"{fn} <$> s"
+        # shared: the operand feeds two copies of the operation
+        body = f"({one}) + ({one})" if shape == "shared" else one
         if reg:
             body = f"Signal.register 0#{out} ({body})"
-        print(f"def {decl} {{dom : DomainConfig}} ({args} : Signal dom (BitVec {w})) : "
-              f"Signal dom (BitVec {out}) :=\n  {body}")
-        print(f"run_cmd checkPos ``{decl} 1")
-    print(f"example {{dom : DomainConfig}} ({args} : Signal dom (BitVec {w})) : "
+        decl = f"{name}_{form}"
+        print(f"def {decl} {binder}({args} : Signal {dom} (BitVec {w})) : "
+              f"Signal {dom} (BitVec {out}) :=\n  let s := {operand}\n  {body}")
+        if shape == "inst":
+            # `#ved_u1` covers one module; a real child instance is refused (checked by trace and RTL)
+            print(f"run_cmd expectRefused \"order\" ``{decl} "
+                  f"(discard <| Tools.VedU1Entry.vedU1EntryS ``{decl})")
+        else:
+            print(f"run_cmd checkPos ``{decl} 1")
+        print(f"run_cmd traceCheck ``{decl} {w} {n} {seed} {CYCLES} {lean_of(decl, row)}")
+    print(f"example {binder}({args} : Signal {dom} (BitVec {w})) : "
           f"{name}_map {args} = {name}_functor {args} := by rfl")
+
+
+def emit_mutants(rows, seed):
+    print("\n-- IR mutants of selected tuples: refused by the proof AND observably different from Lean")
+    for kind, fits, mut in MUTANTS:
+        row = next((r for r in rows if fits(r) and not constant_output(r) and r[4] != "inst"), None)
+        if row is None:
+            print(f"-- {kind}: no selected tuple fits")
+            continue
+        decl = f"{tuple_name(row)}_map"
+        n = 2 if row[2] == "add" else 1
+        print(f"run_cmd traceKill \"{kind} {decl}\" ``{decl} {row[1]} {n} {seed} {CYCLES} "
+              f"{lean_of(decl, row)} {mut}")
+        print(f"run_cmd do ctl `mut_{kind} ``{decl} "
+              f"(← liftTermElabM do ofExcept ({mut} (← modOf ``{decl})))")
 
 
 def main():
@@ -64,18 +131,19 @@ def main():
     opts = parser.parse_args()
     rows, count = select(opts.seed, opts.full or opts.case)
     if opts.case:
-        rows = [r for r in rows if f"{r[0]}_{r[1]}_{r[2]}_{int(r[3])}" == opts.case]
+        rows = [r for r in rows if tuple_name(r) == opts.case]
         if not rows:
             parser.error("unknown case")
     else:
         print(f"-- {len(rows)} tuples, {count} factor pairs, both syntaxes, seed {opts.seed}")
-    print("""import Tests.Ved.U1EqLutCheck
+    print("""import Tests.Ved.GenTrace
 namespace Tests.Ved.GeneratedMatrix
 open Lean Elab Command Term Meta Sparkle.Core.Domain Sparkle.Core.Signal
-open Tests.Ved.U1EqLutCheck
+open Tests.Ved.U1EqLutCheck Tests.Ved.GenTrace
 """)
     for row in rows:
-        emit(row)
+        emit(row, opts.seed)
+    emit_mutants(rows, opts.seed)
     print("""
 -- Non-equivalent mutation with a witness: the sign bit changes the high bits.
 def signedWide {dom : DomainConfig} (x : Signal dom (BitVec 4)) :=
